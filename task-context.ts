@@ -16,7 +16,12 @@ if (!await access(join(ROOT, taskFile(id))).then(() => true, () => false)) throw
 const doc = await loadDocument(taskFile(id));
 const section = (title: RegExp) => doc.chunks.find((chunk) => title.test(chunk.title))?.markdown.replace(/^#+ .*\n/, "").trim() || "";
 const out: string[] = [];
-const task = doc.task!;
+if (!doc.task) {
+  // A stub from the workspace's new-task helper, or front matter missing a required field: say so instead of crashing.
+  console.log(`# ${id}\nfile: ${doc.absolutePath}\n\nNo task front matter the viewer can read yet (a reserved stub, or a required field such as project is empty). Fill in the front matter, then rerun.`);
+  process.exit(0);
+}
+const task = doc.task;
 out.push(`# ${id} — ${task.title}`, `status: ${task.status} · project: ${task.project} · updated: ${task.updated}`, `file: ${doc.absolutePath}`, "", task.summary, "");
 out.push("## Outcome", section(/^outcome$/i) || "(none recorded)", "");
 // THE issue and PRs this task is about; `planboard refs` lists what these lines are missing.
