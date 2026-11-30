@@ -5,7 +5,7 @@ import { escapeHtml, inlineMarkdown, renderMarkdown, SERVICE_ICONS } from "./mar
 
 export const OUTBOUND_KINDS = {
   "jira-issue": ["New Jira issue", "jira"], "jira-comment": ["Jira comment", "jira"], "jira-edit": ["Jira description", "jira"],
-  "jira-transition": ["Jira transition", "jira"], "it-ticket": ["New IT ticket", "jira"], slack: ["Slack message", "slack"], "pr-comment": ["PR comment", "github"],
+  "jira-transition": ["Jira transition", "jira"], "it-ticket": ["New IT ticket", "jira"], "github-issue": ["New GitHub issue", "github"], slack: ["Slack message", "slack"], "pr-comment": ["PR comment", "github"],
   "review-request": ["Review request", "github"], pr: ["Pull request", "github"], email: ["Email", ""],
 };
 const STATUS = {

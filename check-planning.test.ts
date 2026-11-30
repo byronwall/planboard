@@ -143,6 +143,14 @@ test("step lint: known kinds, waiting only on others, choices with one default, 
   const pr = (target: string) => `---\noutbound: pr-comment\ntarget: ${target}\nstatus: ready\nstep: TASK-0001 W1\n---\n\n# D\n`;
   for (const ok of ["#2233", "PyRel#3929", "https://github.com/acme/app/pull/2104", "https://github.com/acme/app/pull/7/files#diff-1"]) assert.deepEqual(draftErrors("tasks/TASK-0001/d.md", pr(ok), task("open")), [], ok);
   for (const bad of ["2233", "https://github.com/acme/app/issues/1"]) assert.match(draftErrors("tasks/TASK-0001/d.md", pr(bad), task("open"))[0], /isn't a PR the sender can parse/, bad);
+  const said = (status: string, text: string) => `---\noutbound: slack\ntarget: x\nstatus: ${status}\nstep: TASK-0001 W1\n---\n\n# D\n\nNotes may name TASK-0001 and tasks/TASK-0001/x.md.\n\n<!-- send:start -->\n${text}\n<!-- send:end -->\n`;
+  assert.deepEqual(draftErrors("tasks/TASK-0001/d.md", said("ready", "The fix in #12 and acme/app#3 lands Friday; see https://acme.dev/tasks/1."), task("open")), []);
+  const leak = draftErrors("tasks/TASK-0001/d.md", said("ready", "Per TASK-0001 W1.2, see `tasks/TASK-0001/report.md`, tmp/out.png and /Users/me/x."), task("open"));
+  assert.equal(leak.length, 1);
+  for (const ref of ["TASK-0001", "W1.2", "tasks/T", "tmp/o", "/Users/"]) assert.ok(leak[0].includes(`“${ref}”`), ref);
+  assert.deepEqual(draftErrors("tasks/TASK-0001/d.md", said("sent", "Per TASK-0001."), task("completed")), []);
+  const issue = `---\noutbound: github-issue\ntarget: acme/app\nstatus: ready\nstep: TASK-0001 W1\n---\n\n# D\n`;
+  assert.deepEqual(draftErrors("tasks/TASK-0001/d.md", issue, task("open")), []);
 });
 
 test("reference lint: step titles on new tasks and diagram labels say what each reference is", async (t) => {

@@ -8,12 +8,16 @@ import { markdownFenceWarnings, parseUpdates } from "./public/markdown.js";
 import { isViewableDocumentPath, parseChunks, parseTaskDocument, ROOT } from "./server.ts";
 import { config } from "./public/config.js";
 import { isTaskFile, taskDir, taskFile, taskOfPath } from "./public/layout.js";
-import { outboundFields } from "./outbound.ts";
+import { outboundBody, outboundFields } from "./outbound.ts";
 
-const STEP_KINDS = new Set(["agent", "check-in", "decision", "byron", "pick-one", "pick-any", "do-all", "jira-issue", "jira-comment", "jira-edit", "jira-transition", "it-ticket", "slack", "pr", "pr-comment", "review-request", "email"]);
+const STEP_KINDS = new Set(["agent", "check-in", "decision", "byron", "pick-one", "pick-any", "do-all", "jira-issue", "jira-comment", "jira-edit", "jira-transition", "it-ticket", "github-issue", "slack", "pr", "pr-comment", "review-request", "email"]);
 const YOURS = new Set(["decision", "byron", "pick-one", "pick-any"]);
 const DRAFT_STATUSES = new Set(["draft", "ready", "revise", "approved", "sent", "failed", "dropped"]);
 // The PR targets the workspace's outbound.py sender can parse (repo_pr): #2233, PyRel#3929, Owner/repo#1, or a PR URL.
+// Things that only mean something inside this workspace, which a reader in Jira, Slack or GitHub can't follow: task
+// and step IDs, workspace paths (the layout's roots plus `tmp/`), and home-directory paths.
+const LOCAL_REFERENCE = /\bTASK-\d{4}\b|\bW\d+\.\d+\b|(?<![\w/.])(?:tasks|daily|reference|config|tmp)\/[\w.-]|\/Users\/|(?<![\w])~\//g;
+export const localReferences = (body: string) => [...new Set(body.match(LOCAL_REFERENCE) || [])];
 const PR_TARGET = /^(?:(?:[\w.-]+\/)?[\w.-]+)?#\d+$|^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+(?:[/?#].*)?$/;
 
 // References a reader has to look up: issue and task keys (ABC-123), PRs (#12, repo#12), steps (W1.2), commits (repo@sha).
@@ -100,6 +104,8 @@ export function draftErrors(path: string, text: string, taskMarkdown: string | n
   const errors: string[] = [];
   if (!STEP_KINDS.has(fields.outbound) || YOURS.has(fields.outbound) || fields.outbound === "agent" || fields.outbound === "check-in") errors.push(`unknown outbound kind “${fields.outbound}”.`);
   if (!DRAFT_STATUSES.has(fields.status)) errors.push(`outbound status must be one of ${[...DRAFT_STATUSES].join(", ")}.`);
+  const local = ["sent", "dropped"].includes(fields.status) ? [] : localReferences(outboundBody(text));
+  if (local.length) errors.push(`the text that goes out names workspace-only things a reader can't follow (${local.map((r) => `“${r}”`).join(", ")}); say what each one is in words, or drop it.`);
   if (["pr-comment", "review-request"].includes(fields.outbound) && !PR_TARGET.test((fields.target || "").trim())) errors.push(`target “${fields.target || ""}” isn't a PR the sender can parse: #2233, PyRel#3929 or https://github.com/RelationalAI/modeler/pull/2233.`);
   const [, task, id] = (fields.step || "").match(/^(TASK-\d{4})\s+(\S+)$/) || [];
   if (!task) { errors.push("outbound drafts name their step: `step: TASK-0000 W1.2`."); return errors; }

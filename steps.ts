@@ -11,7 +11,7 @@ import { draftFromText, outboundFields, type OutboundDraft } from "./outbound.ts
 import { isTaskAsset, isTaskFile, notesFolder, taskFile as taskPathOf } from "./public/layout.js";
 import { taskFolderFiles } from "./task-files.ts";
 
-export const OUTBOUND_KINDS = new Set(["jira-issue", "jira-comment", "jira-edit", "jira-transition", "it-ticket", "slack", "pr", "pr-comment", "review-request", "email"]);
+export const OUTBOUND_KINDS = new Set(["jira-issue", "jira-comment", "jira-edit", "jira-transition", "it-ticket", "github-issue", "slack", "pr", "pr-comment", "review-request", "email"]);
 const CHOICES = new Set(["pick-one", "pick-any"]);
 export type Priority = "p1" | "p2" | "p3";
 export type Move = "you-decide" | "you-act" | "agent" | "others" | "blocked" | "unclassified" | "flags";
