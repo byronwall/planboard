@@ -1,0 +1,55 @@
+// The Activity page's extras beyond /api/documents: every file a task folder holds that changed in the range (the
+// working files the page folds into "Agent working" rows, Markdown or not), how many times each document was saved
+// (commits in the workspace's git history, plus an uncommitted save), and each task's dated Updates entries in range.
+import { execFile } from "node:child_process";
+import { readFile, readdir, stat } from "node:fs/promises";
+import { join } from "node:path";
+import { promisify } from "node:util";
+import { parseUpdates } from "./public/markdown.js";
+import { taskFile } from "./public/layout.js";
+import { taskFolderFiles } from "./task-files.ts";
+
+const run = promisify(execFile);
+
+export type ActivityExtras = {
+  files: { path: string; modified: number }[];
+  saves: Record<string, number[]>;
+  updates: Record<string, { date: string; title: string; body: string }[]>;
+};
+
+const localDate = (time: number) => { const date = new Date(time); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`; };
+const plain = (markdown: string) => markdown.replace(/```[\s\S]*?```/g, " ").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[`*_>#]/g, "").replace(/\s+/g, " ").trim();
+
+// Commit times per path since `since`, from `git log` in the workspace; an empty map when it is not a git checkout.
+export async function commitTimes(root: string, since: number): Promise<Record<string, number[]>> {
+  const out: Record<string, number[]> = {};
+  try {
+    const { stdout } = await run("git", ["-C", root, "log", `--since=@${Math.floor(since / 1000)}`, "--format=%x01%ct", "--name-only", "--relative", "--no-renames", "--", "tasks", "daily", "reference"], { maxBuffer: 64 * 1024 * 1024, timeout: 15_000 });
+    let at = 0;
+    for (const line of stdout.split("\n")) {
+      if (line.startsWith("\x01")) { at = Number(line.slice(1)) * 1000; continue; }
+      if (line.trim() && at) (out[line.trim()] ||= []).push(at);
+    }
+  } catch { /* not a git checkout, or git is missing: every document counts one save */ }
+  for (const times of Object.values(out)) times.sort((a, b) => a - b);
+  return out;
+}
+
+export async function activityExtras(root: string, since: number): Promise<ActivityExtras> {
+  const ids = (await readdir(join(root, "tasks"), { withFileTypes: true }).catch(() => [])).filter((entry) => entry.isDirectory() && /^TASK-\d{4}$/.test(entry.name)).map((entry) => entry.name);
+  const files: ActivityExtras["files"] = [];
+  const updates: ActivityExtras["updates"] = {};
+  const sinceDate = localDate(since);
+  await Promise.all(ids.map(async (id) => {
+    const folder = join(root, "tasks", id);
+    for (const rel of await taskFolderFiles(folder)) {
+      const info = await stat(join(folder, rel)).catch(() => null);
+      if (info && info.mtimeMs >= since) files.push({ path: `tasks/${id}/${rel}`, modified: info.mtimeMs });
+    }
+    const contents = await readFile(join(root, taskFile(id)), "utf8").catch(() => "");
+    const section = contents.match(/^## Updates[ \t]*\n([\s\S]*?)(?=^## |(?![\s\S]))/m)?.[1] || "";
+    const entries = parseUpdates(section).entries.filter((entry) => entry.date >= sinceDate);
+    if (entries.length) updates[id] = entries.map(({ date, title, body }) => ({ date, title: plain(title || ""), body: plain(body || "").slice(0, 400) }));
+  }));
+  return { files, saves: await commitTimes(root, since), updates };
+}

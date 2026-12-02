@@ -29,6 +29,7 @@ import { applyRule, closeNote, followUpNote, saveLaunchNote, loadSteps, markStep
 import { editStep } from "./steps.ts"; // the Steps table's inline edits
 import { approveOutbound, draftFromText, dropOutbound, listOutbound, markOutboundSent, outboundFields, sendBackOutbound, stripFrontMatter } from "./outbound.ts";
 import { enableMemo, invalidateMemo, memo } from "./memo.ts";
+import { activityExtras } from "./activity.ts";
 
 // The planning workspace is the current directory (npm scripts run from the content repository); PLANNING_ROOT
 // overrides it, and points tests at fixtures/planning so they never read live planning files.
@@ -600,6 +601,9 @@ export async function listTaskWorld() {
 }
 
 export const listDocuments = memo(readDocuments, () => todayPath());
+// The Activity page's working files, save counts and updates for its range, reused until the workspace changes.
+let activitySince = 0;
+const activityMemo = memo(() => activityExtras(ROOT, activitySince), () => String(activitySince));
 
 async function readDocuments() {
   const paths = (await Promise.all(DOC_ROOTS.map((folder) => walkDocuments(folder)))).flat().filter(isViewableDocumentPath);
@@ -1306,6 +1310,11 @@ export async function handleRequest(request: IncomingMessage, response: ServerRe
       return json(response, 200, { metadata, pending: lookupLinkMetadata.pending(keys.filter((key) => !metadata[key])) });
     }
     if (request.method === "GET" && url.pathname === "/api/people") return json(response, 200, await people());
+    if (request.method === "GET" && url.pathname === "/api/activity") {
+      const since = Number(url.searchParams.get("since")) || Date.now() - 86_400_000;
+      activitySince = Math.floor(since / 60_000) * 60_000;
+      return json(response, 200, await activityMemo());
+    }
     if (request.method === "GET" && url.pathname === "/api/changes") return json(response, 200, { changes: recentChanges });
     if (request.method === "POST" && url.pathname === "/api/task-status") {
       const body = await readJson(request);

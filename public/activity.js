@@ -1,29 +1,42 @@
-// Activity page: every planning document, tracked issue and open PR in one list, newest touch first, with an inspector
-// beside it so a click reads the item in place. Documents carry their file mtime, issues their latest sync activity
-// (or Jira/Linear `updated`), PRs GitHub's `updatedAt`, Slack threads their last message.
-import { SERVICE_ICONS, diagramHref, documentHref, escapeHtml, renderMarkdown } from "./markdown.js";
+// Activity page: one newest-first feed of what happened across every task, one row per entity: each document once
+// ("edited 4×"), each diagram, each chat request ("You asked"), each PR, plus issues and Slack threads where configured.
+// An agent's working files (anything in a task subfolder, or not Markdown) fold into one "Agent working" row per task
+// per burst. Git-graph lanes color the five most recently active tasks; the Task picker (T) filters to one task.
+import { SERVICE_ICONS, diagramHref, documentHref, escapeHtml, renderMarkdown, sessionKey } from "./markdown.js";
 import { GLYPHS, glyph } from "./icons.js";
 import { config, issuesOn } from "./config.js";
-import { isTaskAsset, taskFile, taskOfPath } from "./layout.js";
+import { isTaskAsset, isTaskFile, notesFolder, taskFile, taskOfPath } from "./layout.js";
 import { handleIssueClick, issueInspector, issueLink, loadIssueDetail, loadIssues, openIssue } from "./issues.js";
 import { channelLabel, docsFor, fresh, lastActive, opener, permalink, threadDetail } from "./slack-page.js";
 import { openSlackThread } from "./slack.js";
-import { avatar, ciBadge, commitOpen, copied, diffSize, fadeIn, hideTip, icon, iconButton, inspectorTrail, loadPrIndex, openPrOverlay, prBodyHtml, prefetchPr, reviewTag, showTip, sideFacts, sideHead, sideStatus, when } from "./code.js";
+import { openSession } from "./session.js";
+import { ago, avatar, ciBadge, commitOpen, copied, diffSize, fadeIn, hideTip, icon, iconButton, inspectorTrail, loadPrIndex, openPrOverlay, prBodyHtml, prefetchPr, reviewTag, showTip, sideFacts, sideHead, sideStatus, when } from "./code.js";
 import { formatDateTime } from "./dates.js";
 
 const DAY = 86_400_000;
-const STRIP_DAYS = 14;
-export const SOURCES = { all: "All", tasks: "Tasks", daily: "Daily", topics: "Docs", diagrams: "Diagrams", jira: "Jira", linear: "Linear", github: "Issues", prs: "PRs", slack: "Slack" };
-const RANGES = { day: ["24h", DAY], week: ["7d", 7 * DAY], month: ["30d", 30 * DAY], all: ["All", Infinity] };
-const SOURCE_ICONS = { tasks: SERVICE_ICONS.task, daily: glyph("calendar", "service-icon is-stroke"), topics: glyph("file-text", "service-icon is-stroke"), diagrams: glyph("workflow", "service-icon is-stroke"), jira: SERVICE_ICONS.jira, linear: SERVICE_ICONS.linear, github: SERVICE_ICONS.github, prs: SERVICE_ICONS.github, slack: SERVICE_ICONS.slack };
-const DOC_SOURCE = { Tasks: "tasks", "Task documents": "tasks", Today: "daily", Daily: "daily", Reference: "topics" };
-// State tones: what the colored state cell means at a glance.
+const BURST = 45 * 60_000; // working files closer together than this fold into one row
+const LANES = 5;
+const OWN = new Set(["docs", "tasks", "diagrams", "asked", "fold", "notes"]);
+export const SOURCES = { all: "All", docs: "Docs", diagrams: "Diagrams", asked: "You asked", tasks: "Tasks", prs: "PRs", notes: "Notes", issues: "Issues", slack: "Slack" };
+const RANGES = { day: "Today", week: "7d", month: "30d" };
+const stroke = (name) => glyph(name, "service-icon is-stroke");
+const TYPE_ICONS = { docs: stroke("file-text"), diagrams: stroke("workflow"), asked: stroke("message-square"), tasks: SERVICE_ICONS.task, prs: SERVICE_ICONS.github, notes: stroke("flag"), fold: stroke("folder"), jira: SERVICE_ICONS.jira, linear: SERVICE_ICONS.linear, github: SERVICE_ICONS.github, slack: SERVICE_ICONS.slack };
+const TYPE_TIPS = { docs: "Document", diagrams: "Diagram", asked: "You asked, in a chat", tasks: "Task", prs: "Pull request", notes: "Note", fold: "Agent working files", jira: "Jira issue", linear: "Linear issue", github: "GitHub issue", slack: "Slack thread" };
+const glyphOf = (row) => row.type === "issues" ? row.source : row.type;
+// Lane colors, by how recently each task was active; the first five draw lanes, the rest color the picker's dots.
+const PALETTE = ["#4d6fd8", "#c0793a", "#2f8f74", "#9b59b6", "#c2477a", "#5f8a2f", "#3a8fb0", "#8a6d3b", "#6b7bb8", "#b05a5a"];
 const TASK_TONES = { active: "progress", open: "quiet", waiting: "wait", blocked: "fail", completed: "pass", done: "pass", cancelled: "quiet", deferred: "quiet" };
 const ISSUE_TONES = { new: "quiet", indeterminate: "progress", done: "pass" };
 const PR_STATES = { APPROVED: ["Approved", "pass"], CHANGES_REQUESTED: ["Changes requested", "fail"], REVIEW_REQUIRED: ["Needs review", "wait"] };
+// A chat's stage: a status emoji in its title wins, then the thread's own state.
+const STAGE_EMOJI = { "🙋": ["needs you", "wait"], "👉": ["needs you", "wait"], "⏳": ["waiting", "quiet"], "✅": ["done", "pass"], "🛠️": ["building", "progress"], "🛠": ["building", "progress"], "🧪": ["verifying", "progress"], "🔍": ["investigating", "progress"], "🚧": ["blocked", "fail"], "💤": ["parked", "quiet"] };
+const THREAD_STAGES = { active: ["working", "progress"], background: ["background", "progress"], waiting: ["needs you", "wait"], completed: ["done", "pass"], interrupted: ["stopped", "quiet"] };
+// A rough kind for a task update, until updates carry one of their own.
+const UPDATE_KINDS = [["merged", /^Merged|\bmerged\b/i], ["draft ready", /drafts? (is |are )?ready|drafted|review draft/i], ["decision", /approved|chose|said yes|picked|belongs in/i], ["posted", /^(posted|sent|commented)/i], ["review gate", /\bgate\b|shaken down|break-it/i], ["finding", /found|ruled out|reconciled|checked|\bRCA\b/i], ["created", /^(task )?created/i]];
+const updateKind = (text) => UPDATE_KINDS.find(([, re]) => re.test(text))?.[0] || "note";
 
 const PAGE = 150;
-const ui = { host: null, documents: [], changes: [], diagrams: null, openDiagram: () => {}, issues: null, prs: null, slack: null, source: "all", range: "week", day: "", query: "", mine: false, sel: "", visible: [], limit: 0, docCache: new Map(), prCache: new Map(), openDocument: () => {}, timer: 0 };
+const ui = { host: null, documents: [], changes: [], diagrams: null, extras: null, threads: null, openDiagram: () => {}, issues: null, prs: null, slack: null, type: "all", task: "", range: "day", day: "", query: "", sel: "", visible: [], limit: 0, picker: false, pickerQuery: "", pickerAt: 0, model: null, docCache: new Map(), prCache: new Map(), openDocument: () => {}, timer: 0, extrasSince: 0 };
 
 const localDay = (time) => { const date = new Date(time); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`; };
 const dayStart = (key) => new Date(`${key}T00:00:00`).getTime();
@@ -32,214 +45,404 @@ const dayLabel = (time) => {
   return diff === 0 ? "Today" : diff === 1 ? "Yesterday" : formatDateTime(time, "en-US", { weekday: "short", month: "short", day: "numeric" });
 };
 const clock = (time) => formatDateTime(time, "en-US", { hour: "numeric", minute: "2-digit" }).replace(/\s?([AP])M/, (_, half) => half.toLowerCase());
+const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
 const stateHtml = (label, tone, tip = "") => label ? `<span class="activity-state is-${tone}"${tip ? ` data-tip="${escapeHtml(tip)}"` : ""}>${escapeHtml(label)}</span>` : "";
+const window_ = () => ui.day ? [dayStart(ui.day), dayStart(ui.day) + DAY] : [ui.range === "day" ? dayStart(localDay(Date.now())) : Date.now() - (ui.range === "week" ? 7 : 30) * DAY, Infinity];
+const cleanTitle = (title) => title.replace(/^[^\p{L}\p{N}#]+/u, "").replace(/^[a-z]+\s·\s/, "").trim() || title;
+const threadStage = (thread) => {
+  const marks = [...thread.title.matchAll(/(🙋|👉|⏳|✅|🛠️|🛠|🧪|🔍|🚧|💤)/gu)].map((match) => match[1]);
+  return STAGE_EMOJI[marks[0]] || THREAD_STAGES[thread.state] || ["", "quiet"];
+};
 
 function syncUrl() {
   const url = new URL(location.href);
-  url.search = new URLSearchParams({ view: "activity", ...(ui.source === "all" ? {} : { source: ui.source }), ...(ui.day ? { day: ui.day } : ui.range === "week" ? {} : { range: ui.range }), ...(ui.query ? { q: ui.query } : {}), ...(ui.mine ? { mine: "1" } : {}), ...(ui.sel ? { sel: ui.sel } : {}) });
+  url.search = new URLSearchParams({ view: "activity", ...(ui.type === "all" ? {} : { type: ui.type }), ...(ui.task ? { task: ui.task } : {}), ...(ui.day ? { day: ui.day } : ui.range === "day" ? {} : { range: ui.range }), ...(ui.query ? { q: ui.query } : {}), ...(ui.sel ? { sel: ui.sel } : {}) });
   history.replaceState(null, "", url);
+}
+
+// ---------- the model: entities, folded working files, task joins ----------
+
+// Tasks named by a PR or issue key, from the documents that mention them: a task whose title names the PR wins, then
+// one whose task file mentions it, then the most recently saved.
+function joins() {
+  const tasks = new Map();
+  const mentions = new Map();
+  const add = (key, id, doc) => { if (!mentions.has(key)) mentions.set(key, new Map()); const best = mentions.get(key).get(id) || 0; mentions.get(key).set(id, Math.max(best, (isTaskFile(doc.path) ? 2 : 1) * 1e13 + (doc.modified || 0))); };
+  for (const doc of ui.documents) {
+    const id = doc.task?.id || taskOfPath(doc.path);
+    if (doc.task) tasks.set(id, doc);
+    if (!id) continue;
+    for (const ref of doc.pullRequests || []) add(`#${ref.split("#").pop()}`, id, doc);
+    for (const key of doc.issueKeys || []) add(key, id, doc);
+  }
+  const pick = (key) => {
+    const found = mentions.get(key);
+    if (!found) return "";
+    const named = [...found.keys()].find((id) => tasks.get(id)?.task.title.includes(key));
+    return named || [...found].sort((a, b) => b[1] - a[1])[0][0];
+  };
+  const taskOfText = (text) => text.match(/TASK-\d{4}/)?.[0] || pick(text.match(/#(\d+)/)?.[0] || "") || [...text.matchAll(/\b[A-Z][A-Z0-9]+-\d+\b/g)].map(([key]) => pick(key)).find(Boolean) || "";
+  return { tasks, pick, taskOfText };
+}
+
+const docLabel = (path) => path.startsWith("daily/") ? "Daily" : path.startsWith(`${notesFolder("")}/`) ? "Notes" : "Reference";
+
+function savesText(path, modified, created, [start, end]) {
+  const times = (ui.extras?.saves?.[path] || []).filter((time) => time >= start && time < end);
+  if (modified >= start && modified < end && !(times.length && modified - times.at(-1) < 60_000)) times.push(modified);
+  if (times.length > 1) return `edited ${times.length}× · ${clock(times[0])}–${clock(times.at(-1))}`;
+  return created >= start && Math.abs(modified - created) < 5 * 60_000 ? "created" : "saved";
+}
+
+function buildRows() {
+  const out = [];
+  const range = window_();
+  const { tasks, pick, taskOfText } = joins();
+  const byPath = new Map(ui.documents.map((doc) => [doc.path, doc]));
+  const changeOf = new Map();
+  for (const change of ui.changes) if (change.kind !== "deleted" && !changeOf.has(change.path)) changeOf.set(change.path, change);
+  const updates = ui.extras?.updates || {};
+  const latestUpdate = (id) => { const entry = updates[id]?.[0]; return entry ? [entry.title, entry.body].filter(Boolean).join(": ") : ""; };
+  for (const doc of ui.documents) {
+    if (!doc.modified) continue;
+    const id = doc.task?.id || taskOfPath(doc.path);
+    const rel = id ? doc.path.slice(`tasks/${id}/`.length) : doc.path;
+    if (isTaskAsset(doc.path) && (rel.includes("/") || !doc.path.endsWith(".md"))) continue; // a working file: folded below
+    const change = changeOf.get(doc.path);
+    const type = doc.task ? "tasks" : id ? "docs" : doc.path.startsWith(`${notesFolder("")}/`) ? "notes" : "docs";
+    const saved = savesText(doc.path, doc.modified, doc.created || 0, range);
+    const update = doc.task ? latestUpdate(id) : "";
+    out.push({
+      id: `doc:${doc.path}`, type, task: id, label: id ? "" : docLabel(doc.path), at: doc.modified, doc, change,
+      title: doc.task ? doc.task.title : doc.title.replace(/^🚩\s*/u, ""),
+      sub: `${saved}${update ? ` · <b class="activity-kind is-${updateKind(update).replace(" ", "-")}">${updateKind(update)}</b> ${escapeHtml(update)}` : doc.task ? "" : ` · <span class="activity-path">${escapeHtml(rel)}</span>`}`,
+      state: doc.task ? stateHtml(doc.task.status, TASK_TONES[doc.task.status] || "quiet") : "",
+      text: `${id} ${doc.task?.title || doc.title} ${doc.path} ${doc.task?.status || ""} ${tasks.get(id)?.task.title || ""}`,
+    });
+  }
+  for (const diagram of ui.diagrams || []) {
+    const owner = diagram.task && byPath.get(taskFile(diagram.task));
+    out.push({
+      id: `diagram:${diagram.path}`, type: "diagrams", task: diagram.task || "", label: diagram.task ? "" : docLabel(diagram.path), at: diagram.modified, diagram, owner,
+      href: `?${new URLSearchParams({ ...(owner ? { path: owner.path } : {}), diagram: diagram.path })}`, title: diagram.title,
+      sub: `${diagram.subtitle ? `${escapeHtml(diagram.subtitle)} · ` : ""}<span class="activity-path">${escapeHtml(diagram.task ? diagram.path.slice(`tasks/${diagram.task}/`.length) : diagram.path)}</span>`, state: "",
+      text: `${diagram.title} ${diagram.subtitle} ${diagram.path} ${diagram.task} ${owner?.task?.title || ""}`,
+    });
+  }
+  // Chat requests: a top-level thread is something you asked for; a spawned one (a review, a side session) is an agent
+  // run and folds with the task's working files.
+  const runs = [];
+  for (const thread of ui.threads || []) {
+    if (!thread.updatedAt) continue;
+    const id = taskOfText(thread.title);
+    // A request is a chat you hold in the desktop app, side sessions an orchestrator started for you included. Headless
+    // and command-line runs (second-model reviews, `-p` prompts), subagents and scheduled automations are agent runs.
+    if (thread.source !== "Desktop" || thread.kind === "subagent" || thread.kind === "automation") { if (id) runs.push({ task: id, at: thread.updatedAt }); continue; }
+    const [stage, tone] = threadStage(thread);
+    const started = thread.startedAt || thread.updatedAt;
+    out.push({
+      id: `chat:${thread.provider}:${thread.id}`, type: "asked", task: id, label: id ? "" : (thread.cwd || "").split("/").filter(Boolean).pop() || thread.provider, at: thread.updatedAt, thread,
+      title: cleanTitle(thread.title), sub: `${thread.provider} chat · asked ${clock(started)} · last reply ${ago(thread.updatedAt)} ago`,
+      state: stateHtml(stage, tone), text: `${thread.title} ${thread.provider} ${id} ${stage}`,
+    });
+  }
+  for (const pr of ui.prs?.prs || []) {
+    if (!pr.updatedAt) continue; // only open PRs carry timestamps
+    const [label, tone] = pr.draft ? ["Draft", "quiet"] : PR_STATES[pr.reviewDecision] || ["Open", "quiet"];
+    const id = pr.title.match(/TASK-\d{4}/)?.[0] || pick(`#${pr.number}`) || taskOfText(pr.title);
+    out.push({
+      id: `pr:${pr.slug}#${pr.number}`, type: "prs", task: id, label: id ? "" : pr.slug.split("/").pop(), at: new Date(pr.updatedAt).getTime(), pr,
+      title: `#${pr.number} ${pr.title}`,
+      sub: `${escapeHtml(pr.author)} · ${new Date(pr.updatedAt) - new Date(pr.createdAt) < 60_000 ? "opened" : "updated"} <span class="activity-delta"><ins>+${pr.additions ?? 0}</ins> <del>−${pr.deletions ?? 0}</del></span>${pr.comments ? ` · ${plural(pr.comments, "comment")}` : ""} <span class="activity-branch">${escapeHtml(pr.branch)}</span>`,
+      state: `${ciBadge(pr)}${stateHtml(label, tone)}`, text: `#${pr.number} ${pr.title} ${pr.branch} ${pr.author} ${pr.slug} ${label} ${id}`,
+    });
+  }
+  if (ui.issues) {
+    const latest = new Map();
+    for (const row of ui.issues.activity || []) if (!latest.has(row.key) || latest.get(row.key).at < row.at) latest.set(row.key, row);
+    for (const issue of ui.issues.issues || []) {
+      if (!issue.inScope || issue.mirrorOf || issue.bot) continue;
+      const row = latest.get(issue.key);
+      const at = Math.max(new Date(issue.updated || 0).getTime() || 0, row ? new Date(row.at).getTime() : 0);
+      const id = pick(issue.key);
+      out.push({
+        id: `issue:${issue.key}`, type: "issues", source: issue.source || "jira", task: id, label: id ? "" : issue.label || issue.key, at, issue,
+        title: `${issue.label || issue.key} ${issue.summary}`,
+        sub: row && Math.abs(new Date(row.at).getTime() - at) < 60 * 60_000 ? issueEvent(row) : `updated · ${escapeHtml(issue.type || "")}`,
+        state: stateHtml(issue.status, ISSUE_TONES[issue.category] || "quiet"),
+        text: `${issue.label || issue.key} ${issue.summary} ${issue.status} ${issue.assignee?.name || ""} ${id}`,
+      });
+    }
+  }
+  for (const entry of ui.slack?.threads || []) {
+    const summary = entry.summary;
+    if (!summary) continue; // not synced yet: no opener or activity time to show
+    const docs = docsFor(entry);
+    const text = opener(entry);
+    const id = docs.map((doc) => doc.task?.id || taskOfPath(doc.path || "")).find(Boolean) || "";
+    out.push({
+      id: `slack:${entry.key}`, type: "slack", task: id, label: id ? "" : channelLabel(entry), at: lastActive(entry), slack: entry, href: `?slack=${encodeURIComponent(permalink(entry))}`,
+      title: `${summary.author}: ${text.length > 90 ? `${text.slice(0, 90)}…` : text}`, state: "",
+      sub: `${fresh(entry) ? "<b>New replies</b> · " : ""}${summary.replies ? plural(summary.replies, "reply").replace("replys", "replies") : "no replies"} · ${escapeHtml(channelLabel(entry))}`,
+      text: `${channelLabel(entry)} ${summary.author} ${text} ${summary.people.join(" ")} ${id}`,
+    });
+  }
+  // Working files: one row per task per burst, with the task's agent runs in that burst counted beside them.
+  const work = new Map();
+  const push = (id, at, file) => { if (!work.has(id)) work.set(id, []); work.get(id).push({ at, file }); };
+  for (const file of ui.extras?.files || []) {
+    const id = taskOfPath(file.path);
+    const rel = file.path.slice(`tasks/${id}/`.length);
+    if (isTaskFile(file.path) || file.path.endsWith(".draft") || (!rel.includes("/") && file.path.endsWith(".md"))) continue;
+    push(id, file.modified, rel);
+  }
+  for (const run of runs) push(run.task, run.at, "");
+  for (const [id, events] of work) {
+    events.sort((a, b) => b.at - a.at);
+    let fold = null;
+    for (const event of events) {
+      if (!fold || fold.from - event.at >= BURST) { fold = { id: `fold:${id}:${Math.round(event.at)}`, type: "fold", task: id, label: "", at: event.at, from: event.at, files: 0, runs: 0, dirs: new Set(), text: `${id} ${tasks.get(id)?.task.title || ""} working` }; out.push(fold); }
+      fold.from = event.at;
+      if (event.file) { fold.files++; if (event.file.includes("/")) fold.dirs.add(`${event.file.split("/")[0]}/`); } else fold.runs++;
+    }
+  }
+  for (const row of out) { row.taskDoc = tasks.get(row.task); if (!row.taskDoc && row.task && !/^TASK-\d{4}$/.test(row.task)) row.task = ""; }
+  return out.sort((a, b) => b.at - a.at);
 }
 
 // The event line under an issue's title: the latest synced change, with the new value emphasized.
 const issueEvent = (row) => row.kind === "comment" ? `<b>${escapeHtml(row.by || "Someone")}</b> commented: <span class="activity-quote">${escapeHtml((row.text || "").replace(/\s+/g, " ").slice(0, 180))}</span>`
   : row.kind === "created" ? `created${row.by ? ` by <b>${escapeHtml(row.by)}</b>` : ""}`
   : `${escapeHtml(row.kind)} <s>${escapeHtml(row.from || "none")}</s> → <b>${escapeHtml(row.to || "none")}</b>${row.by ? ` · ${escapeHtml(row.by)}` : ""}`;
-// Sections named like the document itself (its H1) would only repeat the title above, so they drop out.
-const docEvent = (change, title) => { const sections = change.sections.filter((section) => section.title !== title); return `${change.kind === "created" ? "created" : "edited"}${sections.length ? ` <b>${escapeHtml(sections.map((section) => section.title).join(", "))}</b>` : ""}${change.kind === "changed" ? ` <span class="activity-delta"><ins>+${change.added}</ins> <del>−${change.removed}</del></span>` : ""}`; };
 
-function rows() {
-  const out = [];
-  // Lookups by path, built once: a .find per document was quadratic and froze a large workspace's Activity page.
-  const byPath = new Map(ui.documents.map((doc) => [doc.path, doc]));
-  const changeOf = new Map();
-  for (const change of ui.changes) if (change.kind !== "deleted" && !changeOf.has(change.path)) changeOf.set(change.path, change);
-  for (const doc of ui.documents) {
-    if (!doc.modified) continue;
-    const change = changeOf.get(doc.path);
-    const task = doc.task;
-    // A task's asset names its task in the key column (the container) and the task's title as where it lives.
-    const ownerId = isTaskAsset(doc.path) ? taskOfPath(doc.path) : "";
-    const owner = ownerId && byPath.get(taskFile(ownerId))?.task;
-    const where = task ? task.project || "" : owner ? owner.title : doc.path.replace(/\/[^/]+$/, "/");
-    out.push({
-      id: `doc:${doc.path}`, kind: "doc", source: DOC_SOURCE[doc.group] || "topics", at: doc.modified, doc, change,
-      label: task?.id || ownerId || "", container: Boolean(ownerId), containerTitle: owner?.title, title: task?.title || doc.title,
-      event: change && Math.abs(change.at - doc.modified) < 5 * 60_000 ? docEvent(change, doc.title) : task ? "saved" : `saved <span class="activity-path">${escapeHtml(ownerId ? doc.path.replace(/^tasks\/[^/]+\//, "") : doc.path)}</span>`,
-      context: escapeHtml(where), state: task ? stateHtml(task.status, TASK_TONES[task.status] || "quiet") : "",
-      who: change?.source === "agent" ? `<span class="activity-agent" data-tip="Edited by an agent">${icon("session")}</span>` : "",
-      mine: true, text: `${task?.id || ""} ${task?.title || doc.title} ${doc.path} ${task?.project || ""} ${task?.status || ""} ${owner?.title || ""}`,
-    });
+// Every list the page draws comes from here, so each count matches the rows under the filters already set.
+function model() {
+  const all = buildRows();
+  const [start, end] = window_();
+  const inTime = all.filter((row) => row.at >= start && row.at < end);
+  // Task ranks (lane order and colors) by each task's newest row in the range, whatever the type, task or text filter.
+  const tasks = [];
+  const seen = new Map();
+  for (const row of inTime) {
+    if (!row.task) continue;
+    if (!seen.has(row.task)) { const entry = { id: row.task, doc: row.taskDoc, last: row.at, rows: [] }; seen.set(row.task, entry); tasks.push(entry); }
+    seen.get(row.task).rows.push(row);
   }
-  // Diagrams by their source file's save time, under the task whose assets hold them.
-  for (const diagram of ui.diagrams || []) {
-    const owner = diagram.task && byPath.get(taskFile(diagram.task));
-    const task = owner?.task;
-    out.push({
-      id: `diagram:${diagram.path}`, kind: "diagram", source: "diagrams", at: diagram.modified, diagram, owner,
-      href: `?${new URLSearchParams({ ...(owner ? { path: owner.path } : {}), diagram: diagram.path })}`,
-      label: diagram.task, container: true, containerTitle: task?.title, title: diagram.title,
-      event: `saved <span class="activity-path">${escapeHtml(diagram.path.split("/").pop())}</span>${diagram.subtitle ? ` <span class="activity-quote">${escapeHtml(diagram.subtitle)}</span>` : ""}`,
-      context: escapeHtml(task ? task.title : diagram.path.replace(/\/[^/]+$/, "/")), state: task ? stateHtml(task.status, TASK_TONES[task.status] || "quiet") : "", who: "",
-      mine: true, text: `${diagram.title} ${diagram.subtitle} ${diagram.path} ${diagram.task} ${task?.title || ""} ${task?.project || ""}`,
-    });
-  }
-  if (ui.issues) {
-    const latest = new Map();
-    for (const row of ui.issues.activity || []) if (!latest.has(row.key) || latest.get(row.key).at < row.at) latest.set(row.key, row);
-    const byKey = new Map((ui.issues.issues || []).map((issue) => [issue.key, issue]));
-    const me = ui.issues.me;
-    for (const issue of ui.issues.issues || []) {
-      if (!issue.inScope || issue.mirrorOf || issue.bot) continue;
-      const row = latest.get(issue.key);
-      const at = Math.max(new Date(issue.updated || 0).getTime() || 0, row ? new Date(row.at).getTime() : 0);
-      const parent = byKey.get(issue.parent);
-      out.push({
-        id: `issue:${issue.key}`, kind: "issue", source: issue.source || "jira", at, issue,
-        label: issue.type === "Project" ? "" : issue.label || issue.key, title: issue.summary,
-        event: row && Math.abs(new Date(row.at).getTime() - at) < 60 * 60_000 ? issueEvent(row) : "updated",
-        context: parent ? `<span class="activity-parent" data-tip="${escapeHtml(parent.summary)}">↳ ${escapeHtml(parent.label || parent.key)} ${escapeHtml(parent.summary.slice(0, 40))}${parent.summary.length > 40 ? "…" : ""}</span>` : escapeHtml(issue.type),
-        state: stateHtml(issue.status, ISSUE_TONES[issue.category] || "quiet"),
-        who: issue.assignee ? `<span data-tip="${escapeHtml(issue.assignee.name)}">${avatar(issue.assignee.login || "", issue.assignee.name, issue.assignee.email)}</span>` : "",
-        mine: issue.source === "github" ? Boolean(ui.issues.githubMe) && [issue.assignee?.login, issue.reporter?.login].includes(ui.issues.githubMe) : Boolean(me) && [issue.assignee?.email, issue.reporter?.email].includes(me),
-        text: `${issue.label || issue.key} ${issue.summary} ${issue.status} ${issue.assignee?.name || ""} ${parent?.summary || ""}`,
-      });
-    }
-  }
-  for (const pr of ui.prs?.prs || []) {
-    if (!pr.updatedAt) continue; // ponytail: only open PRs carry timestamps; merged/closed ones need `updatedAt` in the history cache
-    const [label, tone] = pr.draft ? ["Draft", "quiet"] : PR_STATES[pr.reviewDecision] || ["Open", "quiet"];
-    out.push({
-      id: `pr:${pr.slug}#${pr.number}`, kind: "pr", source: "prs", at: new Date(pr.updatedAt).getTime(), pr,
-      label: `#${pr.number}`, title: pr.title,
-      event: `${new Date(pr.updatedAt) - new Date(pr.createdAt) < 60_000 ? "opened" : "updated"} <span class="activity-delta"><ins>+${pr.additions ?? 0}</ins> <del>−${pr.deletions ?? 0}</del></span>${pr.comments ? ` · ${pr.comments} comment${pr.comments === 1 ? "" : "s"}` : ""}`,
-      context: `${escapeHtml(pr.slug.split("/").pop())} <span class="activity-branch">${escapeHtml(pr.branch)}</span>`,
-      ci: ciBadge(pr), state: stateHtml(label, tone),
-      who: `<span data-tip="${escapeHtml(pr.author)}">${avatar(pr.author)}</span>`,
-      mine: pr.author === ui.prs.me, text: `#${pr.number} ${pr.title} ${pr.branch} ${pr.author} ${pr.slug} ${label}`,
-    });
-  }
-  const user = (config().user || "").toLowerCase();
-  for (const entry of ui.slack?.threads || []) {
-    const summary = entry.summary;
-    if (!summary) continue; // not synced yet: no opener or activity time to show
-    const docs = docsFor(entry);
-    const text = opener(entry);
-    out.push({
-      id: `slack:${entry.key}`, kind: "slack", source: "slack", at: lastActive(entry), slack: entry, href: `?slack=${encodeURIComponent(permalink(entry))}`,
-      label: docs[0]?.task?.id || "", container: true, containerTitle: docs[0]?.task?.title, title: `${summary.author}: ${text.length > 70 ? `${text.slice(0, 70)}…` : text}`, state: "",
-      event: `${fresh(entry) ? "<b>New replies</b> · " : ""}${summary.replies ? `${summary.replies} ${summary.replies === 1 ? "reply" : "replies"}` : "no replies"}${summary.people.length > 1 ? ` · ${summary.people.length} people` : ""}`,
-      context: `${escapeHtml(channelLabel(entry))}${docs.length ? ` <span class="activity-path">${docs.slice(0, 3).map((doc) => escapeHtml(doc.task?.id || doc.date || doc.kind)).join(" ")}</span>` : ""}`,
-      who: `<span data-tip="${escapeHtml(summary.author)}">${avatar("", summary.author, summary.email)}</span>`,
-      mine: Boolean(user) && summary.people.some((person) => person.toLowerCase().startsWith(user)),
-      text: `${channelLabel(entry)} ${summary.author} ${text} ${summary.people.join(" ")} ${docs.map((doc) => `${doc.task?.id || ""} ${doc.task?.title || doc.title}`).join(" ")}`,
-    });
-  }
-  return out.sort((a, b) => b.at - a.at);
-}
-
-// Day strip: one stacked bar per day for the last two weeks, by source, over the rows the other filters keep.
-function dayStrip(scoped) {
-  const today = dayStart(localDay(Date.now()));
-  const days = Array.from({ length: STRIP_DAYS }, (_, index) => localDay(today - (STRIP_DAYS - 1 - index) * DAY + DAY / 2));
-  const counts = new Map(days.map((day) => [day, {}]));
-  for (const row of scoped) { const bucket = counts.get(localDay(row.at)); if (bucket) bucket[row.source] = (bucket[row.source] || 0) + 1; }
-  const totals = days.map((day) => Object.values(counts.get(day)).reduce((sum, count) => sum + count, 0));
-  const max = Math.max(1, ...totals);
-  return `<div class="activity-strip" role="group" aria-label="Filter by day">${days.map((day, index) => {
-    const date = new Date(`${day}T12:00:00`);
-    const parts = Object.keys(SOURCES).filter((source) => counts.get(day)[source]);
-    const tip = `${date.toLocaleDateString("en-US", { weekday: "long", month: "short", day: "numeric" })} · ${totals[index]} item${totals[index] === 1 ? "" : "s"}${parts.length ? `: ${parts.map((source) => `${counts.get(day)[source]} ${SOURCES[source]}`).join(", ")}` : ""}`;
-    return `<button type="button" class="activity-day${date.getDay() === 1 ? " is-monday" : ""}${index === STRIP_DAYS - 1 ? " is-today" : ""}" data-activity-day="${day}" aria-pressed="${ui.day === day}" data-tip="${escapeHtml(tip)}"><span class="activity-bar">${parts.map((source) => `<i class="src-${source}" style="height:${(counts.get(day)[source] / max) * 100}%"></i>`).join("")}</span><small>${date.getDate()}</small></button>`;
-  }).join("")}</div>`;
-}
-
-function rowHtml(row) {
-  const href = row.href || (row.doc ? documentHref(row.doc.path, row.change?.sections[0]?.anchor || "") : row.issue ? `?issue=${encodeURIComponent(row.issue.key)}` : row.pr.url);
-  const keyTip = row.container ? `In ${row.label}${row.containerTitle ? `: ${row.containerTitle}` : ""}` : row.label;
-  const key = row.label ? `<span class="activity-key${row.container ? " is-container" : ""}" data-tip="${escapeHtml(keyTip)}">${escapeHtml(row.label)}</span>` : "";
-  return `<tr class="code-row activity-row" data-activity-id="${escapeHtml(row.id)}" aria-selected="${ui.sel === row.id}"><td class="activity-col-when" data-tip="${escapeHtml(`${new Date(row.at).toLocaleString()} · ${when(row.at)} ago`)}">${clock(row.at)}</td><td class="activity-col-source src-${row.source}" data-tip="${SOURCES[row.source]}">${SOURCE_ICONS[row.source]}</td><td class="activity-col-key">${key}</td><td class="code-col-main"><a class="activity-title" href="${escapeHtml(href)}" data-activity-open>${escapeHtml(row.title)}</a><div class="activity-sub"><span class="activity-event">${row.event}</span><span class="activity-context">${row.context}</span></div></td><td class="activity-col-ci">${row.ci || ""}</td><td class="activity-col-state">${row.state}</td><td class="activity-col-who">${row.who}</td></tr>`;
-}
-
-function filtered() {
-  const all = rows();
+  // Your own work ranks first: a task's documents, chats and working files, not someone else's PR or issue update.
+  for (const entry of tasks) entry.touched = entry.rows.find((row) => OWN.has(row.type))?.at || 0;
+  tasks.sort((a, b) => (b.touched - a.touched) || (b.last - a.last));
+  for (const entry of tasks) entry.last = entry.touched || entry.last;
+  tasks.forEach((entry, index) => { entry.rank = index; entry.color = PALETTE[index % PALETTE.length]; });
   const words = ui.query.toLowerCase().split(/\s+/).filter(Boolean);
-  const kept = all.filter((row) => (!ui.mine || row.mine) && words.every((word) => row.text.toLowerCase().includes(word)));
-  const inTime = ui.day ? kept.filter((row) => localDay(row.at) === ui.day) : kept.filter((row) => row.at >= Date.now() - RANGES[ui.range][1]);
-  return { kept, inTime, shown: inTime.filter((row) => ui.source === "all" || row.source === ui.source) };
+  const scoped = inTime.filter((row) => (!ui.task || row.task === ui.task) && words.every((word) => row.text.toLowerCase().includes(word)));
+  const counts = { all: scoped.filter((row) => row.type !== "fold").length };
+  for (const row of scoped) counts[row.type] = (counts[row.type] || 0) + 1;
+  const shown = scoped.filter((row) => ui.type === "all" || row.type === ui.type);
+  // Lanes: the five most recently active tasks, or the one task filtered to, in fixed slots so nothing shifts.
+  const lanes = ui.task ? (seen.has(ui.task) ? [seen.get(ui.task)] : []) : tasks.slice(0, LANES);
+  return { all, inTime, tasks, byTask: seen, scoped, counts, shown, lanes };
+}
+
+// ---------- rendering ----------
+
+const laneX = (slot) => slot * 11 + 6;
+function graphCell(row, index, spans) {
+  let html = "";
+  let own = false;
+  for (const [slot, lane] of spans) {
+    if (lane.first < 0) continue;
+    const x = laneX(slot);
+    if (lane.id === row.task) {
+      own = true;
+      if (index > lane.first) html += `<b class="activity-lane is-up" style="left:${x}px;--lane:${lane.color}"></b>`;
+      if (index < lane.last) html += `<b class="activity-lane is-down" style="left:${x}px;--lane:${lane.color}"></b>`;
+      html += `<i class="activity-node is-${row.type === "fold" ? "fold" : row.type === "asked" ? "ask" : "dot"}" style="left:${x - 4}px;--lane:${lane.color}"></i>`;
+    } else if (index > lane.first && index < lane.last) html += `<b class="activity-lane" style="left:${x}px;--lane:${lane.color}"></b>`;
+  }
+  if (!own) html += `<i class="activity-node is-${row.type === "fold" ? "fold" : row.type === "asked" ? "ask" : "dot"} is-other" style="left:${laneX(LANES) - 4}px"></i>`;
+  return `<td class="activity-col-graph">${html}</td>`;
+}
+
+function keyCell(row, colors) {
+  if (row.task) {
+    const color = colors.get(row.task);
+    const title = row.taskDoc?.task.title || "";
+    return `<td class="activity-col-key"><button type="button" class="activity-key" data-activity-task="${escapeHtml(row.task)}"${color ? ` style="color:${color}"` : ""} data-tip="${escapeHtml(`${ui.task === row.task ? "Showing" : "Show only"} ${row.task}${title ? `: ${title}` : ""}`)}">${escapeHtml(row.task)}</button></td>`;
+  }
+  return `<td class="activity-col-key"><span class="activity-key-other" data-tip="${escapeHtml(row.label || "No task")}">${escapeHtml(row.label || "no task")}</span></td>`;
+}
+
+function rowHtml(row, index, spans, colors) {
+  const cells = `<td class="activity-col-when" data-tip="${escapeHtml(`${new Date(row.at).toLocaleString()} · ${ago(row.at)} ago`)}">${clock(row.at)}</td>${graphCell(row, index, spans)}${keyCell(row, colors)}`;
+  if (row.type === "fold") {
+    const parts = [row.files && plural(row.files, "working file"), row.runs && plural(row.runs, "agent run")].filter(Boolean).join(" · ");
+    const tip = `${clock(row.from)}–${clock(row.at)}${row.dirs.size ? ` · ${[...row.dirs].slice(0, 4).join(" ")}` : ""}`;
+    return `<tr class="code-row activity-row is-fold" data-activity-id="${escapeHtml(row.id)}" aria-selected="${ui.sel === row.id}">${cells}<td class="activity-col-source src-fold" data-tip="${TYPE_TIPS.fold}">${TYPE_ICONS.fold}</td><td class="code-col-main"><span class="activity-fold" data-tip="${escapeHtml(tip)}">Agent working · ${parts}</span></td><td class="activity-col-state"></td></tr>`;
+  }
+  const href = row.href || (row.doc ? documentHref(row.doc.path, row.change?.sections[0]?.anchor || "") : row.issue ? `?issue=${encodeURIComponent(row.issue.key)}` : row.pr ? row.pr.url : row.thread?.url || "#");
+  return `<tr class="code-row activity-row is-${row.type}" data-activity-id="${escapeHtml(row.id)}" aria-selected="${ui.sel === row.id}">${cells}<td class="activity-col-source src-${glyphOf(row)}" data-tip="${TYPE_TIPS[glyphOf(row)]}">${TYPE_ICONS[glyphOf(row)]}</td><td class="code-col-main"><a class="activity-title" href="${escapeHtml(href)}" data-activity-open>${escapeHtml(row.title)}</a><div class="activity-sub">${row.sub}</div></td><td class="activity-col-state">${row.state}</td></tr>`;
+}
+
+// The task picker: one line per task active in the range, with a 7am-to-now tick strip and its last touch.
+function stripStart() { const morning = dayStart(localDay(Date.now())) + 7 * 3_600_000; return Date.now() > morning + 3_600_000 ? morning : dayStart(localDay(Date.now())); }
+function pickerHtml(m) {
+  const words = ui.pickerQuery.toLowerCase().split(/\s+/).filter(Boolean);
+  const list = m.tasks.filter((entry) => words.every((word) => `${entry.id} ${entry.doc?.task.title || ""}`.toLowerCase().includes(word)));
+  ui.pickerList = list.map((entry) => entry.id);
+  ui.pickerAt = Math.min(ui.pickerAt, Math.max(0, list.length - 1));
+  const start = stripStart();
+  const span = Math.max(1, Date.now() - start);
+  const rows = list.map((entry, index) => {
+    const ticks = entry.rows.filter((row) => row.at >= start).map((row) => `<i class="is-${row.type === "asked" ? "ask" : row.type === "fold" ? "work" : "doc"}" style="left:${(((row.at - start) / span) * 100).toFixed(2)}%"></i>`).join("");
+    return `<button type="button" class="activity-pick" role="option" data-activity-pick="${escapeHtml(entry.id)}" aria-selected="${index === ui.pickerAt}"${ui.task === entry.id ? ' aria-current="true"' : ""}><span class="activity-pick-n">${entry.rank < LANES ? entry.rank + 1 : ""}</span><i class="activity-task-dot" style="--lane:${entry.color}"></i><span class="activity-pick-key">${escapeHtml(entry.id)}</span><span class="activity-pick-name">${escapeHtml(entry.doc?.task.title || entry.id)}</span><span class="activity-pick-strip">${ticks}</span><span class="activity-pick-ago">${ago(entry.last)}</span></button>`;
+  }).join("");
+  return `<div class="activity-picker" data-activity-picker role="dialog" aria-label="Pick a task"><label class="code-filter activity-picker-filter"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.search}</svg><input type="search" data-activity-pick-filter placeholder="Filter tasks" value="${escapeHtml(ui.pickerQuery)}" spellcheck="false" autocomplete="off"></label><div class="activity-pick-list" role="listbox">${rows || `<p class="code-muted activity-pick-empty">${m.tasks.length ? "No task matches." : "No task has activity in this range."}</p>`}</div><div class="activity-pick-foot"><span>${new Date(start).getHours() ? "7a" : "12a"}</span><span>now</span></div></div>`;
+}
+
+function taskButton(m) {
+  const entry = ui.task && m.byTask.get(ui.task);
+  const title = entry?.doc?.task.title || ui.model?.all.find((row) => row.task === ui.task)?.taskDoc?.task.title || "";
+  const inner = ui.task
+    ? `<i class="activity-task-dot" style="--lane:${entry?.color || "var(--quiet-text)"}"></i><span class="activity-pick-key">${escapeHtml(ui.task)}</span><span class="activity-task-name">${escapeHtml(title)}</span>`
+    : `${stroke("square-check")}<span class="activity-task-name">Task <span class="code-muted">(T)</span></span>`;
+  return `<span class="activity-task-anchor"><button type="button" class="activity-task-button" data-activity-picker-toggle aria-expanded="${ui.picker}" aria-pressed="${Boolean(ui.task)}">${inner}</button>${ui.task ? `<button type="button" class="activity-task-clear" data-activity-task-clear aria-label="Clear the task" data-tip="Show every task (Esc)">${glyph("x", "glyph")}</button>` : ""}${ui.picker ? pickerHtml(m) : ""}</span>`;
 }
 
 function render() {
   // The host is the shared page container: a fetch that lands after you leave Activity must not paint over the next page.
   if (!ui.host?.isConnected || !ui.host.classList.contains("activity-page")) return;
-  const { kept, inTime, shown } = filtered();
-  const counts = Object.fromEntries(Object.keys(SOURCES).map((source) => [source, source === "all" ? inTime.length : inTime.filter((row) => row.source === source).length]));
-  // The newest PAGE rows first, more on request: rendering every row in the range kept the page busy for a quarter
-  // second. A selected row further down (from the URL, or arrowing past the end) widens the window to reach it.
+  const m = ui.model = model();
+  const { shown, counts, lanes } = m;
+  // The newest PAGE rows first, more on request. A selected row further down (from the URL, or arrowing past the end)
+  // widens the window to reach it.
   const at = ui.sel ? shown.findIndex((row) => row.id === ui.sel) : -1;
   ui.limit = Math.max(ui.limit || PAGE, at >= 0 ? Math.ceil((at + 1) / PAGE) * PAGE : 0);
   ui.visible = shown.slice(0, ui.limit);
-  const days = new Map();
-  for (const row of ui.visible) { const label = dayLabel(row.at); if (!days.has(label)) days.set(label, []); days.get(label).push(row); }
+  // Each lane's line runs between its task's newest and oldest rows on screen.
+  const spans = lanes.map((lane, slot) => [slot, { id: lane.id, color: lane.color, first: ui.visible.findIndex((row) => row.task === lane.id), last: ui.visible.findLastIndex((row) => row.task === lane.id) }]);
+  const colors = new Map(lanes.map((lane) => [lane.id, lane.color]));
   const issues = config().issues;
-  const on = { jira: Boolean(issues.jql), linear: Boolean(issues.linear?.teams?.length), github: Boolean(issues.github), slack: Boolean(config().slack.codex?.length) };
-  const sourceTabs = Object.entries(SOURCES).filter(([source]) => !(source in on) || on[source]).map(([source, label]) => `<button type="button" data-activity-source="${source}" aria-pressed="${ui.source === source}">${source === "all" ? "" : `<i class="activity-dot src-${source}"></i>`}${label} <span class="code-count">${counts[source]}</span></button>`).join("");
-  const ranges = Object.entries(RANGES).map(([range, [label]]) => `<button type="button" data-activity-range="${range}" aria-pressed="${!ui.day && ui.range === range}">${label}</button>`).join("");
-  const loading = [!ui.issues && issuesOn() && "issues", !ui.prs && "PRs"].filter(Boolean);
-  const focused = document.activeElement?.matches("[data-activity-filter]");
-  const toolbar = `<div class="activity-toolbar" data-region="toolbar"><div class="code-segment">${sourceTabs}</div><label class="code-filter"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.search}</svg><input type="search" data-activity-filter placeholder="Filter  (F)" value="${escapeHtml(ui.query)}" spellcheck="false" autocomplete="off"></label><label class="code-check"><input type="checkbox" data-activity-mine ${ui.mine ? "checked" : ""}> Mine</label><span class="activity-when-controls"><div class="code-segment">${ranges}</div>${dayStrip(kept.filter((row) => ui.source === "all" || row.source === ui.source))}</span><span class="code-spacer"></span><span class="code-muted activity-status">${loading.length ? `Loading ${loading.join(" and ")}…` : ui.day ? `${new Date(`${ui.day}T12:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })} · <button type="button" class="activity-clear-day" data-activity-day="${ui.day}">clear day</button>` : ""}</span></div>`;
-  const table = ui.visible.length
-    ? `<table class="code-table activity-table"><thead><tr><th>When</th><th></th><th>Key</th><th>Item <span class="code-muted">· what changed · where</span></th><th data-tip="Checks on the PR's latest commit">CI</th><th>State</th><th>Who</th></tr></thead>${[...days].map(([label, items]) => `<tbody><tr class="code-group-row"><th colspan="7">${escapeHtml(label)} <span>${items.length}</span></th></tr>${items.map(rowHtml).join("")}</tbody>`).join("")}</table>${shown.length > ui.visible.length ? `<p class="code-muted activity-more">Showing the newest ${ui.visible.length} of ${shown.length} · <button type="button" class="activity-clear-day" data-activity-more>Show ${Math.min(PAGE, shown.length - ui.visible.length)} more</button></p>` : ""}`
-    : `<p class="code-muted activity-empty">${loading.length ? "Loading…" : "Nothing here. Widen the range, pick another day, or clear the filter."}</p>`;
+  const on = { issues: Boolean(issues.jql || issues.linear?.teams?.length || issues.github), slack: Boolean(config().slack.codex?.length) };
+  const tabs = Object.entries(SOURCES).filter(([type]) => !(type in on) || on[type]).map(([type, label]) => `<button type="button" data-activity-type="${type}" aria-pressed="${ui.type === type}">${label} <span class="code-count">${counts[type] || 0}</span></button>`).join("");
+  const ranges = Object.entries(RANGES).map(([range, label]) => `<button type="button" data-activity-range="${range}" aria-pressed="${!ui.day && ui.range === range}">${label}</button>`).join("");
+  const loading = [!ui.extras && "files", !ui.threads && "chats", !ui.issues && issuesOn() && "issues", !ui.prs && "PRs"].filter(Boolean);
+  const focused = document.activeElement?.matches("[data-activity-filter]") ? "[data-activity-filter]" : document.activeElement?.matches("[data-activity-pick-filter]") ? "[data-activity-pick-filter]" : "";
+  const toolbar = `<div class="activity-toolbar" data-region="toolbar"><div class="code-segment activity-types">${tabs}</div>${taskButton(m)}<label class="code-filter"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.search}</svg><input type="search" data-activity-filter placeholder="Filter  (F)" value="${escapeHtml(ui.query)}" spellcheck="false" autocomplete="off"></label><div class="code-segment">${ranges}</div><span class="code-muted activity-status">${loading.length ? `Loading ${loading.join(", ")}…` : ui.day ? `${new Date(`${ui.day}T12:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })} · <button type="button" class="activity-clear-day" data-activity-day-clear>clear day</button>` : ""}</span></div>`;
+  const days = new Map();
+  ui.visible.forEach((row, index) => { const label = dayLabel(row.at); if (!days.has(label)) days.set(label, []); days.get(label).push([row, index]); });
+  const head = `<thead><tr><th>When</th><th></th><th>Task</th><th></th><th>What happened</th><th>State</th></tr></thead>`;
+  const groups = [...days].map(([label, items]) => {
+    const firstIndex = items[0][1];
+    // Lines carry on through the day header to the rows below it.
+    const through = spans.filter(([, lane]) => lane.first >= 0 && lane.first < firstIndex && lane.last >= firstIndex).map(([slot, lane]) => `<b class="activity-lane" style="left:${laneX(slot)}px;--lane:${lane.color}"></b>`).join("");
+    const folded = items.reduce((sum, [row]) => sum + (row.type === "fold" ? row.files : 0), 0);
+    const real = items.filter(([row]) => row.type !== "fold").length;
+    return `<tbody><tr class="code-group-row activity-day-row"><th colspan="6"><span class="activity-day-lanes">${through}</span>${escapeHtml(label)} <span>${real}</span>${folded ? ` <em>· ${plural(folded, "working file")} folded</em>` : ""}</th></tr>${items.map(([row, index]) => rowHtml(row, index, spans, colors)).join("")}</tbody>`;
+  }).join("");
+  const typeName = ui.type === "all" ? "activity" : SOURCES[ui.type].toLowerCase();
+  const taskName = ui.task ? `${ui.task} ${m.byTask.get(ui.task)?.doc?.task.title || ""}`.trim() : "";
+  const empty = loading.length && !ui.extras ? "Loading…"
+    : ui.task || ui.type !== "all" ? `No ${typeName}${taskName ? ` on ${escapeHtml(taskName)}` : ""} ${ui.day ? "that day" : RANGES[ui.range] === "Today" ? "today" : `in ${RANGES[ui.range]}`}.${ui.type !== "all" ? ` <button type="button" class="activity-clear-day" data-activity-type="all">Show all types</button>` : ""}${ui.task ? `${ui.type !== "all" ? " · " : " "}<button type="button" class="activity-clear-day" data-activity-task-clear>Clear the task</button>` : ""}`
+    : `Nothing ${ui.day ? "that day" : RANGES[ui.range] === "Today" ? "today" : `in ${RANGES[ui.range]}`}${ui.query ? " matches the filter" : ""}. <button type="button" class="activity-clear-day" data-activity-range="week">Show 7 days</button>`;
+  const emptyHead = `<tbody><tr class="code-group-row activity-day-row"><th colspan="6">${ui.day ? escapeHtml(dayLabel(dayStart(ui.day) + DAY / 2)) : RANGES[ui.range] === "Today" ? "Today" : RANGES[ui.range]} <span>0</span></th></tr><tr><td colspan="6" class="activity-empty">${empty}</td></tr></tbody>`;
+  const table = `<table class="code-table activity-table">${head}${ui.visible.length ? groups : emptyHead}</table>${shown.length > ui.visible.length ? `<p class="code-muted activity-more">Showing the newest ${ui.visible.length} of ${shown.length} · <button type="button" class="activity-clear-day" data-activity-more>Show ${Math.min(PAGE, shown.length - ui.visible.length)} more</button></p>` : ""}`;
   const scroll = ui.host.querySelector(".activity-inspector")?.scrollTop || 0;
   const hadInspector = ui.host.querySelector(".activity-inspector");
   if (!hadInspector) ui.host.innerHTML = `<section class="activity-surface"><div data-region="toolbar"></div><div class="activity-split"><div class="activity-list code-list" data-region="list"></div><aside class="activity-inspector code-detail" aria-live="polite"></aside></div></section>`;
+  const pickScroll = ui.host.querySelector(".activity-pick-list")?.scrollTop || 0;
   ui.host.querySelector('[data-region="toolbar"]').outerHTML = toolbar;
+  const list = ui.host.querySelector(".activity-pick-list");
+  if (list) list.scrollTop = pickScroll;
+  // The picker opens under the Task button and shifts left only as far as it must to stay on screen.
+  const picker = ui.host.querySelector(".activity-picker");
+  if (picker) { const over = picker.getBoundingClientRect().right - (document.documentElement.clientWidth - 16); if (over > 0) picker.style.left = `${-over}px`; }
   ui.host.querySelector('[data-region="list"]').innerHTML = table;
   ui.host.style.setProperty("--code-bar-h", `${ui.host.querySelector(".activity-toolbar").offsetHeight}px`);
   ui.host.dataset.activityState = loading.length ? "loading" : "ready";
-  if (focused) { const input = ui.host.querySelector("[data-activity-filter]"); input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
-  if (!hadInspector || ui.inspected !== ui.sel) renderInspector();
-  else ui.host.querySelector(".activity-inspector").scrollTop = scroll;
+  if (focused) { const input = ui.host.querySelector(focused); input?.focus(); input?.setSelectionRange(input.value.length, input.value.length); }
+  else if (ui.picker && ui.pickerFresh) { ui.pickerFresh = false; ui.host.querySelector("[data-activity-pick-filter]")?.focus(); }
+  const inspected = ui.sel ? `${ui.sel}|` : ui.type === "diagrams" && ui.visible[0] ? `|diagram:${ui.visible[0].id}` : `|${focusTask(m)}`;
+  if (!hadInspector || ui.inspected !== inspected) renderInspector();
+  else { const pane = ui.host.querySelector(".activity-inspector"); if (ui.taskPanelOpen) pane.innerHTML = taskPanel(ui.taskPanelOpen, m); pane.scrollTop = scroll; }
 }
 
 // ---------- inspector ----------
 
-const selectedRow = () => ui.visible.find((row) => row.id === ui.sel) || rows().find((row) => row.id === ui.sel);
+const selectedRow = () => ui.visible.find((row) => row.id === ui.sel) || ui.model?.all.find((row) => row.id === ui.sel);
+// With nothing selected the inspector shows the task in focus: the filtered task, else the most recently active one.
+const focusTask = (m = ui.model) => ui.task || m?.tasks[0]?.id || "";
 const tools = (open, external, copy) => `<span class="code-side-tools">${iconButton("expand", `${open} (Enter)`, "data-activity-expand")}${external ? `<a class="code-icon-button" href="${escapeHtml(external)}" target="_blank" rel="noreferrer" data-tip="Open in a new tab (O)" aria-label="Open in a new tab">${icon("external")}</a>` : ""}${iconButton("copy", "Copy link (Y)", `data-activity-copy="${escapeHtml(copy)}"`)}</span>`;
 
 function renderInspector() {
   const pane = ui.host?.querySelector(".activity-inspector");
   if (!pane) return;
-  const row = selectedRow();
-  ui.inspected = row ? ui.sel : null; // a selection from the URL waits for its rows to load
+  const row = ui.sel ? selectedRow() : null;
+  const task = row ? "" : focusTask();
+  ui.inspected = row ? `${ui.sel}|` : ui.sel ? null : `|${task}`; // a selection from the URL waits for its rows to load
+  ui.taskPanelOpen = "";
   if (!row) {
-    pane.innerHTML = `<p class="code-detail-empty">Select a row to read it here.<br><br><kbd>J</kbd><kbd>K</kbd> move · <kbd>Enter</kbd> open in full · <kbd>O</kbd> new tab · <kbd>Y</kbd> copy link · <kbd>←</kbd><kbd>→</kbd> day · <kbd>F</kbd> filter · <kbd>Esc</kbd> clear</p>`;
+    // Diagrams only, nothing selected: the newest drawing itself, for "a diagram just landed".
+    if (!ui.sel && ui.type === "diagrams" && ui.visible[0]) { pane.innerHTML = diagramPanel(ui.visible[0]); ui.inspected = `|diagram:${ui.visible[0].id}`; return; }
+    if (task && !ui.sel) { ui.taskPanelOpen = task; pane.innerHTML = taskPanel(task, ui.model); fadeIn(pane, 140); return; }
+    pane.innerHTML = `<p class="code-detail-empty">Select a row to read it here.<br><br><kbd>J</kbd><kbd>K</kbd> move · <kbd>Enter</kbd> open · <kbd>T</kbd> pick a task · <kbd>1</kbd>–<kbd>5</kbd> a lane's task · <kbd>F</kbd> filter · <kbd>←</kbd><kbd>→</kbd> day · <kbd>Esc</kbd> clear</p>`;
     return;
   }
-  pane.innerHTML = row.kind === "diagram" ? diagramPanel(row) : row.kind === "slack" ? threadDetail(row.slack) : row.kind === "doc" ? docPanel(row) : row.kind === "pr" ? prPanel(row) : issueInspector(row.issue.key) || `<p class="code-muted">Loading issue…</p>`;
+  const panel = () => row.type === "diagrams" ? diagramPanel(row) : row.slack ? threadDetail(row.slack) : row.type === "asked" ? chatPanel(row) : row.type === "fold" || row.type === "tasks" ? taskPanel(row.task, ui.model, row) : row.doc ? docPanel(row) : row.pr ? prPanel(row) : issueInspector(row.issue.key) || `<p class="code-muted">Loading issue…</p>`;
+  pane.innerHTML = panel();
   pane.scrollTop = 0;
   fadeIn(pane, 140);
-  const again = () => { if (ui.sel === row.id && ui.host?.isConnected) { const top = pane.scrollTop; pane.innerHTML = row.kind === "doc" ? docPanel(row) : row.kind === "pr" ? prPanel(row) : issueInspector(row.issue.key); pane.scrollTop = top; } };
-  if (row.kind === "issue") loadIssues().then(() => { again(); return loadIssueDetail(row.issue.key); }).then(again).catch(() => {});
-  if (row.kind === "doc" && !ui.docCache.has(`${row.doc.path}@${row.doc.modified}`)) fetch(`/api/document?path=${encodeURIComponent(row.doc.path)}`).then((response) => response.json()).then((body) => { ui.docCache.set(`${row.doc.path}@${row.doc.modified}`, body); again(); }).catch(() => {});
-  if (row.kind === "pr" && !ui.prCache.has(`${row.id}@${row.pr.updatedAt}`)) fetch(`/api/code/pr?${new URLSearchParams({ slug: row.pr.slug, number: row.pr.number })}`).then((response) => response.json()).then((body) => { ui.prCache.set(`${row.id}@${row.pr.updatedAt}`, body); again(); }).catch(() => {});
+  const again = () => { if (ui.sel === row.id && ui.host?.isConnected) { const top = pane.scrollTop; pane.innerHTML = panel(); pane.scrollTop = top; } };
+  if (row.issue) loadIssues().then(() => { again(); return loadIssueDetail(row.issue.key); }).then(again).catch(() => {});
+  if (row.doc && row.type !== "tasks" && !ui.docCache.has(`${row.doc.path}@${row.doc.modified}`)) fetch(`/api/document?path=${encodeURIComponent(row.doc.path)}`).then((response) => response.json()).then((body) => { ui.docCache.set(`${row.doc.path}@${row.doc.modified}`, body); again(); }).catch(() => {});
+  if (row.pr && !ui.prCache.has(`${row.id}@${row.pr.updatedAt}`)) fetch(`/api/code/pr?${new URLSearchParams({ slug: row.pr.slug, number: row.pr.number })}`).then((response) => response.json()).then((body) => { ui.prCache.set(`${row.id}@${row.pr.updatedAt}`, body); again(); }).catch(() => {});
+}
+
+// A task as a work stream: what it is, what you asked for, its updates, and the documents worth reading.
+function taskPanel(id, m, from = null) {
+  const doc = m.all.find((row) => row.task === id)?.taskDoc;
+  const entry = m.byTask.get(id);
+  const task = doc?.task;
+  const rows = entry?.rows || [];
+  const asked = rows.filter((row) => row.type === "asked");
+  const reading = rows.filter((row) => row.type === "docs" || row.type === "diagrams");
+  const working = rows.filter((row) => row.type === "fold").reduce((sum, row) => sum + row.files, 0);
+  const [start] = window_();
+  const updates = (ui.extras?.updates?.[id] || []).filter((update) => dayStart(update.date) >= dayStart(localDay(start)));
+  const rangeWord = ui.day ? "that day" : ui.range === "day" ? "today" : `in ${RANGES[ui.range]}`;
+  const item = (row, iconHtml, extra = "") => `<button type="button" class="activity-stream-item${row.id === ui.sel ? " is-on" : ""}" data-activity-select="${escapeHtml(row.id)}">${iconHtml}<span class="activity-stream-text">${escapeHtml(row.title)}</span>${extra}<span class="activity-stream-ago">${ago(row.at)}</span></button>`;
+  const more = (list, limit) => list.length > limit ? `<p class="code-muted activity-stream-more">+${list.length - limit} more</p>` : "";
+  const section = (label, count, body) => `<section class="activity-stream-section"><h4>${label} <span>${count}</span></h4>${body || '<p class="code-muted activity-stream-none">–</p>'}</section>`;
+  const head = `<div class="code-detail-head activity-stream-head"><i class="activity-task-dot" style="--lane:${entry?.color || "var(--quiet-text)"}"></i><div class="activity-stream-title"><h3>${escapeHtml(task?.title || id)}</h3><p class="code-muted">${escapeHtml(id)}${task?.status ? ` · ${escapeHtml(task.status)}` : ""}${entry ? ` · last touched ${ago(entry.last)} ago` : ""}</p></div>${doc ? tools("Open task", "", new URL(documentHref(doc.path, ""), location.href).href) : ""}</div>`;
+  return `<div class="activity-stream" data-activity-stream="${escapeHtml(id)}"${from ? "" : " data-activity-focus"}>${head}${task?.summary ? `<p class="activity-stream-summary">${escapeHtml(task.summary)}</p>` : ""}
+    ${section("You asked", asked.length, asked.slice(0, 6).map((row) => item(row, TYPE_ICONS.asked, row.state)).join("") + more(asked, 6))}
+    ${section(`Updates ${rangeWord}`, updates.length, updates.slice(0, 6).map((update) => { const text = [update.title, update.body].filter(Boolean).join(": "); const kind = updateKind(text); return `<div class="activity-update"><span class="activity-kind is-${kind.replace(" ", "-")}">${kind}</span><span data-tip="${escapeHtml(text)}">${escapeHtml(text)}</span></div>`; }).join("") + more(updates, 6))}
+    ${section("Worth reading", reading.length, reading.slice(0, 8).map((row) => item(row, TYPE_ICONS[row.type])).join("") + more(reading, 8))}
+    ${working ? `<p class="code-muted activity-stream-work">+ ${plural(working, "working file")} the agent wrote, not listed</p>` : ""}</div>`;
+}
+
+// A chat request: the chat's own line on top, then its task as a work stream.
+function chatPanel(row) {
+  const { thread } = row;
+  const key = thread.session || sessionKey(thread.url || "");
+  const actions = `<span class="code-side-tools">${key ? iconButton("session", "Token use and tool calls (Enter)", "data-activity-expand") : ""}${thread.url ? `<a class="code-icon-button" href="${escapeHtml(thread.url)}" data-tip="Open the chat in ${escapeHtml(thread.provider)} (O)" aria-label="Open the chat">${icon("external")}</a>` : ""}</span>`;
+  const head = `<div class="code-detail-head"><span class="activity-head-icon src-asked">${TYPE_ICONS.asked}</span><h3>${escapeHtml(row.title)}</h3>${actions}</div><p class="activity-chat-line">${row.state} <span class="code-muted">${escapeHtml(row.sub)}</span></p>`;
+  return `${head}${row.task ? taskPanel(row.task, ui.model, row) : ""}`;
 }
 
 function docPanel(row) {
   const { doc, change } = row;
   const body = ui.docCache.get(`${doc.path}@${doc.modified}`);
   const task = doc.task;
+  const owner = row.taskDoc?.task;
   const facts = sideFacts([
-    ["Status", task ? stateHtml(task.status, TASK_TONES[task.status] || "quiet") : ""],
-    ["Project", task?.project ? escapeHtml(task.project) : ""],
-    ["Tags", (task?.tags || []).map((tag) => `<span class="code-tag">${escapeHtml(tag)}</span>`).join("")],
-    ["Saved", `${when(doc.modified)} ago<span class="code-muted">${escapeHtml(new Date(doc.modified).toLocaleString())}</span>`],
+    ["Task", owner && !task ? `<a class="markdown-document-link" href="${escapeHtml(documentHref(row.taskDoc.path, ""))}" data-document-path="${escapeHtml(row.taskDoc.path)}" data-document-anchor=""><code>${escapeHtml(owner.id)}</code> ${escapeHtml(owner.title)}</a>` : ""],
+    ["Saved", `${when(doc.modified)} ago<span class="code-muted">${escapeHtml(row.sub.replace(/<[^>]+>/g, "").split(" · ")[0])}</span>`],
     ["Path", `<code>${escapeHtml(doc.path)}</code>`],
   ]);
   const changed = change ? `<section>${sideHead(change.source === "agent" ? "Agent edit" : "Last edit", `${when(change.at)} ago · +${change.added} −${change.removed}`)}${change.sections.length ? `<p class="activity-sections">${change.sections.map((section) => `<a class="markdown-document-link" href="${escapeHtml(documentHref(doc.path, section.anchor))}" data-document-path="${escapeHtml(doc.path)}" data-document-anchor="${escapeHtml(section.anchor)}">${escapeHtml(section.title)}</a>`).join(" · ")}</p>` : ""}${change.lines.length ? `<ul class="activity-lines">${change.lines.slice(0, 12).map((line) => `<li>${escapeHtml(line)}</li>`).join("")}${change.lines.length > 12 ? `<li class="code-muted">+${change.lines.length - 12} more lines</li>` : ""}</ul>` : ""}</section>` : "";
   const markdown = body?.markdown?.replace(/^---\n[\s\S]*?\n---\n/, "").replace(/^\s*# .*\n/, "") || ""; // the title is in the header
-  const preview = body ? `<section>${sideHead(task ? "Task" : doc.kind)}<div class="markdown activity-preview">${renderMarkdown(markdown, doc.path)}</div></section>` : `<section><p class="code-muted">Loading…</p></section>`;
-  return `<div class="code-detail-head"><span class="activity-head-icon src-${row.source}">${SOURCE_ICONS[row.source]}</span><h3>${row.label ? `<code>${escapeHtml(row.label)}</code> ` : ""}${escapeHtml(row.title)}</h3>${tools("Open document", "", new URL(documentHref(doc.path, ""), location.href).href)}</div>${facts}${changed}${preview}`;
+  const preview = body ? `<section>${sideHead(doc.kind)}<div class="markdown activity-preview">${renderMarkdown(markdown, doc.path)}</div></section>` : `<section><p class="code-muted">Loading…</p></section>`;
+  return `<div class="code-detail-head"><span class="activity-head-icon src-${row.type}">${TYPE_ICONS[row.type]}</span><h3>${escapeHtml(row.title)}</h3>${tools("Open document", "", new URL(documentHref(doc.path, ""), location.href).href)}</div>${facts}${changed}${preview}`;
 }
 
 // A diagram reads as its drawing, large, with the task it belongs to; a click on it opens the viewer beside its source.
@@ -252,15 +455,17 @@ function diagramPanel(row) {
     ["Saved", `${when(diagram.modified)} ago<span class="code-muted">${escapeHtml(new Date(diagram.modified).toLocaleString())}</span>`],
     ["Path", `<code>${escapeHtml(diagram.path)}</code>`],
   ]);
-  return `<div class="code-detail-head"><span class="activity-head-icon src-diagrams">${SOURCE_ICONS.diagrams}</span><h3>${escapeHtml(diagram.title)}</h3>${tools("Open beside its source", "", new URL(row.href, location.href).href)}</div>${diagram.subtitle ? `<p class="activity-diagram-subtitle">${escapeHtml(diagram.subtitle)}</p>` : ""}<button type="button" class="activity-diagram" data-activity-expand aria-label="Open ${escapeHtml(diagram.title)} beside its source"><img src="${escapeHtml(diagramHref(diagram.path, diagram.modified))}" alt="${escapeHtml(diagram.title)}"></button>${facts}`;
+  return `<div class="code-detail-head"><span class="activity-head-icon src-diagrams">${TYPE_ICONS.diagrams}</span><h3>${escapeHtml(diagram.title)}</h3>${tools("Open beside its source", "", new URL(row.href, location.href).href)}</div>${diagram.subtitle ? `<p class="activity-diagram-subtitle">${escapeHtml(diagram.subtitle)}</p>` : ""}<button type="button" class="activity-diagram" data-activity-expand aria-label="Open ${escapeHtml(diagram.title)} beside its source"><img src="${escapeHtml(diagramHref(diagram.path, diagram.modified))}" alt="${escapeHtml(diagram.title)}"></button>${facts}`;
 }
 
 function prPanel(row) {
   const { pr } = row;
   const detail = ui.prCache.get(`${row.id}@${pr.updatedAt}`);
   const reviews = (pr.reviews || []).filter((review) => !/copilot|\[bot\]$/i.test(review.login));
+  const ci = pr.ci === "SUCCESS" ? "pass" : pr.ci === "FAILURE" || pr.ci === "ERROR" ? "fail" : "pending";
   const facts = sideFacts([
-    ["State", `${reviewTag(pr)}${pr.draft ? '<span class="code-tag code-tag-draft">draft</span>' : ""}${pr.mergeable === "CONFLICTING" ? '<span class="code-tag code-tag-dirty">conflicts</span>' : ""}${pr.ci ? sideStatus(pr.ci === "SUCCESS" ? "pass" : pr.ci === "FAILURE" || pr.ci === "ERROR" ? "fail" : "pending", pr.ci === "SUCCESS" ? "pass" : pr.ci === "FAILURE" || pr.ci === "ERROR" ? "fail" : "pending", pr.ci === "SUCCESS" ? "checks pass" : pr.ci === "FAILURE" || pr.ci === "ERROR" ? "checks fail" : "checks running") : ""}`],
+    ["State", `${reviewTag(pr)}${pr.draft ? '<span class="code-tag code-tag-draft">draft</span>' : ""}${pr.mergeable === "CONFLICTING" ? '<span class="code-tag code-tag-dirty">conflicts</span>' : ""}${pr.ci ? sideStatus(ci, ci, ci === "pass" ? "checks pass" : ci === "fail" ? "checks fail" : "checks running") : ""}`],
+    ["Task", row.taskDoc ? `<a class="markdown-document-link" href="${escapeHtml(documentHref(row.taskDoc.path, ""))}" data-document-path="${escapeHtml(row.taskDoc.path)}" data-document-anchor=""><code>${escapeHtml(row.task)}</code> ${escapeHtml(row.taskDoc.task.title)}</a>` : ""],
     ["Author", `${avatar(pr.author)}<span>${escapeHtml(pr.author)}</span>`],
     ["Reviews", reviews.map((review) => `${avatar(review.login)}<span>${escapeHtml(review.login)} <span class="code-muted">${escapeHtml(review.state.toLowerCase().replace(/_/g, " "))}</span></span>`).join("")],
     ["Branch", `<code>${escapeHtml(pr.branch)}</code><span class="code-muted">→ ${escapeHtml(pr.base || "main")}</span>`],
@@ -277,6 +482,7 @@ function prPanel(row) {
 
 function select(id, scroll = false) {
   if (!id || id === ui.sel) return;
+  if (!ui.visible.some((row) => row.id === id) && ui.model?.shown.some((row) => row.id === id)) { ui.sel = id; render(); }
   ui.sel = id;
   for (const tr of ui.host.querySelectorAll("[data-activity-id]")) tr.setAttribute("aria-selected", String(tr.dataset.activityId === id));
   if (scroll) ui.host.querySelector(`[data-activity-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest" });
@@ -295,19 +501,38 @@ function move(step) {
 }
 
 function openFull(row = selectedRow()) {
-  if (!row) return;
+  if (!row) { const task = focusTask(); const doc = task && ui.model?.byTask.get(task)?.doc; return doc && ui.openDocument(doc.path, ""); }
   if (row.diagram) return ui.openDiagram(row.diagram.path);
+  if (row.thread) { const key = row.thread.session || sessionKey(row.thread.url || ""); return key ? openSession(key) : row.thread.url && window.open(row.thread.url, "_blank", "noreferrer"); }
+  if (row.type === "fold") return row.taskDoc && ui.openDocument(row.taskDoc.path, "");
   if (row.doc) return ui.openDocument(row.doc.path, row.change?.sections[0]?.anchor || "");
   if (row.issue) return openIssue(row.issue.key, ui.visible.filter((candidate) => candidate.issue).map((candidate) => candidate.issue.key));
   if (row.slack) return openSlackThread(permalink(row.slack), "", { list: ui.visible.filter((candidate) => candidate.slack).map((candidate) => permalink(candidate.slack)), onStep: (href) => select(ui.visible.find((candidate) => candidate.slack && permalink(candidate.slack) === href)?.id, true) });
   return openPrOverlay(row.pr.slug, row.pr.number);
 }
 
+const linkOf = (row) => row.diagram ? new URL(row.href, location.href).href : row.pr?.url || (row.slack && permalink(row.slack)) || (row.issue && issueLink(row.issue.key)) || row.thread?.url || (row.doc ? new URL(documentHref(row.doc.path, ""), location.href).href : row.taskDoc ? new URL(documentHref(row.taskDoc.path, ""), location.href).href : "");
+
+function setTask(id) {
+  ui.task = ui.task === id ? "" : id;
+  Object.assign(ui, { picker: false, pickerQuery: "", pickerAt: 0, limit: PAGE });
+  if (ui.sel && ui.task && !ui.model?.all.some((row) => row.id === ui.sel && row.task === ui.task)) ui.sel = "";
+  syncUrl();
+  render();
+}
+
+function togglePicker(open = !ui.picker) {
+  Object.assign(ui, { picker: open, pickerQuery: "", pickerAt: Math.max(0, ui.model?.tasks.findIndex((entry) => entry.id === ui.task) ?? 0), pickerFresh: open });
+  render();
+}
+
 function stepDay(step) {
   const today = localDay(Date.now());
   const current = ui.day || today;
   const next = localDay(dayStart(current) + step * DAY + DAY / 2);
-  ui.day = next > today ? "" : next;
+  ui.day = next >= today ? "" : next;
+  if (!ui.day) ui.range = "day";
+  loadExtras();
   syncUrl();
   render();
 }
@@ -316,18 +541,32 @@ export function renderActivityPage(container, documents, { openDocument, openDia
   const params = new URLSearchParams(location.search);
   const fresh = ui.host !== container || !container.querySelector(".activity-surface");
   Object.assign(ui, { host: container, documents, ...(openDocument ? { openDocument } : {}), ...(openDiagram ? { openDiagram } : {}) });
-  if (fresh) Object.assign(ui, { source: params.get("source") in SOURCES ? params.get("source") : "all", range: params.get("range") in RANGES ? params.get("range") : "week", day: /^\d{4}-\d{2}-\d{2}$/.test(params.get("day") || "") ? params.get("day") : "", query: params.get("q") || "", mine: params.get("mine") === "1", sel: params.get("sel") || "", inspected: null });
-  if (fresh) container.innerHTML = "";
+  if (fresh) {
+    const type = params.get("type") || params.get("source") || "all";
+    Object.assign(ui, { type: type in SOURCES ? type : "all", task: /^TASK-\d{4}$/.test(params.get("task") || "") ? params.get("task") : "", range: params.get("range") in RANGES ? params.get("range") : "day", day: /^\d{4}-\d{2}-\d{2}$/.test(params.get("day") || "") ? params.get("day") : "", query: params.get("q") || "", sel: params.get("sel") || "", inspected: null, picker: false, limit: 0 });
+    container.innerHTML = "";
+  }
   render();
   refresh();
   window.clearInterval(ui.timer);
-  // Watching the page: issues and PRs re-read from the server's caches every minute, and relative times tick.
+  // Watching the page: every source re-reads from the server's caches every minute, and relative times tick.
   ui.timer = window.setInterval(() => { if (ui.host?.isConnected && ui.host.querySelector(".activity-surface")) refresh(); else window.clearInterval(ui.timer); }, 60_000);
 }
 
+// Working files, save counts and updates reach back to the start of the range: 30 days at most.
+function loadExtras() {
+  const since = ui.day ? dayStart(ui.day) : ui.range === "day" ? dayStart(localDay(Date.now())) : Date.now() - (ui.range === "week" ? 7 : 30) * DAY;
+  const need = Math.floor(since / 60_000) * 60_000;
+  if (ui.extras && ui.extrasSince <= need && ui.extrasLoaded > Date.now() - 50_000) return;
+  fetch(`/api/activity?since=${need}`).then((response) => response.json()).then((body) => { ui.extras = body; ui.extrasSince = need; ui.extrasLoaded = Date.now(); render(); }).catch(() => {});
+}
+
 function refresh() {
+  ui.extrasLoaded = 0;
+  loadExtras();
   fetch("/api/diagrams").then((response) => response.json()).then((body) => { ui.diagrams = body.diagrams || []; render(); }).catch(() => {});
   fetch("/api/changes").then((response) => response.json()).then((body) => { ui.changes = body.changes || []; render(); }).catch(() => {});
+  fetch("/api/chat-threads").then((response) => response.ok ? response.json() : { active: [], completed: [] }).then((body) => { ui.threads = [...(body.active || []), ...(body.completed || [])]; render(); }).catch(() => { ui.threads = []; render(); });
   if (issuesOn()) fetch("/api/issues").then((response) => response.json()).then((data) => { ui.issues = data; render(); }).catch(() => {});
   loadPrIndex().then((data) => { ui.prs = data; render(); }).catch(() => {});
   if (config().slack.codex?.length) fetch("/api/slack").then((response) => response.json()).then((data) => { ui.slack = data; render(); }).catch(() => {});
@@ -336,7 +575,16 @@ function refresh() {
 const live = () => ui.host?.isConnected && ui.host.querySelector(".activity-surface");
 
 document.addEventListener("click", (event) => {
-  if (!live() || !ui.host.contains(event.target)) return;
+  if (!live()) return;
+  if (ui.picker && !event.target.closest?.(".activity-task-anchor")) { ui.picker = false; render(); if (!ui.host.contains(event.target)) return; }
+  if (!ui.host.contains(event.target)) return;
+  const pick = event.target.closest("[data-activity-pick]");
+  if (pick) return setTask(pick.dataset.activityPick);
+  if (event.target.closest("[data-activity-task-clear]")) return setTask("");
+  if (event.target.closest("[data-activity-picker-toggle]")) return togglePicker();
+  if (event.target.closest("[data-activity-picker]")) return;
+  const pickSelect = event.target.closest("[data-activity-select]");
+  if (pickSelect) return select(pickSelect.dataset.activitySelect, true);
   const inspector = event.target.closest(".activity-inspector");
   if (inspector) {
     if (event.target.closest("[data-activity-expand], [data-slack-open-row]")) return openFull();
@@ -346,13 +594,15 @@ document.addEventListener("click", (event) => {
     return;
   }
   if (event.target.closest("[data-activity-more]")) { ui.limit += PAGE; return render(); }
-  const control = event.target.closest("[data-activity-source], [data-activity-range], [data-activity-day]");
+  const key = event.target.closest("[data-activity-task]");
+  if (key) return setTask(key.dataset.activityTask);
+  const control = event.target.closest("[data-activity-type], [data-activity-range], [data-activity-day-clear]");
   if (control) {
     ui.limit = PAGE;
-    const { activitySource, activityRange, activityDay } = control.dataset;
-    if (activitySource) ui.source = activitySource;
-    if (activityRange) { ui.range = activityRange; ui.day = ""; }
-    if (activityDay) ui.day = ui.day === activityDay ? "" : activityDay;
+    const { activityType, activityRange } = control.dataset;
+    if (activityType) ui.type = activityType;
+    if (activityRange) { ui.range = activityRange; ui.day = ""; loadExtras(); }
+    if ("activityDayClear" in control.dataset) { ui.day = ""; loadExtras(); }
     syncUrl();
     return render();
   }
@@ -371,9 +621,9 @@ document.addEventListener("dblclick", (event) => {
 });
 document.addEventListener("input", (event) => {
   if (!live() || !ui.host.contains(event.target)) return;
-  if (event.target.matches("[data-activity-filter]")) ui.query = event.target.value;
-  else if (event.target.matches("[data-activity-mine]")) ui.mine = event.target.checked;
-  else return;
+  if (event.target.matches("[data-activity-pick-filter]")) { ui.pickerQuery = event.target.value; ui.pickerAt = 0; return render(); }
+  if (!event.target.matches("[data-activity-filter]")) return;
+  ui.query = event.target.value;
   ui.limit = PAGE;
   syncUrl();
   render();
@@ -386,6 +636,15 @@ document.addEventListener("pointerover", (event) => {
 window.addEventListener("keydown", (event) => {
   if (!live() || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
   if (document.querySelector("dialog[open]") || document.querySelector(":popover-open:not(.code-tip):not(.tab-brief)")) return;
+  const key = event.key.toLowerCase();
+  // The picker: arrows walk it, Enter picks, Esc closes; every other key types into its filter.
+  if (ui.picker) {
+    const list = ui.pickerList || [];
+    const handled = { arrowdown: () => { ui.pickerAt = Math.min(list.length - 1, ui.pickerAt + 1); render(); }, arrowup: () => { ui.pickerAt = Math.max(0, ui.pickerAt - 1); render(); }, enter: () => list[ui.pickerAt] && setTask(list[ui.pickerAt]), escape: () => togglePicker(false) }[key];
+    if (!handled && /^[1-5]$/.test(key) && !ui.pickerQuery) { const entry = ui.model?.tasks[Number(key) - 1]; if (entry) { event.preventDefault(); setTask(entry.id); } return; }
+    if (handled) { event.preventDefault(); event.stopPropagation(); handled(); }
+    return;
+  }
   if (event.target.closest?.("input, textarea, select, [contenteditable]")) {
     if (!event.target.matches?.("[data-activity-filter]")) return;
     if (event.key === "Escape") { ui.query = ""; event.target.value = ""; event.target.blur(); syncUrl(); render(); event.preventDefault(); }
@@ -397,12 +656,14 @@ window.addEventListener("keydown", (event) => {
     j: () => move(1), arrowdown: () => move(1), k: () => move(-1), arrowup: () => move(-1),
     arrowleft: () => stepDay(-1), arrowright: () => stepDay(1),
     enter: () => openFull(),
+    t: () => togglePicker(true),
     f: () => ui.host.querySelector("[data-activity-filter]")?.focus(),
-    o: () => row && window.open(row.diagram ? row.href : row.pr?.url || (row.slack && permalink(row.slack)) || (row.issue && issueLink(row.issue.key)) || (row.doc ? documentHref(row.doc.path, "") : ""), "_blank", "noreferrer"),
-    y: () => row && navigator.clipboard.writeText(row.diagram ? new URL(row.href, location.href).href : row.pr?.url || (row.slack && permalink(row.slack)) || (row.issue && issueLink(row.issue.key)) || new URL(documentHref(row.doc.path, ""), location.href).href),
-    escape: () => { if (!ui.day && !ui.query && !ui.mine && ui.source === "all") return; Object.assign(ui, { day: "", query: "", mine: false, source: "all" }); syncUrl(); render(); },
+    o: () => row && linkOf(row) && window.open(linkOf(row), "_blank", "noreferrer"),
+    y: () => row && linkOf(row) && navigator.clipboard.writeText(linkOf(row)),
+    escape: () => { if (ui.sel) { ui.sel = ""; syncUrl(); for (const tr of ui.host.querySelectorAll("[data-activity-id]")) tr.setAttribute("aria-selected", "false"); return renderInspector(); } if (!ui.day && !ui.query && !ui.task && ui.type === "all") return; Object.assign(ui, { day: "", query: "", task: "", type: "all" }); loadExtras(); syncUrl(); render(); },
   };
-  const action = actions[event.key.toLowerCase()];
+  if (/^[1-5]$/.test(key)) { const entry = ui.task ? null : ui.model?.lanes[Number(key) - 1]; if (entry) { event.preventDefault(); setTask(entry.id); } return; }
+  const action = actions[key];
   if (!action) return;
   event.preventDefault();
   event.stopPropagation(); // J/K jump document sections elsewhere; here they walk the list

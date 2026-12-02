@@ -1,0 +1,45 @@
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, rm, utimes, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import test from "node:test";
+import { activityExtras } from "./activity.ts";
+
+const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
+
+test("Activity extras list a task's recent files, its updates in range and each document's commits", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "activity-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const task = join(root, "tasks", "TASK-0001");
+  await mkdir(join(task, "evidence"), { recursive: true });
+  await writeFile(join(task, "TASK-0001.md"), `---\nid: TASK-0001\n---\n# Probe the acme cache\n\n## Updates\n\n- **${today()} — Draft ready:** The **acme** reply is ready.\n- **2020-01-01 — Created:** Long ago.\n`);
+  await writeFile(join(task, "reply.md"), "# Reply\n");
+  await writeFile(join(task, "evidence", "probe.py.txt"), "print(1)\n");
+  await writeFile(join(task, "old.md"), "# Old\n");
+  const old = new Date("2020-01-01T00:00:00");
+  await utimes(join(task, "old.md"), old, old);
+  const git = (...args: string[]) => execFileSync("git", ["-C", root, "-c", "user.name=Acme", "-c", "user.email=acme@example.com", ...args]);
+  git("init", "-q");
+  git("add", ".");
+  git("commit", "-q", "-m", "one");
+  await writeFile(join(task, "reply.md"), "# Reply\n\nMore.\n");
+  git("commit", "-q", "-am", "two");
+
+  const since = Date.now() - 60 * 60_000;
+  const extras = await activityExtras(root, since);
+  const paths = extras.files.map((file) => file.path).sort();
+  assert.deepEqual(paths, ["tasks/TASK-0001/TASK-0001.md", "tasks/TASK-0001/evidence/probe.py.txt", "tasks/TASK-0001/reply.md"]);
+  assert.equal(extras.saves["tasks/TASK-0001/reply.md"].length, 2);
+  assert.deepEqual(extras.updates["TASK-0001"], [{ date: today(), title: "Draft ready", body: "The acme reply is ready." }]);
+});
+
+test("Activity extras work in a workspace that is not a git checkout", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "activity-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await mkdir(join(root, "tasks", "TASK-0002"), { recursive: true });
+  await writeFile(join(root, "tasks", "TASK-0002", "TASK-0002.md"), "# Task\n");
+  const extras = await activityExtras(root, Date.now() - 60_000);
+  assert.deepEqual(extras.saves, {});
+  assert.equal(extras.files.length, 1);
+});
