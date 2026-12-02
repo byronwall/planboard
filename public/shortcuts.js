@@ -1,0 +1,154 @@
+// Every keyboard shortcut in one place: the app-wide keys and each page's own keys. The app-wide handler in
+// `app.js` steps aside for a key the open page claims here, so the order listeners happen to run in never decides
+// which one wins, and the ? guide lists the open page's keys from the same table. `shortcuts.test.js` fails when a
+// page key collides with an app-wide key without saying why in `shadows`, so adding a key starts here.
+// Data only: the server imports nothing from here, but keep top-level code free of `document` and `window` anyway.
+
+// App-wide keys. `id` names the function `app.js` runs; an entry with `context` works only inside that overlay or
+// draft and is listed in the guide but never dispatched app-wide. Entries sharing a `row` share one guide line.
+export const GLOBAL_SHORTCUTS = [
+  { id: "today", group: "Go to", keys: ["T"], label: "Today’s plan" },
+  { id: "tasks", group: "Go to", keys: ["A"], label: "Tasks" },
+  { id: "activity", group: "Go to", keys: ["V"], label: "Activity", hint: "tasks, plans, issues and PRs, newest first" },
+  { id: "code", group: "Go to", keys: ["G"], label: "Code", hint: "worktrees, pull requests, cleanup" },
+  { id: "plans", group: "Go to", keys: ["M"], label: "Plans", hint: "initiatives in tracked repositories, by repo and status" },
+  { id: "issues", group: "Go to", keys: ["I"], label: "Issues", hint: "triage, epics, activity" },
+  { id: "world", group: "Go to", keys: ["W"], label: "World view", hint: "the open task’s files, plans and updates by day; elsewhere every task" },
+  { id: "history", group: "Go to", keys: ["H"], label: "Recently viewed", hint: "type to filter, 1–9 to jump, even over an overview" },
+  { id: "next-section", group: "Read", row: "section", keys: ["J"], label: "Next / previous section" },
+  { id: "previous-section", group: "Read", row: "section", keys: ["K"] },
+  { id: "next-document", group: "Read", row: "document", keys: ["N"], label: "Next / previous task document", hint: "in the Documents panel’s order" },
+  { id: "previous-document", group: "Read", row: "document", keys: ["P"] },
+  { id: "next-day", group: "Read", row: "day", keys: ["]"], label: "Next / previous day’s plan" },
+  { id: "previous-day", group: "Read", row: "day", keys: ["["] },
+  { id: "search", group: "Find and keep", keys: ["⌘K", "Ctrl+K", "/"], label: "Search", hint: "pages, plans, tasks, reference, PRs" },
+  { id: "favorite", group: "Find and keep", keys: ["⌘D", "Ctrl+D"], label: "Favorite what’s open", hint: "listed at the top of the sidebar" },
+  { id: "draft-hovered", group: "Agent drafts", keys: ["C"], label: "Draft the hovered action or section", hint: "or the selected text; elsewhere a blank draft" },
+  { id: "draft-document", group: "Agent drafts", keys: ["D"], label: "Draft about the current file" },
+  { group: "Agent drafts", context: "draft", keys: ["Enter"], label: "In a draft: save it as a note", hint: "it waits under Up next" },
+  { group: "Agent drafts", context: "draft", keys: ["⌘Enter", "Ctrl+Enter"], label: "In a draft: open it now" },
+  { group: "Expanded table", context: "table", keys: ["1", "2", "3", "4"], label: "Size: ½, ⅔, Fit, Full", hint: "drag any corner or edge for any size in between" },
+  { group: "Expanded table", context: "table", keys: ["F"], label: "Fill width", hint: "columns follow the overlay’s width" },
+  { group: "Expanded table", context: "table", keys: ["/"], label: "Filter all columns" },
+  { id: "guide", group: "General", keys: ["?"], label: "This guide" },
+  { group: "General", keys: ["Esc"], label: "Close the dialog or popover" },
+];
+
+// Each page's own keys, by `state.view`. A key here wins over the app-wide one while that page is open; `shadows`
+// says why taking it over is right (J and K walk a list where there are no sections to jump). `when` marks a key the
+// page takes only some of the time (one tab): the page's handler decides, and the app-wide key runs otherwise.
+// Every page also leaves typing in its filter box to the box.
+export const PAGE_SHORTCUTS = {
+  activity: { title: "Activity", keys: [
+    { id: "next", keys: ["J", "↓"], label: "Next / previous row", row: "move", shadows: "walks the list; a list has no sections" },
+    { id: "previous", keys: ["K", "↑"], row: "move", shadows: "walks the list; a list has no sections" },
+    { id: "previous-day", keys: ["←"], label: "Previous / next day", row: "day" },
+    { id: "next-day", keys: ["→"], row: "day" },
+    { id: "open", keys: ["Enter"], label: "Open the row", hint: "a document, a diagram beside its source, a PR overview, a chat’s session" },
+    { id: "task-picker", keys: ["S"], label: "Scope to a task", hint: "the task picker: type to filter, ↑ ↓ and Enter to pick" },
+    { id: "lane", keys: ["1", "2", "3", "4", "5"], label: "Scope to a lane’s task" },
+    { id: "toggle-done", keys: ["U"], label: "Show or hide completed tasks", hint: "hidden by default; a task you picked always shows" },
+    { id: "filter", keys: ["F"], label: "Filter" },
+    { id: "open-tab", keys: ["O"], label: "Open the row in a new tab" },
+    { id: "copy", keys: ["Y"], label: "Copy the row’s link" },
+    { id: "clear", keys: ["Esc"], label: "Clear the selection, then every filter" },
+  ] },
+  code: { title: "Code", keys: [
+    { keys: ["J", "K", "↓", "↑"], label: "Next / previous row", shadows: "walks the list; a list has no sections" },
+    { keys: ["Enter"], label: "Open the row" },
+    { keys: ["F"], label: "Filter" },
+    { keys: ["R"], label: "Refresh" },
+    { keys: ["A"], label: "Authors", when: "Pull requests and Commits tabs", shadows: "picks people on the tabs that list authors" },
+    { keys: ["B"], label: "Branches", when: "Commits tab" },
+    { keys: ["M"], label: "Only mine", shadows: "filters the list to your own work", when: "Pull requests and Commits tabs" },
+    { keys: ["G"], label: "Repositories", shadows: "Code is already open; G picks its repositories" },
+    { keys: ["E"], label: "Open in the editor" },
+    { keys: ["X"], label: "Open a terminal" },
+    { keys: ["S"], label: "Draft a session note" },
+    { keys: ["Y"], label: "Copy the SHA, link or path" },
+    { keys: ["D"], label: "Open the PR’s deployment", when: "a PR with a preview is selected", shadows: "acts on the selected PR instead of drafting about a file" },
+    { keys: ["L"], label: "Start or stop a local server" },
+    { keys: ["1", "2", "3", "4"], label: "Run a skill on the row" },
+    { keys: ["Esc"], label: "Clear the filters" },
+  ] },
+  issues: { title: "Issues", keys: [
+    { keys: ["J", "K", "↓", "↑"], label: "Next / previous row", shadows: "walks the list; a list has no sections" },
+    { keys: ["Enter"], label: "Open the issue" },
+    { keys: ["F"], label: "Filter" },
+    { keys: ["R"], label: "Refresh" },
+    { keys: ["A"], label: "People", shadows: "picks people; Tasks is one click away" },
+    { keys: ["U"], label: "Hide seen", when: "Triage tab" },
+    { keys: ["X"], label: "Mark seen" },
+    { keys: ["Space"], label: "Select the row" },
+    { keys: ["O"], label: "Open in the tracker" },
+    { keys: ["Y"], label: "Copy the link" },
+    { keys: ["←", "→"], label: "Collapse / expand an epic", when: "Epics tab" },
+    { keys: ["1", "2", "3", "4", "5", "6", "7", "8", "9"], label: "Run a skill on the selection" },
+    { keys: ["Esc"], label: "Clear the selection and filters" },
+  ] },
+  plans: { title: "Plans", keys: [
+    { keys: ["J", "K", "↓", "↑"], label: "Next / previous row", shadows: "walks the list; a list has no sections" },
+    { keys: ["Enter", "O"], label: "Open the initiative" },
+    { keys: ["F", "/"], label: "Filter", shadows: "filters the table; ⌘K still searches" },
+    { keys: ["R"], label: "Refresh" },
+    { keys: ["U"], label: "Draft an update", hint: "⇧U on a finished one drafts its retirement" },
+    { keys: ["Y"], label: "Copy the folder path" },
+    { keys: ["Esc"], label: "Clear the selection" },
+  ] },
+  slack: { title: "Slack", keys: [
+    { keys: ["J", "K", "↓", "↑"], label: "Next / previous thread", shadows: "walks the list; a list has no sections" },
+    { keys: ["Enter", "O"], label: "Open the thread" },
+    { keys: ["S"], label: "Star the thread" },
+    { keys: ["F", "/"], label: "Filter", shadows: "filters the threads; ⌘K still searches" },
+    { keys: ["G"], label: "Group by channel or activity", shadows: "regroups the threads; Code is one click away" },
+    { keys: ["R"], label: "Sync unread threads" },
+    { keys: ["Esc"], label: "Clear the filter" },
+  ] },
+  setup: { title: "Setup", keys: [
+    { keys: ["J", "K", "↓", "↑"], label: "Next / previous row", shadows: "walks the list; a list has no sections" },
+    { keys: ["F", "/"], label: "Filter", shadows: "filters the list; ⌘K still searches" },
+  ] },
+  steps: { title: "Steps", keys: [
+    { keys: ["/"], label: "Filter", shadows: "filters the steps; ⌘K still searches" },
+    { keys: ["↓", "↑"], label: "Next / previous row" },
+    { keys: ["Enter"], label: "Open the step" },
+    { keys: ["F2"], label: "Rename the step" },
+    { keys: ["Esc"], label: "Clear the selection" },
+  ] },
+  tasks: { title: "Tasks", keys: [
+    { keys: ["F"], label: "Filter" },
+  ] },
+  diagrams: { title: "Diagrams", keys: [
+    { keys: ["/"], label: "Filter", shadows: "filters the diagrams; ⌘K still searches" },
+  ] },
+};
+
+const NAMES = { "↓": "arrowdown", "↑": "arrowup", "←": "arrowleft", "→": "arrowright", esc: "escape", space: " " };
+
+// A displayed key ("J", "↓", "Esc") as `event.key.toLowerCase()` reports it.
+export function keyName(display) {
+  const key = display.toLowerCase();
+  return NAMES[key] || key;
+}
+
+// The page entry that claims this key outright on this view, if any. Keys a page takes only `when` something holds
+// are left to the page's own handler, which prevents the event when it acts.
+export function pageClaim(view, key) {
+  return PAGE_SHORTCUTS[view]?.keys.find((entry) => !entry.when && entry.keys.some((display) => keyName(display) === key)) || null;
+}
+
+// The `id` of this view's binding for a key, for pages that dispatch from the table.
+export function pageAction(view, key) {
+  return PAGE_SHORTCUTS[view]?.keys.find((entry) => entry.keys.some((display) => keyName(display) === key))?.id || "";
+}
+
+// App-wide keys the dispatcher runs: single keys outside any overlay or draft.
+export function globalKeys() {
+  return GLOBAL_SHORTCUTS.filter((entry) => entry.id && !entry.context)
+    .flatMap((entry) => entry.keys.filter((display) => !/^(⌘|Ctrl\+)/.test(display)).map((display) => ({ key: keyName(display), entry })));
+}
+
+// The key shown for a page binding, for hints in the page itself (`<kbd>S</kbd> pick a task`).
+export function keyFor(view, id) {
+  return PAGE_SHORTCUTS[view]?.keys.find((entry) => entry.id === id)?.keys[0] || "";
+}

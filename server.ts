@@ -1085,6 +1085,15 @@ export async function handleRequest(request: IncomingMessage, response: ServerRe
       const session = await readSession(url.searchParams.get("key") || "");
       return session ? json(response, 200, session) : json(response, 404, { error: "No log for this session on this computer." });
     }
+    // What you asked in a chat, for the Activity page's You asked hover card: the first and the latest of your own
+    // messages in the main thread (subagents' prompts left out), from the same cached log read as /api/chat-session.
+    if (request.method === "GET" && url.pathname === "/api/chat-asks") {
+      if (!/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(request.headers.host || "")) return json(response, 403, { error: "Chat sessions require localhost." });
+      const session = await readSession(url.searchParams.get("key") || "");
+      if (!session) return json(response, 404, { error: "No log for this session on this computer." });
+      const mine = session.messages.filter((message) => message.agent === 0);
+      return json(response, 200, { count: mine.length, first: mine[0] || null, latest: mine.length > 1 ? mine.at(-1) : null });
+    }
     // The user's notes on a session's tool calls (session-notes.ts), and the Review with an agent prompt over them.
     if (request.method === "GET" && url.pathname === "/api/session-notes") return json(response, 200, await sessionNotes.list(url.searchParams.get("key") || ""));
     if (request.method === "POST" && url.pathname === "/api/session-notes") return json(response, 200, await sessionNotes.change(await readJson(request)));

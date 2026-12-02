@@ -7,6 +7,7 @@ import { savedTableFill, savedTableSize, sizeTableViewer, validTableSize } from 
 import "./table-fit.js";
 import "./code-highlight.js";
 import { assetHref, delimitedTable, diagramHref, documentHref, refreshAssetImages, escapeHtml, inlineMarkdown, isSlackLink, markdownOutline, relativeDate, renderChatLinks, renderMarkdown as renderMarkdownSource, renderUpdates, SERVICE_ICONS } from "./markdown.js";
+import { GLOBAL_SHORTCUTS, PAGE_SHORTCUTS, keyName, pageClaim } from "./shortcuts.js";
 import { TABS as CODE_TABS, connectPlanning, setPeople, ago, copyPrompt, cachedPrIndex, commitLinkMatch, diffSize, hideTip, icon, showTip, modKey, installCommitCards, loadPrIndex, openCommit, openPrOverlay, openWorktreeOverlay, openServers, isSummonKey, prefetchPr, renderCodePage } from "./code.js";
 import { TABS as ISSUE_TABS, cachedIssues, isMyIssue, loadIssues, openIssue, renderIssuesPage } from "./issues.js";
 import { renderChatThreads } from "./chat-threads.js";
@@ -3456,9 +3457,11 @@ function inAppTarget(link) {
 }
 // Plain clicks on any PR, commit, initiative, issue or Slack link open the in-app overview first, wherever the link
 // sits; modified clicks still go out. Links that exist to leave on purpose (an overview's own title, an icon button
-// named "Open on GitHub/in Jira", a comment's timestamp) carry `data-external`.
+// named "Open on GitHub/in Jira", a comment's timestamp) carry `data-external`. A title link in a selectable row carries
+// `data-row-link`: a click anywhere on that row selects it and a double click opens it, so the link only serves
+// modified clicks (a new tab) and the keyboard.
 document.addEventListener("click", (event) => {
-  const link = event.target.closest("a[href]:not([data-external], .code-icon-button)");
+  const link = event.target.closest("a[href]:not([data-external], [data-row-link], .code-icon-button)");
   if (!link || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
   const target = inAppTarget(link);
   if (!target) return;
@@ -3974,33 +3977,26 @@ document.addEventListener("click", (event) => {
 });
 // Keep the shortcut guide and bindings together so the documentation stays current. The guide shows them by `group`;
 // shortcuts sharing a `row` (J and K) share one line, with the first one's label.
-const shortcuts = [
-  { group: "Go to", keys: ["T"], label: "Today’s plan", run: goToToday },
-  { group: "Go to", keys: ["A"], label: "Tasks", run: () => showTasks() },
-  { group: "Go to", keys: ["V"], label: "Activity", hint: "tasks, plans, issues and PRs, newest first", run: () => showActivity() },
-  { group: "Go to", keys: ["G"], label: "Code", hint: "worktrees, pull requests, cleanup", run: () => showCode() },
-  { group: "Go to", keys: ["M"], label: "Plans", hint: "initiatives in tracked repositories, by repo and status", run: () => showPlans() },
-  { group: "Go to", keys: ["I"], label: "Issues", hint: "triage, epics, activity", run: () => issuesOn() && showIssues() },
-  { group: "Go to", keys: ["W"], label: "World view", hint: "the open task’s files, plans and updates by day; elsewhere every task", run: openWorld },
-  { group: "Go to", keys: ["H"], label: "Recently viewed", hint: "type to filter, 1–9 to jump, even over an overview" },
-  { group: "Read", row: "section", keys: ["J"], label: "Next / previous section", run: () => jumpSection(1) },
-  { group: "Read", row: "section", keys: ["K"], run: () => jumpSection(-1) },
-  { group: "Read", row: "document", keys: ["N"], label: "Next / previous task document", hint: "in the Documents panel’s order", run: () => stepTaskDocument(1) },
-  { group: "Read", row: "document", keys: ["P"], run: () => stepTaskDocument(-1) },
-  { group: "Read", row: "day", keys: ["]"], label: "Next / previous day’s plan", run: () => stepDay(1) },
-  { group: "Read", row: "day", keys: ["["], run: () => stepDay(-1) },
-  { group: "Find and keep", keys: ["⌘K", "Ctrl+K", "/"], label: "Search", hint: "pages, plans, tasks, reference, PRs", run: openSearch },
-  { group: "Find and keep", keys: ["⌘D", "Ctrl+D"], label: "Favorite what’s open", hint: "listed at the top of the sidebar" },
-  { group: "Agent drafts", keys: ["C"], label: "Draft the hovered action or section", hint: "or the selected text; elsewhere a blank draft", run: openCursorComposer },
-  { group: "Agent drafts", keys: ["D"], label: "Draft about the current file", run: openDocumentComposer },
-  { group: "Agent drafts", keys: ["Enter"], label: "In a draft: save it as a note", hint: "it waits under Up next" },
-  { group: "Agent drafts", keys: ["⌘Enter", "Ctrl+Enter"], label: "In a draft: open it now" },
-  { group: "Expanded table", keys: ["1", "2", "3", "4"], label: "Size: ½, ⅔, Fit, Full", hint: "drag any corner or edge for any size in between" },
-  { group: "Expanded table", keys: ["F"], label: "Fill width", hint: "columns follow the overlay’s width" },
-  { group: "Expanded table", keys: ["/"], label: "Filter all columns" },
-  { group: "General", keys: ["?"], label: "This guide", run: openShortcutGuide },
-  { group: "General", keys: ["Esc"], label: "Close the dialog or popover" },
-];
+const SHORTCUT_RUNS = {
+  today: goToToday,
+  tasks: () => showTasks(),
+  activity: () => showActivity(),
+  code: () => showCode(),
+  plans: () => showPlans(),
+  issues: () => issuesOn() && showIssues(),
+  world: openWorld,
+  "next-section": () => jumpSection(1),
+  "previous-section": () => jumpSection(-1),
+  "next-document": () => stepTaskDocument(1),
+  "previous-document": () => stepTaskDocument(-1),
+  "next-day": () => stepDay(1),
+  "previous-day": () => stepDay(-1),
+  search: openSearch,
+  "draft-hovered": openCursorComposer,
+  "draft-document": openDocumentComposer,
+  guide: openShortcutGuide,
+};
+const shortcuts = GLOBAL_SHORTCUTS.map((shortcut) => ({ ...shortcut, run: shortcut.context ? undefined : SHORTCUT_RUNS[shortcut.id] }));
 
 let cursorPosition = null;
 document.addEventListener("pointermove", (event) => { cursorPosition = { x: event.clientX, y: event.clientY }; }, { passive: true });
@@ -4100,6 +4096,15 @@ function openShortcutGuide() {
     if (same) same.keys.push(...shown(shortcut.keys));
     else rows.push({ ...shortcut, keys: shown(shortcut.keys) });
   }
+  // The open page's own keys come first, under its name.
+  const page = PAGE_SHORTCUTS[state.view];
+  const pageRows = [];
+  for (const shortcut of page?.keys || []) {
+    const same = shortcut.row && pageRows.find((row) => row.row === shortcut.row);
+    if (same) same.keys.push(...shortcut.keys);
+    else pageRows.push({ ...shortcut, keys: [...shortcut.keys], group: page.title, hint: [shortcut.when, shortcut.hint].filter(Boolean).join("; ") });
+  }
+  rows.unshift(...pageRows);
   const groups = [...new Set(rows.map((row) => row.group))];
   document.querySelector("#shortcut-list").innerHTML = groups.map((group) => `<section class="shortcut-group"><h3>${escapeHtml(group)}</h3>${rows.filter((row) => row.group === group).map((row) => `<div class="shortcut-row"><span class="shortcut-keys">${row.keys.map((key) => `<kbd>${escapeHtml(key)}</kbd>`).join("")}</span><span class="shortcut-label">${escapeHtml(row.label)}${row.hint ? `<small>${escapeHtml(row.hint)}</small>` : ""}</span></div>`).join("")}</section>`).join("");
   openViewerDialog(elements.shortcutsDialog);
@@ -4595,7 +4600,8 @@ document.addEventListener("keydown", (event) => {
     return;
   }
   if (state.openComposer || document.querySelector(":popover-open:not(.code-tip):not(.tab-brief)")) return;
-  const shortcut = shortcuts.find(shortcut => shortcut.run && shortcut.keys.some(binding => binding.toLowerCase() === key));
+  if (pageClaim(state.view, key)) return; // the open page's own key (public/shortcuts.js); its handler acts on it
+  const shortcut = shortcuts.find(shortcut => shortcut.run && shortcut.keys.some(binding => keyName(binding) === key));
   if (shortcut) { event.preventDefault(); shortcut.run(); }
 });
 window.addEventListener("scroll", () => {

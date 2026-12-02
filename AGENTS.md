@@ -60,6 +60,7 @@ The server is TypeScript run by `node --experimental-strip-types`. There is no `
 | Activity page: documents, issues, open PRs and Slack threads (row helpers and `threadDetail` from `slack-page.js`) in one list with a day strip and an inspector (reuses the Issues sidebar through `issueInspector`) | `public/activity.js` |
 | One avatar per person: GitHub/Linear/Slack/config identities joined into `/api/people`, read by `avatar()` in `code.js` | `people.ts` |
 | Syntax colors for Markdown code fences (`.markdown-code`, found by a MutationObserver; highlight.js loaded on the first block) | `public/code-highlight.js` |
+| Keyboard shortcuts: every app-wide key and each page's own keys in one registry; the app-wide handler steps aside for a key the open page claims, the ? guide lists the open page's keys first, and `shortcuts.test.js` fails on a page key that takes an app-wide one without a `shadows` reason. Add or change a key here first | `public/shortcuts.js` (registry), `SHORTCUT_RUNS` and the keydown dispatcher in `public/app.js` |
 | Search and date helpers | `public/search.js`, `public/dates.js` |
 | Icons: Lucide glyphs and Simple Icons brand marks, vendored as path strings | `public/icons.js` |
 | Styles | `public/styles.css` |
@@ -84,6 +85,7 @@ The server is TypeScript run by `node --experimental-strip-types`. There is no `
 - `/api/issues` answers from cache; the first live sync takes about two minutes. Wait for `[data-issues-state="ready"]`. `acli jira workitem search --fields key` returns nulls, so searches ask for `status`.
 - `/api/code` takes several seconds on its first scan. Wait for `[data-code-state="ready"]` (and `[data-commits-state="ready"]` on the Commits tab) instead of polling the table.
 - Load the `byron-ui-taste` skill in full before any UI change in `public/`.
+- A title link inside a selectable row carries `data-row-link`, so the app-wide handler that opens PR, issue and Slack overviews on a plain click leaves it alone: one click selects the row, a double click opens it.
 - A `:hover` that changes an element's look (background, color, underline, border) is only for something a click acts on. Tooltip-only marks (`data-tip`, `title`) and plain rows keep their look; a row may still reveal its own buttons on hover.
 
 ## Rules

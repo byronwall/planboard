@@ -1,0 +1,56 @@
+// The shortcut registry (public/shortcuts.js) is the one list of keys. These tests keep page keys from silently taking
+// over app-wide ones, keep each page's keys unique, and keep the Activity page dispatching only declared keys.
+import test from "node:test";
+import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
+import { GLOBAL_SHORTCUTS, PAGE_SHORTCUTS, globalKeys, keyName, pageAction, pageClaim } from "./public/shortcuts.js";
+
+const global = new Map(globalKeys().map(({ key, entry }) => [key, entry]));
+
+test("app-wide keys are unique", () => {
+  const seen = new Map();
+  for (const { key, entry } of globalKeys()) {
+    assert.ok(!seen.has(key), `${key} is bound to both ${seen.get(key)} and ${entry.id}`);
+    seen.set(key, entry.id);
+  }
+});
+
+test("every app-wide key the dispatcher runs has an id", () => {
+  for (const entry of GLOBAL_SHORTCUTS) if (!entry.context && entry.label !== "Close the dialog or popover") assert.ok(entry.id, `${entry.label} has no id`);
+});
+
+for (const [view, page] of Object.entries(PAGE_SHORTCUTS)) {
+  test(`${page.title}: keys are unique and say why they shadow an app-wide key`, () => {
+    const seen = new Set();
+    for (const entry of page.keys) {
+      for (const display of entry.keys) {
+        const key = keyName(display);
+        assert.ok(!seen.has(key), `${page.title} binds ${display} twice`);
+        seen.add(key);
+        if (global.has(key)) assert.ok(entry.shadows, `${page.title} takes ${display} (app-wide: ${global.get(key).label || global.get(key).id}) without saying why in \`shadows\``);
+      }
+    }
+  });
+  test(`${page.title}: the app-wide handler steps aside for its keys`, () => {
+    for (const entry of page.keys.filter((candidate) => !candidate.when)) for (const display of entry.keys) assert.equal(pageClaim(view, keyName(display)), entry);
+  });
+}
+
+test("Activity's task picker and completed toggle take no app-wide key", () => {
+  for (const id of ["task-picker", "toggle-done"]) {
+    const entry = PAGE_SHORTCUTS.activity.keys.find((candidate) => candidate.id === id);
+    assert.ok(entry, `${id} is declared`);
+    assert.equal(entry.shadows, undefined);
+    for (const display of entry.keys) assert.ok(!global.has(keyName(display)), `${display} is app-wide`);
+  }
+  assert.equal(pageAction("activity", "t"), "", "T stays Today’s plan on Activity");
+  assert.equal(pageClaim("activity", "t"), null);
+});
+
+test("Activity dispatches every declared id and nothing else", async () => {
+  const source = await readFile(new URL("./public/activity.js", import.meta.url), "utf8");
+  const block = source.slice(source.indexOf("  const actions = {\n    next:"), source.indexOf('const id = pageAction("activity"'));
+  const handled = new Set([...block.matchAll(/(?:^|,)\s*"?([a-z-]+)"?: \(\) =>/gm)].map((match) => match[1]));
+  const declared = new Set(PAGE_SHORTCUTS.activity.keys.map((entry) => entry.id).filter((id) => id !== "lane"));
+  assert.deepEqual([...handled].sort(), [...declared].sort());
+});

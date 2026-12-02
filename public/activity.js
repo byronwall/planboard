@@ -1,7 +1,7 @@
 // Activity page: one newest-first feed of what happened across every task, one row per entity: each document once
 // ("edited 4×"), each diagram, each chat request ("You asked"), each PR, plus issues and Slack threads where configured.
 // An agent's working files (anything in a task subfolder, or not Markdown) fold into one "Agent working" row per task
-// per burst. Git-graph lanes color the five most recently active tasks; the Task picker (T) filters to one task.
+// per burst. Git-graph lanes color the five most recently active tasks; the Task picker (S, keys in public/shortcuts.js) filters to one task.
 import { SERVICE_ICONS, diagramHref, documentHref, escapeHtml, renderMarkdown, sessionKey } from "./markdown.js";
 import { GLYPHS, glyph } from "./icons.js";
 import { config, issuesOn } from "./config.js";
@@ -12,6 +12,7 @@ import { openSlackThread } from "./slack.js";
 import { openSession } from "./session.js";
 import { ago, avatar, ciBadge, commitOpen, copied, diffSize, fadeIn, hideTip, icon, iconButton, inspectorTrail, loadPrIndex, openPrOverlay, prBodyHtml, prefetchPr, reviewTag, showTip, sideFacts, sideHead, sideStatus, when } from "./code.js";
 import { formatDateTime } from "./dates.js";
+import { keyFor, pageAction } from "./shortcuts.js";
 
 const DAY = 86_400_000;
 const BURST = 45 * 60_000; // working files closer together than this fold into one row
@@ -34,9 +35,13 @@ const THREAD_STAGES = { active: ["working", "progress"], background: ["backgroun
 // A rough kind for a task update, until updates carry one of their own.
 const UPDATE_KINDS = [["merged", /^Merged|\bmerged\b/i], ["draft ready", /drafts? (is |are )?ready|drafted|review draft/i], ["decision", /approved|chose|said yes|picked|belongs in/i], ["posted", /^(posted|sent|commented)/i], ["review gate", /\bgate\b|shaken down|break-it/i], ["finding", /found|ruled out|reconciled|checked|\bRCA\b/i], ["created", /^(task )?created/i]];
 const updateKind = (text) => UPDATE_KINDS.find(([, re]) => re.test(text))?.[0] || "note";
+// A completed task drops out of the feed (its rows, lane and counts) until U shows completed tasks again; the task
+// picked in the picker always shows, whatever its status.
+const DONE = new Set(["completed", "done"]);
+const isDone = (entry) => DONE.has(entry.doc?.task.status);
 
 const PAGE = 150;
-const ui = { host: null, documents: [], changes: [], diagrams: null, extras: null, threads: null, openDiagram: () => {}, issues: null, prs: null, slack: null, type: "all", task: "", range: "day", day: "", query: "", sel: "", visible: [], limit: 0, picker: false, pickerQuery: "", pickerAt: 0, model: null, docCache: new Map(), prCache: new Map(), openDocument: () => {}, timer: 0, extrasSince: 0 };
+const ui = { host: null, done: false, documents: [], changes: [], diagrams: null, extras: null, threads: null, openDiagram: () => {}, issues: null, prs: null, slack: null, type: "all", task: "", range: "day", day: "", query: "", sel: "", visible: [], limit: 0, picker: false, pickerQuery: "", pickerAt: 0, model: null, docCache: new Map(), prCache: new Map(), openDocument: () => {}, timer: 0, extrasSince: 0 };
 
 const localDay = (time) => { const date = new Date(time); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`; };
 const dayStart = (key) => new Date(`${key}T00:00:00`).getTime();
@@ -56,7 +61,7 @@ const threadStage = (thread) => {
 
 function syncUrl() {
   const url = new URL(location.href);
-  url.search = new URLSearchParams({ view: "activity", ...(ui.type === "all" ? {} : { type: ui.type }), ...(ui.task ? { task: ui.task } : {}), ...(ui.day ? { day: ui.day } : ui.range === "day" ? {} : { range: ui.range }), ...(ui.query ? { q: ui.query } : {}), ...(ui.sel ? { sel: ui.sel } : {}) });
+  url.search = new URLSearchParams({ view: "activity", ...(ui.type === "all" ? {} : { type: ui.type }), ...(ui.task ? { task: ui.task } : {}), ...(ui.done ? { done: "1" } : {}), ...(ui.day ? { day: ui.day } : ui.range === "day" ? {} : { range: ui.range }), ...(ui.query ? { q: ui.query } : {}), ...(ui.sel ? { sel: ui.sel } : {}) });
   history.replaceState(null, "", url);
 }
 
@@ -232,15 +237,19 @@ function model() {
   for (const entry of tasks) entry.touched = entry.rows.find((row) => OWN.has(row.type))?.at || 0;
   tasks.sort((a, b) => (b.touched - a.touched) || (b.last - a.last));
   for (const entry of tasks) entry.last = entry.touched || entry.last;
-  tasks.forEach((entry, index) => { entry.rank = index; entry.color = PALETTE[index % PALETTE.length]; });
+  const hidden = new Set(ui.done ? [] : tasks.filter((entry) => isDone(entry) && entry.id !== ui.task).map((entry) => entry.id));
+  const open = tasks.filter((entry) => !hidden.has(entry.id));
+  // Ranks and colors follow the tasks the feed shows, so lane 1 is always the newest shown task.
+  [...open, ...tasks.filter((entry) => hidden.has(entry.id))].forEach((entry, index) => { entry.rank = hidden.has(entry.id) ? Infinity : index; entry.color = PALETTE[index % PALETTE.length]; });
+  const doneCount = tasks.filter(isDone).length;
   const words = ui.query.toLowerCase().split(/\s+/).filter(Boolean);
-  const scoped = inTime.filter((row) => (!ui.task || row.task === ui.task) && words.every((word) => row.text.toLowerCase().includes(word)));
+  const scoped = inTime.filter((row) => !hidden.has(row.task) && (!ui.task || row.task === ui.task) && words.every((word) => row.text.toLowerCase().includes(word)));
   const counts = { all: scoped.filter((row) => row.type !== "fold").length };
   for (const row of scoped) counts[row.type] = (counts[row.type] || 0) + 1;
   const shown = scoped.filter((row) => ui.type === "all" || row.type === ui.type);
   // Lanes: the five most recently active tasks, or the one task filtered to, in fixed slots so nothing shifts.
-  const lanes = ui.task ? (seen.has(ui.task) ? [seen.get(ui.task)] : []) : tasks.slice(0, LANES);
-  return { all, inTime, tasks, byTask: seen, scoped, counts, shown, lanes };
+  const lanes = ui.task ? (seen.has(ui.task) ? [seen.get(ui.task)] : []) : open.slice(0, LANES);
+  return { all, inTime, tasks, open, doneCount, byTask: seen, scoped, counts, shown, lanes };
 }
 
 // ---------- rendering ----------
@@ -280,7 +289,7 @@ function rowHtml(row, index, spans, colors) {
     return `<tr class="code-row activity-row is-fold" data-activity-id="${escapeHtml(row.id)}" aria-selected="${ui.sel === row.id}">${cells}<td class="activity-col-source src-fold" data-tip="${TYPE_TIPS.fold}">${TYPE_ICONS.fold}</td><td class="code-col-main"><span class="activity-fold" data-tip="${escapeHtml(tip)}">Agent working · ${parts}</span></td><td class="activity-col-state"></td></tr>`;
   }
   const href = row.href || (row.doc ? documentHref(row.doc.path, row.change?.sections[0]?.anchor || "") : row.issue ? `?issue=${encodeURIComponent(row.issue.key)}` : row.pr ? row.pr.url : row.thread?.url || "#");
-  return `<tr class="code-row activity-row is-${row.type}" data-activity-id="${escapeHtml(row.id)}" aria-selected="${ui.sel === row.id}">${cells}<td class="activity-col-source src-${glyphOf(row)}" data-tip="${TYPE_TIPS[glyphOf(row)]}">${TYPE_ICONS[glyphOf(row)]}</td><td class="code-col-main"><a class="activity-title" href="${escapeHtml(href)}" data-activity-open>${escapeHtml(row.title)}</a><div class="activity-sub">${row.sub}</div></td><td class="activity-col-state">${row.state}</td></tr>`;
+  return `<tr class="code-row activity-row is-${row.type}" data-activity-id="${escapeHtml(row.id)}" aria-selected="${ui.sel === row.id}">${cells}<td class="activity-col-source src-${glyphOf(row)}" data-tip="${TYPE_TIPS[glyphOf(row)]}">${TYPE_ICONS[glyphOf(row)]}</td><td class="code-col-main"><a class="activity-title" href="${escapeHtml(href)}" data-activity-open data-row-link${row.thread ? ` data-activity-ask="${escapeHtml(row.id)}"` : ""}>${escapeHtml(row.title)}</a><div class="activity-sub">${row.sub}</div></td><td class="activity-col-state">${row.state}</td></tr>`;
 }
 
 // The task picker: one line per task active in the range, with a 7am-to-now tick strip and its last touch.
@@ -294,7 +303,7 @@ function pickerHtml(m) {
   const span = Math.max(1, Date.now() - start);
   const rows = list.map((entry, index) => {
     const ticks = entry.rows.filter((row) => row.at >= start).map((row) => `<i class="is-${row.type === "asked" ? "ask" : row.type === "fold" ? "work" : "doc"}" style="left:${(((row.at - start) / span) * 100).toFixed(2)}%"></i>`).join("");
-    return `<button type="button" class="activity-pick" role="option" data-activity-pick="${escapeHtml(entry.id)}" aria-selected="${index === ui.pickerAt}"${ui.task === entry.id ? ' aria-current="true"' : ""}><span class="activity-pick-n">${entry.rank < LANES ? entry.rank + 1 : ""}</span><i class="activity-task-dot" style="--lane:${entry.color}"></i><span class="activity-pick-key">${escapeHtml(entry.id)}</span><span class="activity-pick-name">${escapeHtml(entry.doc?.task.title || entry.id)}</span><span class="activity-pick-strip">${ticks}</span><span class="activity-pick-ago">${ago(entry.last)}</span></button>`;
+    return `<button type="button" class="activity-pick${isDone(entry) ? " is-done" : ""}" role="option" data-activity-pick="${escapeHtml(entry.id)}" aria-selected="${index === ui.pickerAt}"${ui.task === entry.id ? ' aria-current="true"' : ""}><span class="activity-pick-n">${entry.rank < LANES ? entry.rank + 1 : ""}</span><i class="activity-task-dot" style="--lane:${entry.color}"></i><span class="activity-pick-key">${escapeHtml(entry.id)}</span><span class="activity-pick-name">${escapeHtml(entry.doc?.task.title || entry.id)}</span><span class="activity-pick-status is-${TASK_TONES[entry.doc?.task.status] || "quiet"}">${escapeHtml(entry.doc?.task.status || "")}</span><span class="activity-pick-strip">${ticks}</span><span class="activity-pick-ago">${ago(entry.last)}</span></button>`;
   }).join("");
   return `<div class="activity-picker" data-activity-picker role="dialog" aria-label="Pick a task"><label class="code-filter activity-picker-filter"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.search}</svg><input type="search" data-activity-pick-filter placeholder="Filter tasks" value="${escapeHtml(ui.pickerQuery)}" spellcheck="false" autocomplete="off"></label><div class="activity-pick-list" role="listbox">${rows || `<p class="code-muted activity-pick-empty">${m.tasks.length ? "No task matches." : "No task has activity in this range."}</p>`}</div><div class="activity-pick-foot"><span>${new Date(start).getHours() ? "7a" : "12a"}</span><span>now</span></div></div>`;
 }
@@ -304,7 +313,7 @@ function taskButton(m) {
   const title = entry?.doc?.task.title || ui.model?.all.find((row) => row.task === ui.task)?.taskDoc?.task.title || "";
   const inner = ui.task
     ? `<i class="activity-task-dot" style="--lane:${entry?.color || "var(--quiet-text)"}"></i><span class="activity-pick-key">${escapeHtml(ui.task)}</span><span class="activity-task-name">${escapeHtml(title)}</span>`
-    : `${stroke("square-check")}<span class="activity-task-name">Task <span class="code-muted">(T)</span></span>`;
+    : `${stroke("square-check")}<span class="activity-task-name">Task <span class="code-muted">(${keyFor("activity", "task-picker")})</span></span>`;
   return `<span class="activity-task-anchor"><button type="button" class="activity-task-button" data-activity-picker-toggle aria-expanded="${ui.picker}" aria-pressed="${Boolean(ui.task)}">${inner}</button>${ui.task ? `<button type="button" class="activity-task-clear" data-activity-task-clear aria-label="Clear the task" data-tip="Show every task (Esc)">${glyph("x", "glyph")}</button>` : ""}${ui.picker ? pickerHtml(m) : ""}</span>`;
 }
 
@@ -327,7 +336,7 @@ function render() {
   const ranges = Object.entries(RANGES).map(([range, label]) => `<button type="button" data-activity-range="${range}" aria-pressed="${!ui.day && ui.range === range}">${label}</button>`).join("");
   const loading = [!ui.extras && "files", !ui.threads && "chats", !ui.issues && issuesOn() && "issues", !ui.prs && "PRs"].filter(Boolean);
   const focused = document.activeElement?.matches("[data-activity-filter]") ? "[data-activity-filter]" : document.activeElement?.matches("[data-activity-pick-filter]") ? "[data-activity-pick-filter]" : "";
-  const toolbar = `<div class="activity-toolbar" data-region="toolbar"><div class="code-segment activity-types">${tabs}</div>${taskButton(m)}<label class="code-filter"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.search}</svg><input type="search" data-activity-filter placeholder="Filter  (F)" value="${escapeHtml(ui.query)}" spellcheck="false" autocomplete="off"></label><div class="code-segment">${ranges}</div><span class="code-muted activity-status">${loading.length ? `Loading ${loading.join(", ")}…` : ui.day ? `${new Date(`${ui.day}T12:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })} · <button type="button" class="activity-clear-day" data-activity-day-clear>clear day</button>` : ""}</span></div>`;
+  const toolbar = `<div class="activity-toolbar" data-region="toolbar"><div class="code-segment activity-types">${tabs}</div>${taskButton(m)}<div class="code-segment activity-done"><button type="button" data-activity-done aria-pressed="${ui.done}" data-tip="${ui.done ? "Hide" : "Show"} completed tasks (${keyFor("activity", "toggle-done")})">Done <span class="code-count">${m.doneCount}</span></button></div><label class="code-filter"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.search}</svg><input type="search" data-activity-filter placeholder="Filter  (F)" value="${escapeHtml(ui.query)}" spellcheck="false" autocomplete="off"></label><div class="code-segment">${ranges}</div><span class="code-muted activity-status">${loading.length ? `Loading ${loading.join(", ")}…` : ui.day ? `${new Date(`${ui.day}T12:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })} · <button type="button" class="activity-clear-day" data-activity-day-clear>clear day</button>` : ""}</span></div>`;
   const days = new Map();
   ui.visible.forEach((row, index) => { const label = dayLabel(row.at); if (!days.has(label)) days.set(label, []); days.get(label).push([row, index]); });
   const head = `<thead><tr><th>When</th><th></th><th>Task</th><th></th><th>What happened</th><th>State</th></tr></thead>`;
@@ -370,7 +379,7 @@ function render() {
 
 const selectedRow = () => ui.visible.find((row) => row.id === ui.sel) || ui.model?.all.find((row) => row.id === ui.sel);
 // With nothing selected the inspector shows the task in focus: the filtered task, else the most recently active one.
-const focusTask = (m = ui.model) => ui.task || m?.tasks[0]?.id || "";
+const focusTask = (m = ui.model) => ui.task || m?.open[0]?.id || "";
 const tools = (open, external, copy) => `<span class="code-side-tools">${iconButton("expand", `${open} (Enter)`, "data-activity-expand")}${external ? `<a class="code-icon-button" href="${escapeHtml(external)}" target="_blank" rel="noreferrer" data-tip="Open in a new tab (O)" aria-label="Open in a new tab">${icon("external")}</a>` : ""}${iconButton("copy", "Copy link (Y)", `data-activity-copy="${escapeHtml(copy)}"`)}</span>`;
 
 function renderInspector() {
@@ -384,7 +393,7 @@ function renderInspector() {
     // Diagrams only, nothing selected: the newest drawing itself, for "a diagram just landed".
     if (!ui.sel && ui.type === "diagrams" && ui.visible[0]) { pane.innerHTML = diagramPanel(ui.visible[0]); ui.inspected = `|diagram:${ui.visible[0].id}`; return; }
     if (task && !ui.sel) { ui.taskPanelOpen = task; pane.innerHTML = taskPanel(task, ui.model); fadeIn(pane, 140); return; }
-    pane.innerHTML = `<p class="code-detail-empty">Select a row to read it here.<br><br><kbd>J</kbd><kbd>K</kbd> move · <kbd>Enter</kbd> open · <kbd>T</kbd> pick a task · <kbd>1</kbd>–<kbd>5</kbd> a lane's task · <kbd>F</kbd> filter · <kbd>←</kbd><kbd>→</kbd> day · <kbd>Esc</kbd> clear</p>`;
+    pane.innerHTML = `<p class="code-detail-empty">Select a row to read it here.<br><br><kbd>J</kbd><kbd>K</kbd> move · <kbd>Enter</kbd> open · <kbd>${keyFor("activity", "task-picker")}</kbd> pick a task · <kbd>1</kbd>–<kbd>5</kbd> a lane's task · <kbd>F</kbd> filter · <kbd>←</kbd><kbd>→</kbd> day · <kbd>Esc</kbd> clear</p>`;
     return;
   }
   const panel = () => row.type === "diagrams" ? diagramPanel(row) : row.slack ? threadDetail(row.slack) : row.type === "asked" ? chatPanel(row) : row.type === "fold" || row.type === "tasks" ? taskPanel(row.task, ui.model, row) : row.doc ? docPanel(row) : row.pr ? prPanel(row) : issueInspector(row.issue.key) || `<p class="code-muted">Loading issue…</p>`;
@@ -409,7 +418,7 @@ function taskPanel(id, m, from = null) {
   const [start] = window_();
   const updates = (ui.extras?.updates?.[id] || []).filter((update) => dayStart(update.date) >= dayStart(localDay(start)));
   const rangeWord = ui.day ? "that day" : ui.range === "day" ? "today" : `in ${RANGES[ui.range]}`;
-  const item = (row, iconHtml, extra = "") => `<button type="button" class="activity-stream-item${row.id === ui.sel ? " is-on" : ""}" data-activity-select="${escapeHtml(row.id)}">${iconHtml}<span class="activity-stream-text">${escapeHtml(row.title)}</span>${extra}<span class="activity-stream-ago">${ago(row.at)}</span></button>`;
+  const item = (row, iconHtml, extra = "") => `<button type="button" class="activity-stream-item${row.id === ui.sel ? " is-on" : ""}" data-activity-select="${escapeHtml(row.id)}"${row.thread ? ` data-activity-ask="${escapeHtml(row.id)}"` : ""}>${iconHtml}<span class="activity-stream-text">${escapeHtml(row.title)}</span>${extra}<span class="activity-stream-ago">${ago(row.at)}</span></button>`;
   const more = (list, limit) => list.length > limit ? `<p class="code-muted activity-stream-more">+${list.length - limit} more</p>` : "";
   const section = (label, count, body) => `<section class="activity-stream-section"><h4>${label} <span>${count}</span></h4>${body || '<p class="code-muted activity-stream-none">–</p>'}</section>`;
   const head = `<div class="code-detail-head activity-stream-head"><i class="activity-task-dot" style="--lane:${entry?.color || "var(--quiet-text)"}"></i><div class="activity-stream-title"><h3>${escapeHtml(task?.title || id)}</h3><p class="code-muted">${escapeHtml(id)}${task?.status ? ` · ${escapeHtml(task.status)}` : ""}${entry ? ` · last touched ${ago(entry.last)} ago` : ""}</p></div>${doc ? tools("Open task", "", new URL(documentHref(doc.path, ""), location.href).href) : ""}</div>`;
@@ -543,7 +552,7 @@ export function renderActivityPage(container, documents, { openDocument, openDia
   Object.assign(ui, { host: container, documents, ...(openDocument ? { openDocument } : {}), ...(openDiagram ? { openDiagram } : {}) });
   if (fresh) {
     const type = params.get("type") || params.get("source") || "all";
-    Object.assign(ui, { type: type in SOURCES ? type : "all", task: /^TASK-\d{4}$/.test(params.get("task") || "") ? params.get("task") : "", range: params.get("range") in RANGES ? params.get("range") : "day", day: /^\d{4}-\d{2}-\d{2}$/.test(params.get("day") || "") ? params.get("day") : "", query: params.get("q") || "", sel: params.get("sel") || "", inspected: null, picker: false, limit: 0 });
+    Object.assign(ui, { type: type in SOURCES ? type : "all", task: /^TASK-\d{4}$/.test(params.get("task") || "") ? params.get("task") : "", range: params.get("range") in RANGES ? params.get("range") : "day", day: /^\d{4}-\d{2}-\d{2}$/.test(params.get("day") || "") ? params.get("day") : "", query: params.get("q") || "", done: params.get("done") === "1", sel: params.get("sel") || "", inspected: null, picker: false, limit: 0 });
     container.innerHTML = "";
   }
   render();
@@ -572,6 +581,87 @@ function refresh() {
   if (config().slack.codex?.length) fetch("/api/slack").then((response) => response.json()).then((data) => { ui.slack = data; render(); }).catch(() => {});
 }
 
+// ---------- the You asked hover card: your own words from the chat, one hover away ----------
+
+const asks = new Map();
+let askCard = null;
+let askFor = null;
+let askTimer = 0;
+const askKey = (thread) => thread.session || sessionKey(thread.url || "");
+
+function askBox() {
+  if (askCard) return askCard;
+  askCard = Object.assign(document.body.appendChild(document.createElement("div")), { className: "hover-card activity-ask-card", popover: "manual" });
+  askCard.addEventListener("pointerenter", () => window.clearTimeout(askTimer));
+  askCard.addEventListener("pointerleave", () => hideAskSoon());
+  askCard.addEventListener("click", () => { const row = ui.model?.all.find((candidate) => candidate.id === askCard.dataset.row); hideAsk(); if (row) openFull(row); });
+  return askCard;
+}
+// Your words as you typed them: harness wrappers (system reminders, pasted-content tags) and image placeholders go;
+// what you pasted stays.
+const askText = (text) => text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").replace(/<\/?pasted_content[^>]*>/g, "").replace(/^\s*\[image(?: #?\d+)?\]\s*$/gim, "").replace(/\n{3,}/g, "\n\n").trim() || text;
+function hideAsk() { window.clearTimeout(askTimer); askFor = null; if (askCard?.matches(":popover-open")) askCard.hidePopover(); }
+function hideAskSoon() { window.clearTimeout(askTimer); askTimer = window.setTimeout(hideAsk, 160); }
+
+function fillAsk(row) {
+  const box = askBox();
+  box.dataset.row = row.id;
+  const thread = row.thread;
+  const [stage, tone] = threadStage(thread);
+  const asked = asks.get(askKey(thread));
+  const head = `<div class="hover-card-head">${TYPE_ICONS.asked}<span class="hover-card-name">You asked · ${escapeHtml(thread.provider)} · ${clock(thread.startedAt || thread.updatedAt)}</span>${stage ? `<span class="hover-card-state activity-ask-stage is-${tone}">${escapeHtml(stage)}</span>` : ""}</div><div class="hover-card-title">${escapeHtml(row.title)}</div>`;
+  const message = (entry, cls) => `<div class="markdown activity-ask-text ${cls}">${renderMarkdown(askText(entry.text))}</div>`;
+  const hint = `<div class="hover-card-hint">Click opens the session’s log</div>`;
+  box.innerHTML = !asked ? `${head}<div class="hover-card-skeleton"></div><div class="hover-card-skeleton"></div><div class="hover-card-skeleton"></div>${hint}`
+    : asked.error || !asked.first ? `${head}<div class="hover-card-line is-wrap">${escapeHtml(asked.error || "No message of yours in this log.")}</div>`
+    : `${head}${message(asked.first, "is-first")}${asked.latest ? `<div class="activity-ask-label">Latest of ${asked.count} messages · ${ago(asked.latest.t)} ago</div>${message(asked.latest, "is-latest")}` : ""}${hint}`;
+}
+
+function placeAsk(anchor) {
+  const box = askBox();
+  if (!box.matches(":popover-open")) box.showPopover();
+  const rect = (anchor.closest("tr, .activity-stream-item") || anchor).getBoundingClientRect(); // under the whole row, not over its second line
+  const left = anchor.getBoundingClientRect().left;
+  const size = box.getBoundingClientRect();
+  box.style.left = `${Math.max(12, Math.min(left, innerWidth - size.width - 12))}px`;
+  box.style.top = `${rect.bottom + 6 + size.height > innerHeight ? Math.max(12, rect.top - size.height - 6) : rect.bottom + 6}px`;
+}
+
+async function showAsk(anchor) {
+  const row = ui.model?.all.find((candidate) => candidate.id === anchor.dataset.activityAsk);
+  const key = row?.thread && askKey(row.thread);
+  if (!key) return;
+  askFor = anchor;
+  fillAsk(row);
+  placeAsk(anchor);
+  if (asks.has(key)) return;
+  try {
+    const response = await fetch(`/api/chat-asks?${new URLSearchParams({ key })}`);
+    const body = await response.json();
+    asks.set(key, response.ok ? body : { error: body.error || "No log for this chat." });
+  } catch { asks.set(key, { error: "Could not read the chat’s log." }); }
+  if (askFor === anchor && anchor.isConnected) { fillAsk(row); placeAsk(anchor); }
+}
+
+document.addEventListener("pointerover", (event) => {
+  if (!live()) return;
+  const anchor = event.target.closest?.("[data-activity-ask]");
+  if (!anchor) { if (askFor && !event.target.closest?.(".activity-ask-card")) hideAskSoon(); return; }
+  if (anchor === askFor) { window.clearTimeout(askTimer); return; }
+  window.clearTimeout(askTimer);
+  askTimer = window.setTimeout(() => showAsk(anchor), askCard?.matches(":popover-open") ? 0 : 450); // a passing pointer opens nothing
+});
+document.addEventListener("focusin", (event) => { const anchor = live() && event.target.closest?.("[data-activity-ask]"); if (anchor) showAsk(anchor); else if (askFor) hideAsk(); });
+document.addEventListener("keydown", (event) => { if (event.key === "Escape" && askFor) hideAsk(); }, true);
+document.addEventListener("scroll", () => { if (askFor) hideAsk(); }, true);
+
+function toggleDone() {
+  ui.done = !ui.done;
+  ui.limit = PAGE;
+  syncUrl();
+  render();
+}
+
 const live = () => ui.host?.isConnected && ui.host.querySelector(".activity-surface");
 
 document.addEventListener("click", (event) => {
@@ -594,6 +684,7 @@ document.addEventListener("click", (event) => {
     return;
   }
   if (event.target.closest("[data-activity-more]")) { ui.limit += PAGE; return render(); }
+  if (event.target.closest("[data-activity-done]")) return toggleDone();
   const key = event.target.closest("[data-activity-task]");
   if (key) return setTask(key.dataset.activityTask);
   const control = event.target.closest("[data-activity-type], [data-activity-range], [data-activity-day-clear]");
@@ -641,7 +732,7 @@ window.addEventListener("keydown", (event) => {
   if (ui.picker) {
     const list = ui.pickerList || [];
     const handled = { arrowdown: () => { ui.pickerAt = Math.min(list.length - 1, ui.pickerAt + 1); render(); }, arrowup: () => { ui.pickerAt = Math.max(0, ui.pickerAt - 1); render(); }, enter: () => list[ui.pickerAt] && setTask(list[ui.pickerAt]), escape: () => togglePicker(false) }[key];
-    if (!handled && /^[1-5]$/.test(key) && !ui.pickerQuery) { const entry = ui.model?.tasks[Number(key) - 1]; if (entry) { event.preventDefault(); setTask(entry.id); } return; }
+    if (!handled && /^[1-5]$/.test(key) && !ui.pickerQuery) { const entry = ui.model?.open[Number(key) - 1]; if (entry) { event.preventDefault(); setTask(entry.id); } return; }
     if (handled) { event.preventDefault(); event.stopPropagation(); handled(); }
     return;
   }
@@ -653,17 +744,19 @@ window.addEventListener("keydown", (event) => {
   }
   const row = selectedRow();
   const actions = {
-    j: () => move(1), arrowdown: () => move(1), k: () => move(-1), arrowup: () => move(-1),
-    arrowleft: () => stepDay(-1), arrowright: () => stepDay(1),
-    enter: () => openFull(),
-    t: () => togglePicker(true),
-    f: () => ui.host.querySelector("[data-activity-filter]")?.focus(),
-    o: () => row && linkOf(row) && window.open(linkOf(row), "_blank", "noreferrer"),
-    y: () => row && linkOf(row) && navigator.clipboard.writeText(linkOf(row)),
-    escape: () => { if (ui.sel) { ui.sel = ""; syncUrl(); for (const tr of ui.host.querySelectorAll("[data-activity-id]")) tr.setAttribute("aria-selected", "false"); return renderInspector(); } if (!ui.day && !ui.query && !ui.task && ui.type === "all") return; Object.assign(ui, { day: "", query: "", task: "", type: "all" }); loadExtras(); syncUrl(); render(); },
+    next: () => move(1), previous: () => move(-1),
+    "previous-day": () => stepDay(-1), "next-day": () => stepDay(1),
+    open: () => openFull(),
+    "task-picker": () => togglePicker(true),
+    "toggle-done": () => toggleDone(),
+    filter: () => ui.host.querySelector("[data-activity-filter]")?.focus(),
+    "open-tab": () => row && linkOf(row) && window.open(linkOf(row), "_blank", "noreferrer"),
+    copy: () => row && linkOf(row) && navigator.clipboard.writeText(linkOf(row)),
+    clear: () => { if (ui.sel) { ui.sel = ""; syncUrl(); for (const tr of ui.host.querySelectorAll("[data-activity-id]")) tr.setAttribute("aria-selected", "false"); return renderInspector(); } if (!ui.day && !ui.query && !ui.task && ui.type === "all") return; Object.assign(ui, { day: "", query: "", task: "", type: "all" }); loadExtras(); syncUrl(); render(); },
   };
-  if (/^[1-5]$/.test(key)) { const entry = ui.task ? null : ui.model?.lanes[Number(key) - 1]; if (entry) { event.preventDefault(); setTask(entry.id); } return; }
-  const action = actions[key];
+  const id = pageAction("activity", key); // every key is declared in public/shortcuts.js
+  if (id === "lane") { const entry = ui.task ? null : ui.model?.lanes[Number(key) - 1]; if (entry) { event.preventDefault(); setTask(entry.id); } return; }
+  const action = actions[id];
   if (!action) return;
   event.preventDefault();
   event.stopPropagation(); // J/K jump document sections elsewhere; here they walk the list
