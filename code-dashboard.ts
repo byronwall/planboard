@@ -36,6 +36,12 @@ const NOTE_PROMPTS = { "notes-post": notePrompt("pr-notes-post"), "notes-work": 
 
 // Conversation comments, line comments and review summaries from GitHub's REST API, oldest first. Reviews with no
 // text (a bare approval) are left out; bots are flagged, not dropped, so the overview can hide them by default.
+// Files, lines added and lines deleted from git's `--shortstat` line ("3 files changed, 8 insertions(+), 1 deletion(-)").
+export function shortstat(stat: string) {
+  const num = (pattern: RegExp) => Number(stat.match(pattern)?.[1] || 0);
+  return { files: num(/(\d+) files? changed/), additions: num(/(\d+) insertion/), deletions: num(/(\d+) deletion/) };
+}
+
 export function prDiscussion(issueComments: any[], lineComments: any[], reviews: any[]) {
   const entry = (kind: string, item: any, at: string) => ({
     id: `${kind}-${item.id}`, kind, author: item.user?.login || "", bot: item.user?.type === "Bot" || /\[bot\]$|copilot/i.test(item.user?.login || ""),
@@ -518,10 +524,12 @@ export function createCodeDashboard(root: string) {
     await knownWorktree(path);
     const tree = lastWorktrees.find((candidate) => candidate.path === path);
     const base = tree?.main ? "HEAD" : `HEAD --not origin/${baseBranch(tree)}`;
-    const log = await git(path, ["log", "-100", "--format=%H%x1f%ct%x1f%an%x1f%s", ...base.split(" ")]).catch(() => "");
-    const commits = log.trim().split("\n").filter(Boolean).map((line) => {
-      const [sha, time, author, subject] = line.split("\x1f");
-      return { sha, time: Number(time) * 1000, author, subject };
+    // One record per commit (\x1e), its fields split by \x1f, then git's --shortstat line for the commit's size.
+    const log = await git(path, ["log", "-100", "--shortstat", "--format=%x1e%H%x1f%ct%x1f%an%x1f%ae%x1f%s", ...base.split(" ")]).catch(() => "");
+    const commits = log.split("\x1e").filter((record) => record.trim()).map((record) => {
+      const [head, ...rest] = record.split("\n");
+      const [sha, time, author, email, subject] = head.split("\x1f");
+      return { sha, time: Number(time) * 1000, author, email, subject, ...shortstat(rest.join(" ")) };
     });
     // Ignored files that look hand-made (notes, env overrides, scratch output), minus dependency and build caches.
     const generated = /(^|\/)(node_modules|__pycache__|\.venv|venv|dist|build|\.turbo|\.next|coverage|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.cache|\.parcel-cache|\.svelte-kit|\.vite|out|target|[^/]+\.egg-info)\/$|\.pyc$|\.DS_Store$|\.tsbuildinfo$/;
@@ -608,9 +616,10 @@ export function createCodeDashboard(root: string) {
   async function loadPrDetail(slug: string, number: number) {
     const fields = "body,files,commits,title,url,state,author,isCrossRepository,headRefName,baseRefName,headRefOid,baseRefOid,isDraft,reviewDecision,additions,deletions,createdAt,updatedAt,mergedAt";
     const api = (path: string) => exec("gh", ["api", "--paginate", "--slurp", `repos/${slug}/${path}`], { maxBuffer: 32 << 20 }).then(({ stdout }) => JSON.parse(stdout).flat(), () => []);
-    const [{ stdout }, issueComments, lineComments, reviews] = await Promise.all([
+    const [{ stdout }, issueComments, lineComments, reviews, sizes] = await Promise.all([
       exec("gh", ["pr", "view", String(number), "-R", slug, "--json", fields], { maxBuffer: 32 << 20 }),
       api(`issues/${number}/comments`), api(`pulls/${number}/comments`), api(`pulls/${number}/reviews`),
+      commitSizes(slug, number),
     ]);
     const pr = JSON.parse(stdout);
     return {
@@ -621,8 +630,26 @@ export function createCodeDashboard(root: string) {
       discussion: prDiscussion(issueComments, lineComments, reviews),
       files: (pr.files || []).map((file: any) => ({ path: file.path, additions: file.additions, deletions: file.deletions })),
       // Oldest first, full SHAs, so the PR overlay can walk them in order and fetch each diff.
-      commits: (pr.commits || []).map((commit: any) => ({ sha: commit.oid, subject: commit.messageHeadline, time: new Date(commit.committedDate).getTime(), author: commit.authors?.[0]?.login || commit.authors?.[0]?.name || "" })),
+      commits: (pr.commits || []).map((commit: any) => ({
+        sha: commit.oid, subject: commit.messageHeadline, time: new Date(commit.committedDate).getTime(),
+        author: commit.authors?.[0]?.login || commit.authors?.[0]?.name || "", login: commit.authors?.[0]?.login || "", name: commit.authors?.[0]?.name || "", email: commit.authors?.[0]?.email || "",
+        ...sizes.get(commit.oid),
+      })),
     };
+  }
+
+  // Lines added and deleted by each of a PR's commits, which `gh pr view --json commits` leaves out. An empty map
+  // when GitHub can't answer, so the overlay lists the commits without sizes rather than failing.
+  async function commitSizes(slug: string, number: number) {
+    const [owner, name] = slug.split("/");
+    const query = `query($owner:String!,$name:String!,$number:Int!,$endCursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){commits(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{commit{oid additions deletions}}}}}}`;
+    const sizes = new Map<string, { additions: number; deletions: number }>();
+    const { stdout } = await exec("gh", ["api", "graphql", "--paginate", "-F", `owner=${owner}`, "-F", `name=${name}`, "-F", `number=${number}`, "-f", `query=${query}`], { maxBuffer: 32 << 20 }).catch(() => ({ stdout: "" }));
+    // --paginate concatenates one JSON document per page
+    for (const page of stdout.replace(/}\s*{"data"/g, '}\n{"data"').split("\n").filter(Boolean)) {
+      for (const { commit } of JSON.parse(page).data?.repository?.pullRequest?.commits?.nodes || []) sizes.set(commit.oid, { additions: commit.additions, deletions: commit.deletions });
+    }
+    return sizes;
   }
 
   // A blank session rooted in the worktree; Codex needs some prompt text, so it gets the branch as context.
@@ -742,11 +769,9 @@ export function createCodeDashboard(root: string) {
         const [sha, time, author, email, subject, ref] = head.split("\x1f");
         if (seen.has(sha)) return [];
         seen.add(sha);
-        const stat = rest.join(" ");
-        const num = (pattern: RegExp) => Number(stat.match(pattern)?.[1] || 0);
         const branch = (ref || "").replace(/^refs\/heads\//, "");
         const tree = lastWorktrees.find((candidate) => candidate.repo === repo && candidate.branch === branch);
-        return [{ repo, slug, sha, time: Number(time) * 1000, author, email, subject, branch, worktree: tree?.path || "", files: num(/(\d+) files? changed/), additions: num(/(\d+) insertion/), deletions: num(/(\d+) deletion/) }];
+        return [{ repo, slug, sha, time: Number(time) * 1000, author, email, subject, branch, worktree: tree?.path || "", ...shortstat(rest.join(" ")) }];
       });
     }));
     const all = lists.flat().sort((a, b) => b.time - a.time).slice(0, LIMIT * 2);
@@ -846,9 +871,7 @@ export function createCodeDashboard(root: string) {
     if (local !== null) {
       const [head, ...rest] = local.trim().split("\n");
       const [full, subject, author, time] = head.split("\x1f");
-      const stat = rest.join(" ");
-      const num = (pattern: RegExp) => Number(stat.match(pattern)?.[1] || 0);
-      return { sha: full, subject, author, time: Number(time) * 1000, files: num(/(\d+) files? changed/), additions: num(/(\d+) insertion/), deletions: num(/(\d+) deletion/), local: true, ...await context };
+      return { sha: full, subject, author, time: Number(time) * 1000, ...shortstat(rest.join(" ")), local: true, ...await context };
     }
     if (!slug) throw new Error("Commit not found.");
     const commit = JSON.parse(await gh(["api", `repos/${slug}/commits/${sha}`]).catch(() => { throw new Error(`${sha.slice(0, 8)} is not in a local checkout or on GitHub (${slug}).`); }));

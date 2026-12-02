@@ -2161,6 +2161,12 @@ nav.code-diff-scopes .code-diff-scope { grid-template-columns: auto minmax(0, 1f
 .code-diff-scope:active { scale: .99; }
 .code-diff-scope > b { min-width: 1.4em; color: var(--quiet-text); font-size: .7rem; font-weight: 600; text-align: right; }
 .code-diff-scope code { color: var(--quiet-text); font-size: .68rem; }
+.code-diff-commits .code-diff-scope { grid-template-columns: auto auto minmax(0, 1fr) auto; align-items: start; }
+.code-diff-commits .code-diff-scope > b { line-height: 1.45; }
+.code-commit-who { flex: none; display: inline-flex; }
+.code-commit-meta { display: flex; flex-direction: column; align-items: flex-end; gap: 1px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.code-commit-size { display: flex; gap: 4px; font-size: .68rem; font-weight: 600; }
+.code-commit-size .code-add { color: var(--pass); } .code-commit-size .code-del { color: var(--fail); }
 .code-diff-stack-item { flex: none; display: inline-flex; align-items: center; border: 0; background: none; padding: 0; color: var(--action-ink); font: inherit; white-space: nowrap; cursor: pointer; }
 .code-diff-stack-item:hover { text-decoration: underline; }
 .code-diff-section > .code-diff-file-head { position: sticky; top: 0; z-index: 1; padding-left: 6px; }

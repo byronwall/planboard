@@ -13,7 +13,7 @@ export const TABS = { prs: "Pull requests", worktrees: "Worktrees", commits: "Co
 const HOUR = 3_600_000;
 const DAY = 24 * HOUR;
 const ui = {
-  tab: "prs", data: null, filter: "", treeScope: "all", treeGroup: "changed", prScope: "all", prState: "open", prSort: "updated", hideDrafts: false, failingOnly: false,
+  tab: "prs", data: null, filter: "", treeScope: "all", treeGroup: "changed", prScope: "all", prState: "open", prSort: "updated", hideDrafts: false, failingOnly: false, readyOnly: false,
   showKeep: false, openDescriptions: new Set(), selected: new Set(), removed: new Set(), removing: null, poll: 0, sel: "", detail: new Map(),
   commitScope: "local", commits: new Map(), detailErrors: new Map(), branches: new Set(), prefixes: new Set(), branchQuery: "", branchActive: 0,
   authors: new Set(), authorQuery: "", authorActive: 0, repos: new Set(), runLogs: new Map(),
@@ -304,6 +304,7 @@ function emptyState(noun) {
     ui.tab === "prs" && ui.prState !== "done" && ui.prScope !== "all" && scopes[ui.prScope],
     ui.tab === "prs" && ui.prState !== "done" && ui.hideDrafts && "no drafts",
     ui.tab === "prs" && ui.prState !== "done" && ui.failingOnly && "failing CI",
+    ui.tab === "prs" && ui.prState !== "done" && ui.readyOnly && "ready to merge",
     ui.tab === "worktrees" && ui.treeScope !== "all" && scopes[ui.treeScope],
     ui.tab === "commits" && (ui.branches.size || ui.prefixes.size) && "picked branches",
     ui.repos.size && (ui.repos.size === 1 ? [...ui.repos][0] : "picked repos"),
@@ -360,6 +361,7 @@ function visiblePrs() {
     .filter(repoFilter)
     .filter((pr) => ui.prState === "done" || !(ui.hideDrafts && pr.draft))
     .filter((pr) => ui.prState === "done" || !ui.failingOnly || ["FAILURE", "ERROR"].includes(pr.ci))
+    .filter((pr) => ui.prState === "done" || !ui.readyOnly || readyToMerge(pr))
     .filter((pr) => matches(`#${pr.number} ${pr.number} ${pr.title} ${pr.author} ${pr.branch} ${(pr.labels || []).map((label) => label.name).join(" ")}`))
     .sort(sorts[ui.prSort] || sorts.updated);
 }
@@ -492,6 +494,8 @@ function nextStep(pr) {
   if (people.length) return ["wait", `Waiting on ${people.map(personName).join(", ")}`];
   return ["none", "No reviewer yet"];
 }
+// Mergeable now: the Merge move (approved, not a draft, no conflicts, not waiting on a stack parent) with checks green or none.
+const readyToMerge = (pr) => nextStep(pr)[0] === "merge" && !["PENDING", "EXPECTED"].includes(pr.ci);
 // A stack sits in the column of whoever moves its bottom PR next: the reviewer it waits on, else its author.
 // Stacks untouched for two weeks leave the board for the Idle strip under it, so parked work doesn't crowd today's moves.
 const IDLE = 14 * DAY;
@@ -1546,7 +1550,14 @@ function prPlanning(slug, number, pr) {
   const keys = new Set((`${pr.title || ""} ${pr.branch || ""}`.toUpperCase().match(/(?<![A-Z0-9])[A-Z][A-Z0-9]*-\d+(?!\d)/g) || []));
   return planningSection("Linked", planning.documents().filter((doc) => doc.pullRequests?.includes(ref) || doc.issueKeys?.some((key) => keys.has(key))));
 }
-const scopeCommits = (commits) => `<ol class="code-diff-scopes code-diff-commits">${commits.map((commit, index) => `<li>${scopeButton(commit.sha, `<b>${index + 1}</b><span>${escapeHtml(commit.subject)}</span>`, `<code>${commit.sha.slice(0, 7)}</code>`)}</li>`).join("")}</ol>`;
+// A commit row: its place in the list, who wrote it, the subject, and its short SHA over its size (when known).
+const commitAuthor = (commit) => {
+  const name = commit.name || commit.author || commit.login || "";
+  return `<span class="code-commit-who" data-tip="${escapeHtml(name && commit.login && commit.login !== name ? `${name} (${commit.login})` : name || "Unknown author")}">${avatar(commit.login || "", name, commit.email || "")}</span>`;
+};
+const commitSize = (commit) => commit.additions === undefined || commit.files === 0 ? ""
+  : `<span class="code-commit-size" data-tip="+${commit.additions.toLocaleString()} −${commit.deletions.toLocaleString()} lines${commit.files ? ` · ${commit.files.toLocaleString()} ${commit.files === 1 ? "file" : "files"}` : ""}"><span class="code-add">+${compact.format(commit.additions)}</span><span class="code-del">−${compact.format(commit.deletions)}</span></span>`;
+const scopeCommits = (commits) => `<ol class="code-diff-scopes code-diff-commits">${commits.map((commit, index) => `<li>${scopeButton(commit.sha, `<b>${index + 1}</b>${commitAuthor(commit)}<span>${escapeHtml(commit.subject)}</span>`, `<span class="code-commit-meta"><code>${commit.sha.slice(0, 7)}</code>${commitSize(commit)}</span>`)}</li>`).join("")}</ol>`;
 
 function prStatus(pr) {
   const ci = CI_LABELS[pr.ci];
@@ -2773,7 +2784,7 @@ function toolbar() {
     + (done ? "" : segment("data-code-pr-layout", ui.prLayout, { list: "List", stacks: "Stacks" }))
     + (done || ui.prLayout !== "stacks" ? "" : boardControls())
     + segment("data-code-sort", ui.prSort, { updated: done ? "Closed" : "Updated", created: "Oldest", size: "Largest" })
-    + (done ? "" : `<label class="code-check"><input type="checkbox" data-code-drafts ${ui.hideDrafts ? "checked" : ""}> No drafts</label><label class="code-check"><input type="checkbox" data-code-failing ${ui.failingOnly ? "checked" : ""}> Failing CI${count(ui.data.prs.filter((pr) => ["FAILURE", "ERROR"].includes(pr.ci)).length)}</label>`);
+    + (done ? "" : `<label class="code-check"><input type="checkbox" data-code-drafts ${ui.hideDrafts ? "checked" : ""}> No drafts</label><label class="code-check"><input type="checkbox" data-code-failing ${ui.failingOnly ? "checked" : ""}> Failing CI${count(ui.data.prs.filter((pr) => ["FAILURE", "ERROR"].includes(pr.ci)).length)}</label><label class="code-check" data-tip="Approved, not a draft, no conflicts, checks green, and not waiting on a stack parent"><input type="checkbox" data-code-ready ${ui.readyOnly ? "checked" : ""}> Ready to merge${count(ui.data.prs.filter(readyToMerge).length)}</label>`);
   if (ui.tab === "commits") controls = commitControls();
   if (ui.tab === "cleanup") controls = cleanupControls();
   controls = repoTrigger() + controls;
@@ -3045,7 +3056,7 @@ function syncUrl() {
 }
 
 function resetFilters() {
-  Object.assign(ui, { filter: "", treeScope: "all", prScope: "all", hideDrafts: false, failingOnly: false, boardMove: "all", stackedOnly: false });
+  Object.assign(ui, { filter: "", treeScope: "all", prScope: "all", hideDrafts: false, failingOnly: false, readyOnly: false, boardMove: "all", stackedOnly: false });
   ui.branches.clear(); ui.prefixes.clear(); ui.authors.clear(); ui.repos.clear(); syncUrl();
   const input = host?.querySelector("[data-code-filter]");
   if (input) input.value = "";
@@ -3195,6 +3206,7 @@ async function handleClick(event) {
     if (dataset.codeSort) { ui.prSort = dataset.codeSort; return render({ animate: true }); }
     if ("codeDrafts" in dataset) { ui.hideDrafts = target.checked; return render({ animate: true }); }
     if ("codeFailing" in dataset) { ui.failingOnly = target.checked; return render({ animate: true }); }
+    if ("codeReady" in dataset) { ui.readyOnly = target.checked; return render({ animate: true }); }
     if ("codeKeep" in dataset) { ui.showKeep = target.checked; return render({ animate: true }); }
     if ("codeRefresh" in dataset) { target.classList.add("is-spinning"); return load(true); }
     if (dataset.codeSelect) { target.checked ? ui.selected.add(dataset.codeSelect) : ui.selected.delete(dataset.codeSelect); return render(); }
