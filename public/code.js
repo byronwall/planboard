@@ -365,6 +365,13 @@ function visiblePrs() {
     .filter((pr) => matches(`#${pr.number} ${pr.number} ${pr.title} ${pr.author} ${pr.branch} ${(pr.labels || []).map((label) => label.name).join(" ")}`))
     .sort(sorts[ui.prSort] || sorts.updated);
 }
+// How many PRs the list would show with `patch` applied to the current filters, so each toggle's count answers
+// "what would I see if I picked this" under the search, author, repo and other toggles already set.
+function facetCount(patch) {
+  const saved = Object.fromEntries(Object.keys(patch).map((key) => [key, ui[key]]));
+  Object.assign(ui, patch);
+  try { return visiblePrs().length; } finally { Object.assign(ui, saved); }
+}
 
 // Stacked PRs: a PR whose base is another open PR's head branch sits on top of it, unless that head is the default
 // branch (a release PR from main would otherwise parent every PR against main).
@@ -2777,14 +2784,14 @@ function toolbar() {
     done: `Merged & closed${count((ui.data.donePrs || []).length)}`,
   })
     + (done ? "" : segment("data-code-scope", ui.prScope, {
-      all: `All${count(ui.data.prs.length)}`,
-      requested: `Review requested${count(ui.data.prs.filter((pr) => pr.requestedOfMe).length)}`,
+      all: `All${count(facetCount({ prScope: "all" }))}`,
+      requested: `Review requested${count(facetCount({ prScope: "requested" }))}`,
     }))
     + authorTrigger()
     + (done ? "" : segment("data-code-pr-layout", ui.prLayout, { list: "List", stacks: "Stacks" }))
     + (done || ui.prLayout !== "stacks" ? "" : boardControls())
     + segment("data-code-sort", ui.prSort, { updated: done ? "Closed" : "Updated", created: "Oldest", size: "Largest" })
-    + (done ? "" : `<label class="code-check"><input type="checkbox" data-code-drafts ${ui.hideDrafts ? "checked" : ""}> No drafts</label><label class="code-check"><input type="checkbox" data-code-failing ${ui.failingOnly ? "checked" : ""}> Failing CI${count(ui.data.prs.filter((pr) => ["FAILURE", "ERROR"].includes(pr.ci)).length)}</label><label class="code-check" data-tip="Approved, not a draft, no conflicts, checks green, and not waiting on a stack parent"><input type="checkbox" data-code-ready ${ui.readyOnly ? "checked" : ""}> Ready to merge${count(ui.data.prs.filter(readyToMerge).length)}</label>`);
+    + (done ? "" : `<label class="code-check"><input type="checkbox" data-code-drafts ${ui.hideDrafts ? "checked" : ""}> No drafts</label><label class="code-check"><input type="checkbox" data-code-failing ${ui.failingOnly ? "checked" : ""}> Failing CI${count(facetCount({ failingOnly: true }))}</label><label class="code-check" data-tip="Approved, not a draft, no conflicts, checks green, and not waiting on a stack parent"><input type="checkbox" data-code-ready ${ui.readyOnly ? "checked" : ""}> Ready to merge${count(facetCount({ readyOnly: true }))}</label>`);
   if (ui.tab === "commits") controls = commitControls();
   if (ui.tab === "cleanup") controls = cleanupControls();
   controls = repoTrigger() + controls;
