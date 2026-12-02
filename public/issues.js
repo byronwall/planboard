@@ -1,7 +1,7 @@
 import { escapeHtml, renderMarkdown } from "./markdown.js";
 import { GLYPHS } from "./icons.js";
 import { agentApp, agentName as appName, config, escapeRegExp } from "./config.js";
-import { ago, altKey, avatar, planning, planningSection, ciBadge, copied, copyPrompt, fadeIn, heat, hideTip, icon, iconButton, isSummonKey, openPrOverlay, openWorktreeOverlay, showTip, sideFacts, sideHead, sideStatus, when } from "./code.js";
+import { ago, altKey, avatar, planning, planningSection, ciBadge, copied, copyPrompt, fadeIn, heat, hideTip, icon, iconButton, isSummonKey, mentionPatterns, openPrOverlay, openWorktreeOverlay, showTip, sideFacts, sideHead, sideStatus, when } from "./code.js";
 import { announceClosed, createOverlay, setOverlayParams } from "./overlay.js";
 import { openNotePopover } from "./note-popover.js";
 
@@ -403,10 +403,12 @@ function codeSection(issue) {
 }
 
 const linkRow = (key, summary, status, category, label = "") => `<li><button type="button" class="issue-link-row" data-issue-open="${escapeHtml(key)}">${label ? `<span class="code-muted">${escapeHtml(label)}</span>` : ""}${byKey().has(key) ? typeIcon(byKey().get(key)) : ""}<code>${escapeHtml(keyLabel(key))}</code><span>${escapeHtml(summary)}</span><span class="code-tag issue-status issue-status-${escapeHtml(category)}">${escapeHtml(status)}</span></button></li>`;
-// Tasks first, then every other planning document that mentions this key (or a key it used to have).
+// Every task and planning document that mentions this key (or a key it used to have), canonical tasks first.
 function issuePlanning(issue) {
   const keys = [issue.key, ...aliasesFor(issue.key)].map((key) => key.replace(/^(linear|github):/, ""));
-  return planningSection("In planning", planning.documents().filter((doc) => doc.issueKeys?.some((key) => keys.includes(key))));
+  // Canonical: a task whose title names the key.
+  const canonical = (file) => (keys.some((key) => (file.task.title || "").toUpperCase().includes(key.toUpperCase())) ? 2 : 0);
+  return planningSection("In planning", planning.documents().filter((doc) => doc.issueKeys?.some((key) => keys.includes(key))), { id: `issue:${issue.key}`, ...mentionPatterns({ keys }), canonical });
 }
 function relationsSection(issue, overlay = false) {
   const children = childrenOf(issue.key).sort((a, b) => a.category.localeCompare(b.category) || byUpdated(a, b));

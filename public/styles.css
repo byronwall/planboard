@@ -2554,23 +2554,39 @@ a.issue-link-row { text-decoration: none; }
 .issue-link-row:hover { background: var(--hover-field); }
 /* Linked planning documents (planningSection in code.js): a task heads the documents filed under it, which sit
    indented beneath it with no repeated ID; daily plans and reference documents follow by title. */
-.planning-links { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; font-size: .78rem; }
-.planning-link, .planning-group-head { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; align-items: start; column-gap: 7px; padding: 3px 6px; margin-left: -6px; border-radius: 6px; }
-.planning-link { color: var(--body-ink); text-decoration: none; }
-.planning-link > svg, .planning-group-head > svg { width: 14px; height: 14px; margin-top: 1px; color: var(--quiet-text); }
-.planning-link-title { min-width: 0; overflow-wrap: anywhere; line-height: 1.35; }
-.planning-link-title code, .planning-group-head code { margin-right: 2px; color: var(--muted); font-size: .7rem; }
+.planning-links { display: grid; gap: 2px; margin: 0; padding: 0; list-style: none; font-size: .78rem; }
+.planning-link { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; align-items: start; column-gap: 7px; padding: 3px 6px; margin-left: -6px; border-radius: 6px; color: var(--body-ink); text-decoration: none; cursor: pointer; }
+.planning-link > svg { width: 14px; height: 14px; margin-top: 1px; color: var(--quiet-text); }
+.planning-link-title { display: grid; min-width: 0; overflow-wrap: anywhere; line-height: 1.35; }
+.planning-link-title code { margin-right: 2px; color: var(--muted); font-size: .7rem; }
+.planning-link-title small { color: var(--quiet-text); font-size: .68rem; font-variant-numeric: tabular-nums; }
 .planning-link-side { color: var(--quiet-text); font-size: .7rem; line-height: 1.9; white-space: nowrap; }
-.planning-group-head { color: var(--muted); }
-.planning-links > .is-child { position: relative; margin-left: 13px; }
-.planning-links > .is-child::before { content: ""; position: absolute; top: 0; bottom: 0; left: 0; width: 1px; background: var(--line); }
-.planning-links > .is-child .planning-link { margin-left: 0; padding-left: 8px; color: var(--body-ink); }
-.planning-links > .is-child .planning-link > svg { display: none; }
-.planning-links > .is-child .planning-link { grid-template-columns: minmax(0, 1fr) auto; }
-.planning-links > li:not(.is-child) + li:not(.is-child) { margin-top: 2px; }
 .planning-link:active { scale: .99; }
-.planning-link:focus-visible { outline: 2px solid var(--action); outline-offset: -2px; }
+.planning-link:focus-visible, .planning-more:focus-visible, .mention-card button:focus-visible { outline: 2px solid var(--action); outline-offset: -2px; }
 @media (hover: hover) { .planning-link:hover { background: var(--hover-field); } }
+.planning-more { margin: 2px 0 0 15px; border: 0; border-radius: 4px; background: none; padding: 2px 6px; color: var(--action); font: inherit; font-size: .74rem; cursor: pointer; }
+@media (hover: hover) { .planning-more:hover { background: var(--hover-field); } }
+.planning-more:active { scale: .97; }
+
+/* The Linked row's hover card: each document, then the sections that mention the PR or issue with the line itself. */
+.mention-card { inset: auto; margin: 0; width: 420px; max-width: calc(100vw - 24px); max-height: min(70vh, 560px); padding: 0; gap: 0; overflow: hidden; pointer-events: auto; grid-template-rows: auto minmax(0, 1fr) auto; }
+.mention-card:not(:popover-open) { display: none; }
+.mention-card > header { padding: 8px 12px 6px; border-bottom: 1px solid var(--line); color: var(--ink); font-weight: 600; line-height: 1.35; }
+.mention-card > header code { margin-right: 3px; color: var(--muted); font-size: .7rem; font-weight: 500; }
+.mention-card-body { display: grid; gap: 8px; overflow: auto; overscroll-behavior: contain; padding: 6px 6px 8px; }
+.mention-card section { display: grid; gap: 1px; }
+.mention-card .code-muted { margin: 0; padding: 2px 6px; font-size: .72rem; }
+.mention-doc, .mention-hit { display: grid; width: 100%; border: 0; border-radius: 5px; background: none; padding: 3px 6px; color: var(--body-ink); font: inherit; text-align: left; cursor: pointer; }
+.mention-doc { grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px; color: var(--ink); font-weight: 600; }
+.mention-doc span { color: var(--quiet-text); font-size: .68rem; font-weight: 400; white-space: nowrap; }
+.mention-hit { gap: 1px; padding-left: 12px; }
+.mention-hit b { color: var(--action-ink); font-size: .72rem; font-weight: 600; }
+.mention-hit b span { color: var(--quiet-text); font-weight: 400; }
+.mention-hit > span { color: var(--muted); font-size: .74rem; line-height: 1.4; overflow-wrap: anywhere; }
+.mention-hit mark { border-radius: 3px; background: #fff1b8; color: var(--ink); padding: 0 1px; }
+@media (hover: hover) { .mention-doc:hover, .mention-hit:hover { background: var(--hover-field); } }
+.mention-doc:active, .mention-hit:active { scale: .99; }
+.mention-card > footer { padding: 5px 12px 6px; border-top: 1px solid var(--line); color: var(--quiet-text); font-size: .68rem; }
 .issue-link-row > span:not(.code-tag):not(.issue-type) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .issue-link-row > .code-muted { flex: none !important; }
 .issue-link-row code { flex: none; font-size: .72rem; color: var(--body-ink); }

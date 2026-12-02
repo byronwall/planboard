@@ -3134,12 +3134,13 @@ document.querySelector("#chat-library-toggle").addEventListener("click", event =
 elements.plansButton.addEventListener("click", () => showPlans());
 elements.issuesButton.addEventListener("click", () => showIssues());
 elements.slackButton.addEventListener("click", () => showSlack());
-connectPlanning({ documents: () => state.documents, open: (path) => selectDocument(path, { historyMode: "push" }), peek: peekDocument });
+connectPlanning({ documents: () => state.documents, open: (path, anchor = "") => { closeOverview(); selectDocument(path, { historyMode: "push", anchor }); }, peek: peekDocument });
 
 // A document read in place over whatever opened it (the Slack page and thread overlay), so a click on a task or plan
 // doesn't leave that context. Links to other documents peek those; Enter or Open goes to the document itself.
 let peekDialog = null;
-async function peekDocument(path) {
+// `anchor` scrolls the peek to that section; Open then opens the document at whichever section is in view.
+async function peekDocument(path, anchor = "") {
   if (!peekDialog) {
     peekDialog = createOverlay("issue-overview doc-peek");
     peekDialog.innerHTML = `<header class="code-diff-head" data-o="head"></header><div class="issue-overview-main" data-o="main"></div>`;
@@ -3154,7 +3155,7 @@ async function peekDocument(path) {
       const other = event.target.closest("a[data-document-path], a[data-planning-path]");
       if (other && plain) { event.preventDefault(); return peekDocument(other.dataset.documentPath || other.dataset.planningPath); }
       if (event.target.closest("[data-peek-close]")) peekDialog.close();
-      else if (event.target.closest("[data-peek-open]")) openPeeked();
+      else if (event.target.closest("[data-peek-open]") && plain) { event.preventDefault(); openPeeked(); }
     });
     peekDialog.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.target.closest("a, button, input, textarea") && !(event.metaKey || event.ctrlKey || event.altKey)) { event.preventDefault(); openPeeked(); }
@@ -3174,16 +3175,22 @@ async function peekDocument(path) {
     if (peekDialog.dataset.path !== path) return;
     main.innerHTML = `<article class="issue-overview-text doc-peek-text">${doc.chunks.map((chunk, index) => doc.format === "text" ? `<pre class="plain-text">${escapeHtml(chunk.markdown)}</pre>`
       : `${index || chunk.kind !== "overview" ? `<h${Math.min(chunk.level + 1, 4)} id="peek-${escapeHtml(chunk.anchor)}">${escapeHtml(chunk.title)}</h${Math.min(chunk.level + 1, 4)}>` : ""}<div class="markdown">${renderMarkdownSource(chunk.markdown, path)}</div>`).join("")}</article>`;
-    main.scrollTop = 0;
+    const target = anchor && main.querySelector(`#peek-${CSS.escape(anchor)}`);
+    main.scrollTop = target ? target.getBoundingClientRect().top - main.getBoundingClientRect().top - 8 : 0;
   } catch (error) {
     main.innerHTML = `<p class="work-warning doc-peek-loading">${escapeHtml(error.message)}</p>`;
   }
 }
+// Opens the peeked document at the section in view, so leaving the peek doesn't lose your place.
 function openPeeked() {
   const path = peekDialog.dataset.path;
+  const main = peekDialog.querySelector('[data-o="main"]');
+  const line = main.getBoundingClientRect().top + 40;
+  const heading = main.scrollTop > 0 && [...main.querySelectorAll('[id^="peek-"]')].filter((node) => node.getBoundingClientRect().top <= line).pop();
+  const anchor = heading ? heading.id.slice(5) : ""; // read before closing: a closed dialog scrolls to 0
   peekDialog.dataset.path = "";
   closeOverview();
-  selectDocument(path, { historyMode: "push" });
+  selectDocument(path, { historyMode: "push", anchor });
 }
 elements.meta.addEventListener("click", async (event) => {
   const plainClick = !(event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey);
