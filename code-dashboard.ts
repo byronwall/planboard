@@ -525,11 +525,11 @@ export function createCodeDashboard(root: string) {
     const tree = lastWorktrees.find((candidate) => candidate.path === path);
     const base = tree?.main ? "HEAD" : `HEAD --not origin/${baseBranch(tree)}`;
     // One record per commit (\x1e), its fields split by \x1f, then git's --shortstat line for the commit's size.
-    const log = await git(path, ["log", "-100", "--shortstat", "--format=%x1e%H%x1f%ct%x1f%an%x1f%ae%x1f%s", ...base.split(" ")]).catch(() => "");
+    const log = await git(path, ["log", "-100", "--shortstat", "--format=%x1e%H%x1f%ct%x1f%an%x1f%ae%x1f%s%x1f%P", ...base.split(" ")]).catch(() => "");
     const commits = log.split("\x1e").filter((record) => record.trim()).map((record) => {
       const [head, ...rest] = record.split("\n");
-      const [sha, time, author, email, subject] = head.split("\x1f");
-      return { sha, time: Number(time) * 1000, author, email, subject, ...shortstat(rest.join(" ")) };
+      const [sha, time, author, email, subject, parents = ""] = head.split("\x1f");
+      return { sha, time: Number(time) * 1000, author, email, subject, merge: parents.trim().split(" ").length > 1, ...shortstat(rest.join(" ")) };
     });
     // Ignored files that look hand-made (notes, env overrides, scratch output), minus dependency and build caches.
     const generated = /(^|\/)(node_modules|__pycache__|\.venv|venv|dist|build|\.turbo|\.next|coverage|\.pytest_cache|\.mypy_cache|\.ruff_cache|\.cache|\.parcel-cache|\.svelte-kit|\.vite|out|target|[^/]+\.egg-info)\/$|\.pyc$|\.DS_Store$|\.tsbuildinfo$/;
@@ -638,16 +638,17 @@ export function createCodeDashboard(root: string) {
     };
   }
 
-  // Lines added and deleted by each of a PR's commits, which `gh pr view --json commits` leaves out. An empty map
+  // Lines added and deleted by each of a PR's commits, which `gh pr view --json commits` leaves out, and each full
+  // subject line (`messageHeadline` cuts one at about 70 characters with "…"). An empty map
   // when GitHub can't answer, so the overlay lists the commits without sizes rather than failing.
   async function commitSizes(slug: string, number: number) {
     const [owner, name] = slug.split("/");
-    const query = `query($owner:String!,$name:String!,$number:Int!,$endCursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){commits(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{commit{oid additions deletions}}}}}}`;
-    const sizes = new Map<string, { additions: number; deletions: number }>();
+    const query = `query($owner:String!,$name:String!,$number:Int!,$endCursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){commits(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{commit{oid additions deletions parents{totalCount} message}}}}}}`;
+    const sizes = new Map<string, { additions: number; deletions: number; merge: boolean; subject?: string }>();
     const { stdout } = await exec("gh", ["api", "graphql", "--paginate", "-F", `owner=${owner}`, "-F", `name=${name}`, "-F", `number=${number}`, "-f", `query=${query}`], { maxBuffer: 32 << 20 }).catch(() => ({ stdout: "" }));
     // --paginate concatenates one JSON document per page
     for (const page of stdout.replace(/}\s*{"data"/g, '}\n{"data"').split("\n").filter(Boolean)) {
-      for (const { commit } of JSON.parse(page).data?.repository?.pullRequest?.commits?.nodes || []) sizes.set(commit.oid, { additions: commit.additions, deletions: commit.deletions });
+      for (const { commit } of JSON.parse(page).data?.repository?.pullRequest?.commits?.nodes || []) sizes.set(commit.oid, { additions: commit.additions, deletions: commit.deletions, merge: commit.parents?.totalCount > 1, ...(commit.message ? { subject: commit.message.split("\n")[0] } : {}) });
     }
     return sizes;
   }
@@ -760,18 +761,18 @@ export function createCodeDashboard(root: string) {
     const lists = await Promise.all(repos.map(async (repo) => {
       myEmails.add((await git(repo, ["config", "user.email"]).catch(() => "")).trim().toLowerCase());
       const slug = await githubSlug(repo).catch(() => "");
-      const format = ["--format=%x1e%H%x1f%ct%x1f%an%x1f%ae%x1f%s%x1f%S", "--shortstat", "--diff-merges=first-parent", `-n${LIMIT}`];
+      const format = ["--format=%x1e%H%x1f%ct%x1f%an%x1f%ae%x1f%s%x1f%P%x1f%S", "--shortstat", "--diff-merges=first-parent", `-n${LIMIT}`];
       const logs = [git(repo, ["log", "--branches", "--not", "origin/main", "--source", ...format]).catch(() => "")];
       if (scope !== "local") logs.push(git(repo, ["log", "origin/main", ...format]).then((out) => out.replace(/\x1f(?=\n|$)/g, "\x1forigin/main"), () => ""));
       const seen = new Set<string>();
       return (await Promise.all(logs)).join("").split("\x1e").filter(Boolean).flatMap((record) => {
         const [head, ...rest] = record.split("\n");
-        const [sha, time, author, email, subject, ref] = head.split("\x1f");
+        const [sha, time, author, email, subject, parents = "", ref] = head.split("\x1f");
         if (seen.has(sha)) return [];
         seen.add(sha);
         const branch = (ref || "").replace(/^refs\/heads\//, "");
         const tree = lastWorktrees.find((candidate) => candidate.repo === repo && candidate.branch === branch);
-        return [{ repo, slug, sha, time: Number(time) * 1000, author, email, subject, branch, worktree: tree?.path || "", ...shortstat(rest.join(" ")) }];
+        return [{ repo, slug, sha, time: Number(time) * 1000, author, email, subject, branch, worktree: tree?.path || "", merge: parents.trim().split(" ").length > 1, ...shortstat(rest.join(" ")) }];
       });
     }));
     const all = lists.flat().sort((a, b) => b.time - a.time).slice(0, LIMIT * 2);

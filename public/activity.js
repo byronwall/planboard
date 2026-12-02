@@ -8,7 +8,7 @@ import { isTaskAsset, taskFile, taskOfPath } from "./layout.js";
 import { handleIssueClick, issueInspector, issueLink, loadIssueDetail, loadIssues, openIssue } from "./issues.js";
 import { channelLabel, docsFor, fresh, lastActive, opener, permalink, threadDetail } from "./slack-page.js";
 import { openSlackThread } from "./slack.js";
-import { avatar, ciBadge, copied, diffSize, fadeIn, hideTip, icon, iconButton, loadPrIndex, openPrOverlay, prBodyHtml, prefetchPr, reviewTag, showTip, sideFacts, sideHead, sideStatus, when } from "./code.js";
+import { avatar, ciBadge, commitOpen, copied, diffSize, fadeIn, hideTip, icon, iconButton, inspectorTrail, loadPrIndex, openPrOverlay, prBodyHtml, prefetchPr, reviewTag, showTip, sideFacts, sideHead, sideStatus, when } from "./code.js";
 import { formatDateTime } from "./dates.js";
 
 const DAY = 86_400_000;
@@ -269,7 +269,7 @@ function prPanel(row) {
   ]);
   const description = detail?.body ? `<section>${sideHead("Description")}<div class="markdown code-description activity-preview">${prBodyHtml(pr.slug, pr.number, detail.body)}</div></section>` : "";
   const files = detail?.files?.length ? `<section>${sideHead("Files", String(detail.files.length))}<ul class="activity-files">${detail.files.map((file) => `<li><code>${escapeHtml(file.path)}</code><span class="activity-delta"><ins>+${file.additions}</ins> <del>−${file.deletions}</del></span></li>`).join("")}</ul></section>` : "";
-  const commits = detail?.commits?.length ? `<section>${sideHead("Commits", String(detail.commits.length))}<ul class="activity-files">${detail.commits.slice(-10).reverse().map((commit) => `<li><span>${escapeHtml(commit.subject)}</span><code>${escapeHtml(commit.sha.slice(0, 7))}</code></li>`).join("")}</ul></section>` : "";
+  const commits = detail?.commits?.length ? `<section>${sideHead("Commits", String(detail.commits.length))}${inspectorTrail(detail.commits, "", { base: detail.base || "", head: detail.branch || "" }, (sha) => commitOpen({ slug: pr.slug, number: pr.number, sha }))}</section>` : "";
   return `<div class="code-detail-head">${ciBadge(pr)}<h3><code>${escapeHtml(pr.slug.split("/").pop())}#${pr.number}</code> ${escapeHtml(pr.title)}</h3>${tools("PR overview", pr.url, pr.url)}</div>${facts}${detail ? description + files + commits : `<section><p class="code-muted">Loading…</p></section>`}`;
 }
 

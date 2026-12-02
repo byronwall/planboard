@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { classifyWorktree, prDiscussion } from "./code-dashboard.ts";
+import { classifyWorktree, prDiscussion, shortstat } from "./code-dashboard.ts";
 
 const DAY = 86_400_000;
 const now = 100 * DAY;
@@ -153,4 +153,26 @@ else echo '{"headRefName":"feature","isCrossRepository":false}'; fi
   assert.equal(sameRepo.worktree, right);
   assert.equal((await dashboard.prDetail("acme/app", 2)).worktree, "");
   assert.equal((await dashboard.prDetail("untracked/app", 1)).repo, "");
+});
+
+test("shortstat reads files, insertions and deletions, and zero for what git leaves out", () => {
+  assert.deepEqual(shortstat(" 3 files changed, 8 insertions(+), 1 deletion(-)"), { files: 3, additions: 8, deletions: 1 });
+  assert.deepEqual(shortstat(" 1 file changed, 2 deletions(-)"), { files: 1, additions: 0, deletions: 2 });
+  assert.deepEqual(shortstat(""), { files: 0, additions: 0, deletions: 0 });
+});
+
+test("a commit trail runs base, then commits oldest first, then head, with sizes against the largest", async () => {
+  const { commitTrail, commitSize } = await import("./public/code.js");
+  const commits = [
+    { sha: "a".repeat(40), subject: "First", time: 1, author: "Alex", additions: 10, deletions: 0 },
+    { sha: "b".repeat(40), subject: "Merge main", time: 2, author: "Alex", merge: true, additions: 9000, deletions: 9000 },
+    { sha: "c".repeat(40), subject: "Last", time: 3, author: "Sam", login: "sam", additions: 1000, deletions: 0 },
+  ];
+  const html = commitTrail(commits, { base: "main", head: "alex/feature", open: (commit) => `data-x="${commit.sha.slice(0, 1)}"`, earlier: { count: 4, attrs: "" } });
+  const order = ["is-base", "4 earlier commits", "First", "Merge main", "Last", "is-head"].map((text) => html.indexOf(text));
+  assert.ok(order.every((at, index) => at > 0 && (index === 0 || at > order[index - 1])), `out of order: ${order}`);
+  assert.match(html, /Merge commit/);
+  // The merge's 18,000 lines don't set the scale: the 1,000-line commit is the full bar.
+  assert.match(html, /--size:100%;--add:100%/);
+  assert.equal(commitSize({ sha: "d", additions: 0, deletions: 0, files: 0 }), "");
 });

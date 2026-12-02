@@ -1,5 +1,6 @@
 import { documentHref, escapeHtml, renderMarkdown, renderMarkdownInRepo, SERVICE_ICONS } from "./markdown.js";
 import { GLYPHS } from "./icons.js";
+import { dateOfPath, taskFile, taskOfPath } from "./layout.js";
 import { agentApp, agentName as appName, config, escapeRegExp, withNote } from "./config.js";
 import { decorate, lineClasses, markWords } from "./word-diff.js";
 import { splitHighlightedLines } from "./code-highlight.js";
@@ -39,6 +40,7 @@ export const codeTab = (value) => (value in TABS ? value : "prs");
 // Names here are the viewer's own (skills in config/viewer.json pick one by `icon`); glyphs come from icons.js.
 const ICONS = {
   doc: GLYPHS["file-text"],
+  calendar: GLYPHS["calendar"],
   search: GLYPHS.search,
   vscode: GLYPHS["code"],
   terminal: GLYPHS["terminal"],
@@ -931,14 +933,14 @@ function authorKeys(event) {
   if (event.key === "Enter" && active) { event.preventDefault(); toggleAuthor(active, event.shiftKey); if (event.shiftKey) host.querySelector("#code-authors").hidePopover(); }
 }
 
-function commitRow(commit, repeat = false) {
+function commitRow(commit, repeat = false, max = 0) {
   const key = `commit:${commit.sha}`;
   return `<tr class="code-row" data-code-row="${escapeHtml(key)}" aria-selected="${ui.sel === key}">
     ${repoCell(commit.repo)}<td class="code-col-when code-heat-${heat(commit.time)}">${when(commit.time)}</td>
     <td class="code-col-author">${authorButton(authorOf(commit), commit.login, `${commit.author} <${commit.email}>`)}</td>
     <td class="code-col-branch">${branchPill(commit.branch, repeat)}</td>
     <td class="code-col-main"><div class="code-pr-title" data-tip="${escapeHtml(commit.subject)}">${escapeHtml(commit.subject)}</div></td>
-    <td class="code-col-files" data-tip="+${commit.additions} −${commit.deletions}">${commit.files}</td>
+    <td class="code-col-size">${commitSize(commit, max)}</td>
     <td class="code-col-num"><button type="button" class="code-path" data-code-copy="${commit.sha}" data-tip="Copy SHA">${commit.sha.slice(0, 8)}</button></td>
     <td class="code-col-actions">${iconButton("diff", "View diff (Enter)", `data-code-row-diff="${escapeHtml(key)}"`)}${commit.worktree ? iconButton("vscode", "Open worktree in VS Code", `data-code-open="vscode" data-path="${escapeHtml(commit.worktree)}"`) : `<span class="code-icon-button is-blank"></span>`}</td></tr>`;
 }
@@ -949,15 +951,16 @@ function commitsBody() {
   const commits = visibleCommits();
   if (!commits.length) return emptyState("commits");
   const groups = [["Last 24 hours", DAY], ["This week", 7 * DAY], ["This month", 30 * DAY], ["Older", Infinity]];
+  const max = sizeMax(commits);
   let start = 0;
   const sections = groups.map(([label, age]) => {
     let end = start;
     while (end < commits.length && Date.now() - commits[end].time < age) end++;
     const rows = commits.slice(start, end);
     start = end;
-    return rows.length ? `<tbody><tr class="code-group-row"><th colspan="${7 + repoHead().length}">${label} <span>${rows.length}</span></th></tr>${rows.map((commit, index) => commitRow(commit, rows[index - 1]?.branch === commit.branch)).join("")}</tbody>` : "";
+    return rows.length ? `<tbody><tr class="code-group-row"><th colspan="${7 + repoHead().length}">${label} <span>${rows.length}</span></th></tr>${rows.map((commit, index) => commitRow(commit, rows[index - 1]?.branch === commit.branch, max)).join("")}</tbody>` : "";
   }).join("");
-  return `<table class="code-table code-commit-table">${tableHead([...repoHead(), ["code-col-when", "When"], ["code-col-author", ""], ["code-col-branch", "Branch"], ["code-col-main", "Subject"], ["code-col-files", "Files"], ["code-col-num", "SHA"], ["code-col-actions", ""]])}${sections}</table>`;
+  return `<table class="code-table code-commit-table">${tableHead([...repoHead(), ["code-col-when", "When"], ["code-col-author", ""], ["code-col-branch", "Branch"], ["code-col-main", "Subject"], ["code-col-size", "Size"], ["code-col-num", "SHA"], ["code-col-actions", ""]])}${sections}</table>`;
 }
 
 // Branch filtering: prefix facets (codex/, alex/…) and picked branches combine with OR, so "codex/ plus my one
@@ -1055,7 +1058,7 @@ function commitDetailPane(commit) {
   const body = extra?.body.split("\n").slice(1).join("\n").trim();
   return `<header class="code-detail-head"><h3>${escapeHtml(commit.subject)}</h3>${copyButton(commit.sha, "Copy SHA")}</header>
     <div class="code-detail-meta">${avatar(commit.login, authorOf(commit))}<span>${escapeHtml(commit.author)}${commit.login && commit.login !== commit.author ? ` <span class="code-muted">${escapeHtml(commit.login)}</span>` : ""}</span><span>${when(commit.time)} ago</span><code>${commit.sha.slice(0, 10)}</code></div>
-    <div class="code-detail-meta">${branchPill(commit.branch)}<span class="code-muted">+${commit.additions} −${commit.deletions}</span></div>
+    <div class="code-detail-meta">${branchPill(commit.branch)}${commitSize(commit)}</div>
     <div class="code-detail-actions"><button type="button" class="code-bar-button" data-code-view-diff>View diff <kbd>Enter</kbd></button>${commit.worktree ? treeActions(ui.data.worktrees.find((tree) => tree.path === commit.worktree) || { path: commit.worktree, branch: commit.branch }) : ""}</div>
     ${commitPrSection(commit)}
     ${body ? `<section><h4>Message</h4><pre class="code-commit-body">${escapeHtml(body)}</pre></section>` : ""}
@@ -1549,22 +1552,71 @@ const sideViews = (buttons) => `<nav class="code-diff-scopes code-side-views">${
 // issue overviews.
 export let planning = { documents: () => [], open: () => {}, peek: () => {} };
 export const connectPlanning = (next) => { planning = next; };
-// Tasks first, then every other planning document.
-const planningSection = (title, docs) => !docs.length ? "" : `<section>${sideHead(title, String(docs.length))}<ul class="issue-code-list">${[...docs].sort((a, b) => !!b.task - !!a.task).map((doc) => `<li><a class="issue-link-row" href="${escapeHtml(documentHref(doc.path, ""))}" data-planning-path="${escapeHtml(doc.path)}" data-tip="${escapeHtml(doc.path)}">${doc.task ? SERVICE_ICONS.task : icon("doc")}<code>${escapeHtml(doc.task?.id || doc.date || doc.kind)}</code><span>${escapeHtml(doc.task?.title || doc.title)}</span>${doc.task ? `<span class="code-tag">${escapeHtml(doc.task.status)}</span>` : ""}</a></li>`).join("")}</ul></section>`;
+// Planning documents that mention this PR or issue, one group per task: the task (its title and status) heads the
+// documents filed under it, so "TASK-0212 document" isn't repeated on every row. Daily plans (newest first) and
+// reference documents follow, by title alone, since each title already names its date or subject.
+const planningRow = (doc, glyph, label, side = "", child = false) => `<li${child ? ' class="is-child"' : ""}><a class="planning-link" href="${escapeHtml(documentHref(doc.path, ""))}" data-planning-path="${escapeHtml(doc.path)}" data-tip="${escapeHtml(doc.path)}">${glyph}<span class="planning-link-title">${label}</span>${side}</a></li>`;
+function planningSection(title, docs) {
+  if (!docs.length) return "";
+  const tasks = new Map();
+  const loose = [];
+  for (const doc of docs) {
+    const id = doc.task?.id || taskOfPath(doc.path);
+    if (id) (tasks.get(id) || tasks.set(id, []).get(id)).push(doc); else loose.push(doc);
+  }
+  const all = planning.documents();
+  const groups = [...tasks].map(([id, linked]) => {
+    const file = linked.find((doc) => doc.task) || all.find((doc) => doc.path === taskFile(id) && doc.task);
+    const head = file
+      ? planningRow(file, SERVICE_ICONS.task, `<code>${escapeHtml(id)}</code> ${escapeHtml(file.task.title || file.title)}`, file.task.status ? `<span class="planning-link-side">${escapeHtml(file.task.status)}</span>` : "")
+      : `<li class="planning-group-head">${SERVICE_ICONS.task}<code>${escapeHtml(id)}</code></li>`;
+    return head + linked.filter((doc) => !doc.task).sort((a, b) => (b.modified || 0) - (a.modified || 0)).map((doc) => planningRow(doc, icon("doc"), escapeHtml(doc.title), "", true)).join("");
+  });
+  const daily = loose.filter((doc) => dateOfPath(doc.path)).sort((a, b) => b.path.localeCompare(a.path));
+  const rest = loose.filter((doc) => !dateOfPath(doc.path));
+  const others = [...daily, ...rest].map((doc) => planningRow(doc, icon(daily.includes(doc) ? "calendar" : "doc"), escapeHtml(doc.title))).join("");
+  return `<section>${sideHead(title, String(docs.length))}<ul class="planning-links">${groups.join("")}${others}</ul></section>`;
+}
 // Planning documents that link this PR or name a tracker key from its title or branch (MOD-123, `alex/mod-123-fix`).
 function prPlanning(slug, number, pr) {
   const ref = `${slug.toLowerCase()}#${number}`;
   const keys = new Set((`${pr.title || ""} ${pr.branch || ""}`.toUpperCase().match(/(?<![A-Z0-9])[A-Z][A-Z0-9]*-\d+(?!\d)/g) || []));
   return planningSection("Linked", planning.documents().filter((doc) => doc.pullRequests?.includes(ref) || doc.issueKeys?.some((key) => keys.has(key))));
 }
-// A commit row: its place in the list, who wrote it, the subject, and its short SHA over its size (when known).
-const commitAuthor = (commit) => {
+// ---------- commit trails ----------
+// Every list of a branch's commits reads one way: the base branch at the top, commits oldest to newest down a line
+// through their authors' avatars, and the branch head at the bottom, so which end is newest never needs a guess.
+// `open(commit)` gives each row's attributes (a diff scope in the overlay, an overlay to open elsewhere).
+
+// Lines added and removed, over a bar whose length is the commit's size against the largest in the list (log scale,
+// so a 2-line fix still shows next to a 2,000-line one) and whose green share is the additions.
+export function commitSize(commit, max = 0) {
+  if (commit.merge) return `<span class="commit-size is-merge" data-tip="Merge commit">${icon("merge")}merge</span>`;
+  if (commit.additions === undefined || (commit.files === 0 && !commit.additions && !commit.deletions)) return "";
+  const total = commit.additions + commit.deletions;
+  const tip = `+${commit.additions.toLocaleString()} −${commit.deletions.toLocaleString()} lines${commit.files ? ` in ${commit.files.toLocaleString()} ${commit.files === 1 ? "file" : "files"}` : ""}`;
+  const bar = max ? `<i class="commit-size-bar" style="--size:${Math.max(6, Math.round(100 * Math.log1p(total) / Math.log1p(max)))}%;--add:${total ? Math.round(100 * commit.additions / total) : 0}%"></i>` : "";
+  return `<span class="commit-size" data-tip="${tip}"><span class="commit-size-counts"><span class="code-add">+${compact.format(commit.additions)}</span><span class="code-del">−${compact.format(commit.deletions)}</span></span>${bar}</span>`;
+}
+const sizeMax = (commits) => Math.max(0, ...commits.filter((commit) => !commit.merge).map((commit) => (commit.additions || 0) + (commit.deletions || 0)));
+
+const authorLabel = (commit) => {
   const name = commit.name || commit.author || commit.login || "";
-  return `<span class="code-commit-who" data-tip="${escapeHtml(name && commit.login && commit.login !== name ? `${name} (${commit.login})` : name || "Unknown author")}">${avatar(commit.login || "", name, commit.email || "")}</span>`;
+  return name && commit.login && commit.login !== name ? `${name} (${commit.login})` : name || "Unknown author";
 };
-const commitSize = (commit) => commit.additions === undefined || commit.files === 0 ? ""
-  : `<span class="code-commit-size" data-tip="+${commit.additions.toLocaleString()} −${commit.deletions.toLocaleString()} lines${commit.files ? ` · ${commit.files.toLocaleString()} ${commit.files === 1 ? "file" : "files"}` : ""}"><span class="code-add">+${compact.format(commit.additions)}</span><span class="code-del">−${compact.format(commit.deletions)}</span></span>`;
-const scopeCommits = (commits) => `<ol class="code-diff-scopes code-diff-commits">${commits.map((commit, index) => `<li>${scopeButton(commit.sha, `<b>${index + 1}</b>${commitAuthor(commit)}<span>${escapeHtml(commit.subject)}</span>`, `<span class="code-commit-meta"><code>${commit.sha.slice(0, 7)}</code>${commitSize(commit)}</span>`)}</li>`).join("")}</ol>`;
+const trailEnd = (kind, name, label) => `<li class="commit-trail-end is-${kind}"><span class="commit-trail-node">${icon("branch")}</span><code data-tip="${escapeHtml(`${kind === "base" ? "Base branch" : "Branch head"}: ${name}`)}">${escapeHtml(name)}</code><span>${label}</span></li>`;
+
+// `commits` oldest first. `earlier` ({ count, attrs }) stands for older commits left out above the ones shown.
+export function commitTrail(commits, { base = "", head = "", open, current = "", earlier = null, numbered = false } = {}) {
+  const max = sizeMax(commits);
+  const rows = commits.map((commit, index) => `<li><button type="button" class="commit-trail-row${commit.merge ? " is-merge" : ""}" ${open(commit)} aria-current="${current === commit.sha}">
+    <span class="commit-trail-who" data-tip="${escapeHtml(authorLabel(commit))}">${avatar(commit.login || "", commit.name || commit.author || "", commit.email || "")}</span>
+    <span class="commit-trail-text"><span class="commit-trail-subject">${escapeHtml(commit.subject)}</span><span class="commit-trail-meta">${numbered ? `<b>${index + 1}</b>` : ""}<code>${escapeHtml(commit.sha.slice(0, 7))}</code>${commit.time ? when(commit.time) : ""}</span></span>
+    ${commitSize(commit, max)}</button></li>`).join("");
+  const more = earlier?.count ? `<li class="commit-trail-end is-gap"><span class="commit-trail-node"></span><button type="button" class="commit-trail-more" ${earlier.attrs}>${earlier.count.toLocaleString()} earlier ${earlier.count === 1 ? "commit" : "commits"}</button></li>` : "";
+  return `<ol class="commit-trail">${base ? trailEnd("base", base, "base") : ""}${more}${rows}${head ? trailEnd("head", head, "head") : ""}</ol>`;
+}
+const scopeCommits = (commits, ends) => commitTrail(commits, { ...ends, numbered: true, current: diff.scope, open: (commit) => `data-diff-scope="${escapeHtml(commit.sha)}"` });
 
 function prStatus(pr) {
   const ci = CI_LABELS[pr.ci];
@@ -1576,7 +1628,8 @@ function prStatus(pr) {
   }[pr.reviewDecision];
   return [
     { MERGED: sideStatus("merged", "merge", "Merged"), CLOSED: sideStatus("quiet", "fail", "Closed") }[pr.state] || "",
-    pr.draft ? sideStatus("quiet", "draft", "Draft") : "",
+    // Draft or ready leads, since a PR can pass checks and even be approved while still a draft.
+    !pr.state || pr.state === "OPEN" ? (pr.draft ? sideStatus("pending", "draft", "Draft", "Draft: not marked ready for review") : pr.draft === false ? sideStatus("quiet", "review", "Ready for review", "Marked ready for review") : "") : "",
     ci ? sideStatus(ci[0], ci[0], ci[1]) : "",
     review && (!pr.state || pr.state === "OPEN") ? sideStatus(...review) : "",
     { optional: sideStatus("quiet", "review", "You: optional", "Already approved; you are still requested, but your review isn't needed to merge"),
@@ -1666,7 +1719,7 @@ function wtColumn() {
     ["Copy", pr?.state === "OPEN" && pr.url ? sideSkills(pr, tree.path, tree, true) : ""],
     ["Open", `<span class="code-side-tools">${treeActions(tree, false)}</span>`],
   ])
-    + `<section>${sideHead(tree.main ? "Recent commits" : "Commits", detail ? `${commits.length}${tree.main ? "" : ` not on ${escapeHtml(detail.base || "main")}`}` : "")}${!detail ? `<p class="code-muted">Loading…</p>` : !commits.length ? `<p class="code-muted">None. Everything committed here is on main.</p>` : scopeCommits(commits)}</section>`;
+    + `<section>${sideHead(tree.main ? "Recent commits" : "Commits", detail ? `${commits.length}${tree.main ? "" : ` not on ${escapeHtml(detail.base || "main")}`}` : "")}${!detail ? `<p class="code-muted">Loading…</p>` : !commits.length ? `<p class="code-muted">None. Everything committed here is on main.</p>` : scopeCommits(commits, { base: tree.main ? "" : `origin/${detail.base || "main"}`, head: tree.branch || "" })}</section>`;
 }
 
 // Everything on this disk that no PR or commit would carry: untracked files and folders, and ignored files that look
@@ -1803,7 +1856,7 @@ function prColumn() {
   return prFacts(pr, tree, wtPath, true)
     + prPlanning(slug, number, pr)
     + notesSection(pr, tree?.path || pr.repo || "")
-    + `<section>${sideHead("Commits", commits ? String(commits.length) : "")}${!commits ? `<p class="code-muted">${ui.detailErrors.has(`pr:${key}`) ? "Couldn't load commits." : "Loading…"}</p>` : scopeCommits(commits)}</section>`
+    + `<section>${sideHead("Commits", commits ? String(commits.length) : "")}${!commits ? `<p class="code-muted">${ui.detailErrors.has(`pr:${key}`) ? "Couldn't load commits." : "Loading…"}</p>` : scopeCommits(commits, { base: detail.base || pr.base || "", head: detail.branch || pr.branch || "" })}</section>`
     + (stack.length > 1 ? `<section>${sideHead("Stack", `${stack.indexOf(current) + 1} of ${stack.length} · on ${escapeHtml(stack[0].base)}`)}<ol class="code-stack-list code-diff-stack">${stack.map((item, index) => `<li class="${item === current ? "is-current" : ""}"><button type="button" class="code-diff-stack-row" data-diff-pr="${escapeHtml(prKey(item.slug, item.number))}" ${item === current ? 'aria-current="true"' : ""}><b class="code-stack-n">${index + 1}</b><span class="code-diff-stack-item">${ciBadge(item)}#${item.number}</span><span>${escapeHtml(item.title)}</span></button></li>`).join("")}</ol></section>` : "");
 }
 
@@ -2589,11 +2642,16 @@ function selectedItem() {
 // Porcelain "XY path" entries as tree files; untracked "??" shows as A.
 const statusFiles = (entries) => entries.map((entry) => ({ path: entry.slice(3), status: entry.slice(0, 2).trim().replace("??", "A") || "M" }));
 
-// `where` ({ repo, slug }) lets each SHA open its diff; the server falls back to GitHub when a PR commit isn't local.
-function commitList(commits, empty, where) {
+// The inspector's commit trail: the newest `limit` commits (oldest first, like every trail), each opening the
+// overlay at that commit; the "earlier" row opens it at the oldest.
+const LIMIT_TRAIL = 15;
+// A trail row outside the overlay opens the PR or worktree overview at that commit (the handler is in installCommitCards).
+export const commitOpen = ({ slug, number, wt, sha }) => `data-commit-sha="${escapeHtml(sha)}" ${wt ? `data-commit-wt="${escapeHtml(wt)}"` : `data-commit-pr="${escapeHtml(`${slug}#${number}`)}"`} data-tip="Open at this commit"`;
+export function inspectorTrail(commits, empty, ends, target) {
   if (!commits) return `<p class="code-muted">Loading…</p>`;
   if (!commits.length) return `<p class="code-muted">${empty}</p>`;
-  return `<ol class="code-commits">${commits.map((commit) => `<li><button type="button" class="code-commit-sha" data-code-commit-diff="${escapeHtml(commit.sha)}" data-repo="${escapeHtml(where.repo)}" data-slug="${escapeHtml(where.slug || "")}" data-subject="${escapeHtml(commit.subject)}" data-tip="Open diff">${escapeHtml(commit.sha.slice(0, 7))}</button><span>${escapeHtml(commit.subject)}</span>${when(commit.time)}</li>`).join("")}</ol>`;
+  const shown = commits.slice(-LIMIT_TRAIL);
+  return commitTrail(shown, { ...ends, open: (commit) => target(commit.sha), earlier: { count: commits.length - shown.length, attrs: target(commits[0].sha) } });
 }
 
 const commitTarget = (params, subject, sub, context = null) => ({ params: { source: "commit", ...params }, title: subject || params.sha.slice(0, 8), sub, context });
@@ -2626,7 +2684,7 @@ function treeDetail(tree) {
     ])}
     ${runSection(tree.path)}
     <section><h4>Uncommitted files <span>${tree.files?.length || 0}${tree.dirty > 40 ? ` of ${tree.dirty}` : ""}</span></h4>${tree.files?.length ? fileTree(statusFiles(tree.files), diffFileLink) : `<p class="code-muted">${tree.dirty === null ? "Checking…" : "Working tree clean."}</p>`}</section>
-    <section><h4>${tree.main ? "Recent commits" : "Commits not on main"}</h4>${commitList(extra?.commits.slice(0, 15), "None. Everything here is on main.", { repo: tree.repo, slug: ui.data.slugs?.[tree.repo] })}</section>
+    <section><h4>${tree.main ? "Recent commits" : "Commits"} <span>${extra ? extra.commits.length : ""}</span></h4>${inspectorTrail(extra && [...extra.commits].reverse(), "None. Everything here is on main.", { base: tree.main ? "" : `origin/${extra?.base || "main"}`, head: tree.branch || "" }, (sha) => commitOpen({ wt: tree.path, sha }))}</section>
     <section><h4>Ignored local files <span>${extra ? extra.ignoredCount : ""}</span></h4>${!extra ? `<p class="code-muted">Loading…</p>` : extra.ignored.length ? `<ul class="code-files code-files-ignored">${extra.ignored.map((file) => `<li><span class="code-file-code code-file-ign">!!</span><span>${escapeHtml(file.path)}</span><span class="code-ignored-size">${file.path.endsWith("/") ? `${file.files.toLocaleString()} ${file.files === 1 ? "file" : "files"} · ` : ""}${file.truncated ? "≥ " : ""}${bytes(file.bytes)}${file.newest ? ` · ${ago(file.newest)}` : ""}</span></li>`).join("")}</ul><p class="code-muted">Removing the worktree deletes these. Dependency and build caches are not listed.</p>` : `<p class="code-muted">Only dependency and build caches. Nothing hand-made.</p>`}</section>`;
 }
 
@@ -2649,7 +2707,7 @@ function prDetail(pr) {
     ${runSection(tree?.path)}
     ${stackSection(pr)}
     <section><h4>Files <span>${extra?.files?.length ?? ""}</span></h4>${extra ? fileTree(extra.files, diffFileLink) : `<p class="code-muted">Loading…</p>`}</section>
-    <section><h4>Commits <span>${extra ? extra.commits.length : ""}</span></h4>${commitList(extra?.commits.slice(-15).reverse(), "No commits.", { repo: pr.repo, slug: pr.slug })}</section>
+    <section><h4>Commits <span>${extra ? extra.commits.length : ""}</span></h4>${inspectorTrail(extra?.commits, "No commits.", { base: extra?.base || pr.base || "", head: extra?.branch || pr.branch || "" }, (sha) => commitOpen({ slug: pr.slug, number: pr.number, sha }))}</section>
     ${extra?.body ? descriptionSection(pr, extra.body) : ""}`;
 }
 
@@ -3198,10 +3256,6 @@ async function handleClick(event) {
     if ("codeWtOverlay" in dataset) { const { tree } = selectedItem(); return tree && openWorktreeOverlay(tree.path); }
     if (dataset.diffWt) return openWorktreeOverlay(dataset.diffWt);
     if (dataset.codeGotoPr) { ui.tab = "prs"; ui.prScope = "all"; syncUrl(); render({ animate: true }); return select(dataset.codeGotoPr, true); }
-    if (dataset.codeCommitDiff) {
-      const params = { repo: dataset.repo, sha: dataset.codeCommitDiff, ...(dataset.slug ? { slug: dataset.slug } : {}) };
-      return openDiff("", commitTarget(params, dataset.subject, `${dataset.codeCommitDiff.slice(0, 8)} · ${repoName(dataset.repo)}`));
-    }
     if (dataset.codeRowDiff) { select(dataset.codeRowDiff); return openDiff(); }
     if (dataset.codePrState) { ui.prState = dataset.codePrState; return render({ animate: true }); }
     if (dataset.codeScope) { ui.prScope = dataset.codeScope; return render({ animate: true }); }
@@ -3489,6 +3543,14 @@ async function showCard(link, name, sha) {
 
 export function installCommitCards({ showNotice } = {}) {
   if (showNotice && notify === noop) notify = showNotice;
+  document.addEventListener("click", (event) => {
+    const row = event.target.closest?.("[data-commit-sha]");
+    if (!row || event.defaultPrevented) return;
+    const { commitSha: sha, commitPr, commitWt } = row.dataset;
+    if (commitWt) return openWorktreeOverlay(commitWt, "", sha);
+    const [slug, number] = commitPr.split("#");
+    openPrOverlay(slug, Number(number), "", sha);
+  });
   document.addEventListener("pointerover", (event) => {
     const link = event.target.closest?.("a[href]");
     const match = commitLinkMatch(link?.href);
