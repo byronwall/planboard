@@ -1728,7 +1728,8 @@ function installMentionCards() {
     more.closest("li").remove();
   });
   document.addEventListener("keydown", (event) => { if (event.key === "Escape" && mentionCard?.matches(":popover-open")) { event.stopPropagation(); event.preventDefault(); hideMentions(); } }, true);
-  addEventListener("scroll", () => mentionFor && hideMentions(), true);
+  // The page scrolling away from the row closes the card; scrolling the card's own list doesn't.
+  addEventListener("scroll", (event) => { if (mentionFor && !mentionCard?.contains(event.target)) hideMentions(); }, true);
 }
 // ---------- commit trails ----------
 // Every list of a branch's commits reads one way: the base branch at the top, commits oldest to newest down a line
