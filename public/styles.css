@@ -1655,6 +1655,9 @@ button.dock-doc-crumb:active { background: var(--selected); }
 .code-avatar-stack .code-avatar + .code-avatar { margin-left: -5px; }
 .code-branch-trigger.code-author-trigger > span:first-of-type { font-family: inherit; }
 .code-author-trigger svg { width: 14px; height: 14px; }
+/* One width whatever is picked (Authors, you, a name, N authors), so picking never moves the controls after it. */
+.code-branch-trigger.code-author-trigger { box-sizing: border-box; width: 150px; max-width: none; height: 24px; padding-block: 0; }
+.code-author-trigger .code-trigger-label { flex: 1; min-width: 0; text-align: left; }
 .code-author-list li { grid-template-columns: auto minmax(0, 1fr) 2.6em 3em 3em; }
 /* Repo marks: rounded squares in monospace so they never read as the round author avatars beside them. */
 .code-repo-mark { display: inline-grid; place-items: center; flex: none; width: 22px; height: 16px; border-radius: 4px; background: hsl(var(--hue) 55% 91%); color: hsl(var(--hue) 50% 30%); font: 700 .6rem/1 ui-monospace, Menlo, monospace; font-style: normal; letter-spacing: .02em; }
@@ -1870,7 +1873,7 @@ button.dock-doc-crumb:active { background: var(--selected); }
 .code-flag-local { color: var(--pass); }
 .code-flag-conflict { color: var(--fail); }
 .code-flag-draft { color: var(--quiet-text); }
-.code-col-labels { max-width: 120px; }
+.code-col-labels { width: 120px; min-width: 120px; max-width: 120px; }
 .code-col-labels .code-label { margin: 1px 4px 1px 0; }
 .code-file-add, .code-file-del { text-align: right; font-weight: 600; font-style: normal; font-variant-numeric: tabular-nums; }
 .code-file-add { color: var(--pass); }

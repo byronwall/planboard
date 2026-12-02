@@ -369,11 +369,14 @@ function visiblePrs() {
 }
 // How many PRs the list would show with `patch` applied to the current filters, so each toggle's count answers
 // "what would I see if I picked this" under the search, author, repo and other toggles already set.
-function facetCount(patch) {
+function facetPrs(patch) {
   const saved = Object.fromEntries(Object.keys(patch).map((key) => [key, ui[key]]));
   Object.assign(ui, patch);
-  try { return visiblePrs().length; } finally { Object.assign(ui, saved); }
+  try { return visiblePrs(); } finally { Object.assign(ui, saved); }
 }
+const facetCount = (patch) => facetPrs(patch).length;
+// The list before any toggle, author or search narrows it: column widths come from it, so picking one never resizes a column.
+const unnarrowedPrs = () => facetPrs({ filter: "", prScope: "all", authors: new Set(), hideDrafts: false, failingOnly: false, readyOnly: false });
 
 // Stacked PRs: a PR whose base is another open PR's head branch sits on top of it, unless that head is the default
 // branch (a release PR from main would otherwise parent every PR against main).
@@ -478,7 +481,8 @@ function prsBody() {
   if (!prs.length) return emptyState("pull requests");
   if (ui.prState !== "done" && ui.prLayout === "stacks") return stacksBody(prs);
   const rows = ui.prState === "done" ? prs.map((pr) => ({ pr, rail: null })) : stackOrder(prs);
-  return `<table class="code-table">${tableHead([["code-col-stack", ""], ...repoHead(), ["code-col-num", "PR"], ["code-col-main", "Title · author · branch"], ["code-col-flags", "Flags"], ["code-col-labels", "Labels"], ["code-col-state", "State"], ["code-col-size", "Size"], ["code-col-when", ui.prState === "done" ? "Closed" : "Updated"], ["code-col-skills", `Send to ${appName()}`], ["code-col-actions", "Open"]])}<tbody>${rows.map(({ pr, rail }) => prRow(pr, rail)).join("")}</tbody></table>`;
+  const lanes = ui.prState === "done" ? 1 : Math.max(1, ...stackOrder(unnarrowedPrs()).map(({ rail }) => rail?.width || 0));
+  return `<table class="code-table" style="--lanes:${lanes}">${tableHead([["code-col-stack", ""], ...repoHead(), ["code-col-num", "PR"], ["code-col-main", "Title · author · branch"], ["code-col-flags", "Flags"], ["code-col-labels", "Labels"], ["code-col-state", "State"], ["code-col-size", "Size"], ["code-col-when", ui.prState === "done" ? "Closed" : "Updated"], ["code-col-skills", `Send to ${appName()}`], ["code-col-actions", "Open"]])}<tbody>${rows.map(({ pr, rail }) => prRow(pr, rail)).join("")}</tbody></table>`;
 }
 
 // ---------- stacks layout ----------
@@ -2821,7 +2825,10 @@ function renderDetail({ animate = false } = {}) {
 // ---------- page ----------
 
 function toolbar() {
-  const count = (value) => ` <span class="code-count">${value}</span>`;
+  // A count that changes with the filters reserves the digits of the largest value it can reach (`most`), so toggling
+  // a filter never moves the controls after it.
+  const count = (value, most) => ` <span class="code-count"${most === undefined ? "" : ` style="display: inline-block; min-width: ${String(most).length}ch"`}>${value}</span>`;
+  const most = ui.data.prs.length;
   const segment = (attr, current, options) => `<div class="code-segment">${Object.entries(options).map(([id, label]) => `<button type="button" ${attr}="${id}" aria-pressed="${current === id}">${label}</button>`).join("")}</div>`;
   const trees = ui.data.worktrees.filter((tree) => !ui.removed.has(tree.path));
   const counts = { worktrees: trees.length, prs: ui.data.prs.length, commits: commitsInScope()?.length ?? "…", cleanup: trees.filter((tree) => level(tree) === "safe").length };
@@ -2842,14 +2849,14 @@ function toolbar() {
     done: `Merged & closed${count((ui.data.donePrs || []).length)}`,
   })
     + (done ? "" : segment("data-code-scope", ui.prScope, {
-      all: `All${count(facetCount({ prScope: "all" }))}`,
-      requested: `Review requested${count(facetCount({ prScope: "requested" }))}`,
+      all: `All${count(facetCount({ prScope: "all" }), most)}`,
+      requested: `Review requested${count(facetCount({ prScope: "requested" }), most)}`,
     }))
     + authorTrigger()
     + (done ? "" : segment("data-code-pr-layout", ui.prLayout, { list: "List", stacks: "Stacks" }))
     + (done || ui.prLayout !== "stacks" ? "" : boardControls())
     + segment("data-code-sort", ui.prSort, { updated: done ? "Closed" : "Updated", created: "Oldest", size: "Largest" })
-    + (done ? "" : `<label class="code-check"><input type="checkbox" data-code-drafts ${ui.hideDrafts ? "checked" : ""}> No drafts</label><label class="code-check"><input type="checkbox" data-code-failing ${ui.failingOnly ? "checked" : ""}> Failing CI${count(facetCount({ failingOnly: true }))}</label><label class="code-check" data-tip="Approved, not a draft, no conflicts, checks green, and not waiting on a stack parent"><input type="checkbox" data-code-ready ${ui.readyOnly ? "checked" : ""}> Ready to merge${count(facetCount({ readyOnly: true }))}</label>`);
+    + (done ? "" : `<label class="code-check"><input type="checkbox" data-code-drafts ${ui.hideDrafts ? "checked" : ""}> No drafts</label><label class="code-check"><input type="checkbox" data-code-failing ${ui.failingOnly ? "checked" : ""}> Failing CI${count(facetCount({ failingOnly: true }), most)}</label><label class="code-check" data-tip="Approved, not a draft, no conflicts, checks green, and not waiting on a stack parent"><input type="checkbox" data-code-ready ${ui.readyOnly ? "checked" : ""}> Ready to merge${count(facetCount({ readyOnly: true }), most)}</label>`);
   if (ui.tab === "commits") controls = commitControls();
   if (ui.tab === "cleanup") controls = cleanupControls();
   controls = repoTrigger() + controls;
