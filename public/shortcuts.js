@@ -8,29 +8,29 @@
 // draft and is listed in the guide but never dispatched app-wide. Entries sharing a `row` share one guide line.
 export const GLOBAL_SHORTCUTS = [
   { id: "today", group: "Go to", keys: ["T"], label: "Today’s plan" },
-  { id: "tasks", group: "Go to", keys: ["A"], label: "Tasks" },
-  { id: "activity", group: "Go to", keys: ["V"], label: "Activity", hint: "tasks, plans, issues and PRs, newest first" },
+  { id: "activity", group: "Go to", keys: ["A"], label: "Activity", hint: "tasks, plans, issues and PRs, newest first" },
+  { id: "tasks", group: "Go to", keys: ["V"], label: "Tasks" },
   { id: "code", group: "Go to", keys: ["G"], label: "Code", hint: "worktrees, pull requests, cleanup" },
   { id: "plans", group: "Go to", keys: ["M"], label: "Plans", hint: "initiatives in tracked repositories, by repo and status" },
   { id: "issues", group: "Go to", keys: ["I"], label: "Issues", hint: "triage, epics, activity" },
   { id: "world", group: "Go to", keys: ["W"], label: "World view", hint: "the open task’s files, plans and updates by day; elsewhere every task" },
-  { id: "history", group: "Go to", keys: ["H"], label: "Recently viewed", hint: "type to filter, 1–9 to jump, even over an overview" },
+  { id: "history", group: "Go to", keys: ["H"], label: "Recently viewed", hint: "type to filter, 1–9 to jump, Tab for Recently changed; works over an overview" },
   { id: "next-section", group: "Read", row: "section", keys: ["J"], label: "Next / previous section" },
   { id: "previous-section", group: "Read", row: "section", keys: ["K"] },
   { id: "next-document", group: "Read", row: "document", keys: ["N"], label: "Next / previous task document", hint: "in the Documents panel’s order" },
   { id: "previous-document", group: "Read", row: "document", keys: ["P"] },
   { id: "next-day", group: "Read", row: "day", keys: ["]"], label: "Next / previous day’s plan" },
   { id: "previous-day", group: "Read", row: "day", keys: ["["] },
+  { group: "Read", context: "dock", keys: ["1–9"], label: "In the Links panel: pick a tab", hint: "← → cycle the tabs, ↑ ↓ walk the links" },
+  { group: "Read", context: "dock", keys: ["Backspace"], label: "In the Documents panel’s filter: up a folder", hint: "Esc clears the filter" },
+  { group: "Read", context: "rail", keys: ["→"], label: "In the sidebar: open a row’s menu", hint: "↑ ↓ walk it, ← or Esc closes it" },
   { id: "search", group: "Find and keep", keys: ["⌘K", "Ctrl+K", "/"], label: "Search", hint: "pages, plans, tasks, reference, PRs" },
   { id: "favorite", group: "Find and keep", keys: ["⌘D", "Ctrl+D"], label: "Favorite what’s open", hint: "listed at the top of the sidebar" },
   { id: "draft-hovered", group: "Agent drafts", keys: ["C"], label: "Draft the hovered action or section", hint: "or the selected text; elsewhere a blank draft" },
   { id: "draft-document", group: "Agent drafts", keys: ["D"], label: "Draft about the current file" },
   { group: "Agent drafts", context: "draft", keys: ["Enter"], label: "In a draft: save it as a note", hint: "it waits under Up next" },
   { group: "Agent drafts", context: "draft", keys: ["⌘Enter", "Ctrl+Enter"], label: "In a draft: open it now" },
-  { group: "Expanded table", context: "table", keys: ["1", "2", "3", "4"], label: "Size: ½, ⅔, Fit, Full", hint: "drag any corner or edge for any size in between" },
-  { group: "Expanded table", context: "table", keys: ["F"], label: "Fill width", hint: "columns follow the overlay’s width" },
-  { group: "Expanded table", context: "table", keys: ["/"], label: "Filter all columns" },
-  { id: "guide", group: "General", keys: ["?"], label: "This guide" },
+  { id: "guide", group: "General", keys: ["?"], label: "This guide", hint: "the open page’s or overview’s keys first; works over an overview" },
   { group: "General", keys: ["Esc"], label: "Close the dialog or popover" },
 ];
 
@@ -58,7 +58,7 @@ export const PAGE_SHORTCUTS = {
     { keys: ["Enter"], label: "Open the row" },
     { keys: ["F"], label: "Filter" },
     { keys: ["R"], label: "Refresh" },
-    { keys: ["A"], label: "Authors", when: "Pull requests and Commits tabs", shadows: "picks people on the tabs that list authors" },
+    { keys: ["A"], label: "Authors", when: "Pull requests and Commits tabs", shadows: "picks people on the tabs that list authors; Activity is one click away" },
     { keys: ["B"], label: "Branches", when: "Commits tab" },
     { keys: ["M"], label: "Only mine", shadows: "filters the list to your own work", when: "Pull requests and Commits tabs" },
     { keys: ["G"], label: "Repositories", shadows: "Code is already open; G picks its repositories" },
@@ -76,7 +76,7 @@ export const PAGE_SHORTCUTS = {
     { keys: ["Enter"], label: "Open the issue" },
     { keys: ["F"], label: "Filter" },
     { keys: ["R"], label: "Refresh" },
-    { keys: ["A"], label: "People", shadows: "picks people; Tasks is one click away" },
+    { keys: ["A"], label: "People", shadows: "picks people; Activity is one click away" },
     { keys: ["U"], label: "Hide seen", when: "Triage tab" },
     { keys: ["X"], label: "Mark seen" },
     { keys: ["Space"], label: "Select the row" },
@@ -106,22 +106,132 @@ export const PAGE_SHORTCUTS = {
   ] },
   setup: { title: "Setup", keys: [
     { keys: ["J", "K", "↓", "↑"], label: "Next / previous row", shadows: "walks the list; a list has no sections" },
-    { keys: ["F", "/"], label: "Filter", shadows: "filters the list; ⌘K still searches" },
+    { keys: ["F", "/"], label: "Filter", shadows: "filters the list; ⌘K still searches", hint: "Enter or ↓ leaves the filter; Esc clears it" },
   ] },
   steps: { title: "Steps", keys: [
-    { keys: ["/"], label: "Filter", shadows: "filters the steps; ⌘K still searches" },
-    { keys: ["↓", "↑"], label: "Next / previous row" },
+    { keys: ["/"], label: "Filter", shadows: "filters the steps; ⌘K still searches", hint: "↓ moves to the first row; Esc clears the filter" },
+    { keys: ["↓", "↑"], label: "Next / previous row", hint: "↑ from the first row goes back to the filter" },
     { keys: ["Enter"], label: "Open the step" },
     { keys: ["F2"], label: "Rename the step" },
     { keys: ["Esc"], label: "Clear the selection" },
   ] },
   tasks: { title: "Tasks", keys: [
-    { keys: ["F"], label: "Filter" },
+    { keys: ["F"], label: "Filter", hint: "Enter or ↓ selects the first task; Esc clears the filter" },
   ] },
   diagrams: { title: "Diagrams", keys: [
-    { keys: ["/"], label: "Filter", shadows: "filters the diagrams; ⌘K still searches" },
+    { keys: ["/"], label: "Filter", shadows: "filters the diagrams; ⌘K still searches", hint: "Enter opens the first match; Esc clears the filter" },
+  ] },
+  "chat-threads": { title: "Chat Threads", keys: [
+    { keys: ["↓", "↑"], label: "Next / previous thread", hint: "↓ from the search box goes to the first thread", when: "the search box or a thread has focus" },
+    { keys: ["→", "←"], label: "Show / hide a thread’s spawned threads", when: "a thread has focus" },
+    { keys: ["Esc"], label: "Clear the search", when: "the search box has focus" },
   ] },
 };
+
+// Each overview's own keys, for the guide. `dialog` matches the open overview's <dialog>; the first match wins, so the
+// shared `.code-diff` (the PR and worktree overview) comes last. Each overview's own keydown handler acts on them;
+// H, ⌘K, ⌘D and ? reach the app from inside every one.
+export const OVERLAY_SHORTCUTS = {
+  table: { title: "Expanded table", dialog: "#table-viewer", keys: [
+    { keys: ["1", "2", "3", "4"], label: "Size: ½, ⅔, Fit, Full", hint: "drag any corner or edge for any size in between" },
+    { keys: ["F"], label: "Fill width", hint: "columns follow the overlay’s width" },
+    { keys: ["/"], label: "Filter all columns", hint: "Esc clears a filter before it closes the table" },
+  ] },
+  image: { title: "Image and diagram viewer", dialog: "#image-viewer", keys: [
+    { keys: ["←", "→"], label: "Previous / next image" },
+    { keys: ["+", "−"], label: "Zoom in / out", hint: "or the wheel; drag to pan" },
+    { keys: ["0"], label: "Fit to the window", hint: "or double-click" },
+    { keys: ["S"], label: "Show or hide the diagram’s source" },
+    { keys: ["E"], label: "Edit the diagram" },
+    { keys: ["D"], label: "Ask about the diagram", hint: "Enter saves a note, ⌘Enter opens the draft now" },
+    { keys: ["C"], label: "Copy the diagram as PNG" },
+    { keys: ["L"], label: "Cycle a before/after diagram’s layout" },
+    { keys: ["↓", "↑"], label: "In the rail’s filter: next / previous match", hint: "Enter shows the first match; Esc clears it" },
+  ] },
+  step: { title: "Step", dialog: "#work-item-dialog", keys: [
+    { keys: ["←", "→"], label: "Previous / next step", hint: "in the breakdown’s order" },
+    { keys: ["J", "K"], label: "Next / previous step in the rail", hint: "as the rail is filtered" },
+    { keys: ["G"], label: "Graph or step view" },
+    { keys: ["+", "−", "0"], label: "In the graph: zoom in, out, 100%" },
+    { keys: ["F"], label: "In the graph: fit" },
+    { keys: ["C"], label: "In the graph: center on the step" },
+  ] },
+  session: { title: "Session analysis", dialog: ".session-overview", keys: [
+    { keys: ["↓", "↑"], label: "Next / previous row" },
+    { keys: ["/"], label: "Find" },
+    { keys: ["N"], label: "Note on the picked tool call" },
+  ] },
+  slack: { title: "Slack thread", dialog: ".slack-overview", keys: [
+    { keys: ["J", "K"], label: "Next / previous thread", hint: "in the list it was opened from" },
+    { keys: ["N"], label: "Jump to the new replies" },
+    { keys: ["F", "/"], label: "Find in the thread", hint: "Enter / ⇧Enter next / previous match" },
+    { keys: ["D"], label: "Discuss with an agent", hint: "Enter saves a draft, ⌘Enter opens it now" },
+    { keys: ["L"], label: "Links in the thread" },
+    { keys: ["O"], label: "Open in Slack" },
+    { keys: ["R"], label: "Reload" },
+  ] },
+  plan: { title: "Initiative reader", dialog: ".plan-overview", keys: [
+    { keys: ["J", "K"], label: "Next / previous initiative" },
+    { keys: ["]", "["], label: "Next / previous document", hint: "the briefs, the listed files, then the map" },
+    { keys: ["M"], label: "Map" },
+    { keys: ["B"], label: "Back" },
+    { keys: ["U"], label: "Draft an update", hint: "⇧U on a finished one drafts its retirement" },
+    { keys: ["Y"], label: "Copy the folder path" },
+  ] },
+  peek: { title: "Document peek", dialog: ".doc-peek", keys: [
+    { keys: ["Enter"], label: "Open the document" },
+  ] },
+  issue: { title: "Issue overview", dialog: ".issue-overview", keys: [
+    { keys: ["J", "K", "↓", "↑"], label: "Next / previous issue", hint: "in the list it was opened from" },
+    { keys: ["X"], label: "Mark seen and open the next unseen" },
+    { keys: ["]", "["], label: "Next / previous sibling", hint: "under the same parent" },
+    { keys: ["P"], label: "Parent" },
+    { keys: ["W"], label: "Its worktree" },
+    { keys: ["1–9"], label: "Run a skill" },
+    { keys: ["O"], label: "Open in the tracker" },
+    { keys: ["Y"], label: "Copy the link" },
+    { keys: ["R"], label: "Re-read the issue" },
+  ] },
+  world: { title: "World view", dialog: ".world-overlay", keys: [
+    { keys: ["Backspace", "⌥←"], label: "Back" },
+    { keys: ["Enter"], label: "Open the task" },
+  ] },
+  servers: { title: "Local servers", dialog: ".servers-dialog", keys: [
+    { keys: ["↓", "↑"], label: "Next / previous server" },
+    { keys: ["Enter"], label: "Open in the browser" },
+    { keys: ["R"], label: "Restart" },
+    { keys: ["S"], label: "Stop" },
+    { keys: ["W"], label: "Worktree overview" },
+  ] },
+  pr: { title: "PR and worktree overview", dialog: ".code-diff", keys: [
+    { keys: ["J", "K", "↓", "↑"], label: "Next / previous file" },
+    { keys: ["N", "P"], label: "Next / previous commit" },
+    { keys: ["]", "["], label: "Next / previous PR in the stack" },
+    { keys: ["X"], label: "Mark the file viewed and go on" },
+    { keys: ["U"], label: "Hide viewed files" },
+    { keys: ["/"], label: "Filter the files" },
+    { keys: ["T"], label: "File list or change map" },
+    { keys: ["E", "F"], label: "In the map: edges, full size", hint: "Backspace zooms out" },
+    { keys: ["D"], label: "Description", hint: "in a worktree: cycle the main view" },
+    { keys: ["V"], label: "All files or one at a time" },
+    { keys: ["M"], label: "Rendered or diff", hint: "one file at a time" },
+    { keys: ["S"], label: "Split or unified diff" },
+    { keys: ["G"], label: "Wide" },
+    { keys: ["C"], label: "Note on the selected lines or file", hint: "⌘Enter saves it" },
+    { keys: ["1–9"], label: "Run a skill" },
+    { keys: ["W"], label: "Its worktree or PR" },
+    { keys: ["L"], label: "Start or stop a local server" },
+    { keys: ["Y"], label: "Copy the PR link" },
+    { keys: ["R"], label: "Refresh" },
+  ] },
+};
+
+// The overview whose <dialog> holds this element, if any.
+export function overlayFor(element) {
+  const dialog = element?.closest?.("dialog[open]");
+  if (!dialog) return "";
+  return Object.keys(OVERLAY_SHORTCUTS).find((name) => dialog.matches(OVERLAY_SHORTCUTS[name].dialog)) || "";
+}
 
 const NAMES = { "↓": "arrowdown", "↑": "arrowup", "←": "arrowleft", "→": "arrowright", esc: "escape", space: " " };
 

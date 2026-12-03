@@ -9,7 +9,7 @@ import "./table-fit.js";
 import "./detail-height.js";
 import "./code-highlight.js";
 import { assetHref, delimitedTable, diagramHref, documentHref, refreshAssetImages, escapeHtml, inlineMarkdown, isSlackLink, markdownOutline, relativeDate, renderChatLinks, renderMarkdown as renderMarkdownSource, renderUpdates, SERVICE_ICONS } from "./markdown.js";
-import { GLOBAL_SHORTCUTS, PAGE_SHORTCUTS, keyName, pageClaim } from "./shortcuts.js";
+import { GLOBAL_SHORTCUTS, OVERLAY_SHORTCUTS, PAGE_SHORTCUTS, keyName, overlayFor, pageClaim } from "./shortcuts.js";
 import { TABS as CODE_TABS, connectPlanning, setPeople, ago, copyPrompt, cachedPrIndex, commitLinkMatch, diffSize, hideTip, icon, showTip, modKey, installCommitCards, loadPrIndex, openCommit, openPrOverlay, openWorktreeOverlay, openServers, isSummonKey, prefetchPr, renderCodePage } from "./code.js";
 import { TABS as ISSUE_TABS, cachedIssues, isMyIssue, loadIssues, openIssue, renderIssuesPage } from "./issues.js";
 import { renderChatThreads } from "./chat-threads.js";
@@ -4088,29 +4088,41 @@ function openViewerDialog(dialog, { stack = false } = {}) {
   return true;
 }
 
-function openShortcutGuide() {
+// The guide lists the keys of what is open first (an overview, else the page), then the app-wide keys. The line at
+// the top switches it to any other page's or overview's keys, so every key in the app is two clicks from `?`.
+let shortcutContext = "";
+function openShortcutGuide(context = overlayFor(document.activeElement) ? `overlay:${overlayFor(document.activeElement)}` : `page:${state.view}`) {
+  shortcutContext = context;
+  renderShortcutGuide();
+  if (!elements.shortcutsDialog.open) openViewerDialog(elements.shortcutsDialog, { stack: true }); // over an open overview too
+}
+function renderShortcutGuide() {
   // Only this platform's modifier: ⌘K on a Mac, Ctrl+K elsewhere.
   const mac = /Mac|iP(hone|ad)/.test(navigator.platform);
   const shown = (keys) => keys.filter((key) => mac ? !key.startsWith("Ctrl+") : !key.startsWith("⌘"));
-  const rows = [];
-  for (const shortcut of shortcuts) {
-    const same = shortcut.row && rows.find((row) => row.row === shortcut.row);
-    if (same) same.keys.push(...shown(shortcut.keys));
-    else rows.push({ ...shortcut, keys: shown(shortcut.keys) });
-  }
-  // The open page's own keys come first, under its name.
-  const page = PAGE_SHORTCUTS[state.view];
-  const pageRows = [];
-  for (const shortcut of page?.keys || []) {
-    const same = shortcut.row && pageRows.find((row) => row.row === shortcut.row);
-    if (same) same.keys.push(...shortcut.keys);
-    else pageRows.push({ ...shortcut, keys: [...shortcut.keys], group: page.title, hint: [shortcut.when, shortcut.hint].filter(Boolean).join("; ") });
-  }
-  rows.unshift(...pageRows);
+  const merge = (entries, extra = {}) => {
+    const rows = [];
+    for (const shortcut of entries) {
+      const same = shortcut.row && rows.find((row) => row.row === shortcut.row);
+      if (same) same.keys.push(...shown(shortcut.keys));
+      else rows.push({ ...shortcut, keys: shown(shortcut.keys), ...extra, hint: [shortcut.when, shortcut.hint].filter(Boolean).join("; ") });
+    }
+    return rows;
+  };
+  const [kind, name] = shortcutContext.split(/:(.*)/);
+  const scope = kind === "overlay" ? OVERLAY_SHORTCUTS[name] : PAGE_SHORTCUTS[name];
+  const rows = [...merge(scope?.keys || [], { group: scope?.title }), ...merge(shortcuts)];
   const groups = [...new Set(rows.map((row) => row.group))];
-  document.querySelector("#shortcut-list").innerHTML = groups.map((group) => `<section class="shortcut-group"><h3>${escapeHtml(group)}</h3>${rows.filter((row) => row.group === group).map((row) => `<div class="shortcut-row"><span class="shortcut-keys">${row.keys.map((key) => `<kbd>${escapeHtml(key)}</kbd>`).join("")}</span><span class="shortcut-label">${escapeHtml(row.label)}${row.hint ? `<small>${escapeHtml(row.hint)}</small>` : ""}</span></div>`).join("")}</section>`).join("");
-  openViewerDialog(elements.shortcutsDialog);
+  const option = (value, title) => `<button type="button" class="shortcut-context" data-shortcut-context="${escapeHtml(value)}"${value === shortcutContext ? ' aria-current="true"' : ""}>${escapeHtml(title)}</button>`;
+  const contexts = `<nav class="shortcut-contexts" aria-label="Keys elsewhere"><span>Pages</span>${Object.entries(PAGE_SHORTCUTS).map(([view, page]) => option(`page:${view}`, page.title)).join("")}<span>Overviews</span>${Object.entries(OVERLAY_SHORTCUTS).map(([overlay, entry]) => option(`overlay:${overlay}`, entry.title)).join("")}</nav>`;
+  document.querySelector("#shortcut-list").innerHTML = contexts + groups.map((group) => `<section class="shortcut-group${scope && group === scope.title ? " is-context" : ""}"><h3>${escapeHtml(group)}</h3>${rows.filter((row) => row.group === group).map((row) => `<div class="shortcut-row"><span class="shortcut-keys">${row.keys.map((key) => `<kbd>${escapeHtml(key)}</kbd>`).join("")}</span><span class="shortcut-label">${escapeHtml(row.label)}${row.hint ? `<small>${escapeHtml(row.hint)}</small>` : ""}</span></div>`).join("")}</section>`).join("");
 }
+document.querySelector("#shortcut-list").addEventListener("click", (event) => {
+  const option = event.target.closest("[data-shortcut-context]");
+  if (!option) return;
+  shortcutContext = option.dataset.shortcutContext === shortcutContext ? "" : option.dataset.shortcutContext;
+  renderShortcutGuide();
+});
 
 let searchMatches = [];
 let searchIndex = 0;
@@ -4578,7 +4590,15 @@ document.addEventListener("keydown", (event) => {
     toggleFavorite();
     return;
   }
-  if (isSummonKey(event) && !historyMenu.matches(":popover-open")) {
+  // ? opens the guide over any overview, with that overview's keys first.
+  if (event.key === "?" && !event.metaKey && !event.ctrlKey && !event.altKey && !elements.shortcutsDialog.open && !event.target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox']")) {
+    const overlay = overlayFor(event.target) || overlayFor(modal);
+    if (modal && !overlay) return;
+    event.preventDefault();
+    openShortcutGuide(overlay ? `overlay:${overlay}` : `page:${state.view}`);
+    return;
+  }
+  if (isSummonKey(event) && event.key !== "?" && !historyMenu.matches(":popover-open")) {
     event.preventDefault();
     openHistoryMenu();
     return;

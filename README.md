@@ -79,7 +79,7 @@ The agent creates your workspace (`../planning` beside a clone), starts the view
 
 ![Session analysis: tokens per request, the timeline of requests and messages, and one request's tool calls](docs/images/session.png)
 
-**Everything from the keyboard.** `⌘K` searches documents, tasks, PRs, and issues. Single letters move between pages (`T` today, `A` tasks, `G` code, `I` issues), and `?` lists every shortcut.
+**Everything from the keyboard.** `⌘K` searches documents, tasks, PRs, and issues. Single letters move between pages (`T` today, `A` activity, `G` code, `I` issues), and `?` lists every shortcut, with the open page’s or overview’s keys first.
 
 ![The ⌘K palette](docs/images/palette.png)
 

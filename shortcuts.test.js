@@ -3,7 +3,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import { readFile } from "node:fs/promises";
-import { GLOBAL_SHORTCUTS, PAGE_SHORTCUTS, globalKeys, keyName, pageAction, pageClaim } from "./public/shortcuts.js";
+import { GLOBAL_SHORTCUTS, OVERLAY_SHORTCUTS, PAGE_SHORTCUTS, globalKeys, keyName, overlayFor, pageAction, pageClaim } from "./public/shortcuts.js";
 
 const global = new Map(globalKeys().map(({ key, entry }) => [key, entry]));
 
@@ -53,4 +53,32 @@ test("Activity dispatches every declared id and nothing else", async () => {
   const handled = new Set([...block.matchAll(/(?:^|,)\s*"?([a-z-]+)"?: \(\) =>/gm)].map((match) => match[1]));
   const declared = new Set(PAGE_SHORTCUTS.activity.keys.map((entry) => entry.id).filter((id) => id !== "lane"));
   assert.deepEqual([...handled].sort(), [...declared].sort());
+});
+
+test("A opens Activity and V opens Tasks", () => {
+  assert.equal(global.get("a").id, "activity");
+  assert.equal(global.get("v").id, "tasks");
+});
+
+for (const [name, overlay] of Object.entries(OVERLAY_SHORTCUTS)) {
+  test(`${overlay.title}: keys are unique and labeled`, () => {
+    assert.ok(overlay.dialog, `${name} names its dialog`);
+    const seen = new Set();
+    for (const entry of overlay.keys) {
+      assert.ok(entry.label, `${name} has a key without a label`);
+      for (const display of entry.keys) {
+        assert.ok(!seen.has(display), `${overlay.title} lists ${display} twice`);
+        seen.add(display);
+      }
+    }
+  });
+}
+
+test("the guide finds the overview a key came from, the shared PR shell last", () => {
+  const dialog = (classes) => ({ closest: () => ({ matches: (selector) => selector.split(",").some((one) => classes.includes(one.trim())) }) });
+  assert.equal(overlayFor(dialog([".code-diff"])), "pr");
+  assert.equal(overlayFor(dialog([".code-diff", ".issue-overview", ".slack-overview"])), "slack");
+  assert.equal(overlayFor(dialog([".code-diff", ".issue-overview", ".doc-peek"])), "peek");
+  assert.equal(overlayFor(dialog([".code-diff", ".world-overlay"])), "world");
+  assert.equal(overlayFor({ closest: () => null }), "");
 });

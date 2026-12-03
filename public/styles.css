@@ -1219,6 +1219,16 @@ button.task-status:focus-visible { outline: 2px solid var(--action); outline-off
 .shortcut-row { display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: baseline; gap: 10px; padding: 4px 0; font-size: .82rem; }
 .shortcut-keys { display: flex; flex-wrap: wrap; gap: 3px; }
 .shortcut-label small { display: block; color: var(--muted); font-size: .74rem; line-height: 1.35; }
+/* Keys elsewhere: one wrapped line of plain text buttons above the columns; the shown context gets the selected tint. */
+.shortcut-contexts { column-span: all; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 4px; margin: 0 0 12px; padding-bottom: 10px; border-bottom: 1px solid var(--line); font-size: .76rem; }
+.shortcut-contexts > span { margin: 0 2px 0 8px; color: var(--label-text); font-size: .66rem; font-weight: 650; letter-spacing: .05em; text-transform: uppercase; }
+.shortcut-contexts > span:first-child { margin-left: 0; }
+.shortcut-context { padding: 2px 6px; border: 0; border-radius: 4px; background: none; color: var(--action); font: inherit; cursor: pointer; }
+.shortcut-context:active { background: var(--quiet-field); }
+.shortcut-context:focus-visible { outline: 2px solid var(--action); outline-offset: 1px; }
+.shortcut-context[aria-current="true"] { background: var(--selected); color: var(--action-deep); }
+@media (hover: hover) { .shortcut-context:not([aria-current="true"]):hover { background: var(--hover-field); color: var(--action-deep); } }
+.shortcut-group.is-context h3 { color: var(--action-deep); }
 
 /* Shared interaction feel. Layered so every component rule above still wins; this only fills gaps.
    Colors ease on hover; presses shrink with the standalone `scale` property so existing transforms compose. */

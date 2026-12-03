@@ -1381,12 +1381,13 @@ function ensureDiffDialog() {
   });
 }
 
-// The keys that reach the page from inside any overlay: ⌘K (search), ⌘D (favorite what's open), and a bare H
-// (Recently viewed).
+// The keys that reach the page from inside any overlay: ⌘K (search), ⌘D (favorite what's open), a bare H
+// (Recently viewed) and ? (the shortcut guide, with this overlay's keys first).
 export function isSummonKey(event) {
   const key = event.key.toLowerCase();
   if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) return key === "k" || key === "d";
-  return key === "h" && !event.altKey && !event.shiftKey && !event.target.closest?.("input, textarea, select, [contenteditable]:not([contenteditable='false'])");
+  if (event.altKey || event.target.closest?.("input, textarea, select, [contenteditable]:not([contenteditable='false'])")) return false;
+  return key === "?" || (key === "h" && !event.shiftKey);
 }
 
 function showDiffDialog() {
@@ -3540,7 +3541,7 @@ function handleKey(event) {
     1: () => skill(0), 2: () => skill(1), 3: () => skill(2), 4: () => skill(3),
   };
   const always = ["arrowdown", "arrowup", "j", "k", "f", "r", "a", "b", "g", "m", "escape"];
-  if (key === "a" && !["prs", "commits"].includes(ui.tab)) return; // elsewhere A stays the global Tasks shortcut
+  if (key === "a" && !["prs", "commits"].includes(ui.tab)) return; // elsewhere A stays the global Activity shortcut
   if (!actions[key] || (!always.includes(key) && !item.tree && !item.pr && !item.commit)) return;
   event.preventDefault();
   Promise.resolve(actions[key]()).catch((error) => notify(error.message, true));
