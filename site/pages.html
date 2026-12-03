@@ -7,6 +7,7 @@
 <meta name="description" content="Every Planboard page, section by section, with screenshots: why it exists, whether it fits you, how to set it up, and the reference.">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="site.css">
+<script src="viewer.js" defer></script>
 </head>
 <body>
 <div class="layout">
@@ -497,32 +498,7 @@ cd planboard &amp;&amp; npm run dev:demo</code></pre>
 </section>
 </main>
 </div>
-<dialog class="lightbox" aria-label="Screenshot"><img alt=""><p></p></dialog>
 <script>
-  // Screenshots open over the page; arrows step through them, Esc or a click closes.
-  const box = document.querySelector("dialog.lightbox");
-  const shots = [...document.querySelectorAll("main a[href^='images/']")];
-  let at = 0;
-  const show = (index) => {
-    at = (index + shots.length) % shots.length;
-    const img = shots[at].querySelector("img");
-    box.querySelector("img").src = shots[at].getAttribute("href");
-    box.querySelector("img").alt = img?.alt || "";
-    box.querySelector("p").textContent = img?.alt || "";
-    if (!box.open) box.showModal();
-  };
-  shots.forEach((a, index) => a.addEventListener("click", (event) => {
-    if (event.metaKey || event.ctrlKey || event.shiftKey || innerWidth < 700) return;
-    event.preventDefault();
-    show(index);
-  }));
-  box.addEventListener("click", () => box.close());
-  document.addEventListener("keydown", (event) => {
-    if (!box.open) return;
-    if (event.key === "ArrowRight") show(at + 1);
-    if (event.key === "ArrowLeft") show(at - 1);
-  });
-
   // Mark the contents link for the section in view.
   const links = new Map([...document.querySelectorAll(".toc nav a")].map((a) => [a.getAttribute("href").slice(1), a]));
   const seen = new IntersectionObserver((entries) => {
