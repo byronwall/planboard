@@ -137,7 +137,7 @@ export const OVERLAY_SHORTCUTS = {
     { keys: ["F"], label: "Fill width", hint: "columns follow the overlay’s width" },
     { keys: ["/"], label: "Filter all columns", hint: "Esc clears a filter before it closes the table" },
   ] },
-  image: { title: "Image and diagram viewer", dialog: "#image-viewer", keys: [
+  image: { title: "Images and diagrams", dialog: "#image-viewer", keys: [
     { keys: ["←", "→"], label: "Previous / next image" },
     { keys: ["+", "−"], label: "Zoom in / out", hint: "or the wheel; drag to pan" },
     { keys: ["0"], label: "Fit to the window", hint: "or double-click" },
@@ -203,7 +203,7 @@ export const OVERLAY_SHORTCUTS = {
     { keys: ["S"], label: "Stop" },
     { keys: ["W"], label: "Worktree overview" },
   ] },
-  pr: { title: "PR and worktree overview", dialog: ".code-diff", keys: [
+  pr: { title: "PR and worktree", dialog: ".code-diff", keys: [
     { keys: ["J", "K", "↓", "↑"], label: "Next / previous file" },
     { keys: ["N", "P"], label: "Next / previous commit" },
     { keys: ["]", "["], label: "Next / previous PR in the stack" },

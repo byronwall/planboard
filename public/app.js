@@ -4088,41 +4088,133 @@ function openViewerDialog(dialog, { stack = false } = {}) {
   return true;
 }
 
-// The guide lists the keys of what is open first (an overview, else the page), then the app-wide keys. The line at
-// the top switches it to any other page's or overview's keys, so every key in the app is two clicks from `?`.
+// The keyboard guide: a fixed-size dialog with a rail of contexts (Documents, each page, each overview) on the left,
+// the picked context's keys in the middle and the app-wide keys on the right. It opens on what is open (an overview,
+// else the page), and nothing in it moves when you switch context or filter: each column scrolls on its own and the
+// rail's counts keep their width. The filter in the header narrows every column; one character matches keys only.
 let shortcutContext = "";
-function openShortcutGuide(context = overlayFor(document.activeElement) ? `overlay:${overlayFor(document.activeElement)}` : `page:${state.view}`) {
-  shortcutContext = context;
+let shortcutQuery = "";
+const KEY_GLYPHS = new Set(["↑", "↓", "←", "→", "⌘", "⌥", "⇧", "⌃"]);
+const shortcutMac = /Mac|iP(hone|ad)/.test(globalThis.navigator?.platform || "");
+
+// Only this platform's modifier (⌘K on a Mac, Ctrl+K elsewhere); rows that share a `row` (J and K) merge into one.
+function shortcutRows(entries, group) {
+  const rows = [];
+  for (const shortcut of entries) {
+    const keys = shortcut.keys.filter((key) => shortcutMac ? !key.startsWith("Ctrl+") : !key.startsWith("⌘"));
+    const same = shortcut.row && rows.find((row) => row.row === shortcut.row);
+    if (same) same.keys.push(...keys);
+    else rows.push({ ...shortcut, keys: [...keys], group: group || shortcut.group, hint: [shortcut.when, shortcut.hint].filter(Boolean).join("; ") });
+  }
+  for (const row of rows) {
+    // Letters before arrows (J K ↓ ↑), and a run of three or more digits as a range (1–5).
+    row.keys.sort((a, b) => Number(KEY_GLYPHS.has(a)) - Number(KEY_GLYPHS.has(b)));
+    const digits = row.keys.map(Number);
+    if (row.keys.length >= 3 && row.keys.every((key) => /^\d$/.test(key)) && digits.every((digit, i) => !i || digit === digits[i - 1] + 1)) row.keys = [`${row.keys[0]}–${row.keys.at(-1)}`];
+  }
+  return rows;
+}
+// Every context the rail lists. The Read keys act only in a document, so they are the Documents context, not app-wide.
+function shortcutContexts() {
+  const all = shortcutRows(shortcuts);
+  return {
+    app: all.filter((row) => row.group !== "Read"),
+    contexts: [
+      { id: "page:document", section: "Pages", title: "Documents", rows: all.filter((row) => row.group === "Read").map((row) => ({ ...row, group: "Documents" })) },
+      ...Object.entries(PAGE_SHORTCUTS).map(([view, page]) => ({ id: `page:${view}`, section: "Pages", title: page.title, rows: shortcutRows(page.keys, page.title) })),
+      ...Object.entries(OVERLAY_SHORTCUTS).map(([overlay, entry]) => ({ id: `overlay:${overlay}`, section: "Overviews", title: entry.title, rows: shortcutRows(entry.keys, entry.title) })),
+    ],
+  };
+}
+function shortcutMatches(row, query) {
+  if (!query) return true;
+  if (query.length === 1) return row.keys.some((key) => key.toLowerCase() === query || key.toLowerCase().endsWith(query) && /^[⌘⌥⇧⌃]/.test(key));
+  return [row.label, row.hint, row.group, ...row.keys].some((text) => text?.toLowerCase().includes(query));
+}
+function keycap(key) {
+  const glyphs = [...key].filter((char) => KEY_GLYPHS.has(char));
+  const rest = [...key].filter((char) => !KEY_GLYPHS.has(char)).join("");
+  return `<kbd class="keycap${rest ? "" : " is-glyph"}">${glyphs.map((glyph) => `<span class="keycap-glyph">${glyph}</span>`).join("")}${rest ? `<span>${escapeHtml(rest)}</span>` : ""}</kbd>`;
+}
+function markMatch(text, query) {
+  if (!text) return "";
+  const at = query.length > 1 ? text.toLowerCase().indexOf(query) : -1;
+  return at < 0 ? escapeHtml(text) : `${escapeHtml(text.slice(0, at))}<mark>${escapeHtml(text.slice(at, at + query.length))}</mark>${escapeHtml(text.slice(at + query.length))}`;
+}
+function shortcutGroupsHtml(rows, query, empty) {
+  const shown = rows.filter((row) => shortcutMatches(row, query));
+  if (!shown.length) return `<p class="shortcut-empty">${escapeHtml(empty)}</p>`;
+  const groups = [...new Set(shown.map((row) => row.group))];
+  return groups.map((group) => `<section class="shortcut-group">${groups.length > 1 || group !== rows[0]?.group ? `<h4>${escapeHtml(group)}</h4>` : ""}${shown.filter((row) => row.group === group).map((row) => `<div class="shortcut-row"><span class="shortcut-keys">${row.keys.map(keycap).join("")}</span><span class="shortcut-label">${markMatch(row.label, query)}${row.hint ? `<small>${markMatch(row.hint, query)}</small>` : ""}</span></div>`).join("")}</section>`).join("");
+}
+function openShortcutGuide(context) {
+  const overlay = overlayFor(document.activeElement);
+  const known = (id) => shortcutContexts().contexts.some((entry) => entry.id === id);
+  const fromView = PAGE_SHORTCUTS[state.view] ? `page:${state.view}` : "page:document";
+  const here = context?.startsWith("overlay:") && known(context) ? context : overlay ? `overlay:${overlay}` : fromView; // what the "open" mark names
+  shortcutContext = known(context) ? context : here;
+  shortcutQuery = "";
+  const list = document.querySelector("#shortcut-list");
+  const { contexts } = shortcutContexts();
+  const sections = [...new Set(contexts.map((entry) => entry.section))];
+  list.innerHTML = `<nav class="shortcut-rail" aria-label="Where the keys work">${sections.map((section) => `<h3>${escapeHtml(section)}</h3>${contexts.filter((entry) => entry.section === section).map((entry) => `<button type="button" class="shortcut-context" data-shortcut-context="${escapeHtml(entry.id)}"><span class="shortcut-context-title">${escapeHtml(entry.title)}</span>${entry.id === here ? `<span class="shortcut-here">open</span>` : ""}<span class="shortcut-count"></span></button>`).join("")}`).join("")}</nav><section class="shortcut-pane" data-shortcut-pane="context"></section><section class="shortcut-pane is-app" data-shortcut-pane="app"></section>`;
+  elements.shortcutsDialog.querySelector("[data-shortcut-filter]").value = "";
   renderShortcutGuide();
   if (!elements.shortcutsDialog.open) openViewerDialog(elements.shortcutsDialog, { stack: true }); // over an open overview too
+  elements.shortcutsDialog.querySelector("[data-shortcut-filter]").focus();
+  list.querySelector(".shortcut-context[aria-current]")?.scrollIntoView({ block: "nearest" });
 }
 function renderShortcutGuide() {
-  // Only this platform's modifier: ⌘K on a Mac, Ctrl+K elsewhere.
-  const mac = /Mac|iP(hone|ad)/.test(navigator.platform);
-  const shown = (keys) => keys.filter((key) => mac ? !key.startsWith("Ctrl+") : !key.startsWith("⌘"));
-  const merge = (entries, extra = {}) => {
-    const rows = [];
-    for (const shortcut of entries) {
-      const same = shortcut.row && rows.find((row) => row.row === shortcut.row);
-      if (same) same.keys.push(...shown(shortcut.keys));
-      else rows.push({ ...shortcut, keys: shown(shortcut.keys), ...extra, hint: [shortcut.when, shortcut.hint].filter(Boolean).join("; ") });
-    }
-    return rows;
-  };
-  const [kind, name] = shortcutContext.split(/:(.*)/);
-  const scope = kind === "overlay" ? OVERLAY_SHORTCUTS[name] : PAGE_SHORTCUTS[name];
-  const rows = [...merge(scope?.keys || [], { group: scope?.title }), ...merge(shortcuts)];
-  const groups = [...new Set(rows.map((row) => row.group))];
-  const option = (value, title) => `<button type="button" class="shortcut-context" data-shortcut-context="${escapeHtml(value)}"${value === shortcutContext ? ' aria-current="true"' : ""}>${escapeHtml(title)}</button>`;
-  const contexts = `<nav class="shortcut-contexts" aria-label="Keys elsewhere"><span>Pages</span>${Object.entries(PAGE_SHORTCUTS).map(([view, page]) => option(`page:${view}`, page.title)).join("")}<span>Overviews</span>${Object.entries(OVERLAY_SHORTCUTS).map(([overlay, entry]) => option(`overlay:${overlay}`, entry.title)).join("")}</nav>`;
-  document.querySelector("#shortcut-list").innerHTML = contexts + groups.map((group) => `<section class="shortcut-group${scope && group === scope.title ? " is-context" : ""}"><h3>${escapeHtml(group)}</h3>${rows.filter((row) => row.group === group).map((row) => `<div class="shortcut-row"><span class="shortcut-keys">${row.keys.map((key) => `<kbd>${escapeHtml(key)}</kbd>`).join("")}</span><span class="shortcut-label">${escapeHtml(row.label)}${row.hint ? `<small>${escapeHtml(row.hint)}</small>` : ""}</span></div>`).join("")}</section>`).join("");
+  const list = document.querySelector("#shortcut-list");
+  const query = shortcutQuery.trim().toLowerCase();
+  const { app, contexts } = shortcutContexts();
+  for (const button of list.querySelectorAll("[data-shortcut-context]")) {
+    const entry = contexts.find((candidate) => candidate.id === button.dataset.shortcutContext);
+    const count = entry.rows.filter((row) => shortcutMatches(row, query)).length;
+    button.toggleAttribute("aria-current", entry.id === shortcutContext);
+    button.classList.toggle("is-empty", !count);
+    button.querySelector(".shortcut-count").textContent = count || "–";
+  }
+  const current = contexts.find((entry) => entry.id === shortcutContext) || contexts[0];
+  const here = list.querySelector(`[data-shortcut-context="${CSS.escape(current.id)}"] .shortcut-here`);
+  list.querySelector('[data-shortcut-pane="context"]').innerHTML = `<header class="shortcut-pane-head"><h3>${escapeHtml(current.title)}</h3><span>${here ? "open now" : current.section === "Overviews" ? "inside the overview" : "on that page"}</span></header>${shortcutGroupsHtml(current.rows, query, query ? "No keys here match." : "No keys of its own.")}`;
+  list.querySelector('[data-shortcut-pane="app"]').innerHTML = `<header class="shortcut-pane-head"><h3>App-wide</h3><span>on every page</span></header>${shortcutGroupsHtml(app, query, "No app-wide keys match.")}`;
+  for (const pane of list.querySelectorAll(".shortcut-pane")) pane.scrollTop = 0;
+  setOverlayParams({ keys: current.id });
+}
+elements.shortcutsDialog.addEventListener("close", () => setOverlayParams({ keys: "" }));
+function stepShortcutContext(step) {
+  const buttons = [...document.querySelectorAll("#shortcut-list [data-shortcut-context]")].filter((button) => !button.classList.contains("is-empty") || button.hasAttribute("aria-current"));
+  const at = buttons.findIndex((button) => button.hasAttribute("aria-current"));
+  const next = buttons[Math.max(0, Math.min(buttons.length - 1, at + step))];
+  if (!next) return;
+  shortcutContext = next.dataset.shortcutContext;
+  renderShortcutGuide();
+  next.scrollIntoView({ block: "nearest" });
 }
 document.querySelector("#shortcut-list").addEventListener("click", (event) => {
   const option = event.target.closest("[data-shortcut-context]");
   if (!option) return;
-  shortcutContext = option.dataset.shortcutContext === shortcutContext ? "" : option.dataset.shortcutContext;
+  shortcutContext = option.dataset.shortcutContext;
+  renderShortcutGuide();
+  elements.shortcutsDialog.querySelector("[data-shortcut-filter]").focus({ preventScroll: true }); // typing keeps filtering
+});
+elements.shortcutsDialog.querySelector("[data-shortcut-filter]").addEventListener("input", (event) => {
+  shortcutQuery = event.target.value;
+  // Switch to the first context with a match when the picked one has none, so a search always shows something.
+  const query = shortcutQuery.trim().toLowerCase();
+  const { contexts } = shortcutContexts();
+  const current = contexts.find((entry) => entry.id === shortcutContext);
+  if (query && !current?.rows.some((row) => shortcutMatches(row, query))) shortcutContext = contexts.find((entry) => entry.rows.some((row) => shortcutMatches(row, query)))?.id || shortcutContext;
   renderShortcutGuide();
 });
+elements.shortcutsDialog.addEventListener("keydown", (event) => {
+  const filter = event.target.closest("[data-shortcut-filter]");
+  if (event.key === "Escape" && filter?.value) { event.preventDefault(); event.stopPropagation(); filter.value = ""; filter.dispatchEvent(new Event("input")); return; }
+  if ((event.key === "ArrowDown" || event.key === "ArrowUp") && !event.metaKey && !event.altKey) { event.preventDefault(); stepShortcutContext(event.key === "ArrowDown" ? 1 : -1); return; }
+  // Letters typed anywhere in the guide go to the filter.
+  if (!filter && event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey) { const input = elements.shortcutsDialog.querySelector("[data-shortcut-filter]"); input.focus(); }
+}, true);
 
 let searchMatches = [];
 let searchIndex = 0;
@@ -4235,6 +4327,7 @@ const PAGES = [
   { title: "Plans", detail: "Initiatives in tracked repositories", icon: "initiative", run: () => showPlans() },
   { title: "Chat Threads", detail: "Active and completed Codex and Claude threads", icon: "chats", run: showChatThreads },
   { title: "Setup", detail: "Integrations, settings and their setup helpers", icon: "settings", run: showSetup },
+  { title: "Keyboard shortcuts", detail: "Every key, for each page and overview (?)", icon: "list", run: () => openShortcutGuide() },
   { title: "Local servers", detail: "Dev servers the viewer started: URLs, output, restart, stop", icon: "server", run: () => openServers(showNotice) },
   ...Object.entries(CODE_TABS).map(([tab, title]) => ({ title, detail: `Code · ${title}`, icon: tab === "prs" ? "pr" : tab === "commits" ? "branch" : "code", run: () => showCode({ tab: tab === "prs" ? "" : tab }) })),
   ...Object.entries(ISSUE_TABS).map(([tab, title]) => ({ title: tab === "all" ? "Issues" : `${title} issues`, detail: `Issues · ${title}`, icon: "issue", issues: true, run: () => showIssues({ tab: tab === "all" ? "" : tab }) })),
@@ -4595,7 +4688,7 @@ document.addEventListener("keydown", (event) => {
     const overlay = overlayFor(event.target) || overlayFor(modal);
     if (modal && !overlay) return;
     event.preventDefault();
-    openShortcutGuide(overlay ? `overlay:${overlay}` : `page:${state.view}`);
+    openShortcutGuide(overlay ? `overlay:${overlay}` : "");
     return;
   }
   if (isSummonKey(event) && event.key !== "?" && !historyMenu.matches(":popover-open")) {
@@ -5154,6 +5247,8 @@ async function boot() {
     if (!stepsData) loadSteps();
     loadPrIndex().catch(() => {}); // so ⌘K lists PRs on its first paint instead of inserting them a moment later
     openOverlays(new URLSearchParams(location.search));
+    const keys = new URLSearchParams(location.search).get("keys");
+    if (keys) openShortcutGuide(keys); // the guide keeps its context in the URL, so a refresh reopens it there
     loadPrIndex().then(() => { renderFavorites(); updateNavCounts(); }).catch(() => {}); // PR favorites get their titles
     // Issues (megabytes on a busy tracker) and Slack threads feed ⌘K and the nav counts, not the page in view: they wait
     // for the browser to go idle so parsing them never lands on a first click or scroll.

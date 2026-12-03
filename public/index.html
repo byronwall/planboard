@@ -121,9 +121,9 @@
       <footer class="viewer-dialog-footer search-footer"><span><kbd>↑</kbd><kbd>↓</kbd> select <kbd>↵</kbd> open <kbd>⌘↵</kbd> open PR on GitHub</span><span id="search-status" role="status"></span></footer>
     </dialog>
     <dialog id="shortcuts-dialog" class="viewer-dialog shortcuts-dialog" aria-labelledby="shortcuts-title">
-      <header class="viewer-dialog-heading"><h2 id="shortcuts-title">Keyboard shortcuts</h2><button type="button" data-dialog-close aria-label="Close keyboard shortcuts">×</button></header>
-      <div id="shortcut-list" class="shortcut-list"></div>
-      <footer class="viewer-dialog-footer">Letter keys pause while you type. Over an overview its own keys apply, and H, ⌘K, ⌘D and ? still work. A draft with text stays until you open or cancel it.</footer>
+      <header class="viewer-dialog-heading"><h2 id="shortcuts-title">Keyboard shortcuts</h2><label class="shortcut-filter"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg><span class="sr-only">Find a key or action</span><input type="search" data-shortcut-filter placeholder="Find a key or action" autocomplete="off" spellcheck="false"></label><button type="button" data-dialog-close aria-label="Close keyboard shortcuts">×</button></header>
+      <div id="shortcut-list" class="shortcut-guide"></div>
+      <footer class="viewer-dialog-footer"><kbd>↑</kbd> <kbd>↓</kbd> switch the list on the left. Letter keys pause while you type; over an overview its own keys apply, and H, ⌘K, ⌘D and ? still work.</footer>
     </dialog>
     <script type="module" src="/app.js"></script>
   </body>
