@@ -4454,9 +4454,8 @@ div.session-calls { display: grid; }
 .activity-pick-status.is-pass { color: #157a52; }
 .activity-pick-status.is-fail { color: #b4322b; }
 .activity-pick.is-done :is(.activity-pick-key, .activity-pick-name) { color: var(--muted); }
-.activity-ask-card { inset: auto; width: 440px; max-width: min(440px, calc(100vw - 24px)); margin: 0; pointer-events: auto; cursor: pointer; transition: border-color 140ms ease; }
+.activity-ask-card { inset: auto; width: 420px; max-width: min(420px, calc(100vw - 24px)); margin: 0; pointer-events: none; animation: none; }
 .activity-ask-card:not(:popover-open) { display: none; }
-@media (hover: hover) { .activity-ask-card:hover { border-color: var(--action); } }
 .activity-ask-card .service-icon { fill: none; stroke: var(--quiet-text); }
 .activity-ask-stage.is-wait { color: #9a5b00; }
 .activity-ask-stage.is-pass { color: #157a52; }
@@ -4469,6 +4468,9 @@ div.session-calls { display: grid; }
 .activity-ask-text > :last-child { margin-bottom: 0; }
 .activity-ask-text :is(p, ul, ol, pre) { margin: 0 0 .4em; }
 .activity-ask-label { margin-top: 3px; color: var(--muted); font-size: .7rem; }
+.activity-chat-asks { display: grid; gap: 3px; margin: 0 0 10px; }
+.activity-chat-asks .activity-ask-text { margin: 0 0 4px; font-size: .8rem; }
+.activity-chat-asks .activity-ask-label { margin-top: 0; }
 .activity-done button { min-width: 70px; justify-content: center; font-variant-numeric: tabular-nums; }
 .activity-stream { font-size: .84rem; }
 .activity-stream-head { align-items: flex-start; }
@@ -4496,4 +4498,4 @@ div.session-calls { display: grid; }
 .activity-stream-more, .activity-stream-work { margin: 4px 0 0; font-size: .76rem; }
 .activity-stream-work { margin-top: 12px; }
 .activity-chat-line { margin: -4px 0 6px; font-size: .76rem; }
-.activity-chat-line + .activity-stream { margin-top: 8px; padding-top: 4px; border-top: 1px solid var(--line); }
+.activity-chat-line + .activity-stream, .activity-chat-asks + .activity-stream { margin-top: 8px; padding-top: 4px; border-top: 1px solid var(--line); }

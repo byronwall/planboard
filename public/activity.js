@@ -435,7 +435,21 @@ function chatPanel(row) {
   const key = thread.session || sessionKey(thread.url || "");
   const actions = `<span class="code-side-tools">${key ? iconButton("session", "Token use and tool calls (Enter)", "data-activity-expand") : ""}${thread.url ? `<a class="code-icon-button" href="${escapeHtml(thread.url)}" data-tip="Open the chat in ${escapeHtml(thread.provider)} (O)" aria-label="Open the chat">${icon("external")}</a>` : ""}</span>`;
   const head = `<div class="code-detail-head"><span class="activity-head-icon src-asked">${TYPE_ICONS.asked}</span><h3>${escapeHtml(row.title)}</h3>${actions}</div><p class="activity-chat-line">${row.state} <span class="code-muted">${escapeHtml(row.sub)}</span></p>`;
-  return `${head}${row.task ? taskPanel(row.task, ui.model, row) : ""}`;
+  return `${head}${chatAsks(row)}${row.task ? taskPanel(row.task, ui.model, row) : ""}`;
+}
+
+// What you asked in this chat, in full: the first message, then the latest when there are more. The hover card shows
+// the top of these; this is where all of it is.
+function chatAsks(row) {
+  const key = askKey(row.thread);
+  const asked = key && asks.get(key);
+  if (!key) return "";
+  if (!asked) {
+    loadAsk(key).then(() => { if (ui.sel === row.id && ui.host?.isConnected) renderInspector(); });
+    return `<div class="activity-chat-asks"><div class="hover-card-skeleton"></div><div class="hover-card-skeleton"></div><div class="hover-card-skeleton"></div></div>`;
+  }
+  if (asked.error || !asked.first) return `<p class="code-muted activity-chat-asks">${escapeHtml(asked.error || "No message of yours in this log.")}</p>`;
+  return `<div class="activity-chat-asks"><div class="activity-ask-label">First message · ${clock(asked.first.t || row.thread.startedAt || row.at)}</div>${askMessage(asked.first, "is-full")}${asked.latest ? `<div class="activity-ask-label">Latest of ${asked.count} messages · ${ago(asked.latest.t)} ago</div>${askMessage(asked.latest, "is-full")}` : ""}</div>`;
 }
 
 function docPanel(row) {
@@ -582,78 +596,86 @@ function refresh() {
 }
 
 // ---------- the You asked hover card: your own words from the chat, one hover away ----------
+// It sits right of the pointer and follows it, so the rows under the hovered one stay readable. Only real pointer
+// movement opens it: a refresh that redraws the rows under a still pointer opens nothing. The selected row's chat is
+// already in the inspector, with more of it, so its card stays shut.
 
 const asks = new Map();
+const askLoads = new Map();
 let askCard = null;
-let askFor = null;
+let askRow = "";
 let askTimer = 0;
+let pointer = { x: 0, y: 0 };
 const askKey = (thread) => thread.session || sessionKey(thread.url || "");
 
 function askBox() {
   if (askCard) return askCard;
   askCard = Object.assign(document.body.appendChild(document.createElement("div")), { className: "hover-card activity-ask-card", popover: "manual" });
-  askCard.addEventListener("pointerenter", () => window.clearTimeout(askTimer));
-  askCard.addEventListener("pointerleave", () => hideAskSoon());
-  askCard.addEventListener("click", () => { const row = ui.model?.all.find((candidate) => candidate.id === askCard.dataset.row); hideAsk(); if (row) openFull(row); });
   return askCard;
 }
 // Your words as you typed them: harness wrappers (system reminders, pasted-content tags) and image placeholders go;
 // what you pasted stays.
 const askText = (text) => text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").replace(/<\/?pasted_content[^>]*>/g, "").replace(/^\s*\[image(?: #?\d+)?\]\s*$/gim, "").replace(/\n{3,}/g, "\n\n").trim() || text;
-function hideAsk() { window.clearTimeout(askTimer); askFor = null; if (askCard?.matches(":popover-open")) askCard.hidePopover(); }
-function hideAskSoon() { window.clearTimeout(askTimer); askTimer = window.setTimeout(hideAsk, 160); }
+function hideAsk() { window.clearTimeout(askTimer); askRow = ""; if (askCard?.matches(":popover-open")) askCard.hidePopover(); }
+
+// One read of a chat's messages, shared by the card and the inspector.
+function loadAsk(key) {
+  if (asks.has(key)) return Promise.resolve(asks.get(key));
+  if (!askLoads.has(key)) askLoads.set(key, fetch(`/api/chat-asks?${new URLSearchParams({ key })}`).then(async (response) => {
+    const body = await response.json();
+    return response.ok ? body : { error: body.error || "No log for this chat." };
+  }).catch(() => ({ error: "Could not read the chat’s log." })).then((body) => { asks.set(key, body); askLoads.delete(key); return body; }));
+  return askLoads.get(key);
+}
+const askMessage = (entry, cls) => `<div class="markdown activity-ask-text ${cls}">${renderMarkdown(askText(entry.text))}</div>`;
 
 function fillAsk(row) {
   const box = askBox();
-  box.dataset.row = row.id;
   const thread = row.thread;
   const [stage, tone] = threadStage(thread);
   const asked = asks.get(askKey(thread));
-  const head = `<div class="hover-card-head">${TYPE_ICONS.asked}<span class="hover-card-name">You asked · ${escapeHtml(thread.provider)} · ${clock(thread.startedAt || thread.updatedAt)}</span>${stage ? `<span class="hover-card-state activity-ask-stage is-${tone}">${escapeHtml(stage)}</span>` : ""}</div><div class="hover-card-title">${escapeHtml(row.title)}</div>`;
-  const message = (entry, cls) => `<div class="markdown activity-ask-text ${cls}">${renderMarkdown(askText(entry.text))}</div>`;
-  const hint = `<div class="hover-card-hint">Click opens the session’s log</div>`;
-  box.innerHTML = !asked ? `${head}<div class="hover-card-skeleton"></div><div class="hover-card-skeleton"></div><div class="hover-card-skeleton"></div>${hint}`
+  const head = `<div class="hover-card-head">${TYPE_ICONS.asked}<span class="hover-card-name">You asked · ${escapeHtml(thread.provider)} · ${clock(thread.startedAt || thread.updatedAt)}</span>${stage ? `<span class="hover-card-state activity-ask-stage is-${tone}">${escapeHtml(stage)}</span>` : ""}</div>`;
+  box.innerHTML = !asked ? `${head}<div class="hover-card-skeleton"></div><div class="hover-card-skeleton"></div><div class="hover-card-skeleton"></div>`
     : asked.error || !asked.first ? `${head}<div class="hover-card-line is-wrap">${escapeHtml(asked.error || "No message of yours in this log.")}</div>`
-    : `${head}${message(asked.first, "is-first")}${asked.latest ? `<div class="activity-ask-label">Latest of ${asked.count} messages · ${ago(asked.latest.t)} ago</div>${message(asked.latest, "is-latest")}` : ""}${hint}`;
+    : `${head}${askMessage(asked.first, "is-first")}${asked.latest ? `<div class="activity-ask-label">Latest of ${asked.count} messages · ${ago(asked.latest.t)} ago</div>${askMessage(asked.latest, "is-latest")}` : ""}<div class="hover-card-hint">Click the row for all of it beside the list</div>`;
 }
 
-function placeAsk(anchor) {
+// Right of the pointer, its top a little above it; left of the pointer when the right side has no room.
+function placeAsk() {
   const box = askBox();
   if (!box.matches(":popover-open")) box.showPopover();
-  const rect = (anchor.closest("tr, .activity-stream-item") || anchor).getBoundingClientRect(); // under the whole row, not over its second line
-  const left = anchor.getBoundingClientRect().left;
-  const size = box.getBoundingClientRect();
-  box.style.left = `${Math.max(12, Math.min(left, innerWidth - size.width - 12))}px`;
-  box.style.top = `${rect.bottom + 6 + size.height > innerHeight ? Math.max(12, rect.top - size.height - 6) : rect.bottom + 6}px`;
+  const { width, height } = box.getBoundingClientRect();
+  const gap = 18;
+  const left = pointer.x + gap + width + 12 <= innerWidth ? pointer.x + gap : Math.max(12, pointer.x - gap - width);
+  box.style.left = `${left}px`;
+  box.style.top = `${Math.max(12, Math.min(pointer.y - 24, innerHeight - height - 12))}px`;
 }
 
-async function showAsk(anchor) {
-  const row = ui.model?.all.find((candidate) => candidate.id === anchor.dataset.activityAsk);
+async function showAsk(id) {
+  const row = ui.model?.all.find((candidate) => candidate.id === id);
   const key = row?.thread && askKey(row.thread);
-  if (!key) return;
-  askFor = anchor;
+  if (!key || id === ui.sel) return;
+  askRow = id;
   fillAsk(row);
-  placeAsk(anchor);
+  placeAsk();
   if (asks.has(key)) return;
-  try {
-    const response = await fetch(`/api/chat-asks?${new URLSearchParams({ key })}`);
-    const body = await response.json();
-    asks.set(key, response.ok ? body : { error: body.error || "No log for this chat." });
-  } catch { asks.set(key, { error: "Could not read the chat’s log." }); }
-  if (askFor === anchor && anchor.isConnected) { fillAsk(row); placeAsk(anchor); }
+  await loadAsk(key);
+  if (askRow === id) { fillAsk(row); placeAsk(); }
 }
 
-document.addEventListener("pointerover", (event) => {
-  if (!live()) return;
-  const anchor = event.target.closest?.("[data-activity-ask]");
-  if (!anchor) { if (askFor && !event.target.closest?.(".activity-ask-card")) hideAskSoon(); return; }
-  if (anchor === askFor) { window.clearTimeout(askTimer); return; }
+document.addEventListener("pointermove", (event) => {
+  pointer = { x: event.clientX, y: event.clientY };
+  const anchor = live() && event.target.closest?.("[data-activity-ask]");
+  const id = anchor?.dataset.activityAsk || "";
+  if (!id) { if (askRow || askTimer) hideAsk(); return; }
+  if (id === askRow) { placeAsk(); return; }
+  const open = askCard?.matches(":popover-open");
   window.clearTimeout(askTimer);
-  askTimer = window.setTimeout(() => showAsk(anchor), askCard?.matches(":popover-open") ? 0 : 450); // a passing pointer opens nothing
-});
-document.addEventListener("focusin", (event) => { const anchor = live() && event.target.closest?.("[data-activity-ask]"); if (anchor) showAsk(anchor); else if (askFor) hideAsk(); });
-document.addEventListener("keydown", (event) => { if (event.key === "Escape" && askFor) hideAsk(); }, true);
-document.addEventListener("scroll", () => { if (askFor) hideAsk(); }, true);
+  askTimer = window.setTimeout(() => { askTimer = 0; showAsk(id); }, open ? 0 : 450); // a passing pointer opens nothing
+}, { passive: true });
+document.addEventListener("pointerdown", () => { if (askRow || askTimer) hideAsk(); }, true);
+document.addEventListener("keydown", (event) => { if (event.key === "Escape" && askRow) hideAsk(); }, true);
+document.addEventListener("scroll", () => { if (askRow) hideAsk(); }, true);
 
 function toggleDone() {
   ui.done = !ui.done;
