@@ -23,3 +23,14 @@ jobs:
         run: npm run changeset:check -- origin/${{ github.base_ref }}
       - name: Check the package contents
         run: npm pack --dry-run
+
+  # The Pages deploy records the live demo; a change that breaks the recording should fail here first.
+  demo:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - run: node scripts/record-demo.mjs
