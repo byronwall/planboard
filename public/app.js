@@ -4138,11 +4138,14 @@ function markMatch(text, query) {
   const at = query.length > 1 ? text.toLowerCase().indexOf(query) : -1;
   return at < 0 ? escapeHtml(text) : `${escapeHtml(text.slice(0, at))}<mark>${escapeHtml(text.slice(at, at + query.length))}</mark>${escapeHtml(text.slice(at + query.length))}`;
 }
-function shortcutGroupsHtml(rows, query, empty) {
+// App-wide rows a click can run, so the guide doubles as a menu for someone who doesn't know the key yet.
+const GUIDE_RUNS = { history: () => openHistoryMenu(), favorite: () => toggleFavorite() };
+const guideRun = (row) => row.id !== "guide" && (row.run || GUIDE_RUNS[row.id]);
+function shortcutGroupsHtml(rows, query, empty, runnable = false) {
   const shown = rows.filter((row) => shortcutMatches(row, query));
   if (!shown.length) return `<p class="shortcut-empty">${escapeHtml(empty)}</p>`;
   const groups = [...new Set(shown.map((row) => row.group))];
-  return groups.map((group) => `<section class="shortcut-group">${groups.length > 1 || group !== rows[0]?.group ? `<h4>${escapeHtml(group)}</h4>` : ""}${shown.filter((row) => row.group === group).map((row) => `<div class="shortcut-row"><span class="shortcut-keys">${row.keys.map(keycap).join("")}</span><span class="shortcut-label">${markMatch(row.label, query)}${row.hint ? `<small>${markMatch(row.hint, query)}</small>` : ""}</span></div>`).join("")}</section>`).join("");
+  return groups.map((group) => `<section class="shortcut-group">${groups.length > 1 || group !== rows[0]?.group ? `<h4>${escapeHtml(group)}</h4>` : ""}${shown.filter((row) => row.group === group).map((row) => { const run = runnable && guideRun(row); const tag = run ? "button" : "div"; return `<${tag}${run ? ` type="button" data-shortcut-run="${escapeHtml(row.id)}"` : ""} class="shortcut-row${run ? " is-run" : ""}"><span class="shortcut-keys">${row.keys.map(keycap).join("")}</span><span class="shortcut-label">${markMatch(row.label, query)}${row.hint ? `<small>${markMatch(row.hint, query)}</small>` : ""}</span></${tag}>`; }).join("")}</section>`).join("");
 }
 // `open` names the overview the guide was summoned from, when focus can't tell (the image viewer leaves it on <body>).
 function openShortcutGuide(context = "", open = "") {
@@ -4176,7 +4179,7 @@ function renderShortcutGuide() {
   }
   const current = contexts.find((entry) => entry.id === shortcutContext) || contexts[0];
   const here = list.querySelector(`[data-shortcut-context="${CSS.escape(current.id)}"] .shortcut-here`);
-  list.querySelector('[data-shortcut-pane="context"]').innerHTML = `<header class="shortcut-pane-head"><h3>${escapeHtml(current.title)}</h3><span>${current.id === "app" ? "on every page" : here ? "open now" : current.section === "Overviews" ? "inside the overview" : "on that page"}</span></header><div class="shortcut-columns">${shortcutGroupsHtml(current.rows, query, query ? "No keys here match." : "No keys of its own.")}</div>`;
+  list.querySelector('[data-shortcut-pane="context"]').innerHTML = `<header class="shortcut-pane-head"><h3>${escapeHtml(current.title)}</h3><span>${current.id === "app" ? "on every page; click a row to run it" : here ? "open now" : current.section === "Overviews" ? "inside the overview" : "on that page"}</span></header><div class="shortcut-columns">${shortcutGroupsHtml(current.rows, query, query ? "No keys here match." : "No keys of its own.", current.id === "app")}</div>`;
   for (const pane of list.querySelectorAll(".shortcut-pane")) pane.scrollTop = 0;
   setOverlayParams({ keys: current.id });
 }
@@ -4191,6 +4194,13 @@ function stepShortcutContext(step) {
   next.scrollIntoView({ block: "nearest" });
 }
 document.querySelector("#shortcut-list").addEventListener("click", (event) => {
+  const runRow = event.target.closest("[data-shortcut-run]");
+  if (runRow) {
+    const row = shortcutContexts().contexts[0].rows.find((candidate) => candidate.id === runRow.dataset.shortcutRun);
+    elements.shortcutsDialog.close();
+    guideRun(row)?.();
+    return;
+  }
   const option = event.target.closest("[data-shortcut-context]");
   if (!option) return;
   shortcutContext = option.dataset.shortcutContext;

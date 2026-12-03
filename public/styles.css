@@ -1249,6 +1249,11 @@ button.task-status:focus-visible { outline: 2px solid var(--action); outline-off
 .shortcut-columns > .shortcut-empty { column-span: all; }
 .shortcut-group { padding-bottom: 10px; }
 .shortcut-row { break-inside: avoid; }
+/* An App-wide row is also a button that runs its action: same grid, a row fill on hover, an inset focus ring. */
+button.shortcut-row { width: calc(100% + 16px); margin: 0 -8px; padding: 5px 8px; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; font-size: .84rem; text-align: left; cursor: pointer; }
+@media (hover: hover) { button.shortcut-row:hover { background: #eef1f5; } button.shortcut-row:hover .shortcut-label { color: var(--action-deep); } }
+button.shortcut-row:active { background: #e3e7ed; }
+button.shortcut-row:focus-visible { outline: 2px solid var(--action); outline-offset: -2px; }
 .shortcut-group h4 { padding: 6px 0 2px; break-after: avoid; }
 .shortcut-row { display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: baseline; gap: 12px; padding: 5px 0; font-size: .84rem; line-height: 1.35; }
 .shortcut-keys { display: flex; flex-wrap: wrap; gap: 4px; }
