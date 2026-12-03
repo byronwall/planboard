@@ -1,0 +1,70 @@
+// Starts the live demo: the service worker first, since the client asks for data as soon as it loads, then the clock,
+// the read-only marks and the real client.
+import { shiftClock } from "./clock.js";
+
+const BUILD = "__BUILD__";
+// Controls that write, send or start something. They stay in place, dimmed, and a click only says why.
+const WRITES = [
+  ".note-pop-save", "[data-note-send]", "[data-note-save]", "[data-note-new]",
+  ".composer-actions .note-button", ".composer-actions [type=submit]", ".composer-actions .copy-prompt-button", "[data-copy-as=prompt]",
+  "[data-step-action]", "[data-step-done]", "[data-step-next]", "[data-task-priority]", ".step-choice [type=submit]",
+  "[data-set-status]", "[data-outbound-action]", "[data-setting]", "[data-setup-reset]", "[data-setup-prompt-reset]",
+  "[data-code-run]", "[data-code-stop-run]", "[data-code-checkout]", "[data-code-remove]", "[data-code-add-repo]",
+  "[data-slack-sync]", "[data-issue-refresh]",
+  "[data-image-action=copy-prompt]", "[data-image-action=diagram-open]", "[data-image-action=edit-diagram]",
+].join(",");
+
+function markWrites() {
+  const mark = () => {
+    for (const control of document.querySelectorAll(WRITES)) {
+      if (control.classList.contains("demo-off")) continue;
+      control.classList.add("demo-off");
+      control.setAttribute("aria-disabled", "true");
+      control.title = "Read-only demo: nothing is saved or sent";
+      control.removeAttribute("data-tip");
+    }
+  };
+  new MutationObserver(mark).observe(document.body, { childList: true, subtree: true });
+  mark();
+  // The reason shows at the control, also inside a modal dialog, where the badge sits behind the backdrop.
+  const why = Object.assign(document.createElement("div"), { className: "demo-why", popover: "manual", role: "status", textContent: "Read-only demo: nothing is saved or sent" });
+  let timer = 0;
+  const refuse = (event) => {
+    const control = event.target.closest?.(".demo-off");
+    if (!control) return;
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    (control.closest("dialog[open], [popover]") || document.body).append(why);
+    if (!why.matches(":popover-open")) why.showPopover();
+    const box = control.getBoundingClientRect();
+    why.style.left = `${Math.max(8, Math.min(box.left, innerWidth - why.offsetWidth - 8))}px`;
+    why.style.top = `${box.top > 48 ? box.top - why.offsetHeight - 6 : box.bottom + 6}px`;
+    clearTimeout(timer);
+    timer = setTimeout(() => why.isConnected && why.hidePopover(), 1800);
+  };
+  for (const type of ["click", "dblclick", "change"]) window.addEventListener(type, refuse, true);
+}
+
+async function start() {
+  if (!navigator.serviceWorker) throw new Error("This demo needs a service worker, which this browser or private window does not allow.");
+  await navigator.serviceWorker.register("./sw.js");
+  const registration = await navigator.serviceWorker.ready;
+  const meta = async () => navigator.serviceWorker.controller && fetch("/api/demo").then((response) => response.json()).catch(() => null);
+  let demo = await meta();
+  // First visit, a hard reload, or an older recording's worker: wait for this build's worker to take the page.
+  while (demo?.build !== BUILD) {
+    const changed = new Promise((resolve) => { navigator.serviceWorker.addEventListener("controllerchange", resolve, { once: true }); setTimeout(resolve, 500); });
+    registration.update().catch(() => {});
+    registration.active?.postMessage("claim");
+    await changed;
+    demo = await meta();
+    if (demo?.error) throw new Error(demo.error);
+  }
+  shiftClock(demo.now);
+  // Nothing changes on disk here, so there is no live stream to open.
+  window.EventSource = class { addEventListener() {} close() {} };
+  markWrites();
+  await import("./app.js");
+}
+
+start().catch((error) => { document.querySelector("#chunks").textContent = error.message; });

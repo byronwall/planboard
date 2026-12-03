@@ -1,0 +1,9 @@
+/* The badge sits at the foot of the sidebar, which makes room for it; on a narrow screen it floats over the page. */
+.demo-badge { position: fixed; z-index: 40; left: 8px; bottom: 8px; width: 224px; box-sizing: border-box; display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 8px; padding: 7px 8px 7px 12px; border-radius: 10px; background: #17202e; color: #fff; font-size: .75rem; line-height: 1.35; box-shadow: 0 4px 16px rgb(0 0 0 / .22); }
+.demo-badge b { font-weight: 600; }
+.demo-badge span { grid-column: 1; opacity: .75; font-size: .7rem; }
+.demo-badge a { grid-column: 2; grid-row: 1 / span 2; color: #17202e; background: #fff; border-radius: 999px; padding: 3px 10px; font-weight: 600; text-decoration: none; }
+.documents { padding-bottom: 60px; }
+.demo-off { opacity: .45; cursor: not-allowed !important; }
+.demo-why { position: fixed; inset: auto; margin: 0; border: 0; padding: 6px 10px; border-radius: 6px; background: #17202e; color: #fff; font-size: .75rem; }
+@media (max-width: 760px) { .demo-badge { left: 50%; translate: -50% 0; width: auto; white-space: nowrap; } .demo-badge span { display: none; } .demo-badge a { grid-row: 1; } }
