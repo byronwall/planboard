@@ -8,6 +8,7 @@ import { savedTableFill, savedTableSize, sizeTableViewer, validTableSize } from 
 import "./table-fit.js";
 import "./detail-height.js";
 import "./code-highlight.js";
+import "./keycaps.js";
 import { assetHref, delimitedTable, diagramHref, documentHref, refreshAssetImages, escapeHtml, inlineMarkdown, isSlackLink, markdownOutline, relativeDate, renderChatLinks, renderMarkdown as renderMarkdownSource, renderUpdates, SERVICE_ICONS } from "./markdown.js";
 import { GLOBAL_SHORTCUTS, OVERLAY_SHORTCUTS, PAGE_SHORTCUTS, keyName, overlayFor, pageClaim } from "./shortcuts.js";
 import { TABS as CODE_TABS, connectPlanning, setPeople, ago, copyPrompt, cachedPrIndex, commitLinkMatch, diffSize, hideTip, icon, showTip, modKey, installCommitCards, loadPrIndex, openCommit, openPrOverlay, openWorktreeOverlay, openServers, isSummonKey, prefetchPr, renderCodePage } from "./code.js";
@@ -4088,10 +4089,10 @@ function openViewerDialog(dialog, { stack = false } = {}) {
   return true;
 }
 
-// The keyboard guide: a fixed-size dialog with a rail of contexts (Documents, each page, each overview) on the left,
-// the picked context's keys in the middle and the app-wide keys on the right. It opens on what is open (an overview,
-// else the page), and nothing in it moves when you switch context or filter: each column scrolls on its own and the
-// rail's counts keep their width. The filter in the header narrows every column; one character matches keys only.
+// The keyboard guide: a fixed-size dialog with a rail of contexts (App-wide, Documents, each page, each overview) and
+// the picked context's keys in two columns beside it. It opens on App-wide (on an overview's keys over an overview),
+// marks what is open, and the rail and dialog never move: only the keys pane is replaced. The filter in the header
+// narrows every context, with counts in the rail; one character matches keys only.
 let shortcutContext = "";
 let shortcutQuery = "";
 const KEY_GLYPHS = new Set(["↑", "↓", "←", "→", "⌘", "⌥", "⇧", "⌃"]);
@@ -4118,8 +4119,8 @@ function shortcutRows(entries, group) {
 function shortcutContexts() {
   const all = shortcutRows(shortcuts);
   return {
-    app: all.filter((row) => row.group !== "Read"),
     contexts: [
+      { id: "app", section: "", title: "App-wide", rows: all.filter((row) => row.group !== "Read") },
       { id: "page:document", section: "Pages", title: "Documents", rows: all.filter((row) => row.group === "Read").map((row) => ({ ...row, group: "Documents" })) },
       ...Object.entries(PAGE_SHORTCUTS).map(([view, page]) => ({ id: `page:${view}`, section: "Pages", title: page.title, rows: shortcutRows(page.keys, page.title) })),
       ...Object.entries(OVERLAY_SHORTCUTS).map(([overlay, entry]) => ({ id: `overlay:${overlay}`, section: "Overviews", title: entry.title, rows: shortcutRows(entry.keys, entry.title) })),
@@ -4131,11 +4132,7 @@ function shortcutMatches(row, query) {
   if (query.length === 1) return row.keys.some((key) => key.toLowerCase() === query || key.toLowerCase().endsWith(query) && /^[⌘⌥⇧⌃]/.test(key));
   return [row.label, row.hint, row.group, ...row.keys].some((text) => text?.toLowerCase().includes(query));
 }
-function keycap(key) {
-  const glyphs = [...key].filter((char) => KEY_GLYPHS.has(char));
-  const rest = [...key].filter((char) => !KEY_GLYPHS.has(char)).join("");
-  return `<kbd class="keycap${rest ? "" : " is-glyph"}">${glyphs.map((glyph) => `<span class="keycap-glyph">${glyph}</span>`).join("")}${rest ? `<span>${escapeHtml(rest)}</span>` : ""}</kbd>`;
-}
+const keycap = (key) => `<kbd>${escapeHtml(key)}</kbd>`; // keycaps.js sizes the glyphs
 function markMatch(text, query) {
   if (!text) return "";
   const at = query.length > 1 ? text.toLowerCase().indexOf(query) : -1;
@@ -4147,17 +4144,19 @@ function shortcutGroupsHtml(rows, query, empty) {
   const groups = [...new Set(shown.map((row) => row.group))];
   return groups.map((group) => `<section class="shortcut-group">${groups.length > 1 || group !== rows[0]?.group ? `<h4>${escapeHtml(group)}</h4>` : ""}${shown.filter((row) => row.group === group).map((row) => `<div class="shortcut-row"><span class="shortcut-keys">${row.keys.map(keycap).join("")}</span><span class="shortcut-label">${markMatch(row.label, query)}${row.hint ? `<small>${markMatch(row.hint, query)}</small>` : ""}</span></div>`).join("")}</section>`).join("");
 }
-function openShortcutGuide(context) {
-  const overlay = overlayFor(document.activeElement);
+// `open` names the overview the guide was summoned from, when focus can't tell (the image viewer leaves it on <body>).
+function openShortcutGuide(context = "", open = "") {
+  const overlay = open.replace(/^overlay:/, "") || overlayFor(document.activeElement);
   const known = (id) => shortcutContexts().contexts.some((entry) => entry.id === id);
   const fromView = PAGE_SHORTCUTS[state.view] ? `page:${state.view}` : "page:document";
-  const here = context?.startsWith("overlay:") && known(context) ? context : overlay ? `overlay:${overlay}` : fromView; // what the "open" mark names
-  shortcutContext = known(context) ? context : here;
+  const here = overlay ? `overlay:${overlay}` : fromView; // what the "open" mark names
+  // It opens on the app-wide keys, except over an overview, where only the overview's own keys (and ? H ⌘K ⌘D) work.
+  shortcutContext = known(context) ? context : here.startsWith("overlay:") ? here : "app";
   shortcutQuery = "";
   const list = document.querySelector("#shortcut-list");
   const { contexts } = shortcutContexts();
   const sections = [...new Set(contexts.map((entry) => entry.section))];
-  list.innerHTML = `<nav class="shortcut-rail" aria-label="Where the keys work">${sections.map((section) => `<h3>${escapeHtml(section)}</h3>${contexts.filter((entry) => entry.section === section).map((entry) => `<button type="button" class="shortcut-context" data-shortcut-context="${escapeHtml(entry.id)}"><span class="shortcut-context-title">${escapeHtml(entry.title)}</span>${entry.id === here ? `<span class="shortcut-here">open</span>` : ""}<span class="shortcut-count"></span></button>`).join("")}`).join("")}</nav><section class="shortcut-pane" data-shortcut-pane="context"></section><section class="shortcut-pane is-app" data-shortcut-pane="app"></section>`;
+  list.innerHTML = `<nav class="shortcut-rail" aria-label="Where the keys work">${sections.map((section) => `${section ? `<h3>${escapeHtml(section)}</h3>` : ""}${contexts.filter((entry) => entry.section === section).map((entry) => `<button type="button" class="shortcut-context" data-shortcut-context="${escapeHtml(entry.id)}"><span class="shortcut-context-title">${escapeHtml(entry.title)}</span>${entry.id === here ? `<span class="shortcut-here">open</span>` : ""}<span class="shortcut-count"></span></button>`).join("")}`).join("")}</nav><section class="shortcut-pane" data-shortcut-pane="context"></section>`;
   elements.shortcutsDialog.querySelector("[data-shortcut-filter]").value = "";
   renderShortcutGuide();
   if (!elements.shortcutsDialog.open) openViewerDialog(elements.shortcutsDialog, { stack: true }); // over an open overview too
@@ -4167,7 +4166,7 @@ function openShortcutGuide(context) {
 function renderShortcutGuide() {
   const list = document.querySelector("#shortcut-list");
   const query = shortcutQuery.trim().toLowerCase();
-  const { app, contexts } = shortcutContexts();
+  const { contexts } = shortcutContexts();
   for (const button of list.querySelectorAll("[data-shortcut-context]")) {
     const entry = contexts.find((candidate) => candidate.id === button.dataset.shortcutContext);
     const count = entry.rows.filter((row) => shortcutMatches(row, query)).length;
@@ -4177,8 +4176,7 @@ function renderShortcutGuide() {
   }
   const current = contexts.find((entry) => entry.id === shortcutContext) || contexts[0];
   const here = list.querySelector(`[data-shortcut-context="${CSS.escape(current.id)}"] .shortcut-here`);
-  list.querySelector('[data-shortcut-pane="context"]').innerHTML = `<header class="shortcut-pane-head"><h3>${escapeHtml(current.title)}</h3><span>${here ? "open now" : current.section === "Overviews" ? "inside the overview" : "on that page"}</span></header>${shortcutGroupsHtml(current.rows, query, query ? "No keys here match." : "No keys of its own.")}`;
-  list.querySelector('[data-shortcut-pane="app"]').innerHTML = `<header class="shortcut-pane-head"><h3>App-wide</h3><span>on every page</span></header>${shortcutGroupsHtml(app, query, "No app-wide keys match.")}`;
+  list.querySelector('[data-shortcut-pane="context"]').innerHTML = `<header class="shortcut-pane-head"><h3>${escapeHtml(current.title)}</h3><span>${current.id === "app" ? "on every page" : here ? "open now" : current.section === "Overviews" ? "inside the overview" : "on that page"}</span></header><div class="shortcut-columns">${shortcutGroupsHtml(current.rows, query, query ? "No keys here match." : "No keys of its own.")}</div>`;
   for (const pane of list.querySelectorAll(".shortcut-pane")) pane.scrollTop = 0;
   setOverlayParams({ keys: current.id });
 }
@@ -4688,7 +4686,7 @@ document.addEventListener("keydown", (event) => {
     const overlay = overlayFor(event.target) || overlayFor(modal);
     if (modal && !overlay) return;
     event.preventDefault();
-    openShortcutGuide(overlay ? `overlay:${overlay}` : "");
+    openShortcutGuide("", overlay ? `overlay:${overlay}` : "");
     return;
   }
   if (isSummonKey(event) && event.key !== "?" && !historyMenu.matches(":popover-open")) {
