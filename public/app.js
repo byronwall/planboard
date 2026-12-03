@@ -1,3 +1,4 @@
+import { waitsOnMyReview } from "./review-scope.js";
 import { contextScore, fuzzyChunks, searchDocuments, searchPrs, termMatch, textScore } from "./search.js";
 import { isSettled, renderActions, renderWorkGraph, showDoneToggle, workDiagnostics, workStatusIcon, workStatusLabel } from "./actions.js";
 import { applyLinkMetadata, collectLinks, documentFolder, metadataKey, mountReferenceRow, openDocumentFolder, renderDock, selectDocumentSort, selectDockSource, taskDocumentSequence, toggleDocumentNested, updateDocumentBrowser } from "./dock.js";
@@ -330,7 +331,7 @@ function navSummary(view) {
     const index = cachedPrIndex();
     if (!index) return { count: "", card: tipHead("Pull requests") + tipEmpty("Loading pull requests…") };
     const open = index.prs.filter((pr) => pr.state === "OPEN").sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
-    const review = open.filter((pr) => pr.requestedOfMe);
+    const review = open.filter(waitsOnMyReview);
     const mine = open.filter((pr) => pr.author === index.me && !pr.requestedOfMe);
     const rows = [...review.map((pr) => tipRow("Review", pr.title, `${pr.slug.split("/").pop()}#${pr.number}`, "attention", `pr:${pr.slug}#${pr.number}`)),
       ...mine.map((pr) => tipRow(pr.draft ? "Draft" : pr.reviewDecision === "APPROVED" ? "Approved" : pr.reviewDecision === "CHANGES_REQUESTED" ? "Changes" : "Yours", pr.title, `${pr.slug.split("/").pop()}#${pr.number}`, pr.reviewDecision === "APPROVED" ? "completed" : "", `pr:${pr.slug}#${pr.number}`))];
@@ -4283,7 +4284,7 @@ function searchGroups(query) {
   }
   const open = prs.filter((pr) => pr.state === "OPEN").sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
   const wrap = (list) => list.map((pr) => ({ pr }));
-  return [["Needs your review", wrap(open.filter((pr) => pr.requestedOfMe).slice(0, 5))], ["Your open PRs", wrap(open.filter((pr) => pr.author === index?.me && !pr.requestedOfMe).slice(0, 5))], ["Pages", searchPages("")], ["Documents", state.documents.map((doc) => ({ doc }))]];
+  return [["Needs your review", wrap(open.filter(waitsOnMyReview).slice(0, 5))], ["Your open PRs", wrap(open.filter((pr) => pr.author === index?.me && !pr.requestedOfMe).slice(0, 5))], ["Pages", searchPages("")], ["Documents", state.documents.map((doc) => ({ doc }))]];
 }
 
 const renderMatch = (item, index, terms) => item.pr ? renderPrResult(item, index, terms) : item.issue ? renderIssueResult(item, index, terms) : item.plan ? renderPlanResult(item, index, terms)

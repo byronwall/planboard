@@ -6,6 +6,7 @@ import { decorate, lineClasses, markWords } from "./word-diff.js";
 import { splitHighlightedLines } from "./code-highlight.js";
 import { mapHtml, mapSvg, moveGroups, svgToPng, tileCard } from "./diff-map.js";
 import { anchorNote } from "./note-anchor.js";
+import { draftsKeepingMyRequest, waitsOnMyReview } from "./review-scope.js";
 import { openNotePopover } from "./note-popover.js";
 import { announceClosed, createOverlay, setOverlayParams } from "./overlay.js";
 
@@ -358,7 +359,7 @@ function visiblePrs() {
     size: (a, b) => (b.additions + b.deletions) - (a.additions + a.deletions),
   };
   return prList()
-    .filter((pr) => ui.prState === "done" || ui.prScope === "all" || pr.requestedOfMe)
+    .filter((pr) => ui.prState === "done" || ui.prScope === "all" || waitsOnMyReview(pr))
     .filter(authorFilter)
     .filter(repoFilter)
     .filter((pr) => ui.prState === "done" || !(ui.hideDrafts && pr.draft))
@@ -2988,13 +2989,15 @@ function toolbar() {
     pr: `Open PR${count(trees.filter((tree) => prFor(tree)).length)}`,
   }) + `<span class="code-group-pick"><span class="plan-group-label">Group</span>${segment("data-code-tree-group", ui.treeGroup, TREE_GROUPS)}</span>`;
   const done = ui.prState === "done";
+  // Drafts that still carry my request sit outside the count; the figure ignores every filter so toggling one never resizes the tab.
+  const draftNote = () => { const drafts = draftsKeepingMyRequest(ui.data.prs); return drafts ? ` <span class="code-count code-count-drafts" data-tip="${drafts} draft ${drafts === 1 ? "PR keeps" : "PRs keep"} a review request. Drafts are not counted here; All lists them.">+${drafts} draft</span>` : ""; };
   if (ui.tab === "prs") controls = segment("data-code-pr-state", ui.prState, {
     open: `Open${count(ui.data.prs.length)}`,
     done: `Merged & closed${count((ui.data.donePrs || []).length)}`,
   })
     + (done ? "" : segment("data-code-scope", ui.prScope, {
       all: `All${count(facetCount({ prScope: "all" }), most)}`,
-      requested: `Review requested${count(facetCount({ prScope: "requested" }), most)}`,
+      requested: `Review requested${count(facetCount({ prScope: "requested" }), most)}${draftNote()}`,
     }))
     + authorTrigger()
     + (done ? "" : segment("data-code-pr-layout", ui.prLayout, { list: "List", stacks: "Stacks" }))
