@@ -1,4 +1,4 @@
-import { escapeHtml, renderMarkdown } from "./markdown.js";
+import { escapeHtml, plainInline, renderMarkdown } from "./markdown.js";
 import { showTip, hideTip } from "./code.js";
 import { GLYPHS, brandMark } from "./icons.js";
 import { modelInfo } from "./chat-threads.js";
@@ -89,7 +89,7 @@ function argSummary(tool) {
   return home(JSON.stringify(args)).slice(0, 300);
 }
 // Markdown read as one line of plain text, for previews: no emphasis marks, code ticks or link targets.
-const plain = (text) => String(text ?? "").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/(\*\*|__|`|^#+\s*|^\s*[-*]\s+)/gm, "").replace(/\s+/g, " ").trim();
+const plain = (text) => plainInline(String(text ?? "").replace(/^#+\s*|^\s*[-*]\s+/gm, "")).replace(/\s+/g, " ").trim();
 // A message for a one- or two-line preview. Automation runs arrive as tagged text (`<heartbeat><automation_id>…`): your
 // side reads as "Automation · <id>" and its instructions, the agent's reply as its decision and message. Other tags are
 // dropped. `named: false` leaves out the automation's name, which every row of such a session repeats.

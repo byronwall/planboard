@@ -1,4 +1,4 @@
-import { documentHref, escapeHtml, renderMarkdown, renderMarkdownInRepo, SERVICE_ICONS } from "./markdown.js";
+import { documentHref, escapeHtml, plainInline, renderMarkdown, renderMarkdownInRepo, SERVICE_ICONS } from "./markdown.js";
 import { GLYPHS } from "./icons.js";
 import { dateOfPath, taskFile, taskOfPath } from "./layout.js";
 import { agentApp, agentName as appName, config, escapeRegExp, withNote } from "./config.js";
@@ -1630,7 +1630,7 @@ const loadDocument = (doc) => {
   if (!documentCache.has(key)) documentCache.set(key, fetch(`/api/document?path=${encodeURIComponent(doc.path)}`).then((response) => response.ok ? response.json() : null).catch(() => null));
   return documentCache.get(key);
 };
-const plainLine = (line) => line.replace(/!\[[^\]]*\]\([^)]*\)/g, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/\s*\(https?:\/\/[^)\s]+\)/g, "").replace(/<[^>]+>/g, "").replace(/^\s*(?:[-*+]|\d+\.)\s+(?:\[[ xX]\]\s+)?/, "").replace(/^#{1,6}\s+/, "").replace(/\s*\|\s*/g, " · ").replace(/^ · | · $/g, "").replace(/[*_`]+/g, "").trim();
+const plainLine = (line) => plainInline(line.replace(/!\[[^\]]*\]\([^)]*\)/g, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/\s*\(https?:\/\/[^)\s]+\)/g, "").replace(/<[^>]+>/g, "").replace(/^\s*(?:[-*+]|\d+\.)\s+(?:\[[ xX]\]\s+)?/, "").replace(/^#{1,6}\s+/, "").replace(/\s*\|\s*/g, " · ").replace(/^ · | · $/g, "")).trim();
 // One snippet: the plain line around its first mention, at most ~170 characters, the mention marked.
 export function mentionSnippet(line, mark) {
   let text = plainLine(line);

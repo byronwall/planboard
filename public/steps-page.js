@@ -2,16 +2,15 @@
 // inspector for the selected step. The Outbox is the same page filtered to outbound kinds (`&kind=outbound`).
 import { isSettled, renderWorkGraph, settledWork, showDoneToggle, workStatusIcon } from "./actions.js";
 import { GLYPHS } from "./icons.js";
-import { escapeHtml, inlineMarkdown, renderMarkdown } from "./markdown.js";
+import { escapeHtml, inlineMarkdown, plainInline, renderMarkdown } from "./markdown.js";
 
 // A step title for a list row, where the row is the button and links can't be real: the text before " — ", a Markdown
 // link reads as its label (a file name loses its folder and `.md`), a parenthetical that is only a link goes, and code
 // spans stay code. The inspector and dialog render the full title with real links.
 const linkLabel = (label) => label.replace(/^.*\//, "").replace(/\.md$/, "");
-export const stepTitleText = (title = "") => title.split(" — ")[0]
+export const stepTitleText = (title = "") => plainInline(title.split(" — ")[0]
   .replace(/\s*\(\s*\[[^\]]*\]\([^)]*\)\s*\)/g, "")
-  .replace(/!?\[([^\]]*)\]\([^)]*\)/g, (_, label) => linkLabel(label))
-  .replace(/\*\*([^*]+)\*\*/g, "$1");
+  .replace(/!?\[([^\]]*)\]\([^)]*\)/g, (_, label) => linkLabel(label)), { code: true });
 export const stepTitleHtml = (title, query = "") => highlightHtml(escapeHtml(stepTitleText(title)).replace(/`([^`]+)`/g, "<code>$1</code>"), query);
 
 // The filter box: whitespace-separated words, all of which must appear somewhere in a step (its title, IDs, task, kind,

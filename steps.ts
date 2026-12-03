@@ -7,6 +7,7 @@ import { basename, dirname, extname, join, posix, resolve, sep } from "node:path
 import { promisify } from "node:util";
 import { parseActions, parseWorkBreakdown, STEP_FLAGS, STEP_SIZES } from "./public/actions.js";
 import { config, withNote } from "./public/config.js";
+import { plainInline } from "./public/markdown.js";
 import { draftFromText, outboundFields, type OutboundDraft } from "./outbound.ts";
 import { isTaskAsset, isTaskFile, notesFolder, taskFile as taskPathOf } from "./public/layout.js";
 import { taskFolderFiles } from "./task-files.ts";
@@ -86,7 +87,7 @@ export function downstreamSteps(nodes: { id: string; parent: string; deps: strin
 
 // A work item's title as plain words for a detail line: the text before " — ", links as their labels, under 60 characters.
 const plainTitle = (title: string) => {
-  const text = title.split(" — ")[0].replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[`*]/g, "").trim();
+  const text = plainInline(title.split(" — ")[0]).trim();
   return text.length > 60 ? `${text.slice(0, 57).trimEnd()}…` : text;
 };
 

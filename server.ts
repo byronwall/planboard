@@ -7,7 +7,7 @@ import { homedir, tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { parseActions, parseWorkBreakdown, REFERENCE_ROLES, stalledTaskReason } from "./public/actions.js";
-import { extractChatLinks, inlineMarkdown, parseUpdates, pullRequestRefs } from "./public/markdown.js";
+import { extractChatLinks, inlineMarkdown, parseUpdates, plainInline, pullRequestRefs } from "./public/markdown.js";
 import { isDiffDiagram } from "./public/diagram.js";
 import { metadataKey } from "./public/dock.js";
 import { CodexDesktopClient, taskTitle, withImages } from "./codex-desktop.ts";
@@ -181,7 +181,7 @@ export function outline(contents: string): DocumentOutline {
   return {
     words: body.split(/\s+/).filter((word) => /\w/.test(word)).length,
     images: (contents.match(/!\[[^\]]*\]\(/g) || []).length,
-    headings: [...body.matchAll(/^##\s+(.+?)\s*#*$/gm)].map(([, heading]) => heading.replace(/[`*_~]/g, "")),
+    headings: [...body.matchAll(/^##\s+(.+?)\s*#*$/gm)].map(([, heading]) => plainInline(heading)),
   };
 }
 
@@ -196,9 +196,9 @@ export function planFocus(contents: string): PlanFocus {
   const tasks = new Map<string, string>();
   for (const line of contents.split("\n")) {
     const id = /^[-*] /.test(line) && line.match(/TASK-\d{4}/)?.[0];
-    if (id && !tasks.has(id)) tasks.set(id, line.replace(/^[-*] /, "").split(/\s+[—–-]\s+/).slice(1).join(" — ").replace(/\[([^\]]*)\]\([^)]*\)/g, "$1").trim());
+    if (id && !tasks.has(id)) tasks.set(id, plainInline(line.replace(/^[-*] /, "").split(/\s+[—–-]\s+/).slice(1).join(" — ")).trim());
   }
-  const headings = [...contents.matchAll(/^## (.+)$/gm)].map(([, heading]) => heading.replace(/^(milestone \d+[:.]|\d+\.)\s*/i, "").trim()).filter((heading) => !FRAMING_HEADINGS.test(heading));
+  const headings = [...contents.matchAll(/^## (.+)$/gm)].map(([, heading]) => plainInline(heading.replace(/^(milestone \d+[:.]|\d+\.)\s*/i, "")).trim()).filter((heading) => !FRAMING_HEADINGS.test(heading));
   return { tasks: [...tasks].map(([id, note]) => ({ id, note })), headings };
 }
 
@@ -455,7 +455,7 @@ export function describeChange(path: string, before: string | undefined, after: 
       if (!line.trim()) continue;
       changed++;
       if (collect && lines.length < 40) lines.push(line.slice(0, 400));
-      if (heading && sections.size < 3) sections.set(markdownHeadingId(heading), heading.replace(/[`*_~]/g, ""));
+      if (heading && sections.size < 3) sections.set(markdownHeadingId(heading), plainInline(heading));
     }
     return changed;
   };

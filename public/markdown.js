@@ -18,12 +18,7 @@ export function markdownHeadingId(value = "") {
 }
 
 function markdownHeadingLabel(value = "") {
-  return value
-    .replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1")
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-    .replace(/<[^>]*>/g, "")
-    .replace(/[`*_~]/g, "")
-    .trim();
+  return plainInline(value.replace(/<[^>]*>/g, "")).trim();
 }
 
 export function markdownOutline(markdown = "", minimumLevel = 1) {
@@ -53,15 +48,12 @@ export function markdownOutline(markdown = "", minimumLevel = 1) {
 export function markdownExcerpt(markdown = "", maxLength = 560) {
   const plainText = markdown
     .replace(/^```.*$/gm, "")
-    .replace(/!\[([^\]]*)\]\([^)]+\)/g, "$1")
-    .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
     .replace(/^\s*(?:[-*+]|\d+\.)\s+/gm, "")
     .replace(/^\s*#{1,6}\s+/gm, "")
     .replace(/^\s*>\s?/gm, "")
     .replace(/^\s*\[[ xX]\]\s+/gm, "")
-    .replace(/[`*_~]/g, "")
     .split(/\r?\n/)
-    .map((line) => line.trim())
+    .map((line) => plainInline(line).trim())
     .filter(Boolean)
     .join(" ")
     .replace(/\s+/g, " ")
@@ -337,23 +329,63 @@ function linkifyReferences(html, textBefore = "", bare = true) {
   return output.replace(new RegExp(`(^|[^\\w/-])(TASK-(\\d{4}))${LIST}`, "gi"), (_, lead, id, n, rest) => lead + linkList(task(n, id), rest, task));
 }
 
-function formatInlineText(value, currentPath, linkify = true, textBefore = "", bare = true) {
+// Inline HTML the renderer builds (links, code, icons) sits in the text as a placeholder while emphasis is matched, so a
+// `*` in an attribute or inside code never pairs with one in the prose, and `**` on either side of a link still closes.
+const HELD = /\uE000(\d+)\uE001/g;
+function holder() {
+  const held = [];
+  const hold = (html) => `\uE000${held.push(html) - 1}\uE001`;
+  const restore = (text) => text.replace(HELD, (match, i) => i < held.length ? restore(held[i]) : match);
+  return { hold, restore };
+}
+
+// Emphasis over escaped text whose generated HTML is held: `\*` stays literal, `~~strike~~`, `***both***`, `**strong**`,
+// `*em*`, and `_em_` only between word boundaries, so snake_case names and `__dunder__` names stay as written. An opening
+// marker must be followed by a non-space and a closing one preceded by one, so `2 * 3 * 4` stays text. Unpaired markers
+// stay literal.
+function emphasize(text, hold) {
+  return text
+    .replace(/\\([\\*_~`])/g, (_, char) => hold(char))
+    .replace(/~~(?!\s)([^~]*?[^\s~])~~/g, "<del>$1</del>")
+    .replace(/\*\*\*(?![\s*])([^*]*?[^\s*])\*\*\*/g, "<strong><em>$1</em></strong>")
+    .replace(/\*\*(?!\s)((?:[^*]|\*(?![\s*])[^*]*?[^\s*]\*)+?)(?<!\s)\*\*/g, "<strong>$1</strong>")
+    .replace(/\*(?![\s*])([^*]*?[^\s*])\*/g, "<em>$1</em>")
+    .replace(/(^|[^\w\uE001])_(?![\s_])([^_]*?[^\s_])_(?![\w\uE000])/g, "$1<em>$2</em>");
+}
+
+// Escaped text with references linked and code spans drawn, every generated piece held. No emphasis yet.
+function inlineParts(value, hold, linkify = true, textBefore = "", bare = true, currentPath = "") {
   let output = escapeHtml(value);
   if (linkify) output = output.split(/(`[^`]+`)/).map((part, i, parts) => i % 2 ? part : linkifyReferences(part, textBefore + parts.slice(0, i).join(""), bare)).join("");
   output = output.replace(/`([^`]+)`/g, (_, code, offset) => {
-    if (linkify && TRACE.test(code)) return traceLink(code, `<code>${code}</code>`);
+    if (linkify && TRACE.test(code)) return hold(traceLink(code, `<code>${code}</code>`));
     const commit = linkify && code.match(referencePatterns().codeCommit);
     const repo = commit && isCommitSha(commit[2], commit[1]) && (commit[1] ? referenceConfig().repos[commit[1].toLowerCase()] : bare && commitRepo(textBefore + output.slice(0, offset)));
     if (repo) {
-      return commitLink(repo, commit[2], `<code>${commit[1] ? `${repo}@` : ""}${commit[2].slice(0, 8)}</code>`);
+      return hold(commitLink(repo, commit[2], `<code>${commit[1] ? `${repo}@` : ""}${commit[2].slice(0, 8)}</code>`));
     }
     const link = resolveMarkdownLink(/^TASK-\d{4}$/.test(code) ? taskFile(code) : code, currentPath);
-    if (link.kind !== "document") return `<code>${code}</code>`;
-    return documentLink(link, `<code>${code}</code>`, " code-file-link");
+    if (link.kind !== "document") return hold(`<code>${code}</code>`);
+    return hold(documentLink(link, `<code>${code}</code>`, " code-file-link"));
   });
-  output = output.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
-  output = output.replace(/\*([^*]+)\*/g, "<em>$1</em>");
-  return output;
+  return output.replace(/<[^>]*>|&#8288;/g, hold);
+}
+
+// Inline Markdown read as plain text, for labels, previews and matching: links read as their labels, code loses its ticks
+// (`code: true` keeps them), and emphasis markers go by the same rules the renderer uses, so `snake_case`, `__init__` and
+// `2**127` stay as written while `**bold**`, `_em_` and `~~gone~~` lose their markers.
+export function plainInline(value = "", { code = false } = {}) {
+  const { hold, restore } = holder();
+  const plain = (text) => emphasize(text, hold).replace(/<\/?(?:strong|em|del)>/g, "");
+  const text = String(value)
+    .replace(/`([^`]+)`/g, (match, inner) => hold(code ? match : inner))
+    .replace(/!?\[([^\]]*)\]\(<?[^\s)>]+>?\)/g, (_, label) => hold(plain(label)));
+  return restore(plain(text));
+}
+
+function formatInlineText(value, currentPath, linkify = true, textBefore = "", bare = true) {
+  const { hold, restore } = holder();
+  return restore(emphasize(inlineParts(value, hold, linkify, textBefore, bare, currentPath), hold));
 }
 
 export function documentHref(path, anchor) {
@@ -421,11 +453,14 @@ function linkedImageStrip(text, currentPath) {
 // `bare: false` leaves unqualified SHAs as text: headings name things (`### c4574f89: Connection dropped`) rather than cite commits.
 export function inlineMarkdown(value, currentPath = "", bare = true) {
   const linkPattern = /(!?)\[([^\]]*)\]\(([^\s)]+)\)/g;
+  const { hold, restore } = holder();
   const output = [];
+  const text = (slice, before) => inlineParts(slice, hold, true, before, bare, currentPath);
+  const push = (html) => output.push(hold(html));
   let cursor = 0;
 
   for (const match of value.matchAll(linkPattern)) {
-    output.push(formatInlineText(value.slice(cursor, match.index), currentPath, true, value.slice(0, cursor), bare));
+    output.push(text(value.slice(cursor, match.index), value.slice(0, cursor)));
     const isImage = match[1] === "!";
     const labelSource = match[2];
     const target = match[3].replace(/^<(.+)>$/, "$1"); // CommonMark's `(<url>)` destination, which Linear writes
@@ -433,12 +468,12 @@ export function inlineMarkdown(value, currentPath = "", bare = true) {
       const asset = resolveMarkdownAsset(target, currentPath);
       if (asset.kind === "asset" || asset.kind === "remote") {
         const accessibleLabel = labelSource ? `Open ${labelSource} in image viewer` : "Open image in viewer";
-        output.push(asset.diagram
+        push(asset.diagram
           ? `<button class="markdown-image-trigger diagram-thumb" type="button" aria-label="${escapeHtml(labelSource ? `Open the ${labelSource} diagram` : "Open the diagram")}" data-diagram="${escapeHtml(asset.path)}"><span class="diagram-thumb-frame"><img class="markdown-image" src="${escapeHtml(asset.href)}" alt="${escapeHtml(labelSource)}" loading="lazy" decoding="async"></span><span class="diagram-thumb-caption">${escapeHtml(labelSource || asset.path.split("/").pop())}</span></button>`
           : `<button class="markdown-image-trigger" type="button" aria-label="${escapeHtml(accessibleLabel)}"><img class="markdown-image" src="${escapeHtml(asset.href || assetHref(asset.path))}" alt="${escapeHtml(labelSource)}" loading="lazy" decoding="async"></button>`);
       } else {
         const label = formatInlineText(labelSource || "Image", currentPath);
-        output.push(`<span class="markdown-unavailable-image" role="img" aria-label="Unavailable image: ${escapeHtml(labelSource || "Image")}">${label} <span aria-hidden="true">— image unavailable</span></span>`);
+        push(`<span class="markdown-unavailable-image" role="img" aria-label="Unavailable image: ${escapeHtml(labelSource || "Image")}">${label} <span aria-hidden="true">— image unavailable</span></span>`);
       }
       cursor = match.index + match[0].length;
       continue;
@@ -448,25 +483,25 @@ export function inlineMarkdown(value, currentPath = "", bare = true) {
     const link = resolveMarkdownLink(target, currentPath);
     const attachment = link.kind === "unavailable" ? resolveMarkdownAttachment(target, currentPath) : null;
     if (link.kind === "document") {
-      output.push(documentLink(link, label));
+      push(documentLink(link, label));
     } else if (link.kind === "app") {
-      output.push(`<a class="markdown-external-link" href="${escapeHtml(link.href)}">${label}&#8288;<span class="external-mark" aria-hidden="true">↗</span><span class="sr-only"> (opens in ${link.href.startsWith("claude:") ? "Claude" : "Codex"})</span></a>${sessionButton(link.href)}`);
+      push(`<a class="markdown-external-link" href="${escapeHtml(link.href)}">${label}&#8288;<span class="external-mark" aria-hidden="true">↗</span><span class="sr-only"> (opens in ${link.href.startsWith("claude:") ? "Claude" : "Codex"})</span></a>${sessionButton(link.href)}`);
     } else if (link.kind === "external") {
-      output.push(externalLink(link.href, label));
+      push(externalLink(link.href, label));
     } else if (attachment?.kind === "asset") {
-      output.push(attachment.path.endsWith(".draft")
+      push(attachment.path.endsWith(".draft")
         ? `<a class="markdown-asset-link" href="${escapeHtml(diagramHref(attachment.path))}" data-diagram-link="${escapeHtml(attachment.path)}">${label}</a>`
         : linkedImage(target, currentPath) ? `<a class="markdown-asset-link" href="${escapeHtml(assetHref(attachment.path))}" data-image-link="${escapeHtml(attachment.path)}" target="_blank" rel="noreferrer">${label}</a>`
         : `<a class="markdown-asset-link" href="${escapeHtml(assetHref(attachment.path))}" target="_blank" rel="noreferrer">${label}&#8288;<span class="external-mark" aria-hidden="true">↗</span><span class="sr-only"> (opens in a new tab)</span></a>`);
     } else {
-      output.push(`<span class="markdown-unavailable-link" title="This target is not available in Planboard">${label}</span>`);
+      push(`<span class="markdown-unavailable-link" title="This target is not available in Planboard">${label}</span>`);
     }
     cursor = match.index + match[0].length;
   }
 
-  output.push(formatInlineText(value.slice(cursor), currentPath, true, value.slice(0, cursor), bare));
-  // `**[label](href)**`: the bold markers land in the text on either side of the link.
-  return output.join("").replace(/\*\*(<a\b[^>]*>[\s\S]*?<\/a>(?:&#8288;)?)\*\*/g, "<strong>$1</strong>");
+  output.push(text(value.slice(cursor), value.slice(0, cursor)));
+  // Emphasis runs once over the whole line, links held, so `**Primary: [label](href)**` and `**[label](href).**` close.
+  return restore(emphasize(output.join(""), hold));
 }
 
 function splitTableRow(line) {
@@ -581,8 +616,16 @@ function renderMarkdownList(lines, currentPath) {
   // children are its nested lists and these line runs, in source order.
   let fenced = false;
   let owner = null;
+  let wrapping = null;
   for (const line of lines) {
     const item = fenced ? null : markdownListItem(line);
+    // A line that wraps an item's text (no blank line, no block of its own) joins it, as in CommonMark, so emphasis and
+    // links that cross the wrap still close.
+    if (!item && wrapping && line.trim() && !/^\s*(?:```|~~~|#{1,6}\s|>|\||<|!\[)/.test(line)) {
+      wrapping.content += `\n${line.trim()}`;
+      continue;
+    }
+    wrapping = null;
     if (!item) {
       if (!fenced || !owner) {
         const target = [...stack].reverse().find((open) => lineIndent(line) >= open.list.items.at(-1).contentIndent) || stack[0];
@@ -611,7 +654,8 @@ function renderMarkdownList(lines, currentPath) {
       stack.push({ indent: item.indent, type: item.type, list, parentLists });
     }
 
-    stack.at(-1).list.items.push({ content: item.content, contentIndent: item.contentIndent, children: [] });
+    wrapping = { content: item.content, contentIndent: item.contentIndent, children: [] };
+    stack.at(-1).list.items.push(wrapping);
   }
 
   // A list whose every item leads with a link to an image draws as a strip of thumbnails, like diagrams: the link text is
@@ -630,7 +674,7 @@ function renderMarkdownList(lines, currentPath) {
     return renderItems(list);
   };
   const renderItems = (list) => `<${list.type}${list.type === "ol" && list.start !== 1 ? ` start="${list.start}"` : ""}>${list.items.map((item) => {
-    const task = item.content.match(/^\[([ xX])\]\s+(.+)$/);
+    const task = item.content.match(/^\[([ xX])\]\s+([\s\S]+)$/);
     const content = task
       ? `<input class="task-box" type="checkbox" ${task[1].toLowerCase() === "x" ? "checked" : ""} tabindex="-1" aria-hidden="true">${inlineMarkdown(task[2], currentPath)}`
       : inlineMarkdown(item.content, currentPath);

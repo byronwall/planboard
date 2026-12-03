@@ -5,7 +5,7 @@ import { execFile } from "node:child_process";
 import { readFile, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { parseUpdates } from "./public/markdown.js";
+import { parseUpdates, plainInline } from "./public/markdown.js";
 import { taskFile } from "./public/layout.js";
 import { taskFolderFiles } from "./task-files.ts";
 
@@ -18,7 +18,7 @@ export type ActivityExtras = {
 };
 
 const localDate = (time: number) => { const date = new Date(time); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`; };
-const plain = (markdown: string) => markdown.replace(/```[\s\S]*?```/g, " ").replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/[`*_>#]/g, "").replace(/\s+/g, " ").trim();
+const plain = (markdown: string) => plainInline(markdown.replace(/```[\s\S]*?```/g, " ").replace(/^\s*(?:#{1,6}|>)\s*/gm, "")).replace(/\s+/g, " ").trim();
 
 // Commit times per path since `since`, from `git log` in the workspace; an empty map when it is not a git checkout.
 export async function commitTimes(root: string, since: number): Promise<Record<string, number[]>> {

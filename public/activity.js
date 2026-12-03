@@ -2,7 +2,7 @@
 // ("edited 4×"), each diagram, each chat request ("You asked"), each PR, plus issues and Slack threads where configured.
 // An agent's working files (anything in a task subfolder, or not Markdown) fold into one "Agent working" row per task
 // per burst. Git-graph lanes color the five most recently active tasks; the Task picker (S, keys in public/shortcuts.js) filters to one task.
-import { SERVICE_ICONS, diagramHref, documentHref, escapeHtml, renderMarkdown, sessionKey } from "./markdown.js";
+import { SERVICE_ICONS, diagramHref, documentHref, escapeHtml, plainInline, renderMarkdown, sessionKey } from "./markdown.js";
 import { GLYPHS, glyph } from "./icons.js";
 import { config, issuesOn } from "./config.js";
 import { isTaskAsset, isTaskFile, notesFolder, taskFile, taskOfPath } from "./layout.js";
@@ -616,7 +616,7 @@ const since = (time) => Date.now() - new Date(time).getTime() < 60_000 ? "just n
 function sectionOf(markdown, title) {
   const lines = markdown.split("\n");
   const heading = (line) => /^(#{1,6})\s+(.+?)\s*#*$/.exec(line);
-  const at = lines.findIndex((line) => heading(line)?.[2].replace(/[`*_~]/g, "") === title);
+  const at = lines.findIndex((line) => plainInline(heading(line)?.[2] ?? "") === title);
   if (at < 0) return "";
   const level = heading(lines[at])[1].length;
   const end = lines.findIndex((line, index) => index > at && heading(line) && heading(line)[1].length <= level);
