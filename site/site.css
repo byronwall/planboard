@@ -42,7 +42,7 @@
 }
 
 * { box-sizing: border-box; }
-html { scroll-padding-top: 16px; }
+html { scroll-padding-top: 16px; scrollbar-gutter: stable; }
 body { margin: 0; background: var(--canvas); color: var(--body); line-height: 1.55; font-size: 16px; }
 a { color: var(--action-ink); text-decoration: none; }
 @media (hover: hover) { a:hover { color: var(--action); } }
@@ -91,12 +91,35 @@ ol.levels p { margin: 0 0 8px; }
 ol.levels pre { margin: 0 0 8px; }
 .files-note { max-width: 760px; margin: 22px 0 0; color: var(--muted); }
 
-/* Lightbox: a click on any screenshot shows it at full size; arrows walk the page's screenshots. */
-dialog.lightbox:focus { outline: none; }
-dialog.lightbox { border: 0; padding: 0; background: transparent; max-width: 96vw; max-height: 96vh; }
-dialog.lightbox::backdrop { background: rgb(12 16 22 / 82%); }
-dialog.lightbox img { display: block; max-width: 96vw; max-height: 90vh; border-radius: 6px; }
-dialog.lightbox p { color: #e6e9ef; font-size: 14px; margin: 8px 0 0; text-align: center; }
+/* The screenshot viewer (viewer.js), on both pages. */
+html:has(dialog.viewer[open]) { overflow: hidden; }
+dialog.viewer { width: 100vw; height: 100dvh; max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: #0c1016; color: #e6e9ef; font-size: 14px; }
+dialog.viewer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.viewer header { display: flex; align-items: center; gap: 8px; padding: 8px 12px; min-width: 0; }
+.viewer .v-title { display: flex; align-items: baseline; gap: 10px; min-width: 0; margin-right: auto; }
+.viewer .v-title b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.viewer .v-title span { flex: none; min-width: 7ch; color: #8f99ab; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+.viewer .v-points { display: flex; gap: 6px; }
+.viewer button { flex: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 32px; height: 32px; padding: 0 10px; border: 0; border-radius: 8px; background: rgb(255 255 255 / 9%); color: #e6e9ef; font: 600 13px ui-sans-serif, -apple-system, sans-serif; cursor: pointer; }
+.viewer button[data-v="prev"], .viewer button[data-v="next"], .viewer button[data-v="close"] { font-size: 19px; font-weight: 400; }
+.viewer button b { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 9px; background: #fff; color: #18212f; font-size: 11px; }
+@media (hover: hover) { .viewer button:hover { background: rgb(255 255 255 / 18%); } }
+.viewer button:active { background: rgb(255 255 255 / 28%); transform: scale(.97); }
+.viewer button[aria-pressed="true"] { background: #3157d5; color: #fff; }
+.viewer button:focus-visible { outline: 2px solid #a9bcff; outline-offset: 1px; }
+.viewer .v-scroll { display: flex; overflow: auto; padding: 12px; overscroll-behavior: contain; }
+.viewer .v-scroll:focus { outline: none; }
+.viewer .v-frame { position: relative; flex: none; margin: auto; overflow: hidden; border-radius: 8px; cursor: zoom-in; user-select: none; }
+.viewer .v-frame.is-zoomed { cursor: zoom-out; }
+.viewer .v-frame img { display: block; width: 100%; height: auto; -webkit-user-drag: none; }
+.viewer .v-region { position: absolute; border-radius: 6px; box-shadow: 0 0 0 2px #7d9bff, 0 0 0 9999px rgb(12 16 22 / 42%); pointer-events: none; }
+.viewer .v-region[hidden] { display: none; }
+@media (max-width: 760px) {
+  .viewer header { flex-wrap: wrap; }
+  .viewer .v-title { flex: 1 1 100%; }
+  .viewer .v-points { margin-right: auto; }
+  .viewer .v-points span { display: none; }
+}
 
 
 section.page { padding: 36px 0 8px; border-top: 1px solid var(--line); }
@@ -177,16 +200,62 @@ footer { margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line);
 .opener .lede { font-size: 17.5px; margin: 14px 0 20px; }
 .opener .row { display: flex; flex-wrap: wrap; gap: 10px; align-items: center; }
 
-/* A screenshot with numbered callouts laid over it; left and top are percentages of the image. */
-.stage-img { position: relative; container-type: inline-size; }
-.stage-img > img { width: 100%; border-radius: 10px; background: var(--paper); box-shadow: 0 0 0 1px var(--line), var(--float); }
-.callout { position: absolute; display: flex; align-items: center; gap: 6px; padding: 4px 10px 4px 5px; border-radius: 999px; background: #18212f; color: #fff; font-size: 13px; font-weight: 600; white-space: nowrap; box-shadow: 0 2px 10px rgb(24 33 47 / 25%); pointer-events: none; }
-.callout b { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 9px; background: #fff; color: #18212f; font-size: 11px; }
-/* A narrow screenshot gets smaller callouts, so none runs off its edge. */
-@container (max-width: 800px) {
-  .callout { font-size: 11px; padding: 2px 8px 2px 3px; }
-  .callout b { width: 15px; height: 15px; font-size: 10px; }
+/* A screenshot with numbered callouts. The page opens the viewer from the shot or a callout; viewer.js. */
+.stage-img { position: relative; overflow: hidden; border-radius: 10px; background: var(--paper); box-shadow: 0 0 0 1px var(--line), var(--float); transition: box-shadow .14s; }
+.shot { position: relative; display: block; cursor: zoom-in; }
+.landing .shot:focus-visible { outline: 3px solid var(--action); outline-offset: -3px; }
+.shot:active { opacity: 1; }
+.shot img { width: 100%; height: auto; }
+@media (hover: hover) { .stage-img:has(.shot:hover) { box-shadow: 0 0 0 2px var(--action), var(--float); } }
+.stage-img:has(.shot:active) { box-shadow: 0 0 0 3px var(--action), var(--float); }
+/* A mark is the box of the thing a callout names (percent of the shot, written by scripts/site-screenshots.mjs). */
+.mark { position: absolute; left: calc(var(--x) * 1%); top: calc(var(--y) * 1%); width: calc(var(--w) * 1%); height: calc(var(--h) * 1%); border-radius: 6px; pointer-events: none; }
+.mark:has(.pin:focus-visible) { z-index: 2; box-shadow: 0 0 0 2px var(--action), 0 0 0 9999px rgb(15 20 30 / 46%); }
+@media (hover: hover) { .mark:has(.pin:hover) { z-index: 2; box-shadow: 0 0 0 2px var(--action), 0 0 0 9999px rgb(15 20 30 / 46%); } }
+.pin { position: absolute; display: flex; align-items: center; gap: 6px; padding: 4px 10px 4px 5px; border: 0; border-radius: 999px; background: #18212f; color: #fff; font: 600 13px ui-sans-serif, -apple-system, sans-serif; white-space: nowrap; box-shadow: 0 2px 10px rgb(24 33 47 / 25%); pointer-events: auto; cursor: zoom-in; }
+.pin b, .points b { display: inline-grid; place-items: center; flex: none; width: 18px; height: 18px; border-radius: 9px; background: #fff; color: #18212f; font-size: 11px; }
+@media (hover: hover) { .pin:hover { background: #3157d5; } }
+.pin:active { background: #2444ad; }
+.landing .pin:focus-visible { outline-color: #fff; }
+.mark[data-place="below"] .pin { top: calc(100% + 8px); left: 0; }
+.mark[data-place="below-end"] .pin { top: calc(100% + 8px); right: 0; }
+.mark[data-place="above"] .pin { bottom: calc(100% + 8px); left: 0; }
+.mark[data-place="above-end"] .pin { bottom: calc(100% + 8px); right: 0; }
+.mark[data-place="right"] .pin { left: calc(100% + 12px); top: calc(50% - 13px); }
+.mark[data-place="inside"] .pin { right: 8px; top: 8px; }
+.mark[data-place="right-end"] .pin { left: calc(100% + 12px); bottom: 8px; }
+.mark[data-place="gap"] .pin { left: 38%; top: calc(50% - 13px); }
+/* A narrow screenshot gets smaller callouts. */
+@media (max-width: 1280px) {
+  .pin { font-size: 11px; padding: 2px 8px 2px 3px; }
+  .pin b { width: 15px; height: 15px; font-size: 10px; }
 }
+.points { display: none; list-style: none; margin: 10px 0 0; padding: 0; font-size: 14px; color: var(--ink); }
+.points li { display: flex; gap: 8px; align-items: center; padding: 2px 0; }
+.points b { background: #18212f; color: #fff; }
+
+/* The live edit: the page before sits on the page after, and fades away. */
+.live .before { position: absolute; inset: 0; opacity: 0; transition: opacity .35s ease-out; }
+.live.is-before .before { opacity: 1; }
+.live .before img { height: 100%; }
+.live.is-before .mark { visibility: hidden; }
+.flip { display: inline-flex; gap: 2px; margin-top: 14px; padding: 2px; border-radius: 8px; background: var(--code-field); }
+.flip button { height: 28px; padding: 0 12px; border: 0; border-radius: 6px; background: transparent; color: var(--body); font: 600 13px ui-sans-serif, -apple-system, sans-serif; cursor: pointer; }
+@media (hover: hover) { .flip button:hover { background: var(--line); color: var(--ink); } }
+.flip button:active { background: var(--line-strong); transform: scale(.97); }
+.flip button[aria-pressed="true"] { background: var(--paper); color: var(--ink); box-shadow: 0 0 0 1px var(--line); }
+
+/* The day rail: the same eight stops, pinned once the day bar has scrolled away. It overlays, so nothing moves. */
+.rail { position: fixed; inset: 0 0 auto; z-index: 20; background: var(--paper); box-shadow: 0 1px 0 var(--line); visibility: hidden; opacity: 0; transition: opacity .14s, visibility .14s; }
+.rail.on { visibility: visible; opacity: 1; }
+.rail > div { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)) auto; gap: 4px; align-items: center; max-width: 1360px; height: 44px; margin: 0 auto; padding: 0 18px; }
+.rail a { display: flex; align-items: baseline; justify-content: center; gap: 6px; min-width: 0; padding: 4px 2px; border-radius: 6px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.rail time { font: 650 12px var(--mono); color: var(--muted); }
+.rail a.is-past time { color: var(--action-ink); }
+.rail a[aria-current] { background: var(--tint); color: var(--action-ink); }
+.rail a[aria-current] time { color: var(--action-ink); }
+@media (hover: hover) { .rail a:hover { background: var(--code-field); color: var(--ink); } }
+.rail .keys { display: flex; gap: 3px; margin-left: 8px; }
 
 /* The day as a row of stops, right under the hero: the story in one glance. */
 .daybar { max-width: 1360px; margin: 26px auto 0; padding: 0 24px; }
@@ -194,7 +263,6 @@ footer { margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line);
 .daybar ol::before { content: ""; position: absolute; left: 0; right: 0; top: 7px; height: 2px; background: var(--line); }
 .daybar a { position: relative; display: block; height: 100%; padding: 0 10px 0 0; color: var(--body); }
 .daybar i { display: block; width: 16px; height: 16px; border-radius: 8px; background: var(--paper); box-shadow: inset 0 0 0 2px var(--action); margin-bottom: 8px; }
-.daybar a.on i { background: var(--action); }
 .daybar time { font: 650 12.5px var(--mono); color: var(--ink); }
 .daybar strong { display: block; font-size: 14px; color: var(--ink); line-height: 1.3; margin-top: 2px; }
 .daybar span { display: block; font-size: 12.5px; color: var(--muted); line-height: 1.35; margin-top: 2px; }
@@ -206,18 +274,26 @@ footer { margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line);
 /* The sides alternate. */
 .moment:nth-child(even) { grid-template-columns: minmax(0, 1fr) 280px; }
 .moment:nth-child(even) .txt { order: 2; }
-.moment .txt { position: sticky; top: 24px; }
+.moment .txt { position: sticky; top: 64px; }
 .moment time { font: 650 15px var(--mono); color: var(--action-ink); }
 .moment h2 { font-size: 26px; letter-spacing: -.02em; margin: 4px 0 8px; }
 .moment p { margin: 0; font-size: 15.5px; }
 
-.end { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin-top: 64px; padding-top: 20px; border-top: 1px solid var(--line); }
-.end strong { font-size: 18px; color: var(--ink); margin-right: auto; }
+.end { margin-top: 72px; padding-top: 28px; border-top: 1px solid var(--line); }
+.end h2 { font-size: 26px; letter-spacing: -.02em; margin: 0 0 14px; }
+.end p { margin: 10px 0 24px; color: var(--muted); font-size: 14px; }
+.end .row { display: flex; flex-wrap: wrap; align-items: center; gap: 10px 14px; font-size: 15px; }
+.end .row > a { margin-left: auto; }
+.cmd .text { min-width: 0; }
+.cmd.long { max-width: 100%; height: auto; min-height: 40px; padding-block: 6px; white-space: normal; }
+.cmd.long .text { overflow-wrap: anywhere; }
+.cmd button { flex: none; }
 
 @media (max-width: 1100px) {
   .opener { grid-template-columns: 1fr; }
   .daybar ol { grid-template-columns: repeat(4, minmax(0, 1fr)); row-gap: 18px; }
   .daybar ol::before { display: none; }
+  .rail a span, .rail .keys { display: none; }
   .moment, .moment:nth-child(even) { grid-template-columns: minmax(0, 1fr); gap: 12px; padding-top: 40px; }
   .moment .txt, .moment:nth-child(even) .txt { position: static; order: 0; }
 }
@@ -230,10 +306,22 @@ footer { margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line);
   .opener .lede { order: 2; margin: 0; font-size: 16px; }
   .opener .stage-img { order: 3; }
   .opener .row { order: 4; }
+  .opener .points { order: 5; margin: 0; }
   .daybar { padding: 0 16px; }
   .daybar ol { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .moments { padding: 0 16px 60px; }
-  .callout, .end .cmd { display: none; }
+  /* On a phone the shots are the app at phone width; each callout keeps its number, and its words sit in a list. */
+  .points { display: block; }
+  .mark { left: calc(var(--mx) * 1%); top: calc(var(--my) * 1%); width: calc(var(--mw) * 1%); height: calc(var(--mh) * 1%); }
+  .mark:not([style*="--mx"]) { display: none; }
+  .mark[data-place] .pin { inset: auto 0 calc(100% - 12px) auto; padding: 3px; }
+  /* These end in text, and the shot has room beside them. */
+  .mark[data-place="right"] .pin { inset: calc(50% - 13px) auto auto calc(100% - 2px); }
+  .pin span { display: none; }
+  .pin b { width: 20px; height: 20px; border-radius: 10px; font-size: 11px; }
+  .rail > div { padding: 0 4px; gap: 0; grid-template-columns: repeat(8, minmax(0, 1fr)); }
+  .rail a { padding: 6px 0; }
+  .rail time { font-size: 11px; }
 }
 
 /* Controls: states every link shares, on both pages. */

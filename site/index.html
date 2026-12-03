@@ -7,33 +7,40 @@
 <meta name="description" content="Run your day and your agents from one tab. Planboard shows what is next, whose move it is, and the PRs and agent threads around it.">
 <link rel="icon" href="icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="site.css">
+<script src="viewer.js" defer></script>
+<script src="landing.js" defer></script>
 </head>
 <body class="landing">
 <header class="top">
   <a class="brand" href="./"><img src="icon.svg" alt="">Planboard</a>
   <nav aria-label="Site"><a href="#day">A day in it</a><a href="pages.html">Every page</a><a href="pages.html#try">Setup</a><a href="https://github.com/byronwall/planboard">GitHub</a></nav>
-  <a class="btn" href="pages.html#demo">Try the demo</a>
+  <a class="btn" href="#demo">Try the demo</a>
 </header>
+
+<nav class="rail" aria-label="Moments of the day"><div><a href="#plan"><time>09:02</time><span>Today</span></a><a href="#handoff"><time>09:05</time><span>Hand off</span></a><a href="#find"><time>09:20</time><span>Find</span></a><a href="#live"><time>10:40</time><span>Live edit</span></a><a href="#code"><time>11:15</time><span>Review</span></a><a href="#threads"><time>14:00</time><span>Agents</span></a><a href="#session"><time>16:30</time><span>Tokens</span></a><a href="#week"><time>17:30</time><span>Week</span></a><span class="keys"><kbd>J</kbd><kbd>K</kbd></span></div></nav>
 
 <main>
 <section class="opener">
   <div class="pitch">
     <h1>Run your day and your agents from one tab.</h1>
     <p class="lede">Planboard shows what is next, whose move it is, and the PRs and agent threads around it. Any step goes to Codex or Claude with its full context in one click.</p>
-    <div class="row"><span class="cmd"><span class="p">$</span>npx planboard init<button type="button" data-copy="npx planboard init" aria-label="Copy npx planboard init">Copy</button></span><a class="btn quiet" href="#day">See a day in it</a></div>
+    <div class="row"><span class="cmd"><span class="p">$</span><span class="text">npx planboard init</span><button type="button" data-copy="npx planboard init" aria-label="Copy npx planboard init">Copy</button></span><a class="btn quiet" href="#day">See a day in it</a></div>
+    <ol class="points"><li><b>1</b>One click to Codex or Claude</li><li><b>2</b>Prerequisites checked</li><li><b>3</b>The prompt comes with it</li></ol>
   </div>
-  <div class="stage-img" id="handoff">
-    <img src="images/step-dialog.webp" width="2392" height="1504" alt="The step dialog for “Send through the transactional mailer”, with its actions, prerequisites, update and stored prompt">
-    <span class="callout" style="left:66%;top:18.5%"><b>1</b>One click to Codex or Claude</span>
-    <span class="callout" style="left:63%;top:30.5%"><b>2</b>Prerequisites checked</span>
-    <span class="callout" style="left:28.5%;top:85%"><b>3</b>The prompt comes with it</span>
+  <div class="stage-img">
+    <a class="shot" href="images/day-step.webp" data-title="A step, ready to hand off">
+      <picture><source media="(max-width: 760px)" srcset="images/m-step.webp" width="980" height="1284"><img src="images/day-step.webp" width="2392" height="1504" alt="The step dialog for “Send through the transactional mailer”, with its actions, prerequisites, update and stored prompt"></picture>
+    </a>
+    <span class="mark" data-mark="step:1" data-place="right" style="--x:28.5;--y:18.8;--w:35.7;--h:3.7;--mx:3.7;--my:12.9;--mw:87;--mh:4.4"><button type="button" class="pin" aria-label="Zoom in: One click to Codex or Claude"><b>1</b><span>One click to Codex or Claude</span></button></span>
+    <span class="mark" data-mark="step:2" data-place="right" style="--x:35.5;--y:29.4;--w:26.1;--h:6.4;--mx:20.8;--my:25.4;--mw:63.7;--mh:7.5"><button type="button" class="pin" aria-label="Zoom in: Prerequisites checked"><b>2</b><span>Prerequisites checked</span></button></span>
+    <span class="mark" data-mark="step:3" data-place="below" style="--x:28.5;--y:64.3;--w:65.2;--h:16.6;--mx:3.7;--my:72.9;--mw:92.7;--mh:25.9"><button type="button" class="pin" aria-label="Zoom in: The prompt comes with it"><b>3</b><span>The prompt comes with it</span></button></span>
   </div>
 </section>
 
 <nav class="daybar" id="day" aria-label="A day in Planboard">
   <ol>
     <li><a href="#plan"><i></i><time>09:02</time><strong>Open today's plan</strong><span>Each task says whose move it is</span></a></li>
-    <li><a href="#handoff" class="on"><i></i><time>09:05</time><strong>Hand a step to Codex</strong><span>Prerequisites checked, prompt ready</span></a></li>
+    <li><a href="#handoff"><i></i><time>09:05</time><strong>Hand a step to Codex</strong><span>Prerequisites checked, prompt ready</span></a></li>
     <li><a href="#find"><i></i><time>09:20</time><strong>Find anything with ⌘K</strong><span>Tasks, steps, issues and docs</span></a></li>
     <li><a href="#live"><i></i><time>10:40</time><strong>Watch the agent's edit land</strong><span>The page redraws in place</span></a></li>
     <li><a href="#code"><i></i><time>11:15</time><strong>Review the code it touched</strong><span>Worktree, PR, CI and the diff</span></a></li>
@@ -45,68 +52,117 @@
 
 <section class="moments">
   <article class="moment" id="plan">
-    <div class="txt"><time>09:02</time><h2>Open today's plan</h2><p>Today's plan opens first. Each scheduled task counts its open steps by who moves next, so the one step that waits on you stands out from the ones agents can take.</p></div>
+    <div class="txt">
+      <time>09:02</time><h2>Open today's plan</h2><p>Today's plan opens first. Each scheduled task counts its open steps by who moves next, so the one step that waits on you stands out from the ones agents can take.</p>
+      <ol class="points"><li><b>1</b>Whose move: you, an agent, someone else</li></ol>
+    </div>
     <div class="stage-img">
-      <img src="images/day-today.webp" width="2560" height="1600" loading="lazy" alt="Today's plan with its scheduled tasks and milestones">
-      <span class="callout" style="left:57%;top:26%"><b>1</b>Whose move: you, an agent, someone else</span>
-      <span class="callout" style="left:2.5%;top:47%"><b>2</b>Every day, one line</span>
+      <a class="shot" href="images/day-today.webp" data-title="09:02 · Open today's plan">
+        <picture><source media="(max-width: 760px)" srcset="images/m-today.webp" width="1040" height="788"><img src="images/day-today.webp" width="2560" height="1320" loading="lazy" alt="Today's plan with its scheduled tasks and milestones"></picture>
+      </a>
+      <span class="mark" data-mark="today:1" data-place="gap" style="--x:26.7;--y:29.6;--w:68.5;--h:21.7;--mx:6.3;--my:51.9;--mw:87.3;--mh:40.7"><button type="button" class="pin" aria-label="Zoom in: Whose move: you, an agent, someone else"><b>1</b><span>Whose move: you, an agent, someone else</span></button></span>
+      <span class="mark" data-mark="today:2" data-place="right-end" style="--x:0.5;--y:67.1;--w:19;--h:32.900000000000006"><button type="button" class="pin" aria-label="Zoom in: Every day, one line"><b>2</b><span>Every day, one line</span></button></span>
+    </div>
+  </article>
+  <article class="moment" id="handoff">
+    <div class="txt">
+      <time>09:05</time><h2>Hand a step to Codex</h2><p>Send to agent opens the step's prompt with room for your note. Save it to Up next for an agent thread, or open it as a draft in Codex or Claude. Nothing runs until you press Send.</p>
+      <ol class="points"><li><b>1</b>The step's prompt comes along</li><li><b>2</b>Your note goes on top</li><li><b>3</b>Save it, or open it in Codex</li></ol>
+    </div>
+    <div class="stage-img">
+      <a class="shot" href="images/day-send.webp" data-title="09:05 · Hand a step to Codex">
+        <picture><source media="(max-width: 760px)" srcset="images/m-send.webp" width="992" height="934"><img src="images/day-send.webp" width="1760" height="1100" loading="lazy" alt="The send popover with the step's prompt, a note, and the Save note and Open in Codex buttons"></picture>
+      </a>
+      <span class="mark" data-mark="send:1" data-place="above-end" style="--x:16.8;--y:30.8;--w:66.4;--h:16.2;--mx:6.5;--my:25;--mw:87.1;--mh:28.9"><button type="button" class="pin" aria-label="Zoom in: The step's prompt comes along"><b>1</b><span>The step's prompt comes along</span></button></span>
+      <span class="mark" data-mark="send:2" data-place="inside" style="--x:16.8;--y:55.7;--w:66.4;--h:18.9;--mx:6.5;--my:64.1;--mw:87.1;--mh:22.2"><button type="button" class="pin" aria-label="Zoom in: Your note goes on top"><b>2</b><span>Your note goes on top</span></button></span>
+      <span class="mark" data-mark="send:3" data-place="below-end" style="--x:61.8;--y:77.8;--w:22.3;--h:4.5;--mx:55.6;--my:90.1;--mw:39.5;--mh:5.3"><button type="button" class="pin" aria-label="Zoom in: Save it, or open it in Codex"><b>3</b><span>Save it, or open it in Codex</span></button></span>
     </div>
   </article>
   <article class="moment" id="find">
-    <div class="txt"><time>09:20</time><h2>Find anything with ⌘K</h2><p>One search covers tasks, steps, issues, PRs and documents, with each result's state. Enter opens it; ⌘Enter opens its PR on GitHub.</p></div>
+    <div class="txt">
+      <time>09:20</time><h2>Find anything with ⌘K</h2><p>One search covers tasks, steps, issues, PRs and documents, with each result's state. Enter opens it; ⌘Enter opens its PR on GitHub.</p>
+      <ol class="points"><li><b>1</b>Steps, tasks and issues, with state</li></ol>
+    </div>
     <div class="stage-img">
-      <img src="images/palette.webp" width="2160" height="1350" loading="lazy" alt="The search palette listing steps, tasks, issues and documents that match “invite”">
-      <span class="callout" style="left:64%;top:16%"><b>1</b>Steps, tasks and issues, with state</span>
+      <a class="shot" href="images/day-find.webp" data-title="09:20 · Find anything with ⌘K">
+        <picture><source media="(max-width: 760px)" srcset="images/m-find.webp" width="964" height="1152"><img src="images/day-find.webp" width="2040" height="1216" loading="lazy" alt="The search palette listing steps, tasks, issues and documents that match “invite”"></picture>
+      </a>
+      <span class="mark" data-mark="find:1" data-place="inside" style="--x:13.4;--y:16.6;--w:73.1;--h:8.2;--mx:1.5;--my:14.1;--mw:97.1;--mh:8.7"><button type="button" class="pin" aria-label="Zoom in: Steps, tasks and issues, with state"><b>1</b><span>Steps, tasks and issues, with state</span></button></span>
     </div>
   </article>
   <article class="moment" id="live">
-    <div class="txt"><time>10:40</time><h2>Watch the agent's edit land</h2><p>The agent marks W2.2 done and adds an update. The open page redraws in place, and a toast names the sections that changed. You never reload.</p></div>
-    <div class="stage-img">
-      <img src="images/loop-live.webp" width="1740" height="840" loading="lazy" alt="A task page with a new update, and a toast that names the changed sections">
-      <span class="callout" style="left:69%;top:78.5%"><b>1</b>Live: what changed, +2 −1</span>
+    <div class="txt">
+      <time>10:40</time><h2>Watch the agent's edit land</h2><p>The agent marks W2.2 done and adds an update. The open page redraws in place, and a toast names the sections that changed. You never reload.</p>
+      <div class="flip" role="group" aria-label="Show the page"><button type="button" data-flip="before" aria-pressed="false">Before</button><button type="button" data-flip="after" aria-pressed="true">After the edit</button></div>
+      <ol class="points"><li><b>1</b>Live: what changed, +2 −1</li><li><b>2</b>The new update, in place</li></ol>
+    </div>
+    <div class="stage-img live">
+      <a class="shot" href="images/day-live.webp" data-title="10:40 · Watch the agent's edit land">
+        <picture class="after"><source media="(max-width: 760px)" srcset="images/m-live.webp" width="1040" height="1400"><img src="images/day-live.webp" width="2048" height="1200" loading="lazy" alt="A task page with a new update, and a toast that names the changed sections"></picture>
+        <picture class="before"><source media="(max-width: 760px)" srcset="images/m-before.webp" width="1040" height="1400"><img src="images/day-before.webp" width="2048" height="1200" loading="lazy" alt="The same page before the agent's edit"></picture>
+      </a>
+      <span class="mark" data-mark="live:1" data-place="above-end" style="--x:63.3;--y:80.2;--w:35.2;--h:10.5;--mx:27.7;--my:83;--mw:69.2;--mh:9"><button type="button" class="pin" aria-label="Zoom in: Live: what changed, +2 −1"><b>1</b><span>Live: what changed, +2 −1</span></button></span>
+      <span class="mark" data-mark="live:2" data-place="above" style="--x:9.1;--y:66.6;--w:66.9;--h:11.2;--mx:11;--my:65.9;--mw:82.7;--mh:9.6"><button type="button" class="pin" aria-label="Zoom in: The new update, in place"><b>2</b><span>The new update, in place</span></button></span>
     </div>
   </article>
   <article class="moment" id="code">
-    <div class="txt"><time>11:15</time><h2>Review the code it touched</h2><p>The Code page lists worktrees, open PRs with CI and review state, and commits. Every diff opens over the page, with viewed marks, local notes and a treemap of the change.</p></div>
+    <div class="txt">
+      <time>11:15</time><h2>Review the code it touched</h2><p>The Code page lists worktrees, open PRs with CI and review state, and commits. Every diff opens over the page, with viewed marks, local notes and a treemap of the change.</p>
+      <ol class="points"><li><b>1</b>The diff opens over the page</li></ol>
+    </div>
     <div class="stage-img">
-      <img src="images/worktree-overview.webp" width="2160" height="1350" loading="lazy" alt="A worktree overview with its commits, changed files and a split diff">
-      <span class="callout" style="left:62%;top:14%"><b>1</b>The diff opens over the plan</span>
-      <span class="callout" style="left:3%;top:39.5%"><b>2</b>Branch, status and commits</span>
+      <a class="shot" href="images/day-code.webp" data-title="11:15 · Review the code it touched">
+        <picture><source media="(max-width: 760px)" srcset="images/m-code.webp" width="1040" height="1400"><img src="images/day-code.webp" width="2560" height="1040" loading="lazy" alt="A worktree overview with its commits, changed files and a split diff"></picture>
+      </a>
+      <span class="mark" data-mark="code:1" data-place="below" style="--x:41.8;--y:25.2;--w:56.3;--h:44.2;--mx:0;--my:13.4;--mw:100;--mh:86.6"><button type="button" class="pin" aria-label="Zoom in: The diff opens over the page"><b>1</b><span>The diff opens over the page</span></button></span>
+      <span class="mark" data-mark="code:2" data-place="below" style="--x:2.9;--y:46.5;--w:15.2;--h:36.6"><button type="button" class="pin" aria-label="Zoom in: Branch and commits"><b>2</b><span>Branch and commits</span></button></span>
     </div>
   </article>
   <article class="moment" id="threads">
-    <div class="txt"><time>14:00</time><h2>See which agents need you</h2><p>Chat Threads lists every local Codex and Claude Code thread: which wait for your input, which run, which wait on a background command, and the subagents under each.</p></div>
+    <div class="txt">
+      <time>14:00</time><h2>See which agents need you</h2><p>Chat Threads lists every local Codex and Claude Code thread: which wait for your input, which run, which wait on a background command, and the subagents under each.</p>
+      <ol class="points"><li><b>1</b>1 waiting · 4 running · 2 background</li><li><b>2</b>Subagents under their parent</li></ol>
+    </div>
     <div class="stage-img">
-      <img src="images/chats.webp" width="2560" height="1600" loading="lazy" alt="Chat Threads grouped by waiting, running and background tasks">
-      <span class="callout" style="left:66%;top:9.5%"><b>1</b>1 waiting · 4 running · 2 background</span>
-      <span class="callout" style="left:44%;top:55%"><b>2</b>Subagents under their parent</span>
+      <a class="shot" href="images/day-threads.webp" data-title="14:00 · See which agents need you">
+        <picture><source media="(max-width: 760px)" srcset="images/m-threads.webp" width="1040" height="1520"><img src="images/day-threads.webp" width="2048" height="1520" loading="lazy" alt="Chat Threads grouped by waiting, running and background tasks"></picture>
+      </a>
+      <span class="mark" data-mark="threads:1" data-place="right" style="--x:5.8;--y:19.1;--w:26.9;--h:2;--mx:7.5;--my:28.1;--mw:53;--mh:2"><button type="button" class="pin" aria-label="Zoom in: 1 waiting · 4 running · 2 background"><b>1</b><span>1 waiting · 4 running · 2 background</span></button></span>
+      <span class="mark" data-mark="threads:2" data-place="gap" style="--x:4.6;--y:57.1;--w:90.7;--h:12.6;--mx:5.2;--my:86;--mw:89.6;--mh:14"><button type="button" class="pin" aria-label="Zoom in: Subagents under their parent"><b>2</b><span>Subagents under their parent</span></button></span>
     </div>
   </article>
   <article class="moment" id="session">
-    <div class="txt"><time>16:30</time><h2>Find where the tokens went</h2><p>A token count opens the whole session: tokens per request on a chart, a timeline of requests and messages, and every tool call with its arguments, time and result.</p></div>
+    <div class="txt">
+      <time>16:30</time><h2>Find where the tokens went</h2><p>A token count opens the whole session: tokens per request on a chart, and findings that rank failed calls and wasted tokens, with a timeline of every tool call behind them.</p>
+      <ol class="points"><li><b>1</b>Tokens per request</li><li><b>2</b>Failures and waste, ranked</li></ol>
+    </div>
     <div class="stage-img">
-      <img src="images/session.webp" width="2160" height="1350" loading="lazy" alt="A session's token chart above its findings">
-      <span class="callout" style="left:55%;top:6%"><b>1</b>Tokens per request</span>
+      <a class="shot" href="images/day-session.webp" data-title="16:30 · Find where the tokens went">
+        <picture><source media="(max-width: 760px)" srcset="images/m-session.webp" width="1040" height="1520"><img src="images/day-session.webp" width="2560" height="1280" loading="lazy" alt="A session's token chart above its ranked findings"></picture>
+      </a>
+      <span class="mark" data-mark="session:1" data-place="inside" style="--x:30.8;--y:8.6;--w:67.3;--h:20.9;--mx:0;--my:20.3;--mw:100;--mh:13.2"><button type="button" class="pin" aria-label="Zoom in: Tokens per request"><b>1</b><span>Tokens per request</span></button></span>
+      <span class="mark" data-mark="session:2" data-place="inside" style="--x:2;--y:39.8;--w:64.4;--h:22;--mx:0;--my:46.6;--mw:100;--mh:20.7"><button type="button" class="pin" aria-label="Zoom in: Failures and waste, ranked"><b>2</b><span>Failures and waste, ranked</span></button></span>
     </div>
   </article>
   <article class="moment" id="week">
-    <div class="txt"><time>17:30</time><h2>The week, in one view</h2><p>World views put every task on one day axis, with its updates, documents and diagrams as they landed. Tomorrow's plan starts here.</p></div>
+    <div class="txt">
+      <time>17:30</time><h2>The week, in one view</h2><p>World views put every task on one day axis, with its updates, documents and diagrams as they landed. Tomorrow's plan starts here.</p>
+      <ol class="points"><li><b>1</b>Newest at the right</li></ol>
+    </div>
     <div class="stage-img">
-      <img src="images/world-all.webp" width="2560" height="1600" loading="lazy" alt="Every task as a row on one day axis">
-      <span class="callout" style="left:58%;top:7.5%"><b>1</b>Newest at the right</span>
+      <a class="shot" href="images/day-week.webp" data-title="17:30 · The week, in one view">
+        <picture><source media="(max-width: 760px)" srcset="images/m-week.webp" width="944" height="568"><img src="images/day-week.webp" width="2560" height="1040" loading="lazy" alt="Every task as a row on one day axis"></picture>
+      </a>
+      <span class="mark" data-mark="week:1" data-place="below-end" style="--x:80.3;--y:15.2;--w:17.8;--h:5.2;--mx:80.1;--my:32;--mw:19.7;--mh:4.5"><button type="button" class="pin" aria-label="Zoom in: Newest at the right"><b>1</b><span>Newest at the right</span></button></span>
     </div>
   </article>
-  <div class="end"><strong>Run this exact day on your machine in about 2 minutes.</strong><span class="cmd"><span class="p">$</span>npm run dev:demo<button type="button" data-copy="npm run dev:demo" aria-label="Copy npm run dev:demo">Copy</button></span><a href="pages.html">Every page →</a></div>
+  <div class="end" id="demo">
+    <h2>Run this exact day on your machine in about 2 minutes.</h2>
+    <span class="cmd long"><span class="p">$</span><span class="text">git clone https://github.com/byronwall/planboard &amp;&amp; cd planboard &amp;&amp; npm run dev:demo</span><button type="button" data-copy="git clone https://github.com/byronwall/planboard &amp;&amp; cd planboard &amp;&amp; npm run dev:demo" aria-label="Copy git clone https://github.com/byronwall/planboard &amp;&amp; cd planboard &amp;&amp; npm run dev:demo">Copy</button></span>
+    <p>Node 22.6 or later, nothing to install. It serves the same fictional week you just walked through.</p>
+    <div class="row"><span>Then start your own:</span><span class="cmd"><span class="p">$</span><span class="text">npx planboard init</span><button type="button" data-copy="npx planboard init" aria-label="Copy npx planboard init">Copy</button></span><a href="pages.html">Every page →</a></div>
+  </div>
 </section>
 </main>
-
-<script>
-  // Copy buttons: the button flashes a check, so nothing changes size.
-  for (const button of document.querySelectorAll("[data-copy]")) button.addEventListener("click", async () => {
-    await navigator.clipboard.writeText(button.dataset.copy);
-    button.classList.add("copied");
-    setTimeout(() => button.classList.remove("copied"), 1200);
-  });
-</script>
 </body>
 </html>
