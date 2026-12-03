@@ -275,8 +275,7 @@ function graphCell(row, index, spans) {
 function keyCell(row, colors) {
   if (row.task) {
     const color = colors.get(row.task);
-    const title = row.taskDoc?.task.title || "";
-    return `<td class="activity-col-key"><button type="button" class="activity-key" data-activity-task="${escapeHtml(row.task)}"${color ? ` style="color:${color}"` : ""} data-tip="${escapeHtml(`${ui.task === row.task ? "Showing" : "Show only"} ${row.task}${title ? `: ${title}` : ""}`)}">${escapeHtml(row.task)}</button></td>`;
+    return `<td class="activity-col-key"><button type="button" class="activity-key" data-activity-task="${escapeHtml(row.task)}"${color ? ` style="color:${color}"` : ""}>${escapeHtml(row.task)}</button></td>`;
   }
   return `<td class="activity-col-key"><span class="activity-key-other" data-tip="${escapeHtml(row.label || "No task")}">${escapeHtml(row.label || "no task")}</span></td>`;
 }
