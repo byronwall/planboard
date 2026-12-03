@@ -607,6 +607,100 @@ function refresh() {
   if (config().slack.codex?.length) fetch("/api/slack").then((response) => response.json()).then((data) => { ui.slack = data; render(); }).catch(() => {});
 }
 
+// ---------- the hover card's body: what this row is and what happened, at a glance ----------
+// Not the inspector squeezed into a card: one meta line, the title, then the one thing worth reading for its kind
+// (the changed sections of a document rendered, a PR's state and description, a task's latest updates, a chat's
+// messages, a diagram's drawing). Issues and Slack threads keep their inspector panel.
+
+const since = (time) => Date.now() - new Date(time).getTime() < 60_000 ? "just now" : `${ago(time)} ago`;
+// A heading's own section of a Markdown document: the lines under it up to the next heading at its level or above.
+function sectionOf(markdown, title) {
+  const lines = markdown.split("\n");
+  const heading = (line) => /^(#{1,6})\s+(.+?)\s*#*$/.exec(line);
+  const at = lines.findIndex((line) => heading(line)?.[2].replace(/[`*_~]/g, "") === title);
+  if (at < 0) return "";
+  const level = heading(lines[at])[1].length;
+  const end = lines.findIndex((line, index) => index > at && heading(line) && heading(line)[1].length <= level);
+  return lines.slice(at + 1, end < 0 ? undefined : end).join("\n").trim();
+}
+const frontMatter = (markdown) => /^---\n([\s\S]*?)\n---\n/.exec(markdown)?.[1] || "";
+const peekMeta = (row, parts, state = "") => `<div class="peek-meta"><span class="peek-icon src-${glyphOf(row)}">${TYPE_ICONS[glyphOf(row)]}</span>${parts.filter(Boolean).map((part) => `<span>${part}</span>`).join('<span class="peek-dot">·</span>')}${state ? `<span class="peek-state">${state}</span>` : ""}</div>`;
+const peekTask = (row) => row.task && /^TASK-\d{4}$/.test(row.task) ? `<b class="peek-task" style="--lane:${ui.model?.byTask.get(row.task)?.color || "var(--muted)"}">${escapeHtml(row.task)}</b>` : "";
+const peekMd = (markdown, path, cls = "") => `<div class="markdown peek-md ${cls}">${renderMarkdown(markdown, path)}</div>`;
+const peekLoading = `<div class="hover-card-skeleton"></div><div class="hover-card-skeleton"></div><div class="hover-card-skeleton"></div>`;
+const peekLabel = (label, extra = "") => `<div class="peek-label">${label}${extra ? ` <span>${extra}</span>` : ""}</div>`;
+
+function docPeek(row) {
+  const { doc, change } = row;
+  const body = ui.docCache.get(`${doc.path}@${doc.modified}`);
+  const markdown = body?.markdown || "";
+  const owner = row.taskDoc?.task;
+  const kind = docLabel(doc.path) === "Reference" ? doc.kind || "Document" : docLabel(doc.path);
+  const head = peekMeta(row, [peekTask(row), escapeHtml(kind), `${clock(doc.modified)}`], change ? `<span class="peek-delta"><ins>+${change.added}</ins> <del>−${change.removed}</del></span>` : "");
+  const context = owner && !doc.task ? `<div class="peek-context">${escapeHtml(owner.title)}</div>` : "";
+  // Front matter that changed reads as facts ("status → revise"), not as the raw YAML lines.
+  const fields = new Set(frontMatter(markdown).split("\n").map((line) => line.trim()));
+  const set = (change?.lines || []).filter((line) => fields.has(line.trim()) && /^[\w-]+:\s*\S/.test(line)).slice(0, 3).map((line) => { const [key, ...rest] = line.split(":"); return `<span><b>${escapeHtml(key.trim())}</b> → ${escapeHtml(rest.join(":").trim())}</span>`; });
+  const verb = change ? `${change.kind === "created" ? "Created" : change.source === "agent" ? "Agent edit" : "Edited"} ${since(change.at)}` : `Saved ${since(doc.modified)}`;
+  const event = `<div class="peek-event">${verb}${set.length ? `<span class="peek-dot">·</span>${set.join('<span class="peek-dot">·</span>')}` : ""}</div>`;
+  if (!body) return `${head}<div class="peek-title">${escapeHtml(row.title)}</div>${context}${event}${peekLoading}`;
+  // What changed, rendered under its own heading; a new or headless document shows its opening instead.
+  const sections = change && change.kind !== "created" ? change.sections.map((section) => [section.title, sectionOf(markdown, section.title)]).filter(([, text]) => text).slice(0, 2) : [];
+  const loose = change && change.kind !== "created" && !sections.length ? change.lines.filter((line) => !fields.has(line.trim())).join("\n").trim() : "";
+  const opening = markdown.replace(/^---\n[\s\S]*?\n---\n/, "").replace(/^\s*# .*\n/, "").trim();
+  const content = sections.length ? sections.map(([title, text]) => `${peekLabel(escapeHtml(title))}${peekMd(text, doc.path)}`).join("")
+    : loose ? `${peekLabel("Changed lines")}${peekMd(loose, doc.path)}`
+    : opening ? peekMd(opening, doc.path, "is-long") : `<p class="peek-none">Empty document.</p>`;
+  return `${head}<div class="peek-title">${escapeHtml(row.title)}</div>${context}${event}${content}<div class="peek-foot"><code>${escapeHtml(doc.path)}</code></div>`;
+}
+
+function prPeek(row) {
+  const { pr } = row;
+  const detail = ui.prCache.get(`${row.id}@${pr.updatedAt}`);
+  const ci = pr.ci === "SUCCESS" ? ["pass", "checks pass"] : pr.ci === "FAILURE" || pr.ci === "ERROR" ? ["fail", "checks fail"] : pr.ci ? ["wait", "checks running"] : null;
+  const reviews = (pr.reviews || []).filter((review) => !/copilot|\[bot\]$/i.test(review.login));
+  const head = peekMeta(row, [peekTask(row), `<code>${escapeHtml(pr.slug.split("/").pop())}#${pr.number}</code>`, `updated ${since(pr.updatedAt)}`]);
+  const facts = `<div class="peek-facts">${reviewTag(pr)}${pr.draft ? '<span class="code-tag code-tag-draft">draft</span>' : ""}${pr.mergeable === "CONFLICTING" ? '<span class="code-tag code-tag-dirty">conflicts</span>' : ""}${ci ? `<span class="peek-ci is-${ci[0]}">${escapeHtml(ci[1])}</span>` : ""}${diffSize({ additions: pr.additions, deletions: pr.deletions, files: detail?.files?.length || pr.changedFiles || 0 })}</div>`;
+  const people = `<div class="peek-people">${avatar(pr.author)}<span>${escapeHtml(pr.author)}</span>${reviews.length ? `<span class="peek-dot">·</span>${reviews.slice(0, 3).map((review) => `${avatar(review.login)}<span>${escapeHtml(review.login)} <em>${escapeHtml(review.state.toLowerCase().replace(/_/g, " "))}</em></span>`).join("")}` : ""}<span class="peek-branch"><code>${escapeHtml(pr.branch)}</code> → ${escapeHtml(pr.base || "main")}</span></div>`;
+  const description = !detail ? peekLoading : detail.body?.trim() ? `<div class="markdown peek-md">${prBodyHtml(pr.slug, pr.number, detail.body)}</div>` : `<p class="peek-none">No description.</p>`;
+  const files = detail?.files?.length ? `${peekLabel("Files", String(detail.files.length))}<ul class="peek-files">${[...detail.files].sort((a, b) => b.additions + b.deletions - a.additions - a.deletions).slice(0, 5).map((file) => `<li><code>${escapeHtml(file.path)}</code><span><ins>+${file.additions}</ins> <del>−${file.deletions}</del></span></li>`).join("")}${detail.files.length > 5 ? `<li class="peek-more">+${detail.files.length - 5} more</li>` : ""}</ul>` : "";
+  return `${head}<div class="peek-title">${escapeHtml(pr.title)}</div>${facts}${people}${description}${files}`;
+}
+
+function taskPeek(row) {
+  const entry = ui.model?.byTask.get(row.task);
+  const doc = row.taskDoc || ui.model?.all.find((candidate) => candidate.task === row.task)?.taskDoc;
+  const task = doc?.task;
+  const rows = entry?.rows || [];
+  const [start] = window_();
+  const updates = (ui.extras?.updates?.[row.task] || []).filter((update) => dayStart(update.date) >= dayStart(localDay(start)));
+  const asked = rows.filter((candidate) => candidate.type === "asked");
+  const reading = rows.filter((candidate) => candidate.type === "docs" || candidate.type === "diagrams");
+  const head = peekMeta(row, [peekTask(row), row.type === "fold" ? "Agent working files" : "Task", entry ? `touched ${since(entry.last)}` : ""], task?.status ? stateHtml(task.status, TASK_TONES[task.status] || "quiet") : "");
+  const fold = row.type === "fold" ? `<div class="peek-event">${plural(row.files, "working file")} written ${row.runs ? `across ${plural(row.runs, "agent run")} ` : ""}between ${clock(row.from)} and ${clock(row.at)}${row.dirs?.size ? `, in ${[...row.dirs].slice(0, 2).map((dir) => `<code>${escapeHtml(dir)}</code>`).join(", ")}${row.dirs.size > 2 ? ` and ${row.dirs.size - 2} more` : ""}` : ""}</div>` : "";
+  const latest = updates.slice(0, 3).map((update) => { const text = [update.title, update.body].filter(Boolean).join(": "); const kind = updateKind(text); return `<li><span class="activity-kind is-${kind.replace(" ", "-")}">${kind}</span><span>${escapeHtml(text)}</span></li>`; }).join("");
+  const chats = asked.slice(0, 3).map((chat) => `<li>${TYPE_ICONS.asked}<span>${escapeHtml(chat.title)}</span>${chat.state}</li>`).join("");
+  return `${head}<div class="peek-title">${escapeHtml(task?.title || row.title)}</div>${fold}${task?.summary ? `<p class="peek-summary">${escapeHtml(task.summary)}</p>` : ""}${latest ? `${peekLabel("Latest updates", updates.length > 3 ? `${updates.length}` : "")}<ul class="peek-updates">${latest}</ul>` : ""}${chats ? `${peekLabel("You asked", asked.length > 3 ? `${asked.length}` : "")}<ul class="peek-chats">${chats}</ul>` : ""}${reading.length ? `<div class="peek-foot">${plural(reading.length, "document")} worth reading ${RANGES[ui.range] === "Today" && !ui.day ? "today" : "in range"}</div>` : ""}`;
+}
+
+function chatPeek(row) {
+  const { thread } = row;
+  const asked = asks.get(askKey(thread));
+  const head = peekMeta(row, [peekTask(row) || escapeHtml(row.label || ""), `${escapeHtml(thread.provider)} chat`, `asked ${clock(thread.startedAt || thread.updatedAt)}`, `last reply ${since(thread.updatedAt)}`], row.state);
+  const body = !asked ? peekLoading
+    : asked.error || !asked.first ? `<p class="peek-none">${escapeHtml(asked.error || "No message of yours in this log.")}</p>`
+    : `${peekLabel("You asked")}${askMessage(asked.first, "is-first")}${asked.latest ? `${peekLabel("Latest of yours", `${asked.count} messages · ${since(asked.latest.t)}`)}${askMessage(asked.latest, "is-latest")}` : ""}`;
+  return `${head}<div class="peek-title">${escapeHtml(row.title)}</div>${body}`;
+}
+
+function diagramPeek(row) {
+  const { diagram, owner } = row;
+  const head = peekMeta(row, [peekTask(row), "Diagram", `saved ${since(diagram.modified)}`]);
+  return `${head}<div class="peek-title">${escapeHtml(diagram.title)}</div>${diagram.subtitle ? `<p class="peek-summary">${escapeHtml(diagram.subtitle)}</p>` : ""}<div class="peek-diagram"><img src="${escapeHtml(diagramHref(diagram.path, diagram.modified))}" alt=""></div>${owner ? `<div class="peek-foot">${escapeHtml(owner.task.title)}</div>` : ""}`;
+}
+
+const peekHtml = (row) => row.type === "diagrams" ? diagramPeek(row) : row.type === "asked" ? chatPeek(row) : row.type === "fold" || row.type === "tasks" ? taskPeek(row) : row.doc ? docPeek(row) : row.pr ? prPeek(row) : `<div class="peek-panel">${panelHtml(row)}</div>`;
+
 // ---------- the hover card: every row's inspector panel, one hover away, so most rows need no click ----------
 // It sits right of the pointer and follows it, so the rows under the hovered one stay readable. Only real pointer
 // movement opens it: a refresh that redraws the rows under a still pointer opens nothing. The selected row is already
@@ -642,13 +736,13 @@ function loadAsk(key) {
 }
 const askMessage = (entry, cls) => `<div class="markdown activity-ask-text ${cls}">${renderMarkdown(askText(entry.text))}</div>`;
 
-// A preview of the row's inspector panel, cut to the card's height; its buttons are for the inspector, not the card.
+// The row at a glance, cut to the card's height.
 function fillAsk(row) {
   const box = askBox();
-  box.innerHTML = `<div class="activity-peek">${panelHtml(row)}</div>`;
+  box.innerHTML = `<div class="activity-peek">${peekHtml(row)}</div><div class="peek-hint">Click keeps it in the inspector · <kbd>Enter</kbd> opens it</div>`;
   if (!box.matches(":popover-open")) box.showPopover();
-  const peek = box.firstElementChild;
-  box.classList.toggle("is-cut", peek.scrollHeight > peek.clientHeight + 1); // the fade marks a cut, not every bottom edge
+  // The fade marks a cut, not every bottom edge.
+  for (const part of box.querySelectorAll(".peek-md, .activity-peek")) part.classList.toggle("is-cut", part.scrollHeight > part.clientHeight + 1);
 }
 
 // Right of the pointer, its top a little above it; left of the pointer when the right side has no room.
