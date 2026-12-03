@@ -4,7 +4,8 @@
 //
 // Like screenshots.mjs, it drives installed Chrome against a temporary copy of examples/workspace. The Code view and
 // Plans page track a temporary `atlas` repository built from fixtures/plans, so every row is fictional. Diagrams draw
-// through `npx draftably`. Numbered marks on a shot match the numbered list under it on the site. Needs `cwebp`.
+// through `npx draftably`. Numbered marks on a shot match the numbered list under it on pages.html. The landing page
+// (index.html) places its callouts at percentages of its shots, so recheck them when one changes. Needs `cwebp`.
 import { execFileSync, spawn } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -101,10 +102,14 @@ const server = spawn(process.execPath, ["--experimental-strip-types", "--no-warn
 await new Promise((resolve) => server.stdout.on("data", (chunk) => /is ready/.test(chunk) && resolve()));
 
 const browser = await chromium.launch({ channel: "chrome", args: ["--use-mock-keychain", "--password-store=basic"] });
-const page = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1.5, colorScheme: "light" });
+// Most shots are 1440×900 at 1.5x. The landing page shows some larger, so those are 1280×800 at 2x.
+const wide = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1.5, colorScheme: "light" });
+const close = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, colorScheme: "light" });
+const closeShots = ["day-today", "step-dialog", "chats", "world-all"];
+let page = wide;
 // The Setup page reports the signed-in GitHub login and other local names; the shots show a fictional one.
 const me = (await import("node:os")).userInfo().username;
-await page.route(/\/api\/(?!events)/, async (route) => {
+for (const each of [wide, close]) await each.route(/\/api\/(?!events)/, async (route) => {
   try {
     const response = await route.fetch();
     const body = (await response.text()).replaceAll(me, "alex");
@@ -149,7 +154,9 @@ const around = (selectors, pad = 12) => page.evaluate(([list, pad]) => {
 
 const task = "/?path=tasks%2FTASK-0101%2FTASK-0101.md";
 const shots = {
-  hero: async () => { await go("/"); },
+  // The landing page's shots carry no marks: its callouts are HTML over the image.
+  "day-today": async () => { await go("/"); },
+  "step-dialog": async () => { await go(`${task}&step=TASK-0101:W2.2`); return around(["dialog[open]"], 8); },
   today: async () => {
     await go("/");
     await mark([[".agent-picker", 1], ["#open-search", 2], ["#global-handoff", 3], ["nav.view-navigation", 4], ["section.document-group", 5], [".document-header", 6], [".chunk-card", 7], [".doc-dock", 8, "tr"]]);
@@ -166,7 +173,8 @@ const shots = {
     await go(`/?path=tasks%2FTASK-0101%2FTASK-0101.md&step=TASK-0101:W2.2&graph=1`);
   },
   world: async () => { await go("/?world=TASK-0101"); await settle(4000); },
-  "world-all": async () => { await go("/?world=all"); await settle(4000); },
+  // The diagrams draw on request, so wait until every thumbnail has loaded.
+  "world-all": async () => { await go("/?world=all"); await page.waitForFunction(() => { const list = [...document.querySelectorAll(".world-overlay img")]; return list.length && list.every((img) => img.complete && img.naturalWidth); }, null, { timeout: 90000 }); await settle(1500); },
   tasks: async () => {
     await go("/?view=tasks");
     await click("tbody tr");
@@ -209,10 +217,7 @@ const shots = {
   },
   table: async () => { await go("/?path=reference%2Fteam.md&table=1"); await settle(1500); },
   composer: async () => { await go(task); await click("#global-handoff"); },
-  // Crops for the landing page's "how a day goes" rows.
-  "loop-plan": async () => { await go("/"); return around([".chunk-card"]); },
   // An agent finishes W2.2: the task file changes on disk and the open page shows it.
-  "loop-step": async () => { await go(`${task}&step=TASK-0101:W2.2`); return around(["dialog[open]"], 0); },
   "loop-live": async () => {
     // A short window, so the toast lands right under the steps list.
     await page.setViewportSize({ width: 1440, height: 600 });
@@ -239,6 +244,7 @@ const shots = {
 try {
   for (const [name, run] of Object.entries(shots)) {
     if (only && !only.includes(name)) continue;
+    page = closeShots.includes(name) ? close : wide;
     const clip = await run();
     const png = join(pngs, `${name}.png`);
     if (clip !== "taken") await page.screenshot({ path: png, clip: clip || undefined });
