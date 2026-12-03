@@ -4454,7 +4454,13 @@ div.session-calls { display: grid; }
 .activity-pick-status.is-pass { color: #157a52; }
 .activity-pick-status.is-fail { color: #b4322b; }
 .activity-pick.is-done :is(.activity-pick-key, .activity-pick-name) { color: var(--muted); }
-.activity-ask-card { inset: auto; width: 420px; max-width: min(420px, calc(100vw - 24px)); margin: 0; pointer-events: none; animation: none; }
+.activity-ask-card { inset: auto; width: 480px; max-width: min(480px, calc(100vw - 24px)); margin: 0; pointer-events: none; animation: none; }
+/* The card previews the row's inspector panel at the panel's own look, cut to a height with a fade; the panel's
+   buttons act only in the inspector, so the card leaves them out. */
+.activity-peek-card { display: block; max-height: min(560px, calc(100vh - 24px)); overflow: hidden; padding: 10px 12px; }
+.activity-peek { max-height: calc(min(560px, 100vh - 24px) - 20px); overflow: hidden; }
+.activity-peek-card.is-cut .activity-peek { mask-image: linear-gradient(to bottom, #000 calc(100% - 40px), transparent); }
+.activity-peek .code-side-tools, .activity-peek .activity-stream-more { display: none; }
 .activity-ask-card:not(:popover-open) { display: none; }
 .activity-ask-card .service-icon { fill: none; stroke: var(--quiet-text); }
 .activity-ask-stage.is-wait { color: #9a5b00; }

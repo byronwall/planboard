@@ -289,7 +289,7 @@ function rowHtml(row, index, spans, colors) {
     return `<tr class="code-row activity-row is-fold" data-activity-id="${escapeHtml(row.id)}" aria-selected="${ui.sel === row.id}">${cells}<td class="activity-col-source src-fold" data-tip="${TYPE_TIPS.fold}">${TYPE_ICONS.fold}</td><td class="code-col-main"><span class="activity-fold" data-tip="${escapeHtml(tip)}">Agent working · ${parts}</span></td><td class="activity-col-state"></td></tr>`;
   }
   const href = row.href || (row.doc ? documentHref(row.doc.path, row.change?.sections[0]?.anchor || "") : row.issue ? `?issue=${encodeURIComponent(row.issue.key)}` : row.pr ? row.pr.url : row.thread?.url || "#");
-  return `<tr class="code-row activity-row is-${row.type}" data-activity-id="${escapeHtml(row.id)}" aria-selected="${ui.sel === row.id}">${cells}<td class="activity-col-source src-${glyphOf(row)}" data-tip="${TYPE_TIPS[glyphOf(row)]}">${TYPE_ICONS[glyphOf(row)]}</td><td class="code-col-main"><a class="activity-title" href="${escapeHtml(href)}" data-activity-open data-row-link${row.thread ? ` data-activity-ask="${escapeHtml(row.id)}"` : ""}>${escapeHtml(row.title)}</a><div class="activity-sub">${row.sub}</div></td><td class="activity-col-state">${row.state}</td></tr>`;
+  return `<tr class="code-row activity-row is-${row.type}" data-activity-id="${escapeHtml(row.id)}" aria-selected="${ui.sel === row.id}">${cells}<td class="activity-col-source src-${glyphOf(row)}" data-tip="${TYPE_TIPS[glyphOf(row)]}">${TYPE_ICONS[glyphOf(row)]}</td><td class="code-col-main"><a class="activity-title" href="${escapeHtml(href)}" data-activity-open data-row-link data-activity-peek="${escapeHtml(row.id)}">${escapeHtml(row.title)}</a><div class="activity-sub">${row.sub}</div></td><td class="activity-col-state">${row.state}</td></tr>`;
 }
 
 // The task picker: one line per task active in the range, with a 7am-to-now tick strip and its last touch.
@@ -399,14 +399,21 @@ function renderInspector() {
     pane.innerHTML = `<p class="code-detail-empty">Select a row to read it here.<br><br><kbd>J</kbd><kbd>K</kbd> move · <kbd>Enter</kbd> open · <kbd>${keyFor("activity", "task-picker")}</kbd> pick a task · <kbd>1</kbd>–<kbd>5</kbd> a lane's task · <kbd>F</kbd> filter · <kbd>←</kbd><kbd>→</kbd> day · <kbd>Esc</kbd> clear</p>`;
     return;
   }
-  const panel = () => row.type === "diagrams" ? diagramPanel(row) : row.slack ? threadDetail(row.slack) : row.type === "asked" ? chatPanel(row) : row.type === "fold" || row.type === "tasks" ? taskPanel(row.task, ui.model, row) : row.doc ? docPanel(row) : row.pr ? prPanel(row) : issueInspector(row.issue.key) || `<p class="code-muted">Loading issue…</p>`;
-  pane.innerHTML = panel();
+  pane.innerHTML = panelHtml(row);
   pane.scrollTop = 0;
   fadeIn(pane, 140);
-  const again = () => { if (ui.sel === row.id && ui.host?.isConnected) { const top = pane.scrollTop; pane.innerHTML = panel(); pane.scrollTop = top; } };
+  loadPanel(row, () => { if (ui.sel === row.id && ui.host?.isConnected) { const top = pane.scrollTop; pane.innerHTML = panelHtml(row); pane.scrollTop = top; } });
+}
+
+// The panel a row shows in the inspector; the hover card previews the same panel.
+const panelHtml = (row) => row.type === "diagrams" ? diagramPanel(row) : row.slack ? threadDetail(row.slack) : row.type === "asked" ? chatPanel(row) : row.type === "fold" || row.type === "tasks" ? taskPanel(row.task, ui.model, row) : row.doc ? docPanel(row) : row.pr ? prPanel(row) : issueInspector(row.issue.key) || `<p class="code-muted">Loading issue…</p>`;
+// What a panel reads beyond the list; `again` redraws it as each read lands.
+function loadPanel(row, again) {
   if (row.issue) loadIssues().then(() => { again(); return loadIssueDetail(row.issue.key); }).then(again).catch(() => {});
   if (row.doc && row.type !== "tasks" && !ui.docCache.has(`${row.doc.path}@${row.doc.modified}`)) fetch(`/api/document?path=${encodeURIComponent(row.doc.path)}`).then((response) => response.json()).then((body) => { ui.docCache.set(`${row.doc.path}@${row.doc.modified}`, body); again(); }).catch(() => {});
   if (row.pr && !ui.prCache.has(`${row.id}@${row.pr.updatedAt}`)) fetch(`/api/code/pr?${new URLSearchParams({ slug: row.pr.slug, number: row.pr.number })}`).then((response) => response.json()).then((body) => { ui.prCache.set(`${row.id}@${row.pr.updatedAt}`, body); again(); }).catch(() => {});
+  const key = row.thread && askKey(row.thread);
+  if (key && !asks.has(key)) loadAsk(key).then(again);
 }
 
 // A task as a work stream: what it is, what you asked for, its updates, and the documents worth reading.
@@ -421,7 +428,7 @@ function taskPanel(id, m, from = null) {
   const [start] = window_();
   const updates = (ui.extras?.updates?.[id] || []).filter((update) => dayStart(update.date) >= dayStart(localDay(start)));
   const rangeWord = ui.day ? "that day" : ui.range === "day" ? "today" : `in ${RANGES[ui.range]}`;
-  const item = (row, iconHtml, extra = "") => `<button type="button" class="activity-stream-item${row.id === ui.sel ? " is-on" : ""}" data-activity-select="${escapeHtml(row.id)}"${row.thread ? ` data-activity-ask="${escapeHtml(row.id)}"` : ""}>${iconHtml}<span class="activity-stream-text">${escapeHtml(row.title)}</span>${extra}<span class="activity-stream-ago">${ago(row.at)}</span></button>`;
+  const item = (row, iconHtml, extra = "") => `<button type="button" class="activity-stream-item${row.id === ui.sel ? " is-on" : ""}" data-activity-select="${escapeHtml(row.id)}" data-activity-peek="${escapeHtml(row.id)}">${iconHtml}<span class="activity-stream-text">${escapeHtml(row.title)}</span>${extra}<span class="activity-stream-ago">${ago(row.at)}</span></button>`;
   const more = (list, limit) => list.length > limit ? `<p class="code-muted activity-stream-more">+${list.length - limit} more</p>` : "";
   const section = (label, count, body) => `<section class="activity-stream-section"><h4>${label} <span>${count}</span></h4>${body || '<p class="code-muted activity-stream-none">–</p>'}</section>`;
   const head = `<div class="code-detail-head activity-stream-head"><i class="activity-task-dot" style="--lane:${entry?.color || "var(--quiet-text)"}"></i><div class="activity-stream-title"><h3>${escapeHtml(task?.title || id)}</h3><p class="code-muted">${escapeHtml(id)}${task?.status ? ` · ${escapeHtml(task.status)}` : ""}${entry ? ` · last touched ${ago(entry.last)} ago` : ""}</p></div>${doc ? tools("Open task", "", new URL(documentHref(doc.path, ""), location.href).href) : ""}</div>`;
@@ -600,10 +607,10 @@ function refresh() {
   if (config().slack.codex?.length) fetch("/api/slack").then((response) => response.json()).then((data) => { ui.slack = data; render(); }).catch(() => {});
 }
 
-// ---------- the You asked hover card: your own words from the chat, one hover away ----------
+// ---------- the hover card: every row's inspector panel, one hover away, so most rows need no click ----------
 // It sits right of the pointer and follows it, so the rows under the hovered one stay readable. Only real pointer
-// movement opens it: a refresh that redraws the rows under a still pointer opens nothing. The selected row's chat is
-// already in the inspector, with more of it, so its card stays shut.
+// movement opens it: a refresh that redraws the rows under a still pointer opens nothing. The selected row is already
+// in the inspector, so its card stays shut.
 
 const asks = new Map();
 const askLoads = new Map();
@@ -616,7 +623,7 @@ const askKey = (thread) => thread.session || sessionKey(thread.url || "");
 
 function askBox() {
   if (askCard) return askCard;
-  askCard = Object.assign(document.body.appendChild(document.createElement("div")), { className: "hover-card activity-ask-card", popover: "manual" });
+  askCard = Object.assign(document.body.appendChild(document.createElement("div")), { className: "hover-card activity-ask-card activity-peek-card", popover: "manual" });
   return askCard;
 }
 // Your words as you typed them: harness wrappers (system reminders, pasted-content tags) and image placeholders go;
@@ -635,15 +642,13 @@ function loadAsk(key) {
 }
 const askMessage = (entry, cls) => `<div class="markdown activity-ask-text ${cls}">${renderMarkdown(askText(entry.text))}</div>`;
 
+// A preview of the row's inspector panel, cut to the card's height; its buttons are for the inspector, not the card.
 function fillAsk(row) {
   const box = askBox();
-  const thread = row.thread;
-  const [stage, tone] = threadStage(thread);
-  const asked = asks.get(askKey(thread));
-  const head = `<div class="hover-card-head">${TYPE_ICONS.asked}<span class="hover-card-name">You asked · ${escapeHtml(thread.provider)} · ${clock(thread.startedAt || thread.updatedAt)}</span>${stage ? `<span class="hover-card-state activity-ask-stage is-${tone}">${escapeHtml(stage)}</span>` : ""}</div>`;
-  box.innerHTML = !asked ? `${head}<div class="hover-card-skeleton"></div><div class="hover-card-skeleton"></div><div class="hover-card-skeleton"></div>`
-    : asked.error || !asked.first ? `${head}<div class="hover-card-line is-wrap">${escapeHtml(asked.error || "No message of yours in this log.")}</div>`
-    : `${head}${askMessage(asked.first, "is-first")}${asked.latest ? `<div class="activity-ask-label">Latest of ${asked.count} messages · ${ago(asked.latest.t)} ago</div>${askMessage(asked.latest, "is-latest")}` : ""}<div class="hover-card-hint">Click the row for all of it beside the list</div>`;
+  box.innerHTML = `<div class="activity-peek">${panelHtml(row)}</div>`;
+  if (!box.matches(":popover-open")) box.showPopover();
+  const peek = box.firstElementChild;
+  box.classList.toggle("is-cut", peek.scrollHeight > peek.clientHeight + 1); // the fade marks a cut, not every bottom edge
 }
 
 // Right of the pointer, its top a little above it; left of the pointer when the right side has no room.
@@ -657,22 +662,19 @@ function placeAsk() {
   box.style.top = `${Math.max(12, Math.min(pointer.y - 24, innerHeight - height - 12))}px`;
 }
 
-async function showAsk(id) {
+function showAsk(id) {
   const row = ui.model?.all.find((candidate) => candidate.id === id);
-  const key = row?.thread && askKey(row.thread);
-  if (!key || id === ui.sel) return;
+  if (!row || id === ui.sel) return;
   askRow = id;
   fillAsk(row);
   placeAsk();
-  if (asks.has(key)) return;
-  await loadAsk(key);
-  if (askRow === id) { fillAsk(row); placeAsk(); }
+  loadPanel(row, () => { if (askRow === id) { fillAsk(row); placeAsk(); } });
 }
 
 document.addEventListener("pointermove", (event) => {
   pointer = { x: event.clientX, y: event.clientY };
-  const anchor = live() && event.target.closest?.("[data-activity-ask]");
-  const id = anchor?.dataset.activityAsk || "";
+  const anchor = live() && event.target.closest?.("[data-activity-peek]");
+  const id = anchor?.dataset.activityPeek || "";
   if (!id) { if (askRow || askTimer) hideAsk(); askPending = ""; return; }
   if (id === askRow) { placeAsk(); return; }
   if (id === askPending) return; // the delay counts from entering the title, not from the pointer's last move
