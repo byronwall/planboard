@@ -322,6 +322,9 @@ function render() {
   if (!ui.host?.isConnected || !ui.host.classList.contains("activity-page")) return;
   const m = ui.model = model();
   const { shown, counts, lanes } = m;
+  const loading = [!ui.extras && "files", !ui.changes && "edits", !ui.diagrams && "diagrams", !ui.threads && "chats", !ui.issues && issuesOn() && "issues", !ui.prs && "PRs", !ui.slack && config().slack.codex?.length && "Slack"].filter(Boolean);
+  // The first paint waits for every source (3 s at most), so rows don't land in the middle of a list you are reading.
+  const holding = loading.length > 0 && Date.now() < ui.holdUntil;
   // The newest PAGE rows first, more on request. A selected row further down (from the URL, or arrowing past the end)
   // widens the window to reach it.
   const at = ui.sel ? shown.findIndex((row) => row.id === ui.sel) : -1;
@@ -332,11 +335,10 @@ function render() {
   const colors = new Map(lanes.map((lane) => [lane.id, lane.color]));
   const issues = config().issues;
   const on = { issues: Boolean(issues.jql || issues.linear?.teams?.length || issues.github), slack: Boolean(config().slack.codex?.length) };
-  const tabs = Object.entries(SOURCES).filter(([type]) => !(type in on) || on[type]).map(([type, label]) => `<button type="button" data-activity-type="${type}" aria-pressed="${ui.type === type}">${label} <span class="code-count">${counts[type] || 0}</span></button>`).join("");
+  const tabs = Object.entries(SOURCES).filter(([type]) => !(type in on) || on[type]).map(([type, label]) => `<button type="button" data-activity-type="${type}" aria-pressed="${ui.type === type}">${label} <span class="code-count">${holding ? "" : counts[type] || 0}</span></button>`).join("");
   const ranges = Object.entries(RANGES).map(([range, label]) => `<button type="button" data-activity-range="${range}" aria-pressed="${!ui.day && ui.range === range}">${label}</button>`).join("");
-  const loading = [!ui.extras && "files", !ui.threads && "chats", !ui.issues && issuesOn() && "issues", !ui.prs && "PRs"].filter(Boolean);
   const focused = document.activeElement?.matches("[data-activity-filter]") ? "[data-activity-filter]" : document.activeElement?.matches("[data-activity-pick-filter]") ? "[data-activity-pick-filter]" : "";
-  const toolbar = `<div class="activity-toolbar" data-region="toolbar"><div class="code-segment activity-types">${tabs}</div>${taskButton(m)}<div class="code-segment activity-done"><button type="button" data-activity-done aria-pressed="${ui.done}" data-tip="${ui.done ? "Hide" : "Show"} completed tasks (${keyFor("activity", "toggle-done")})">Done <span class="code-count">${m.doneCount}</span></button></div><label class="code-filter"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.search}</svg><input type="search" data-activity-filter placeholder="Filter  (F)" value="${escapeHtml(ui.query)}" spellcheck="false" autocomplete="off"></label><div class="code-segment">${ranges}</div><span class="code-muted activity-status">${loading.length ? `Loading ${loading.join(", ")}…` : ui.day ? `${new Date(`${ui.day}T12:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })} · <button type="button" class="activity-clear-day" data-activity-day-clear>clear day</button>` : ""}</span></div>`;
+  const toolbar = `<div class="activity-toolbar" data-region="toolbar"><div class="code-segment activity-types">${tabs}</div>${taskButton(m)}<div class="code-segment activity-done"><button type="button" data-activity-done aria-pressed="${ui.done}" data-tip="${ui.done ? "Hide" : "Show"} completed tasks (${keyFor("activity", "toggle-done")})">Done <span class="code-count">${holding ? "" : m.doneCount}</span></button></div><label class="code-filter"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.search}</svg><input type="search" data-activity-filter placeholder="Filter  (F)" value="${escapeHtml(ui.query)}" spellcheck="false" autocomplete="off"></label><div class="code-segment">${ranges}</div><span class="code-muted activity-status">${loading.length ? `Loading ${loading.join(", ")}…` : ui.day ? `${new Date(`${ui.day}T12:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })} · <button type="button" class="activity-clear-day" data-activity-day-clear>clear day</button>` : ""}</span></div>`;
   const days = new Map();
   ui.visible.forEach((row, index) => { const label = dayLabel(row.at); if (!days.has(label)) days.set(label, []); days.get(label).push([row, index]); });
   const head = `<thead><tr><th>When</th><th></th><th>Task</th><th></th><th>What happened</th><th>State</th></tr></thead>`;
@@ -350,11 +352,11 @@ function render() {
   }).join("");
   const typeName = ui.type === "all" ? "activity" : SOURCES[ui.type].toLowerCase();
   const taskName = ui.task ? `${ui.task} ${m.byTask.get(ui.task)?.doc?.task.title || ""}`.trim() : "";
-  const empty = loading.length && !ui.extras ? "Loading…"
+  const empty = holding || (loading.length && !ui.extras) ? "Loading…"
     : ui.task || ui.type !== "all" ? `No ${typeName}${taskName ? ` on ${escapeHtml(taskName)}` : ""} ${ui.day ? "that day" : RANGES[ui.range] === "Today" ? "today" : `in ${RANGES[ui.range]}`}.${ui.type !== "all" ? ` <button type="button" class="activity-clear-day" data-activity-type="all">Show all types</button>` : ""}${ui.task ? `${ui.type !== "all" ? " · " : " "}<button type="button" class="activity-clear-day" data-activity-task-clear>Clear the task</button>` : ""}`
     : `Nothing ${ui.day ? "that day" : RANGES[ui.range] === "Today" ? "today" : `in ${RANGES[ui.range]}`}${ui.query ? " matches the filter" : ""}. <button type="button" class="activity-clear-day" data-activity-range="week">Show 7 days</button>`;
-  const emptyHead = `<tbody><tr class="code-group-row activity-day-row"><th colspan="6">${ui.day ? escapeHtml(dayLabel(dayStart(ui.day) + DAY / 2)) : RANGES[ui.range] === "Today" ? "Today" : RANGES[ui.range]} <span>0</span></th></tr><tr><td colspan="6" class="activity-empty">${empty}</td></tr></tbody>`;
-  const table = `<table class="code-table activity-table">${head}${ui.visible.length ? groups : emptyHead}</table>${shown.length > ui.visible.length ? `<p class="code-muted activity-more">Showing the newest ${ui.visible.length} of ${shown.length} · <button type="button" class="activity-clear-day" data-activity-more>Show ${Math.min(PAGE, shown.length - ui.visible.length)} more</button></p>` : ""}`;
+  const emptyHead = `<tbody><tr class="code-group-row activity-day-row"><th colspan="6">${ui.day ? escapeHtml(dayLabel(dayStart(ui.day) + DAY / 2)) : RANGES[ui.range] === "Today" ? "Today" : RANGES[ui.range]} <span>${holding ? "" : 0}</span></th></tr><tr><td colspan="6" class="activity-empty">${empty}</td></tr></tbody>`;
+  const table = `<table class="code-table activity-table">${head}${ui.visible.length && !holding ? groups : emptyHead}</table>${!holding && shown.length > ui.visible.length ? `<p class="code-muted activity-more">Showing the newest ${ui.visible.length} of ${shown.length} · <button type="button" class="activity-clear-day" data-activity-more>Show ${Math.min(PAGE, shown.length - ui.visible.length)} more</button></p>` : ""}`;
   const scroll = ui.host.querySelector(".activity-inspector")?.scrollTop || 0;
   const hadInspector = ui.host.querySelector(".activity-inspector");
   if (!hadInspector) ui.host.innerHTML = `<section class="activity-surface"><div data-region="toolbar"></div><div class="activity-split"><div class="activity-list code-list" data-region="list"></div><aside class="activity-inspector code-detail" aria-live="polite"></aside></div></section>`;
@@ -368,6 +370,7 @@ function render() {
   ui.host.querySelector('[data-region="list"]').innerHTML = table;
   ui.host.style.setProperty("--code-bar-h", `${ui.host.querySelector(".activity-toolbar").offsetHeight}px`);
   ui.host.dataset.activityState = loading.length ? "loading" : "ready";
+  if (holding) { ui.inspected = null; ui.host.querySelector(".activity-inspector").innerHTML = ""; return; }
   if (focused) { const input = ui.host.querySelector(focused); input?.focus(); input?.setSelectionRange(input.value.length, input.value.length); }
   else if (ui.picker && ui.pickerFresh) { ui.pickerFresh = false; ui.host.querySelector("[data-activity-pick-filter]")?.focus(); }
   const inspected = ui.sel ? `${ui.sel}|` : ui.type === "diagrams" && ui.visible[0] ? `|diagram:${ui.visible[0].id}` : `|${focusTask(m)}`;
@@ -568,6 +571,8 @@ export function renderActivityPage(container, documents, { openDocument, openDia
     const type = params.get("type") || params.get("source") || "all";
     Object.assign(ui, { type: type in SOURCES ? type : "all", task: /^TASK-\d{4}$/.test(params.get("task") || "") ? params.get("task") : "", range: params.get("range") in RANGES ? params.get("range") : "day", day: /^\d{4}-\d{2}-\d{2}$/.test(params.get("day") || "") ? params.get("day") : "", query: params.get("q") || "", done: params.get("done") === "1", sel: params.get("sel") || "", inspected: null, picker: false, limit: 0 });
     container.innerHTML = "";
+    ui.holdUntil = Date.now() + 3000;
+    window.setTimeout(render, 3050);
   }
   render();
   refresh();
@@ -587,8 +592,8 @@ function loadExtras() {
 function refresh() {
   ui.extrasLoaded = 0;
   loadExtras();
-  fetch("/api/diagrams").then((response) => response.json()).then((body) => { ui.diagrams = body.diagrams || []; render(); }).catch(() => {});
-  fetch("/api/changes").then((response) => response.json()).then((body) => { ui.changes = body.changes || []; render(); }).catch(() => {});
+  fetch("/api/diagrams").then((response) => response.json()).then((body) => { ui.diagrams = body.diagrams || []; render(); }).catch(() => { ui.diagrams ||= []; render(); });
+  fetch("/api/changes").then((response) => response.json()).then((body) => { ui.changes = body.changes || []; render(); }).catch(() => { ui.changes ||= []; render(); });
   fetch("/api/chat-threads").then((response) => response.ok ? response.json() : { active: [], completed: [] }).then((body) => { ui.threads = [...(body.active || []), ...(body.completed || [])]; render(); }).catch(() => { ui.threads = []; render(); });
   if (issuesOn()) fetch("/api/issues").then((response) => response.json()).then((data) => { ui.issues = data; render(); }).catch(() => {});
   loadPrIndex().then((data) => { ui.prs = data; render(); }).catch(() => {});
@@ -605,6 +610,7 @@ const askLoads = new Map();
 let askCard = null;
 let askRow = "";
 let askTimer = 0;
+let askPending = "";
 let pointer = { x: 0, y: 0 };
 const askKey = (thread) => thread.session || sessionKey(thread.url || "");
 
@@ -616,7 +622,7 @@ function askBox() {
 // Your words as you typed them: harness wrappers (system reminders, pasted-content tags) and image placeholders go;
 // what you pasted stays.
 const askText = (text) => text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").replace(/<\/?pasted_content[^>]*>/g, "").replace(/^\s*\[image(?: #?\d+)?\]\s*$/gim, "").replace(/\n{3,}/g, "\n\n").trim() || text;
-function hideAsk() { window.clearTimeout(askTimer); askRow = ""; if (askCard?.matches(":popover-open")) askCard.hidePopover(); }
+function hideAsk() { window.clearTimeout(askTimer); askTimer = 0; askPending = ""; askRow = ""; if (askCard?.matches(":popover-open")) askCard.hidePopover(); }
 
 // One read of a chat's messages, shared by the card and the inspector.
 function loadAsk(key) {
@@ -667,11 +673,13 @@ document.addEventListener("pointermove", (event) => {
   pointer = { x: event.clientX, y: event.clientY };
   const anchor = live() && event.target.closest?.("[data-activity-ask]");
   const id = anchor?.dataset.activityAsk || "";
-  if (!id) { if (askRow || askTimer) hideAsk(); return; }
+  if (!id) { if (askRow || askTimer) hideAsk(); askPending = ""; return; }
   if (id === askRow) { placeAsk(); return; }
+  if (id === askPending) return; // the delay counts from entering the title, not from the pointer's last move
   const open = askCard?.matches(":popover-open");
   window.clearTimeout(askTimer);
-  askTimer = window.setTimeout(() => { askTimer = 0; showAsk(id); }, open ? 0 : 450); // a passing pointer opens nothing
+  askPending = id;
+  askTimer = window.setTimeout(() => { askTimer = 0; askPending = ""; showAsk(id); }, open ? 0 : 450); // a passing pointer opens nothing
 }, { passive: true });
 document.addEventListener("pointerdown", () => { if (askRow || askTimer) hideAsk(); }, true);
 document.addEventListener("keydown", (event) => { if (event.key === "Escape" && askRow) hideAsk(); }, true);

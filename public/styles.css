@@ -40,7 +40,7 @@ button { cursor: pointer; }
 .brand { display: flex; align-items: center; gap: 8px; padding: 12px 14px 10px; }
 .brand img { display: block; }
 .brand strong { font-size: .86rem; letter-spacing: -.01em; }
-.agent-picker { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 10px 8px; }
+.agent-picker { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 26px; margin: 0 10px 8px; } /* the segment fills in after boot; its row is reserved */
 .sidebar-actions { display: flex; gap: 6px; margin: 0 10px 8px; }
 .global-handoff { flex: none; height: 28px; display: flex; align-items: center; gap: 7px; border: 1px solid var(--action); border-radius: 7px; background: var(--action); padding: 0 6px 0 9px; color: var(--paper); font-size: .78rem; font-weight: 650; text-align: left; }
 .global-handoff:hover { border-color: var(--action-deep); background: var(--action-deep); }
@@ -3178,7 +3178,7 @@ button.plan-doc-link:hover { background: var(--hover-field); }
 .activity-toolbar .code-filter { flex: 0 1 150px; }
 .activity-page .activity-toolbar { gap: 6px 8px; }
 .activity-row a:focus-visible { outline: 2px solid var(--action); outline-offset: 1px; }
-.activity-status { font-size: .76rem; white-space: nowrap; }
+.activity-status { flex: 1 1 0; min-width: 0; overflow: hidden; font-size: .76rem; text-overflow: ellipsis; white-space: nowrap; } /* never wraps the toolbar to a second line */
 .activity-clear-day { border: 0; padding: 0; background: none; color: var(--action-ink); font: inherit; cursor: pointer; }
 .activity-clear-day:hover { color: var(--action); }
 
