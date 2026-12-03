@@ -5,7 +5,7 @@
 // Like screenshots.mjs, it drives installed Chrome against a temporary copy of examples/workspace. The Code view and
 // Plans page track a temporary `atlas` repository built from fixtures/plans, so every row is fictional. Diagrams draw
 // through `npx draftably`. Numbered marks on a shot match the numbered list under it on pages.html. The landing page
-// (index.html) places its callouts at percentages of its shots, so recheck them when one changes. Needs `cwebp`.
+// (index.html) draws its own callouts; this script writes where each one points. Needs `cwebp`.
 import { execFileSync, spawn } from "node:child_process";
 import { cp, mkdir, mkdtemp, readFile, rm, utimes, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -105,7 +105,7 @@ const browser = await chromium.launch({ channel: "chrome", args: ["--use-mock-ke
 // Most shots are 1440×900 at 1.5x. The landing page shows some larger, so those are 1280×800 at 2x.
 const wide = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1.5, colorScheme: "light" });
 const close = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, colorScheme: "light" });
-const closeShots = ["day-today", "step-dialog", "chats", "world-all"];
+const closeShots = ["chats", "world-all"];
 let page = wide;
 // The Setup page reports the signed-in GitHub login and other local names; the shots show a fictional one.
 const me = (await import("node:os")).userInfo().username;
@@ -153,10 +153,9 @@ const around = (selectors, pad = 12) => page.evaluate(([list, pad]) => {
 }, [selectors, pad]);
 
 const task = "/?path=tasks%2FTASK-0101%2FTASK-0101.md";
+// The diagrams draw on request, so wait until every thumbnail has loaded.
+const worldDrawn = async () => { await page.waitForFunction(() => { const list = [...document.querySelectorAll(".world-overlay img")]; return list.length && list.every((img) => img.complete && img.naturalWidth); }, null, { timeout: 90000 }); await settle(1500); };
 const shots = {
-  // The landing page's shots carry no marks: its callouts are HTML over the image.
-  "day-today": async () => { await go("/"); },
-  "step-dialog": async () => { await go(`${task}&step=TASK-0101:W2.2`); return around(["dialog[open]"], 8); },
   today: async () => {
     await go("/");
     await mark([[".agent-picker", 1], ["#open-search", 2], ["#global-handoff", 3], ["nav.view-navigation", 4], ["section.document-group", 5], [".document-header", 6], [".chunk-card", 7], [".doc-dock", 8, "tr"]]);
@@ -173,8 +172,7 @@ const shots = {
     await go(`/?path=tasks%2FTASK-0101%2FTASK-0101.md&step=TASK-0101:W2.2&graph=1`);
   },
   world: async () => { await go("/?world=TASK-0101"); await settle(4000); },
-  // The diagrams draw on request, so wait until every thumbnail has loaded.
-  "world-all": async () => { await go("/?world=all"); await page.waitForFunction(() => { const list = [...document.querySelectorAll(".world-overlay img")]; return list.length && list.every((img) => img.complete && img.naturalWidth); }, null, { timeout: 90000 }); await settle(1500); },
+  "world-all": async () => { await go("/?world=all"); await worldDrawn(); },
   tasks: async () => {
     await go("/?view=tasks");
     await click("tbody tr");
@@ -217,29 +215,144 @@ const shots = {
   },
   table: async () => { await go("/?path=reference%2Fteam.md&table=1"); await settle(1500); },
   composer: async () => { await go(task); await click("#global-handoff"); },
-  // An agent finishes W2.2: the task file changes on disk and the open page shows it.
-  "loop-live": async () => {
-    // A short window, so the toast lands right under the steps list.
-    await page.setViewportSize({ width: 1440, height: 600 });
-    await go(task);
-    await page.evaluate(() => {
-      const heading = [...document.querySelectorAll(".chunk-card h2")].find((el) => el.textContent === "Steps");
-      window.scrollTo({ top: (heading?.getBoundingClientRect().top ?? 0) + scrollY - 24, behavior: "instant" });
-    });
-    await settle();
-    const file = join(workspace, "tasks/TASK-0101/TASK-0101.md");
-    const text = await readFile(file, "utf8");
-    await writeFile(file, text
-      .replace("- W2.2: Send through the transactional mailer [active]", "- W2.2: Send through the transactional mailer [completed]")
-      .replace("## Updates\n\n", "## Updates\n\n- **2026-10-23 — Mailer wired (W2.2):** POST /invites sends through the transactional mailer, one message per invite, with a test. PR atlas#1861.\n"));
-    await settle(2500);
-    const clip = await around([".chunk-card:has(.task-steps)", ".toast"], 16);
-    await writeFile(file, text);
-    await page.screenshot({ path: join(pngs, "loop-live.png"), clip });
-    await page.setViewportSize({ width: 1440, height: 900 });
-    return "taken";
-  },
 };
+
+// The landing page (site/index.html). Each moment has a desktop shot and a phone shot (the app at 520 px wide, not a
+// shrunken desktop). No marks are drawn: `marks` names what each callout points at, in the callouts' order, and the
+// script writes those boxes into the page, so a callout follows its target when the app's layout changes.
+const first = (selector) => page.locator(selector).first();
+const union = async (selectors) => {
+  const boxes = (await Promise.all(selectors.map(async (selector) => (await page.locator(selector).count()) ? first(selector).boundingBox() : null))).filter(Boolean);
+  if (!boxes.length) return null;
+  const x = Math.min(...boxes.map((b) => b.x)), y = Math.min(...boxes.map((b) => b.y));
+  return { x, y, width: Math.max(...boxes.map((b) => b.x + b.width)) - x, height: Math.max(...boxes.map((b) => b.y + b.height)) - y };
+};
+const view = () => ({ x: 0, y: 0, ...page.viewportSize() });
+const padded = (box, px, py = px) => {
+  const { width, height } = page.viewportSize();
+  const x = Math.max(0, box.x - px), y = Math.max(0, box.y - py);
+  return { x, y, width: Math.min(width, box.x + box.width + px) - x, height: Math.min(height, box.y + box.height + py) - y };
+};
+const step = `${task}&step=TASK-0101:W2.2`;
+const openSend = async () => { await go(step); await click('[data-work-agent="run"]'); await page.locator(".composer textarea").fill("Jordan's quota check is done. Retry twice on a 5xx."); await settle(300); };
+const openFind = async () => { await go("/"); await page.keyboard.press("Meta+k"); await settle(300); await page.keyboard.type("invite"); await settle(); };
+const openCode = async () => { await go("/?view=code&tab=worktrees", '[data-code-state="ready"]'); await settle(2000); await click(".code-surface tbody tr td:nth-child(3)"); await page.keyboard.press("Enter"); await settle(3000); };
+const openThreads = async () => {
+  await page.route("**/api/chat-threads", (route) => route.fulfill({ json: sampleChatThreads() }));
+  await go("/?view=chat-threads", '[data-chat-threads-state="ready"]');
+  await page.unroute("**/api/chat-threads");
+};
+const openWeek = async () => { await go("/?world=all"); await worldDrawn(); };
+const scrollToSteps = () => page.evaluate(() => {
+  const heading = [...document.querySelectorAll(".chunk-card h2")].find((el) => el.textContent === "Steps");
+  window.scrollTo({ top: (heading?.getBoundingClientRect().top ?? 0) + scrollY - 84, behavior: "instant" });
+});
+const taskFilePath = join(workspace, "tasks/TASK-0101/TASK-0101.md");
+// An agent finishes W2.2: the task file changes on disk and the open page shows it. Shoots both sides of the edit.
+const live = async (shoot) => {
+  await go(task); await scrollToSteps(); await settle();
+  await shoot("before", view(), []);
+  const text = await readFile(taskFilePath, "utf8");
+  await writeFile(taskFilePath, text
+    .replace("- W2.2: Send through the transactional mailer [active]", "- W2.2: Send through the transactional mailer [completed]")
+    .replace("## Updates\n\n", "## Updates\n\n- **2026-10-23 — Mailer wired (W2.2):** POST /invites sends through the transactional mailer, one message per invite, with a test. PR atlas#1861.\n"));
+  await page.waitForSelector(".toast"); await settle(1500);
+  await shoot("live", view(), [[".toast"], ["text=Mailer wired (W2.2)", "text=POST /invites sends"]]);
+  await writeFile(taskFilePath, text);
+  await settle(1500);
+};
+
+// [desktop viewport, phone viewport, run(shoot, phone)]; `shoot(name, clip, marks)` writes day-name.webp or m-name.webp.
+const moments = {
+  today: [[1280, 660], [520, 900], async (shoot, phone) => {
+    await go("/");
+    if (phone) {
+      const box = await union([".document-header", ".chunk-card"]);
+      await page.evaluate((top) => window.scrollTo({ top, behavior: "instant" }), box.y - 12);
+      await settle(300);
+      await shoot("today", padded(await union([".document-header", ".chunk-card"]), 20, 12), [[".step-rows.scheduled-tasks"], null]);
+    } else await shoot("today", view(), [[".step-rows.scheduled-tasks"], ["section.document-group"]]);
+  }],
+  step: [[1280, 800], [520, 820], async (shoot, phone) => {
+    await go(step);
+    const marks = [[".work-item-actions button >> nth=0", ".work-item-actions button >> nth=-1"], [".work-item-facts dd >> nth=1 >> button >> nth=0", ".work-item-facts dd >> nth=1 >> button >> nth=-1"], [".work-item-section >> nth=-1"]];
+    await shoot("step", phone ? padded(await union([".work-item-heading", ".work-item-section >> nth=-1"]), 18, 16) : padded(await union(["dialog[open]"]), 8), marks);
+  }],
+  send: [[1280, 800], [520, 760], async (shoot, phone) => {
+    await openSend();
+    await shoot("send", padded(await union([".handoff-popover"]), phone ? 4 : 120, phone ? 4 : 80), [[".action-prompt-preview"], [".composer-field textarea"], [".composer-actions .send-button", ".composer-actions .note-button"]]);
+  }],
+  find: [[1280, 640], [520, 640], async (shoot, phone) => {
+    await openFind();
+    await shoot("find", phone ? padded(await union(["dialog.search-dialog"]), 0) : padded(await union(["dialog.search-dialog"]), 130, 20), [[".search-result >> nth=0"]]);
+  }],
+  live: [[1280, 600], [520, 700], async (shoot, phone) => {
+    await live((name, clip, marks) => shoot(name, phone ? clip : { x: 256, y: 0, width: 1024, height: 600 }, marks));
+  }],
+  code: [[1280, 460], [900, 560], async (shoot, phone) => {
+    await openCode();
+    // A phone shows the diff itself; the desktop shot keeps the branch beside it.
+    if (phone) await shoot("code", padded(await union([".code-diff-file-head", ".code-diff-body table"]), 0, 0), [[".code-diff-body table"], null]);
+    else await shoot("code", view(), [[".code-diff-body table"], [".code-diff-pr section"]]);
+  }],
+  threads: [[1280, 760], [520, 760], async (shoot, phone) => {
+    await openThreads();
+    await shoot("threads", phone ? view() : { x: 256, y: 0, width: 1024, height: 760 }, [["text=/^\\d+ waiting$/", "text=/^\\d+ background$/"], ["tr:has-text('Kepler')", "tr:has-text('Pascal')"]]);
+  }],
+  session: [[1280, 640], [520, 760], async (shoot) => {
+    await go("/?view=chat-threads&session=claude:5e55a0c1-0103-4a11-9c3e-ac0e00000101&session-agent=all", '[data-session-state="ready"]');
+    await shoot("session", view(), [[".session-chart"], [".session-findings tr >> nth=1", ".session-findings tr >> nth=3"]]);
+  }],
+  week: [[1280, 520], [520, 520], async (shoot, phone) => {
+    await openWeek();
+    // A phone shows the whole axis zoomed out.
+    if (phone) { await click('[data-world-fit="all"]'); await worldDrawn(); }
+    // The phone shot ends at the last task's row.
+    const panel = phone && await first(".world-overlay").boundingBox(), cell = phone && await first(".world-cell >> nth=-1").boundingBox();
+    await shoot("week", phone ? { x: panel.x, y: panel.y, width: panel.width, height: cell.y + cell.height - panel.y + 8 } : view(), [[".world-day >> nth=-2", ".world-day >> nth=-1"]]);
+  }],
+};
+
+// Writes each callout's boxes (percent of its shot) into the page: --x --y --w --h on desktop, --mx… on phones.
+async function placeCallouts(found) {
+  const file = join(repo, "site/index.html");
+  let html = await readFile(file, "utf8");
+  for (const [key, boxes] of Object.entries(found)) {
+    const at = new RegExp(`(data-mark="${key}"[^>]*? style=")([^"]*)(")`);
+    if (!at.test(html)) { console.warn(`  no callout ${key} in site/index.html`); continue; }
+    html = html.replace(at, (_, head, style, tail) => {
+      const vars = Object.fromEntries(style.split(";").filter(Boolean).map((pair) => pair.split(":")));
+      for (const [prefix, box] of Object.entries(boxes)) ["x", "y", "w", "h"].forEach((name, index) => { vars[`--${prefix}${name}`] = box[index]; });
+      return head + Object.entries(vars).map(([name, value]) => `${name}:${value}`).join(";") + tail;
+    });
+  }
+  await writeFile(file, html);
+}
+
+async function landing(id, found) {
+  const [desktop, mobile, run] = moments[id];
+  for (const phone of [false, true]) {
+    page = close;
+    const [width, height] = phone ? mobile : desktop;
+    await page.setViewportSize({ width, height });
+    await run(async (name, clip, marks) => {
+      const file = `${phone ? "m" : "day"}-${name}`;
+      const png = join(pngs, `${file}.png`);
+      await page.screenshot({ path: png, clip });
+      for (const [index, selectors] of marks.entries()) {
+        if (!selectors) continue;
+        const box = await union(selectors);
+        const percent = (value, size) => Math.round(Math.min(100, Math.max(0, (value / size) * 100)) * 10) / 10;
+        if (!box || box.y >= clip.y + clip.height || box.x >= clip.x + clip.width) { console.warn(`  ${file}: nothing to mark for callout ${index + 1}`); continue; }
+        const x = percent(box.x - clip.x, clip.width), y = percent(box.y - clip.y, clip.height);
+        (found[`${name}:${index + 1}`] ||= {})[phone ? "m" : ""] = [x, y, Math.min(100 - x, percent(box.width, clip.width)), Math.min(100 - y, percent(box.height, clip.height))];
+      }
+      execFileSync("cwebp", ["-quiet", "-q", "82", png, "-o", join(out, `${file}.webp`)]);
+      console.log(`site/images/${file}.webp ${Math.round(clip.width * 2)}×${Math.round(clip.height * 2)}`);
+    }, phone);
+  }
+  await close.setViewportSize({ width: 1280, height: 800 });
+}
 
 try {
   for (const [name, run] of Object.entries(shots)) {
@@ -247,10 +360,14 @@ try {
     page = closeShots.includes(name) ? close : wide;
     const clip = await run();
     const png = join(pngs, `${name}.png`);
-    if (clip !== "taken") await page.screenshot({ path: png, clip: clip || undefined });
+    await page.screenshot({ path: png, clip: clip || undefined });
     execFileSync("cwebp", ["-quiet", "-q", "82", png, "-o", join(out, `${name}.webp`)]);
     console.log(`site/images/${name}.webp`);
   }
+  // `landing` takes every landing moment; `day-find` takes one.
+  const found = {};
+  for (const id of Object.keys(moments)) if (!only || only.includes("landing") || only.includes(`day-${id}`)) await landing(id, found);
+  await placeCallouts(found);
 } finally {
   await browser.close();
   server.kill();
