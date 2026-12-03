@@ -6,7 +6,7 @@ import { decorate, lineClasses, markWords } from "./word-diff.js";
 import { splitHighlightedLines } from "./code-highlight.js";
 import { mapHtml, mapSvg, moveGroups, svgToPng, tileCard } from "./diff-map.js";
 import { anchorNote } from "./note-anchor.js";
-import { draftsKeepingMyRequest, waitsOnMyReview } from "./review-scope.js";
+import { draftsKeepingMyRequest, reviewBackToMe, waitsOnMyReview } from "./review-scope.js";
 import { openNotePopover } from "./note-popover.js";
 import { announceClosed, createOverlay, setOverlayParams } from "./overlay.js";
 
@@ -221,8 +221,8 @@ const avatar = (login, name = login, email = "") => {
   const label = person?.name || name || "?";
   return `<span class="code-avatar" style="--hue:${branchHue(label)}" aria-hidden="true">${escapeHtml(initialsOf(label))}${src ? `<img src="${escapeHtml(src)}" alt="" loading="lazy" onerror="this.remove()">` : ""}</span>`;
 };
-const REVIEW = { APPROVED: ["approved", "Approved"], CHANGES_REQUESTED: ["changes", "Changes requested"], REVIEW_REQUIRED: ["required", "Needs review"] };
-const reviewTag = (pr) => { const [kind, label] = REVIEW[pr.reviewDecision] || ["", ""]; return kind ? `<span class="code-tag code-tag-${kind}">${label}</span>` : ""; };
+const REVIEW = { APPROVED: ["approved", "Approved"], CHANGES_REQUESTED: ["changes", "Changes requested"], REVIEW_REQUIRED: ["required", "Needs review"], AGAIN: ["required", "Your review again"] };
+const reviewTag = (pr) => { const [kind, label] = REVIEW[backToMe(pr) ? "AGAIN" : pr.reviewDecision] || ["", ""]; return kind ? `<span class="code-tag code-tag-${kind}">${label}</span>` : ""; };
 // One icon per row for the states that change what to do next, named on hover; an ordinary "needs review" stays blank.
 // Approval is a ringed check so it never reads as the bare CI check beside the PR number.
 const PR_STATES = { MERGED: ["merged", "merge"], CLOSED: ["fail", "fail"], draft: ["draft", "draft"], CHANGES_REQUESTED: ["fail", "diff"], APPROVED: ["pass", "approved"], mine: ["review", "review"], requested: ["requested", "person"] };
@@ -234,9 +234,10 @@ const myLogin = () => ui.data?.me || prIndexData?.me;
 // approval GitHub still needs ("needed") or a request left over after someone else approved ("optional").
 const otherApprovers = (pr) => (pr.reviews || []).filter((review) => review.state === "APPROVED" && review.login !== myLogin() && review.login !== pr.author && !/copilot|\[bot\]$/i.test(review.login)).map((review) => review.login);
 const myRequest = (pr) => !pr.requestedOfMe || pr.state === "MERGED" || pr.state === "CLOSED" ? "" : pr.reviewDecision === "APPROVED" ? "optional" : otherApprovers(pr).length ? "needed" : "";
+const backToMe = (pr) => reviewBackToMe(pr, myLogin());
 const prState = (pr) => {
   const people = humanReviewers(pr);
-  const key = pr.state === "MERGED" || pr.state === "CLOSED" ? pr.state : pr.draft ? "draft" : PR_STATES[pr.reviewDecision] ? pr.reviewDecision : pr.requestedOfMe ? "mine" : people.length ? "requested" : "";
+  const key = pr.state === "MERGED" || pr.state === "CLOSED" ? pr.state : pr.draft ? "draft" : backToMe(pr) ? "mine" : PR_STATES[pr.reviewDecision] ? pr.reviewDecision : pr.requestedOfMe ? "mine" : people.length ? "requested" : "";
   if (!key) return "";
   const [name, glyph] = PR_STATES[key];
   const mine = ["APPROVED", "mine"].includes(key) ? myRequest(pr) : "";
@@ -247,7 +248,7 @@ const prState = (pr) => {
     draft: "Draft",
     APPROVED: `Approved${by("APPROVED") ? ` by ${by("APPROVED")}` : ""}`,
     CHANGES_REQUESTED: `Changes requested${by("CHANGES_REQUESTED") ? ` by ${by("CHANGES_REQUESTED")}` : ""}`,
-    mine: "Your review is requested",
+    mine: backToMe(pr) ? "Your review is requested again (you requested changes earlier)" : "Your review is requested",
     requested: `Review requested from ${people.join(", ")}`,
   }[key] + ({ optional: " · your review is still requested but optional", needed: ` · ${otherApprovers(pr).map(personName).join(", ")} approved; it still needs another approval` }[mine] || "");
   // A corner dot marks the other half: approved and still asking you (purple), or asking you after someone approved (green).
@@ -500,6 +501,7 @@ function nextStep(pr) {
   const parent = stackParent(pr);
   if (pr.mergeable === "CONFLICTING") return ["fix", parent ? `Merge #${parent.number} in` : `Merge ${pr.base} in`];
   if (["FAILURE", "ERROR"].includes(pr.ci)) return ["fix", "Fix failing checks"];
+  if (backToMe(pr) && !pr.draft) return ["mine", "Your review again"];
   if (pr.reviewDecision === "CHANGES_REQUESTED") return ["fix", "Address requested changes"];
   if (pr.draft) return ["draft", "Draft: mark ready"];
   if (pr.reviewDecision === "APPROVED") return parent ? ["wait", `Approved; lands after #${parent.number}`] : ["merge", "Approved: merge"];
@@ -1775,7 +1777,8 @@ function prStatus(pr) {
     APPROVED: ["pass", "approved", "Approved", by("APPROVED") && `Approved by ${by("APPROVED")}`],
     CHANGES_REQUESTED: ["fail", "diff", "Changes requested", by("CHANGES_REQUESTED") && `Changes requested by ${by("CHANGES_REQUESTED")}`],
     REVIEW_REQUIRED: ["quiet", "review", "Needs review"],
-  }[pr.reviewDecision];
+    AGAIN: ["mine", "review", "Your review again", "You requested changes; the author has asked you to review again"],
+  }[backToMe(pr) ? "AGAIN" : pr.reviewDecision];
   return [
     { MERGED: sideStatus("merged", "merge", "Merged"), CLOSED: sideStatus("quiet", "fail", "Closed") }[pr.state] || "",
     // Draft or ready leads, since a PR can pass checks and even be approved while still a draft.
@@ -2818,7 +2821,7 @@ function treeDetail(tree) {
   const pr = prFor(tree);
   const extra = ui.detail.get(`tree:${tree.path}`);
   const ages = [tree.created && `created ${ago(tree.created)} ago`, tree.commitTime && `last commit ${ago(tree.commitTime)} ago`, tree.ownCommits !== undefined && `${tree.ownCommits} own ${tree.ownCommits === 1 ? "commit" : "commits"}`].filter(Boolean).join(" · ");
-  const review = pr && REVIEW[pr.reviewDecision];
+  const review = pr && REVIEW[backToMe(pr) ? "AGAIN" : pr.reviewDecision];
   const { from } = treeWhere(tree);
   return `<header class="code-detail-head"><h3>${detached(tree) ? `Detached at ${escapeHtml(tree.head.slice(0, 7))}` : escapeHtml(tree.branch)}</h3><span class="code-side-tools">${iconButton("expand", "Worktree overview (Enter)", "data-code-wt-overlay")}${detached(tree) ? copyButton(tree.head, "Copy SHA") : copyButton(tree.branch, "Copy branch")}</span></header>
     ${sideFacts([
