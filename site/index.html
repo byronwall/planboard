@@ -14,7 +14,7 @@
 <header class="top">
   <a class="brand" href="./"><img src="icon.svg" alt="">Planboard</a>
   <nav aria-label="Site"><a href="#day">A day in it</a><a href="pages.html">Every page</a><a href="pages.html#try">Setup</a><a href="https://github.com/byronwall/planboard">GitHub</a></nav>
-  <a class="btn" href="#demo">Try the demo</a>
+  <a class="btn" href="demo/">Try the demo</a>
 </header>
 
 <nav class="rail" aria-label="Moments of the day"><div><a href="#plan"><time>09:02</time><span>Today</span></a><a href="#handoff"><time>09:05</time><span>Hand off</span></a><a href="#find"><time>09:20</time><span>Find</span></a><a href="#live"><time>10:40</time><span>Live edit</span></a><a href="#code"><time>11:15</time><span>Review</span></a><a href="#threads"><time>14:00</time><span>Agents</span></a><a href="#session"><time>16:30</time><span>Tokens</span></a><a href="#week"><time>17:30</time><span>Week</span></a><span class="keys"><kbd>J</kbd><kbd>K</kbd></span></div></nav>
@@ -24,7 +24,7 @@
   <div class="pitch">
     <h1>Run your day and your agents from one tab.</h1>
     <p class="lede">Planboard shows what is next, whose move it is, and the PRs and agent threads around it. Any step goes to Codex or Claude with its full context in one click.</p>
-    <div class="row"><span class="cmd"><span class="p">$</span><span class="text">npx planboard init</span><button type="button" data-copy="npx planboard init" aria-label="Copy npx planboard init">Copy</button></span><a class="btn quiet" href="#day">See a day in it</a></div>
+    <div class="row"><span class="cmd"><span class="p">$</span><span class="text">npx planboard init</span><button type="button" data-copy="npx planboard init" aria-label="Copy npx planboard init">Copy</button></span><a class="btn quiet" href="demo/">Try it in your browser</a></div>
     <ol class="points"><li><b>1</b>One click to Codex or Claude</li><li><b>2</b>Prerequisites checked</li><li><b>3</b>The prompt comes with it</li></ol>
   </div>
   <div class="stage-img">
@@ -157,9 +157,11 @@
     </div>
   </article>
   <div class="end" id="demo">
-    <h2>Run this exact day on your machine in about 2 minutes.</h2>
+    <h2>Try this same week yourself.</h2>
+    <p><a class="btn" href="demo/">Open the live demo</a> &nbsp;Read-only, in your browser, on the same fictional data.</p>
+    <p>Or run it on your machine in about 2 minutes, where saving works:</p>
     <span class="cmd long"><span class="p">$</span><span class="text">git clone https://github.com/byronwall/planboard &amp;&amp; cd planboard &amp;&amp; npm run dev:demo</span><button type="button" data-copy="git clone https://github.com/byronwall/planboard &amp;&amp; cd planboard &amp;&amp; npm run dev:demo" aria-label="Copy git clone https://github.com/byronwall/planboard &amp;&amp; cd planboard &amp;&amp; npm run dev:demo">Copy</button></span>
-    <p>Node 22.6 or later, nothing to install. It serves the same fictional week you just walked through.</p>
+    <p>Node 22.6 or later, nothing to install.</p>
     <div class="row"><span>Then start your own:</span><span class="cmd"><span class="p">$</span><span class="text">npx planboard init</span><button type="button" data-copy="npx planboard init" aria-label="Copy npx planboard init">Copy</button></span><a href="pages.html">Every page →</a></div>
   </div>
 </section>

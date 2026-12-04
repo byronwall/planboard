@@ -22,7 +22,7 @@ npx planboard
 
 `init` makes the folder a workspace, and the second command serves it at `http://127.0.0.1:4173`. The page is mostly empty until you write a plan. The viewer runs on your machine and reads your folder. It has no account, no database and no build step. To update it later, run `npx planboard@latest`.
 
-To look at a sample workspace first (a fictional team's week), clone the repository and run the demo on `http://127.0.0.1:4173`:
+To look at a sample workspace first (a fictional team's week), open the [read-only live demo](https://byronwall.github.io/planboard/demo/), or clone the repository and run the demo on `http://127.0.0.1:4173`:
 
 ```bash
 git clone https://github.com/byronwall/planboard.git

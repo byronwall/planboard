@@ -1,10 +1,10 @@
 name: Deploy site to GitHub Pages
 
-# The site is static: site/index.html, site/site.css and site/images/. No build step.
+# The site is static, plus the live demo, which is recorded here from the client and server in this commit
+# (scripts/record-demo.mjs). Any change on main can change the demo, so every push deploys.
 on:
   push:
     branches: [main]
-    paths: [site/**, .github/workflows/pages.yml]
   workflow_dispatch:
 
 permissions:
@@ -25,6 +25,11 @@ jobs:
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+      - name: Record the live demo into site/demo
+        run: node scripts/record-demo.mjs
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
