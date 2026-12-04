@@ -12,10 +12,30 @@ const STATUS = {
   draft: ["Drafting", "open"], ready: ["Ready for you", "due"], revise: ["Being revised", "deferred"], approved: ["Sending", "active"],
   sent: ["Sent", "completed"], failed: ["Didn't send", "failed"], dropped: ["Dropped", "open"],
 };
+const REVIEW_VERDICTS = {
+  approve: { value: "approve", label: "Approval", actionLabel: "approval", title: "GitHub will record an approving review." },
+  "request-changes": { value: "request-changes", label: "Request changes", actionLabel: "request changes", title: "GitHub will record a review requesting changes." },
+  comment: { value: "comment", label: "Comment review", actionLabel: "comment review", title: "GitHub will record a review with comments only." },
+};
+const PLAIN_COMMENT = { value: "plain", label: "PR comment", actionLabel: "PR comment", title: "GitHub will record a comment in the PR conversation." };
 
 export const outboundKindLabel = (kind) => OUTBOUND_KINDS[kind]?.[0] || kind;
 export const outboundIcon = (kind) => SERVICE_ICONS[OUTBOUND_KINDS[kind]?.[1]] || "";
 export const isManual = (draft) => draft.fields.send === "manual";
+
+export function reviewVerdict(draft) {
+  if (draft.fields.outbound !== "pr-comment") return null;
+  // Keep quoted arguments together so attachment names cannot look like review flags.
+  const flags = draft.fields.send?.match(/(?:[^\s"'\\]|\\.|"(?:[^"\\]|\\.)*"|'[^']*')+/g) || [];
+  const index = flags.indexOf("--review");
+  if (index === -1) return PLAIN_COMMENT;
+  // Only `--review <value>` counts: the workspace sender (outbound.py) ignores `--review=value`.
+  const value = (flags[index + 1] || "")
+    .replace(/^(["'])(.*)\1$/, "$2");
+  if (Object.hasOwn(REVIEW_VERDICTS, value)) return REVIEW_VERDICTS[value];
+  const label = value || "Missing verdict";
+  return { value: "unknown", label, actionLabel: label, title: `Unrecognized GitHub review verdict (${label}).` };
+}
 
 function targetHtml(target = "", path = "") {
   if (/^https?:\/\//.test(target)) return inlineMarkdown(`[${/slack\.com/.test(target) ? "the thread" : "link"}](${target})`, path);
@@ -27,16 +47,18 @@ function stepHtml(step = "", path = "") {
   return task ? `${inlineMarkdown(task, path)} <span class="outbound-step-id">${escapeHtml(item)}</span>` : escapeHtml(step);
 }
 
-function buttons(draft) {
+function buttons(draft, verdict) {
   const { status } = draft.fields;
-  const send = (label, action = "approve") => config().outbound.send.length
-    ? `<button type="button" class="outbound-primary" data-outbound-action="${action}">${label}</button>`
-    : `<button type="button" class="outbound-primary" disabled title="Set outbound.send in config/viewer.json">${label}</button>`;
+  const send = (label, title = "") => {
+    const enabled = config().outbound.send.length > 0;
+    const tooltip = enabled ? title : ["Set outbound.send in config/viewer.json", title].filter(Boolean).join(". ");
+    return `<button type="button" class="outbound-primary" ${enabled ? 'data-outbound-action="approve"' : "disabled"}${tooltip ? ` title="${escapeHtml(tooltip)}"` : ""}>${escapeHtml(label)}</button>`;
+  };
   const back = `<button type="button" class="outbound-secondary" data-outbound-action="open-feedback">Send back</button>`;
   const drop = `<button type="button" class="outbound-quiet" data-outbound-action="drop">Drop</button>`;
   if (status === "ready" && isManual(draft)) return `<button type="button" class="outbound-primary" data-outbound-action="copy">Copy text</button><button type="button" class="outbound-secondary" data-outbound-action="open-mark">Mark sent</button>${back}${drop}`;
-  if (status === "ready") return send("Approve and send") + back + drop;
-  if (status === "failed") return send("Retry") + back + drop;
+  if (status === "ready") return send(verdict ? `Approve and post as ${verdict.actionLabel}` : "Approve and send") + back + drop;
+  if (status === "failed") return send("Retry", verdict && !isManual(draft) ? `${verdict.label}. ${verdict.title}` : "") + back + drop;
   return "";
 }
 
@@ -58,16 +80,19 @@ function note(draft) {
 export function outboundPanel(draft, { showBody = false, showStep = true } = {}) {
   const f = draft.fields;
   const [label, tone] = STATUS[f.status] || [f.status || "No status", "open"];
+  const verdict = reviewVerdict(draft);
+  const actions = buttons(draft, verdict);
   return `<section class="outbound-panel" data-outbound-path="${escapeHtml(draft.path)}" data-outbound-sha="${escapeHtml(draft.sha)}" data-outbound-status="${escapeHtml(f.status || "")}">
     <div class="outbound-head">
       <span class="outbound-kind">${outboundIcon(f.outbound)}${escapeHtml(outboundKindLabel(f.outbound))}</span>
+      ${verdict ? `<span class="task-status outbound-verdict" data-outbound-verdict="${verdict.value}" title="${escapeHtml(verdict.title)}">${escapeHtml(verdict.label)}</span>` : ""}
       <span class="outbound-target">to ${targetHtml(f.target, draft.path)}</span>
       ${f.step && showStep ? `<span class="outbound-meta">step ${stepHtml(f.step, draft.path)}</span>` : ""}
       ${f.dry_run === "true" ? `<span class="outbound-meta outbound-dry-run" title="dry_run: true in its front matter; sending only converts and checks">dry run</span>` : ""}
       <span class="outbound-meta" title="Hash of the text below and its send line; any edit needs a new approval">sha ${escapeHtml(draft.sha.slice(0, 8))}</span>
       <span class="task-status outbound-status outbound-status-${tone}">${escapeHtml(label)}</span>
     </div>
-    ${buttons(draft) ? `<div class="outbound-actions">${buttons(draft)}</div>` : ""}
+    ${actions ? `<div class="outbound-actions">${actions}</div>` : ""}
     ${note(draft)}
     <form class="outbound-form" data-outbound-form="feedback" hidden>
       <textarea rows="3" placeholder="What should change? An agent revises the draft and it comes back here."></textarea>

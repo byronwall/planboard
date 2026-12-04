@@ -4,7 +4,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { setConfig } from "./public/config.js";
-import { approveOutbound, dropOutbound, listOutbound, outboundBody, outboundFields, outboundHash, sendBackOutbound, setOutboundFields, stripFrontMatter } from "./outbound.ts";
+import { outboundPanel, reviewVerdict } from "./public/outbound.js";
+import { approveOutbound, draftFromText, dropOutbound, listOutbound, outboundBody, outboundFields, outboundHash, sendBackOutbound, setOutboundFields, stripFrontMatter } from "./outbound.ts";
 
 const DRAFT = `---
 outbound: jira-comment
@@ -21,6 +22,20 @@ Notes for the reader.
 <!-- jira:start -->
 Hello [there](https://example.com).
 <!-- jira:end -->
+`;
+
+const PR_DRAFT = `---
+outbound: pr-comment
+target: acme/web#12
+status: ready
+send: --review comment
+---
+
+# Review the search form
+
+<!-- send:start -->
+The search form works with the keyboard.
+<!-- send:end -->
 `;
 
 async function workspace(t: test.TestContext, text = DRAFT) {
@@ -45,6 +60,49 @@ test("outbound fields, body and hash: notes outside the markers don't change the
 test("a marker quoted inline in the notes is not taken for the body", () => {
   const quoted = "---\noutbound: pr-comment\n---\nRun `awk '/<!-- send:start -->/'` by hand.\n\n<!-- send:start -->\nReal body.\n<!-- send:end -->\n";
   assert.equal(outboundBody(quoted), "Real body.");
+});
+
+test("a PR draft's review verdict is part of its outbound hash", () => {
+  assert.notEqual(outboundHash(PR_DRAFT), outboundHash(PR_DRAFT.replace("--review comment", "--review approve")));
+});
+
+test("reviewVerdict reads the PR comment's send flags", () => {
+  for (const [send, value, label] of [
+    ["--review approve", "approve", "Approval"],
+    ["--review request-changes", "request-changes", "Request changes"],
+    ['--attach "search form.png" --review "comment"', "comment", "Comment review"],
+    ['--attach "file with --review approve in its name.png"', "plain", "PR comment"],
+    [undefined, "plain", "PR comment"],
+    ["--review suggest", "unknown", "suggest"],
+  ]) {
+    const verdict = reviewVerdict({ fields: { outbound: "pr-comment", send } });
+    assert.deepEqual([verdict?.value, verdict?.label], [value, label]);
+  }
+  assert.equal(reviewVerdict({ fields: { outbound: "jira-comment", send: "--review approve" } }), null);
+});
+
+test("the outbound panel names the GitHub verdict in the chip and send button", (t) => {
+  setConfig({ outbound: { send: ["true"] } });
+  t.after(() => setConfig({}));
+  for (const [send, value, label, actionLabel] of [
+    ["--review approve", "approve", "Approval", "approval"],
+    ["--review comment", "comment", "Comment review", "comment review"],
+    ["--review request-changes", "request-changes", "Request changes", "request changes"],
+    ["--attach screenshot.png", "plain", "PR comment", "PR comment"],
+  ]) {
+    const draft = draftFromText("tasks/TASK-0001/review.md", setOutboundFields(PR_DRAFT, { send }))!;
+    const html = outboundPanel(draft);
+    assert.match(html, new RegExp(`data-outbound-verdict="${value}" title="GitHub will record [^"]+">${label}</span>`));
+    assert.ok(html.includes(`data-outbound-action="approve">Approve and post as ${actionLabel}</button>`));
+  }
+  const failed = draftFromText("tasks/TASK-0001/review.md", setOutboundFields(PR_DRAFT, { status: "failed" }))!;
+  assert.match(outboundPanel(failed), /data-outbound-action="approve" title="Comment review\. GitHub will record a review with comments only\.">Retry<\/button>/);
+  const manual = draftFromText("tasks/TASK-0001/review.md", setOutboundFields(PR_DRAFT, { send: "manual" }))!;
+  assert.match(outboundPanel(manual), /data-outbound-action="copy">Copy text<\/button>/);
+  assert.doesNotMatch(outboundPanel(manual), /data-outbound-action="approve"/);
+  const jira = draftFromText("tasks/TASK-0001/comment.md", DRAFT)!;
+  assert.match(outboundPanel(jira), /data-outbound-action="approve">Approve and send<\/button>/);
+  assert.doesNotMatch(outboundPanel(jira), /data-outbound-verdict/);
 });
 
 test("a draft's page renders its notes, with the outgoing text left to the panel", () => {

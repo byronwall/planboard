@@ -3682,14 +3682,15 @@ a.diagram-group-title:hover strong { color: var(--action-ink); }
 .outbound-kind { display: inline-flex; align-items: center; gap: 2px; font-weight: 700; color: var(--ink); }
 .outbound-target a { white-space: nowrap; }
 .outbound-meta { color: var(--muted); font-size: .76rem; }
+.outbound-verdict { max-width: 100%; box-sizing: border-box; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; background: var(--quiet-field); color: var(--body-ink); }
 .outbound-step-id { font: 650 .72rem/1 ui-monospace, SFMono-Regular, Menlo, monospace; color: var(--muted); }
 .outbound-status { margin-left: auto; }
 .outbound-status-due { background: var(--status-waiting-field); color: var(--status-waiting-ink); }
 .outbound-status-open { background: #e3e7ed; color: #465268; }
 .outbound-status-active { background: var(--selected); color: var(--action-ink); }
-.outbound-status-completed { background: var(--success-field); color: var(--success-ink); }
+.outbound-status-completed, .outbound-verdict[data-outbound-verdict="approve"] { background: var(--success-field); color: var(--success-ink); }
 .outbound-status-deferred { background: #ece7f5; color: #5d477b; }
-.outbound-status-failed { background: #f7e8e7; color: var(--danger); }
+.outbound-status-failed, .outbound-verdict[data-outbound-verdict="request-changes"] { background: #f7e8e7; color: var(--danger); }
 .outbound-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .outbound-primary, .outbound-secondary, .outbound-quiet { height: 28px; border-radius: 7px; padding: 0 11px; font: inherit; font-size: .78rem; font-weight: 650; cursor: pointer; transition: background-color 140ms ease, border-color 140ms ease, color 140ms ease; }
 .outbound-primary { border: 1px solid var(--action); background: var(--action); color: var(--paper); }
