@@ -1,5 +1,37 @@
 # planboard
 
+## 0.3.0
+
+### Minor Changes
+
+- a8e5ebd: Activity is one feed of what happened across your tasks: each document once with its save count, diagrams, the chats you asked for, PRs, issues and Slack, with agent working files folded into one row per burst. The five most recently active tasks get git-graph lanes, and a Task picker (T) with activity strips filters the page to one task.
+- c8ab6be: Lint refuses an unsent outbound draft whose outgoing text names workspace-only things (task and step IDs, workspace and home paths), and accepts a github-issue outbound kind.
+
+### Patch Changes
+
+- 00d6a31: Activity: every row's title opens a hover card that previews its inspector panel, so most rows need no click.
+- dac8fc0: Activity: hover cards are built for each kind of row: rendered changed sections and front-matter facts for documents, review state, size and description for PRs, latest updates for tasks, your messages for chats, and the drawing for diagrams.
+- f32c968: Activity moves to A and Tasks to V. The ? guide lists every overview's keys and opens over an overview with its keys first.
+- 97a3b9a: Activity: the hover card opens from anywhere on a row, not only its title.
+- 17a087c: Activity: the task key button no longer shows a tooltip; the row hover card is the preview.
+- 8ff0f1a: Activity: the task picker moves to S (T is Today's plan again), completed tasks hide by default with U to show them, the picker lists every task with its status, hovering a You asked row shows your message, and one click anywhere on a row selects it. Every keyboard shortcut now lives in one registry, and the ? guide lists the open page's keys first.
+- 46fd4ab: Activity: the You asked card opens while the pointer is still moving, the list appears whole once every source has loaded instead of rows flying in, and the toolbar and sidebar no longer jump on load.
+- e6d1edd: Activity: the You asked hover card sits right of the pointer and follows it, opens only on real pointer movement, and the selected chat shows your first and latest messages in full in the inspector.
+- 1d3c097: Bold and italic around links now render instead of showing their asterisks (`**[label](url).**`, `**Primary: [label](url)**`), along with strikethrough, `_em_`, escaped asterisks and bold that wraps across a list item's lines; day rows, outlines and step titles drop the markers too.
+- 142dc2b: Code page: a PR whose author asked you to review again after you requested changes shows as your review, not Changes requested.
+- e4e51e8: Code view: a Ready to merge filter shows open PRs that are approved, not drafts, free of conflicts, green, and not waiting on a stack parent.
+- abf5394: Code view: Review requested no longer counts or lists draft PRs that still carry your review request; they show as a muted +N draft beside the count and stay in All.
+- 82f9e2d: Code view: the PR filters' counts (All, Review requested, Failing CI, Ready to merge) follow the search, author, repository and other filters already set.
+- 0d9a9c2: Code view: toggling a PR filter, the author or the search no longer moves the toolbar or resizes the table's columns.
+- ea741ab: Commit lists in the PR and worktree overviews and the Code and Activity inspectors are one trail: base branch at the top, commits oldest to newest with author avatars and sizes, branch head at the bottom. The PR overview always says Draft or Ready for review, and its Linked list groups each task's documents under the task.
+- 1d2d256: Every keyboard key in the app is one keycap style with full-size ⌘ and arrow glyphs. The keyboard guide opens on App-wide, with every page and overview in its rail and their keys in two columns that fit without scrolling.
+- aa65cdf: In the keyboard guide, clicking an App-wide row does what its key does.
+- f9145e0: Inspector panes beside a list fit in the window below their top edge and scroll on their own, instead of running off the bottom until the page is scrolled.
+- d69a3c8: Linked (on a PR) and In planning (on an issue) put the canonical task first, rank the rest by latest edit and show 8 at a time; hovering a row shows the sections that mention the PR or issue, each one click from opening the document there. Opening a peeked document keeps the section you scrolled to.
+- f7edb7b: planboard task explains a task file whose front matter it can't read yet (a reserved stub) instead of crashing.
+- 98d8e7d: The keyboard guide is a fixed-size dialog with a rail of pages and overviews, a filter, clearer keycaps, and Keyboard shortcuts in ⌘K.
+- a409148: The PR and worktree overviews' commit lists show each commit's author avatar and the lines it added and removed.
+
 ## 0.2.0
 
 ### Minor Changes
