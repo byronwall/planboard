@@ -1,6 +1,7 @@
 // Outbound drafts: task assets whose front matter says what to send, where, and whether the user approved it.
 // The viewer reads them, records the user's Approve / Send back / Drop on the exact text shown, and runs the
-// workspace's configured send command. It never sends anything itself; `outbound.send` in config/viewer.json does.
+// workspace's configured send command. It never sends anything itself; `outbound.approve` or `outbound.send` in
+// config/viewer.json does.
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile, readdir, stat, writeFile } from "node:fs/promises";
@@ -105,11 +106,16 @@ async function refreshed(root: string, path: string) {
 }
 
 // Approve and send: records the click on the exact text, then runs the configured sender, which checks the hash again.
+// With `outbound.approve` the workspace's one command does all of it (check, record, send, follow-through note), the
+// same command an agent runs when the user approves the draft in chat; `followedThrough` tells the server not to write
+// a second note.
 export async function approveOutbound(root: string, path: string, sha: string) {
   const { absolute, text } = await readDraft(root, path);
   const fields = outboundFields(text);
   if (!["ready", "failed"].includes(fields.status)) throw new Error(`This draft is ${fields.status || "not ready"}, so it can't be approved.`);
   if (fields.send === "manual") throw new Error("This draft is sent by hand: copy it, send it, then mark it sent.");
+  const approve = config().outbound?.approve || [];
+  if (approve.length) return { ...await approveWithCommand(root, path, sha, approve), followedThrough: true };
   const command = config().outbound?.send || [];
   if (!command.length) throw new Error("No sender is configured: set outbound.send in config/viewer.json.");
   const current = outboundHash(text);
@@ -138,7 +144,23 @@ export async function approveOutbound(root: string, path: string, sha: string) {
     const message = String((error as { stderr?: string }).stderr || (error as Error).message).trim().split("\n").pop() || "The sender failed.";
     if (after.status === "approved") await writeFile(absolute, setOutboundFields(await readFile(absolute, "utf8"), { status: "failed", error: message.slice(0, 300) }));
   }
-  return { changed: false, output: output.trim(), draft: await refreshed(root, path) };
+  return { changed: false, output: output.trim(), draft: await refreshed(root, path), followedThrough: false };
+}
+
+// The command owns the front matter: it sets the draft back to ready when the hash is stale (exit 3), records the
+// approval, and marks the draft sent or failed. A refusal before it recorded anything comes back as the error.
+async function approveWithCommand(root: string, path: string, sha: string, approve: string[]) {
+  const [file, ...args] = fill(approve, { file: path, sha, by: "viewer" });
+  try {
+    const { stdout } = await promisify(execFile)(file, args, { cwd: root, timeout: 240_000 });
+    return { changed: false, output: stdout.trim(), draft: await refreshed(root, path) };
+  } catch (error) {
+    const failure = error as { code?: number; stderr?: string; message: string };
+    if (failure.code === 3) return { changed: true, draft: await refreshed(root, path) };
+    const draft = await refreshed(root, path);
+    if (draft.fields.status === "failed") return { changed: false, output: "", draft };
+    throw new Error(String(failure.stderr || failure.message).trim().split("\n").pop() || "The approve command failed.");
+  }
 }
 
 // Send back: keeps the user's words with the draft, outside the markers, and starts the configured revision run.

@@ -546,7 +546,8 @@ export async function closeNote(root: string, path: string, user: string, today:
 // and the step's draft or machinery can list what it already knows under `## After it's sent` (or `## After it's done`).
 const AFTER = /^## (?:After it's (?:sent|done)|Follow-through)\s*$([\s\S]*?)(?=^## |(?![\s\S]))/mi;
 
-export async function followUpNote(root: string, { step, did, source = "", result = "" }: { step: string; did: string; source?: string; result?: string }, now = new Date()) {
+// `by` says where the user acted: the viewer (a click here) or chat (a go-ahead to an agent, sent through the same command).
+export async function followUpNote(root: string, { step, did, source = "", result = "", by = "viewer" }: { step: string; did: string; source?: string; result?: string; by?: "viewer" | "chat" }, now = new Date()) {
   if (!config().steps.followUp) return null;
   const [, task, id] = step.trim().match(/^(TASK-\d{4})\s+(\S+)$/) || [];
   if (!task) return null;
@@ -556,7 +557,7 @@ export async function followUpNote(root: string, { step, did, source = "", resul
   const machinery = source && source !== taskPath ? await readFile(join(root, source), "utf8").catch(() => "") : "";
   const known = machinery.match(AFTER)?.[1].trim() || "";
   const lines: (string | { text: string; from: string })[] = [
-    `${config().user} ${did} in the viewer, which completed ${id}. The click did only that; reconcile what else should change now that it's done.`,
+    `${config().user} ${did} ${by === "chat" ? "in chat" : "in the viewer"}, which completed ${id}. ${by === "chat" ? "The send" : "The click"} did only that; reconcile what else should change now that it's done.`,
     "",
     `Planning workspace: ${resolve(root)}`,
     `Task: ${task}${markdown.match(/^title:\s*(.+)$/m) ? ` · ${markdown.match(/^title:\s*(.+)$/m)![1].replace(/^["']|["']$/g, "")}` : ""} (${taskPath})`,

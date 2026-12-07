@@ -50,8 +50,8 @@ function stepHtml(step = "", path = "") {
 function buttons(draft, verdict) {
   const { status } = draft.fields;
   const send = (label, title = "") => {
-    const enabled = config().outbound.send.length > 0;
-    const tooltip = enabled ? title : ["Set outbound.send in config/viewer.json", title].filter(Boolean).join(". ");
+    const enabled = config().outbound.approve.length > 0 || config().outbound.send.length > 0;
+    const tooltip = enabled ? title : ["Set outbound.approve or outbound.send in config/viewer.json", title].filter(Boolean).join(". ");
     return `<button type="button" class="outbound-primary" ${enabled ? 'data-outbound-action="approve"' : "disabled"}${tooltip ? ` title="${escapeHtml(tooltip)}"` : ""}>${escapeHtml(label)}</button>`;
   };
   const back = `<button type="button" class="outbound-secondary" data-outbound-action="open-feedback">Send back</button>`;

@@ -133,6 +133,46 @@ test("Approve and send runs the configured sender only on the text that was read
   await assert.rejects(approveOutbound(root, path, sha), /is sent/);
 });
 
+test("with outbound.approve, Approve and send runs only that command, with by=viewer, and it owns the follow-through", async (t) => {
+  const root = await workspace(t);
+  const path = "tasks/TASK-0001/comment.md";
+  const file = join(root, path);
+  const sha = outboundHash(DRAFT);
+  // A stand-in for the workspace's approve command: exit 3 when the hash is stale (after setting the draft back to
+  // ready), else record the approval with who gave it and mark it sent.
+  const script = `const fs=require("fs");const [f,sha,by]=process.argv.slice(1);let t=fs.readFileSync(f,"utf8");
+if(sha!==${JSON.stringify(sha)}){fs.writeFileSync(f,t.replace("status: ready","status: ready\\nerror: changed"));process.exit(3)}
+fs.writeFileSync(f,t.replace("status: ready","status: sent\\napproved: now sha="+sha+" by="+by+"\\nresult: https://example.com/c/2"));console.log("sent by "+by)`;
+  setConfig({ outbound: { approve: [process.execPath, "-e", script, file, "{sha}", "{by}"], check: ["never-run-check"], send: ["never-run-send"] } });
+  t.after(() => setConfig({}));
+
+  const stale = await approveOutbound(root, path, "000000000000");
+  assert.equal(stale.changed, true);
+  assert.equal(stale.draft.fields.error, "changed");
+  await writeFile(file, DRAFT);
+
+  const sent = await approveOutbound(root, path, sha);
+  assert.equal(sent.changed, false);
+  assert.equal(sent.followedThrough, true);
+  assert.equal(sent.output, "sent by viewer");
+  assert.equal(sent.draft.fields.status, "sent");
+  assert.match(sent.draft.fields.approved, new RegExp(`sha=${sha} by=viewer$`));
+});
+
+test("with outbound.approve, a refusal before anything is recorded is the error; a failed send is the draft's state", async (t) => {
+  const root = await workspace(t);
+  const path = "tasks/TASK-0001/comment.md";
+  setConfig({ outbound: { approve: [process.execPath, "-e", "console.error('refused: review not ready'); process.exit(1)"] } });
+  t.after(() => setConfig({}));
+  await assert.rejects(approveOutbound(root, path, outboundHash(DRAFT)), /refused: review not ready/);
+  assert.equal(await readFile(join(root, path), "utf8"), DRAFT);
+  const file = join(root, path);
+  setConfig({ outbound: { approve: [process.execPath, "-e", `const fs=require("fs");const f=${JSON.stringify(file)};fs.writeFileSync(f,fs.readFileSync(f,"utf8").replace("status: ready","status: failed\\nerror: jira said no"));process.exit(1)`] } });
+  const failed = await approveOutbound(root, path, outboundHash(DRAFT));
+  assert.equal(failed.draft.fields.status, "failed");
+  assert.equal(failed.draft.fields.error, "jira said no");
+});
+
 test("a failing sender leaves the draft failed with its error, ready for Retry", async (t) => {
   const root = await workspace(t);
   setConfig({ outbound: { send: [process.execPath, "-e", "console.error('jira said no'); process.exit(1)"] } });

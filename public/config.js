@@ -84,6 +84,10 @@ export const DEFAULT_CONFIG = {
   // draft's page and the Steps page. `{file}` is the workspace-relative draft, `{sha}` the hash of the text approved.
   outbound: {
     check: [], // Optional read-only readiness command before recording an approval.
+    // Optional: one command, `{file}`, `{sha}` and `{by}` (viewer) filled, that checks, records the approval, sends and
+    // writes the follow-through note, so an approval given anywhere else runs the same steps. When set, Approve and
+    // send runs only it (not `check` and `send`). Exit 3 means the text changed since it was read.
+    approve: [],
     // Sends an approved draft and records the result; empty disables Approve and send. It must check `{sha}` itself.
     send: [],
     // Started detached after Send back, `{file}` and `{feedback}` filled: an agent that revises the draft.

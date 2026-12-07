@@ -259,6 +259,9 @@ test("with steps.followUp, a finished step leaves an open follow-through note ca
   assert.match(text, /^Step: W1: Reply on the PR \(\[draft\]\(\.\.\/reply\.md\)\)$/m);
   const [note] = await listNotes(root);
   assert.equal(note.noteFor, "TASK-0001 W1");
+  // Approved in chat and sent by the same command: the note says where.
+  const chat = await followUpNote(root, { ...step, by: "chat" }, new Date(2026, 0, 2, 3, 4));
+  assert.match(await readFile(join(root, chat!.path), "utf8"), /Pat approved and sent the pr-comment to #7 in chat, which completed W1\. The send did only that/);
 });
 
 test("a dated update follows the task's own order and never adds a second Updates section", () => {

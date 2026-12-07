@@ -1395,7 +1395,7 @@ export async function handleRequest(request: IncomingMessage, response: ServerRe
       }
       return json(response, 200, { done: true });
     }
-    if (request.method === "GET" && url.pathname === "/api/outbound") return json(response, 200, { drafts: await listOutbound(ROOT), sendConfigured: Boolean(config().outbound.send.length) });
+    if (request.method === "GET" && url.pathname === "/api/outbound") return json(response, 200, { drafts: await listOutbound(ROOT), sendConfigured: Boolean(config().outbound.approve.length || config().outbound.send.length) });
     if (request.method === "POST" && url.pathname.startsWith("/api/outbound/")) {
       const body = await readJson(request);
       const path = String(body.path || "");
@@ -1404,7 +1404,7 @@ export async function handleRequest(request: IncomingMessage, response: ServerRe
       if (action === "approve") {
         const sent = await approveOutbound(ROOT, path, String(body.sha || ""));
         const fields = sent.draft?.fields;
-        if (fields?.status === "sent" && fields.result !== "dry-run") await followThroughDraft(path, fields, `approved and sent the ${fields.outbound} to ${fields.target}`);
+        if (!sent.followedThrough && fields?.status === "sent" && fields.result !== "dry-run") await followThroughDraft(path, fields, `approved and sent the ${fields.outbound} to ${fields.target}`);
         return json(response, 200, sent);
       }
       if (action === "send-back") return json(response, 200, await sendBackOutbound(ROOT, path, String(body.feedback || "")));
