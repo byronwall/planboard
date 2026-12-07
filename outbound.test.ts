@@ -161,3 +161,15 @@ test("Send back keeps the feedback outside the markers; Drop and manual drafts",
   await assert.rejects(approveOutbound(root, path, outboundHash(DRAFT.replace("send: comment", "send: manual"))), /sent by hand/);
   await assert.rejects(approveOutbound(root, "tasks/../secret.md", "x"), /Not an outbound draft path/);
 });
+
+test("a failed workspace check prevents approval and sending", async (t) => {
+  const root = await workspace(t, PR_DRAFT);
+  const path = "tasks/TASK-0001/comment.md";
+  setConfig({ outbound: {
+    check: [process.execPath, "-e", "console.error('missing proof for ' + process.argv[1]); process.exit(1)", "{file}"],
+    send: ["unused-sender"],
+  } });
+  t.after(() => setConfig({}));
+  await assert.rejects(approveOutbound(root, path, outboundHash(PR_DRAFT)), /missing proof for tasks/);
+  assert.equal(await readFile(join(root, path), "utf8"), PR_DRAFT);
+});

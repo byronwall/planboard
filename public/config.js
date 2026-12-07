@@ -83,6 +83,7 @@ export const DEFAULT_CONFIG = {
   // Outbound drafts (task assets with `outbound:` front matter): Approve and send, Send back and Mark sent on the
   // draft's page and the Steps page. `{file}` is the workspace-relative draft, `{sha}` the hash of the text approved.
   outbound: {
+    check: [], // Optional read-only readiness command before recording an approval.
     // Sends an approved draft and records the result; empty disables Approve and send. It must check `{sha}` itself.
     send: [],
     // Started detached after Send back, `{file}` and `{feedback}` filled: an agent that revises the draft.
