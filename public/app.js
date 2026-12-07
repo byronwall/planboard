@@ -2877,13 +2877,22 @@ bindOutbound(elements.chunks, {
   bodyOf: (path) => state.view === "steps" ? stepsOutboundBody(path) : state.document?.outbound?.path === path ? state.document.outbound.body : "",
 });
 
+// Bumped each time a document starts opening. Work that awaits (an open, a live refresh) draws only if no newer open
+// started and the reader is still on the page it began on, so a slow answer never redraws a page they have left.
+let documentOpens = 0;
+const pageMoved = (opens, view, path) => opens !== documentOpens || state.view !== view || state.selectedPath !== path;
+
 async function selectDocument(path, { historyMode = "push", anchor = "", scrollY = null } = {}) {
   if (state.openComposer && elements.handoffPopover.matches(":popover-open") && !requestComposerClose()) return;
+  const opens = ++documentOpens;
+  const view = state.view;
+  const from = state.selectedPath;
   try {
     elements.chunks.setAttribute("aria-busy", "true");
     // Task pages and plans list steps, so they wait for them rather than gaining pills a moment after they paint.
     const [response] = await Promise.all([fetch(`/api/document?path=${encodeURIComponent(path)}`), !stepsData && /^(tasks|daily)\//.test(path) && loadSteps()]);
     const body = await response.json();
+    if (pageMoved(opens, view, from)) return;
     if (!response.ok) throw new Error(body.error || "Could not open that document.");
     if (state.selectedPath !== path) changeMarks.delete(state.selectedPath); // you've seen what changed there
     state.selectedPath = path;
@@ -2904,12 +2913,17 @@ async function selectDocument(path, { historyMode = "push", anchor = "", scrollY
   } catch (error) {
     showNotice(error.message, true);
   } finally {
-    elements.chunks.removeAttribute("aria-busy");
+    if (opens === documentOpens) elements.chunks.removeAttribute("aria-busy");
   }
 }
 
 async function refreshFromMarkdown(changedPaths) {
   const currentPath = state.selectedPath;
+  // A refresh held while the mouse was down runs on release, the moment a click opens another page. Every await below
+  // checks the reader is still here, or the late answer redraws the page they just left.
+  const opens = documentOpens;
+  const view = state.view;
+  const moved = () => pageMoved(opens, view, currentPath);
   for (const path of changedPaths) stepDocs.delete(path);
   // Steps derive from every task, so a task edit reloads them before anything that lists steps renders again.
   if ([...changedPaths].some((path) => path.startsWith("tasks/"))) await loadSteps(true);
@@ -2930,6 +2944,7 @@ async function refreshFromMarkdown(changedPaths) {
     state.documents = libraryBody.documents;
     updateNavCounts();
     loadWaiting();
+    if (moved()) return renderLibrary(); // the page the reader opened draws itself from fresh data
 
     // Only a document page re-renders its document below. Every other page redraws in place or keeps its own data.
     if (state.view !== "document") {
@@ -2946,6 +2961,7 @@ async function refreshFromMarkdown(changedPaths) {
 
     const documentResponse = await fetch(`/api/document?path=${encodeURIComponent(currentPath)}`);
     const documentBody = await documentResponse.json();
+    if (moved()) return;
     if (!documentResponse.ok) {
       const fallback = state.documents.find((doc) => doc.path === libraryBody.defaultPath)?.path || state.documents[0]?.path;
       if (fallback) await selectDocument(fallback, { historyMode: "replace" });
