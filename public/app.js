@@ -9,7 +9,7 @@ import "./table-fit.js";
 import "./detail-height.js";
 import "./code-highlight.js";
 import "./keycaps.js";
-import { whenNotSelecting } from "./selection-hold.js";
+import { selecting, whenNotSelecting } from "./selection-hold.js";
 import { assetHref, delimitedTable, diagramHref, documentHref, refreshAssetImages, escapeHtml, inlineMarkdown, isSlackLink, markdownOutline, relativeDate, renderChatLinks, renderMarkdown as renderMarkdownSource, renderUpdates, SERVICE_ICONS } from "./markdown.js";
 import { GLOBAL_SHORTCUTS, OVERLAY_SHORTCUTS, PAGE_SHORTCUTS, keyName, overlayFor, pageClaim } from "./shortcuts.js";
 import { TABS as CODE_TABS, connectPlanning, setPeople, ago, copyPrompt, cachedPrIndex, commitLinkMatch, diffSize, hideTip, icon, showTip, modKey, installCommitCards, loadPrIndex, openCommit, openPrOverlay, openWorktreeOverlay, openServers, isSummonKey, prefetchPr, renderCodePage } from "./code.js";
@@ -2123,11 +2123,16 @@ function renderDocumentDock(doc) {
   // A plain-text file in a task folder still gets the dock, so its Documents panel and folder crumbs reach its siblings.
   if (doc.format === "text" && !taskOfPath(doc.path)) return;
   const links = collectLinks(elements.chunks, state.documents, doc.path);
-  elements.chunks.insertAdjacentHTML("afterbegin", renderDock({ doc, documents: state.documents, links, body: chunk => chunkBody(doc, chunk), steps: showsSteps(doc) ? taskStepsPanel(doc, false) : "", diagrams: dockDiagrams(doc) }));
+  const html = renderDock({ doc, documents: state.documents, links, body: chunk => chunkBody(doc, chunk), steps: showsSteps(doc) ? taskStepsPanel(doc, false) : "", diagrams: dockDiagrams(doc) });
+  linkMetadataSeen = Object.fromEntries((doc.task?.refs || []).filter((ref) => ref.key && ref.meta).map((ref) => [ref.key, ref.meta]));
+  // Like the sections, an unchanged dock stays as it is: its open panel, scroll and selected source survive a refresh.
+  if (renderedDock?.html === html && renderedDock.node.parentNode === elements.chunks) return loadLinkMetadata(doc);
+  renderedDock?.node.remove();
+  elements.chunks.insertAdjacentHTML("afterbegin", html);
   for (const node of elements.chunks.querySelectorAll(".doc-dock-panel-body [id]")) if (node.localName !== "marker") node.removeAttribute("id");
   syncDockStuck();
-  linkMetadataSeen = Object.fromEntries((doc.task?.refs || []).filter((ref) => ref.key && ref.meta).map((ref) => [ref.key, ref.meta]));
   const dock = elements.chunks.querySelector("[data-doc-dock]");
+  renderedDock = dock ? { html, node: dock } : null;
   if (dock) { applyLinkMetadata(dock, linkMetadataSeen); mountReferenceRow(dock); }
   loadLinkMetadata(doc);
 }
@@ -2224,9 +2229,11 @@ function renderDocument() {
   if (!doc) return;
   state.view = "document";
   resetPageNavigation();
-  elements.title.textContent = doc.title;
-  elements.meta.innerHTML = documentBreadcrumb(doc) + documentStepper(doc);
-  elements.taskPathValue.textContent = doc.path;
+  // Written only when they differ, so a live refresh leaves a selection in the header alone.
+  if (elements.title.textContent !== doc.title) elements.title.textContent = doc.title;
+  const meta = documentBreadcrumb(doc) + documentStepper(doc);
+  if (renderedMeta !== meta || !elements.meta.firstChild) elements.meta.innerHTML = renderedMeta = meta;
+  if (elements.taskPathValue.textContent !== doc.path) elements.taskPathValue.textContent = doc.path;
   elements.copyTaskPath.dataset.copyPath = doc.absolutePath || doc.path;
   elements.copyTaskPath.title = `Copy ${doc.absolutePath || doc.path}`;
   elements.taskDocumentPath.hidden = false;
@@ -2238,21 +2245,25 @@ function renderDocument() {
       actionGroups.set(chunk.id, doc.nextActions);
     }
   }
-  elements.chunks.innerHTML = (doc.outbound ? outboundPanel(doc.outbound, { showBody: true }) : "") + (doc.path === state.defaultPath ? todayLeadHtml() : "") + pageChunks(doc).map((chunk, index) => `<article class="chunk-card" id="${chunk.id}" data-source-anchor="${escapeHtml(chunk.anchor)}">
+  patchDocumentParts(doc.path, [
+    doc.outbound && { key: "outbound", html: outboundPanel(doc.outbound, { showBody: true }) },
+    doc.path === state.defaultPath && { key: "today", html: todayLeadHtml() },
+    ...pageChunks(doc).map((chunk, index) => ({ key: chunk.id, html: `<article class="chunk-card" id="${chunk.id}" data-source-anchor="${escapeHtml(chunk.anchor)}">
     <div class="chunk-heading">
       <span class="chunk-index">${String(index + 1).padStart(2, "0")}</span>
       <h2>${escapeHtml(chunkTitle(doc, chunk))}</h2>
       <span class="chunk-actions"><button class="handoff-button" type="button" data-chunk-copy="${chunk.id}" aria-label="Copy section as Markdown">Copy</button><button class="handoff-button" type="button" data-chunk-copy="${chunk.id}" data-copy-as="prompt" aria-label="Copy the ${escapeHtml(agentName())} prompt for this section">Copy prompt</button><button class="handoff-button" type="button" data-chunk-id="${chunk.id}" aria-haspopup="dialog" aria-controls="handoff-popover" aria-expanded="${state.openComposer === `chunk:${chunk.id}`}">Open in ${agentName()}</button></span>
     </div>
     ${chunkBody(doc, chunk)}
-  </article>`).join("");
+  </article>` })),
+  ].filter(Boolean));
   markDocumentChanges();
   renderDocumentDock(doc);
   enhanceTaskReferences();
   state.activeChunkId = doc.chunks[0]?.id || "";
   state.activeOutlinePath = [];
   for (const chunk of doc.chunks) {
-    const headings = elements.chunks.querySelectorAll(`#${chunk.id} .markdown h3, #${chunk.id} .markdown h4`);
+    const headings = elements.chunks.querySelectorAll(`#${chunk.id}:not(.is-update-held) .markdown h3, #${chunk.id}:not(.is-update-held) .markdown h4`);
     const outline = chunkOutlines.get(chunk.id);
     headings.forEach((heading, index) => {
       const node = outline?.flat[index];
@@ -2279,6 +2290,67 @@ function renderDocument() {
   syncActiveChunk();
 }
 
+// What the document body was last drawn from: each part (a section, the outbound panel, the Today lead) by key,
+// with its HTML and nodes. A redraw of the same document replaces only the parts whose HTML changed, so a write to
+// one section leaves every other section's DOM (selection, focus, open details, table scroll, find matches) alone.
+// A changed part that holds the text selection keeps its old nodes until the selection clears (`is-update-held`).
+let renderedParts = null;
+let renderedMeta = "";
+let renderedDock = null;
+function patchDocumentParts(path, parts) {
+  const old = renderedParts?.path === path ? renderedParts.parts : new Map();
+  const range = selecting() && getSelection().rangeCount ? getSelection().getRangeAt(0) : null;
+  const attached = (part) => part?.nodes.length && part.nodes.every((node) => node.parentNode === elements.chunks);
+  // Parts kept in place must stay in their old order; one that moved is redrawn.
+  const keep = new Map();
+  let last = -1;
+  const order = [...old.keys()];
+  for (const part of parts) {
+    const prev = old.get(part.key);
+    if (!attached(prev)) continue;
+    const held = prev.html !== part.html && range && prev.nodes.some((node) => range.intersectsNode(node));
+    if (prev.html !== part.html && !held) continue;
+    const index = order.indexOf(part.key);
+    if (index < last) continue;
+    last = index;
+    keep.set(part.key, { ...prev, held });
+  }
+  // Focus in a part that is redrawn moves to the same control in its new copy.
+  const FOCUSABLE = "a[href], button, input, select, textarea, summary, [tabindex]";
+  const focusables = (nodes) => nodes.flatMap((node) => node.nodeType === Node.ELEMENT_NODE ? [...(node.matches(FOCUSABLE) ? [node] : []), ...node.querySelectorAll(FOCUSABLE)] : []);
+  const focused = document.activeElement;
+  const [focusKey] = [...old].find(([key, part]) => !keep.has(key) && part.nodes.some((node) => node.contains(focused))) || [];
+  const focusIndex = focusKey ? focusables(old.get(focusKey).nodes).indexOf(focused) : -1;
+  const kept = new Set([...keep.values()].flatMap((part) => part.nodes));
+  if (!renderedParts || renderedParts.path !== path) renderedDock = null;
+  for (const node of [...elements.chunks.childNodes]) if (!kept.has(node) && node !== renderedDock?.node) node.remove();
+  const next = new Map();
+  let anchor = [...elements.chunks.childNodes].find((node) => kept.has(node)) || null;
+  for (const part of parts) {
+    const prev = keep.get(part.key);
+    if (prev) {
+      for (const node of prev.nodes) {
+        node.classList?.toggle("is-update-held", prev.held);
+        const badge = node.querySelector?.(".chunk-index");
+        if (prev.held) badge?.setAttribute("data-tip", "Changed since it was drawn: the update shows once you clear your selection");
+        else badge?.removeAttribute("data-tip");
+      }
+      next.set(part.key, { html: prev.html, nodes: prev.nodes });
+      anchor = prev.nodes.at(-1).nextSibling;
+      continue;
+    }
+    const template = document.createElement("template");
+    template.innerHTML = part.html;
+    const nodes = [...template.content.childNodes];
+    elements.chunks.insertBefore(template.content, anchor);
+    next.set(part.key, { html: part.html, nodes });
+  }
+  renderedParts = { path, parts: next };
+  if (focusIndex >= 0) focusables(next.get(focusKey)?.nodes || [])[focusIndex]?.focus({ preventScroll: true });
+  // Held parts draw their update once the selection clears.
+  if ([...keep.values()].some((part) => part.held)) whenNotSelecting("held-parts", () => { if (state.view === "document" && state.selectedPath === path) refreshFromMarkdown(new Set([path])); });
+}
+
 function enhanceTaskReferences() {
   for (const link of elements.chunks.querySelectorAll('.markdown-document-link[data-document-path^="tasks/"]:not(.dock-link)')) {
     const doc = state.documents.find((candidate) => candidate.path === link.dataset.documentPath);
@@ -2286,12 +2358,17 @@ function enhanceTaskReferences() {
     const before = link.previousSibling;
     const leadsItem = link.parentElement.matches("li, header") && (!before || (before.nodeType === Node.TEXT_NODE && !before.textContent.trim()));
     const taskNumber = doc.task.id.replace(/^TASK-/i, "");
-    link.classList.add("task-reference", `task-reference-status-${doc.task.status}`, leadsItem ? "task-reference-item" : "task-reference-inline");
+    // A section a live refresh kept was enhanced before: only a changed task status or title is written again.
+    const enhanced = link.classList.contains("task-reference");
+    const leads = enhanced ? link.classList.contains("task-reference-item") : leadsItem;
+    for (const name of [...link.classList]) if (name.startsWith("task-reference-status-")) link.classList.remove(name);
+    link.classList.add("task-reference", `task-reference-status-${doc.task.status}`, leads ? "task-reference-item" : "task-reference-inline");
     link.setAttribute("aria-label", `Open ${doc.task.id}: ${doc.task.title}. ${doc.task.summary}`);
     link.removeAttribute("data-tip");
-    link.innerHTML = `${SERVICE_ICONS.task}&#8288;<span class="task-reference-id">${escapeHtml(leadsItem ? taskNumber : doc.task.id)}</span>${leadsItem ? `<span class="task-reference-description">${escapeHtml(doc.task.title)}</span>` : ""}`;
+    const inner = `${SERVICE_ICONS.task}&#8288;<span class="task-reference-id">${escapeHtml(leads ? taskNumber : doc.task.id)}</span>${leads ? `<span class="task-reference-description">${escapeHtml(doc.task.title)}</span>` : ""}`;
+    if (link.enhancedHtml !== inner) link.innerHTML = link.enhancedHtml = inner;
     // Chats live on the task page; in lists, the trailing "— note" becomes a quiet second line.
-    if (leadsItem && link.parentElement.matches("li") && !link.nextElementSibling?.matches(".task-reference-note")) {
+    if (!enhanced && leadsItem && link.parentElement.matches("li") && !link.nextElementSibling?.matches(".task-reference-note")) {
       const note = document.createElement("span");
       note.className = "task-reference-note";
       while (link.nextSibling && !(link.nextSibling.nodeType === Node.ELEMENT_NODE && link.nextSibling.matches("ul, ol"))) note.append(link.nextSibling);
@@ -2816,6 +2893,7 @@ async function selectDocument(path, { historyMode = "push", anchor = "", scrollY
     if (elements.imageViewer.open) closeImageViewer(false);
     renderLibrary();
     elements.chunks.classList.remove("is-live-refresh");
+    renderedParts = null; // opening a document draws it whole
     renderDocument();
     updateViewerUrl(path, anchor, historyMode);
     if (scrollY != null) restoreScroll(scrollY);
@@ -2883,8 +2961,10 @@ async function refreshFromMarkdown(changedPaths) {
     if (newPinned && pinnedTop != null) window.scrollBy({ top: newPinned.getBoundingClientRect().top - pinnedTop, behavior: "instant" });
     else window.scrollTo({ top: scrollY, behavior: "instant" });
     if (workItemDialog.open && dialogDoc?.path === currentPath) openWorkItem(workItemDialog.dataset.item, state.document);
-    if (openPanel) {
-      document.getElementById(openPanel)?.showPopover();
+    // A kept dock still has its panel open; a redrawn one reopens it on the same source.
+    const panel = openPanel && document.getElementById(openPanel);
+    if (panel && !panel.matches(":popover-open")) {
+      panel.showPopover();
       elements.chunks.querySelector(`[data-dock-source="${openSource}"]`)?.click();
     }
 
@@ -2899,12 +2979,13 @@ const pendingMarkdownPaths = new Set();
 function scheduleMarkdownRefresh(path) {
   pendingMarkdownPaths.add(path);
   window.clearTimeout(liveRefreshTimer);
-  // Redraws wait while text is selected, so a burst of agent writes never drops a selection.
+  // Redraws wait while text is selected, so a burst of agent writes never drops a selection. A document redraws only
+  // its changed sections and holds one that has the selection (patchDocumentParts), so it waits only for a press.
   liveRefreshTimer = window.setTimeout(() => whenNotSelecting("markdown", () => {
     const changedPaths = new Set(pendingMarkdownPaths);
     pendingMarkdownPaths.clear();
     refreshFromMarkdown(changedPaths);
-  }), 120);
+  }, { pressOnly: state.view === "document" }), 120);
 }
 
 // The viewer's own version: a corner button appears when origin has new commits (pull and restart), the server predates

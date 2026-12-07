@@ -6,16 +6,18 @@ let pressed = false;
 
 export const selecting = () => pressed || globalThis.getSelection?.()?.isCollapsed === false;
 
-export function whenNotSelecting(key, run) {
-  if (!selecting()) return run();
-  held.set(key, run);
+// `pressOnly` waits only for the mouse button, for a redraw that keeps a selection itself.
+export function whenNotSelecting(key, run, { pressOnly = false } = {}) {
+  if (!(pressOnly ? pressed : selecting())) return run();
+  held.set(key, { run, pressOnly });
 }
 
 function flush() {
-  if (!held.size || selecting()) return;
-  const runs = [...held.values()];
-  held.clear();
-  for (const run of runs) run();
+  for (const [key, { run, pressOnly }] of held) {
+    if (pressOnly ? pressed : selecting()) continue;
+    held.delete(key);
+    run();
+  }
 }
 
 const release = () => {
