@@ -2,6 +2,7 @@ import { escapeHtml } from "./markdown.js";
 import { ago, icon, showTip, hideTip } from "./code.js";
 import { GLYPHS, brandMark } from "./icons.js";
 import { setOverlayParams } from "./overlay.js";
+import { whenNotSelecting } from "./selection-hold.js";
 
 // Every Codex and Claude Code thread on this Mac in one table: live threads on top, history by day below. A thread an
 // agent spawned (a Codex subagent, a Claude side session) sits under its parent, so workers never read as peers.
@@ -345,7 +346,7 @@ export function renderChatThreads(root) {
         if (!response.ok) throw new Error();
         inventory = await response.json();
         page.dataset.chatThreadsState = "ready";
-        render();
+        whenNotSelecting("chat-threads", render);
       } catch {
         page.dataset.chatThreadsState = "error";
         if (inventory) render();

@@ -9,6 +9,7 @@ import "./table-fit.js";
 import "./detail-height.js";
 import "./code-highlight.js";
 import "./keycaps.js";
+import { whenNotSelecting } from "./selection-hold.js";
 import { assetHref, delimitedTable, diagramHref, documentHref, refreshAssetImages, escapeHtml, inlineMarkdown, isSlackLink, markdownOutline, relativeDate, renderChatLinks, renderMarkdown as renderMarkdownSource, renderUpdates, SERVICE_ICONS } from "./markdown.js";
 import { GLOBAL_SHORTCUTS, OVERLAY_SHORTCUTS, PAGE_SHORTCUTS, keyName, overlayFor, pageClaim } from "./shortcuts.js";
 import { TABS as CODE_TABS, connectPlanning, setPeople, ago, copyPrompt, cachedPrIndex, commitLinkMatch, diffSize, hideTip, icon, showTip, modKey, installCommitCards, loadPrIndex, openCommit, openPrOverlay, openWorktreeOverlay, openServers, isSummonKey, prefetchPr, renderCodePage } from "./code.js";
@@ -2898,11 +2899,12 @@ const pendingMarkdownPaths = new Set();
 function scheduleMarkdownRefresh(path) {
   pendingMarkdownPaths.add(path);
   window.clearTimeout(liveRefreshTimer);
-  liveRefreshTimer = window.setTimeout(() => {
+  // Redraws wait while text is selected, so a burst of agent writes never drops a selection.
+  liveRefreshTimer = window.setTimeout(() => whenNotSelecting("markdown", () => {
     const changedPaths = new Set(pendingMarkdownPaths);
     pendingMarkdownPaths.clear();
     refreshFromMarkdown(changedPaths);
-  }, 120);
+  }), 120);
 }
 
 // The viewer's own version: a corner button appears when origin has new commits (pull and restart), the server predates
@@ -3004,7 +3006,7 @@ const LIVE_HANDLERS = {
   diagram: (update) => {
     refreshDiagram(update.path);
     clearTimeout(diagramListTimer);
-    diagramListTimer = setTimeout(loadDiagrams, 300);
+    diagramListTimer = setTimeout(() => whenNotSelecting("diagrams", loadDiagrams), 300);
   },
   markdown: (update) => {
     if (update.change) announceChange(update.change);
