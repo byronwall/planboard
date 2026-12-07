@@ -13,6 +13,7 @@ import { openSession } from "./session.js";
 import { ago, avatar, ciBadge, commitOpen, copied, diffSize, fadeIn, hideTip, icon, iconButton, inspectorTrail, loadPrIndex, openPrOverlay, prBodyHtml, prefetchPr, reviewTag, showTip, sideFacts, sideHead, sideStatus, when } from "./code.js";
 import { formatDateTime } from "./dates.js";
 import { keyFor, pageAction } from "./shortcuts.js";
+import { whenNotSelecting } from "./selection-hold.js";
 
 const DAY = 86_400_000;
 const BURST = 45 * 60_000; // working files closer together than this fold into one row
@@ -584,7 +585,7 @@ export function renderActivityPage(container, documents, { openDocument, openDia
   refresh();
   window.clearInterval(ui.timer);
   // Watching the page: every source re-reads from the server's caches every minute, and relative times tick.
-  ui.timer = window.setInterval(() => { if (ui.host?.isConnected && ui.host.querySelector(".activity-surface")) refresh(); else window.clearInterval(ui.timer); }, 60_000);
+  ui.timer = window.setInterval(() => { if (ui.host?.isConnected && ui.host.querySelector(".activity-surface")) whenNotSelecting("activity", refresh); else window.clearInterval(ui.timer); }, 60_000);
 }
 
 // Working files, save counts and updates reach back to the start of the range: 30 days at most.
@@ -595,15 +596,17 @@ function loadExtras() {
   fetch(`/api/activity?since=${need}`).then((response) => response.json()).then((body) => { ui.extras = body; ui.extrasSince = need; ui.extrasLoaded = Date.now(); render(); }).catch(() => {});
 }
 
+// Data that arrives while text is selected redraws once the selection clears.
+const redraw = () => whenNotSelecting("activity-render", render);
 function refresh() {
   ui.extrasLoaded = 0;
   loadExtras();
-  fetch("/api/diagrams").then((response) => response.json()).then((body) => { ui.diagrams = body.diagrams || []; render(); }).catch(() => { ui.diagrams ||= []; render(); });
-  fetch("/api/changes").then((response) => response.json()).then((body) => { ui.changes = body.changes || []; render(); }).catch(() => { ui.changes ||= []; render(); });
-  fetch("/api/chat-threads").then((response) => response.ok ? response.json() : { active: [], completed: [] }).then((body) => { ui.threads = [...(body.active || []), ...(body.completed || [])]; render(); }).catch(() => { ui.threads = []; render(); });
-  if (issuesOn()) fetch("/api/issues").then((response) => response.json()).then((data) => { ui.issues = data; render(); }).catch(() => {});
-  loadPrIndex().then((data) => { ui.prs = data; render(); }).catch(() => {});
-  if (config().slack.codex?.length) fetch("/api/slack").then((response) => response.json()).then((data) => { ui.slack = data; render(); }).catch(() => {});
+  fetch("/api/diagrams").then((response) => response.json()).then((body) => { ui.diagrams = body.diagrams || []; redraw(); }).catch(() => { ui.diagrams ||= []; redraw(); });
+  fetch("/api/changes").then((response) => response.json()).then((body) => { ui.changes = body.changes || []; redraw(); }).catch(() => { ui.changes ||= []; redraw(); });
+  fetch("/api/chat-threads").then((response) => response.ok ? response.json() : { active: [], completed: [] }).then((body) => { ui.threads = [...(body.active || []), ...(body.completed || [])]; redraw(); }).catch(() => { ui.threads = []; redraw(); });
+  if (issuesOn()) fetch("/api/issues").then((response) => response.json()).then((data) => { ui.issues = data; redraw(); }).catch(() => {});
+  loadPrIndex().then((data) => { ui.prs = data; redraw(); }).catch(() => {});
+  if (config().slack.codex?.length) fetch("/api/slack").then((response) => response.json()).then((data) => { ui.slack = data; redraw(); }).catch(() => {});
 }
 
 // ---------- the hover card's body: what this row is and what happened, at a glance ----------

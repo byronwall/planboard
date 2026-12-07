@@ -63,6 +63,7 @@ The server is TypeScript run by `node --experimental-strip-types`. There is no `
 | Keycaps: every `<kbd>` shares one style (`kbd` rules near the top of `styles.css`); a MutationObserver wraps ⌘ ⌥ ⇧ and arrow glyphs so they draw at full size. Write plain `<kbd>` in markup | `public/keycaps.js` |
 | Syntax colors for Markdown code fences (`.markdown-code`, found by a MutationObserver; highlight.js loaded on the first block) | `public/code-highlight.js` |
 | Keyboard shortcuts: every app-wide key and each page's own keys in one registry; the app-wide handler steps aside for a key the open page claims, the ? guide lists the open page's keys first, and `shortcuts.test.js` fails on a page key that takes an app-wide one without a `shadows` reason. Add or change a key here first | `public/shortcuts.js` (registry), `SHORTCUT_RUNS` and the keydown dispatcher in `public/app.js` |
+| Live updates keep the reader's place: `patchDocumentParts` in `app.js` redraws only the document sections (and dock) whose HTML changed and holds a changed section that has the selection; other pages' live redraws and polls wait for a selection to clear through `whenNotSelecting` | `public/selection-hold.js`, `patchDocumentParts` and `renderDocumentDock` in `public/app.js` |
 | Search and date helpers | `public/search.js`, `public/dates.js` |
 | Icons: Lucide glyphs and Simple Icons brand marks, vendored as path strings | `public/icons.js` |
 | Styles | `public/styles.css` |

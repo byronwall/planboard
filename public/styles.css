@@ -404,6 +404,8 @@ a.library-row:hover { background: var(--quiet-field); } /* a folder with no READ
 .chunk-card:target, .chunk-card.link-target { border-color: var(--action-muted); box-shadow: 0 0 0 2px rgba(49, 87, 213, .2); }
 /* Lines an agent just changed keep a quiet tint until you leave the document; they and their sections flash once. */
 #chunks .is-changed-line { background: var(--success-field); box-shadow: 0 0 0 2px var(--success-field); border-radius: 2px; }
+/* A changed section that holds your selection keeps its old text until the selection clears; its number says so. */
+#chunks .is-update-held .chunk-index { background: var(--success-field); color: var(--success-ink); }
 @media (prefers-reduced-motion: no-preference) {
   #chunks .chunk-card.is-changed-flash { animation: changed-card 1.8s ease-out; }
   #chunks .is-changed-line.is-changed-flash { animation: changed-line 1.8s ease-out; }
