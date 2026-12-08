@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { codexTasks, commandLabel, createChatThreads, openAgentFiles } from "./chat-threads.ts";
+import { codexProcesses, codexTasks, commandLabel, createChatThreads, openAgentFiles, processTable } from "./chat-threads.ts";
 
 const id = (num: number) => `00000000-0000-4000-8000-${String(num).padStart(12, "0")}`;
 const stamp = "2026-01-01T13:00:00.000Z";
@@ -110,6 +110,17 @@ test("Codex terminal sessions count as background tasks until a poll gets no ses
   assert.deepEqual(await codexTasks(path, await size, new Map(), 0), [{ kind: "command", label: "pnpm dev", detail: "pnpm dev" }]);
   // Started before this Codex process did: it died with the earlier one.
   assert.deepEqual(await codexTasks(path, await size, new Map(), Date.parse(at(5))), []);
+  // Exited without a later poll: no process below Codex started while the call that opened it ran.
+  assert.deepEqual(await codexTasks(path, await size, new Map(), 0, [Date.parse(at(4))]), []);
+  assert.deepEqual(await codexTasks(path, await size, new Map(), 0, [Date.parse(at(1)) + 500]), [{ kind: "command", label: "pnpm dev", detail: "pnpm dev" }]);
+});
+
+test("the process table finds what runs below each Codex process", () => {
+  const now = Date.parse("2026-01-01T13:00:00.000Z");
+  const table = processTable(["  1     0 10-00:00:00", "200     1 01:00:00", "210   200    05:00", "211   210    04:59", "300     1    00:30", ""].join("\n"), now);
+  const { started, descendants } = codexProcesses(table, [200, 999]);
+  assert.deepEqual([...started], [[200, now - 3600_000]]);
+  assert.deepEqual(descendants.get(200), [now - 300_000, now - 299_000]);
 });
 
 test("long Codex commands read as one short line", () => {

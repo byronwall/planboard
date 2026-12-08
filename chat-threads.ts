@@ -102,29 +102,48 @@ export function openAgentFiles(output: string) {
       }
     }
   }
-  return { rollouts, writers, claudePids, started: new Map<number, number>() };
+  return { rollouts, writers, claudePids, started: new Map<number, number>(), descendants: null as Map<number, number[]> | null };
 }
 
-// When each Codex process started, from `ps` elapsed time ([[dd-]hh:]mm:ss). A background terminal recorded before its
-// process started belongs to an earlier run of Codex and is gone.
-async function startTimes(pids: number[]) {
-  const started = new Map<number, number>();
-  if (!pids.length) return started;
-  const { stdout } = await run("/bin/ps", ["-o", "pid=,etime=", "-p", pids.join(",")], { timeout: 3000 }).catch(error => ({ stdout: error.stdout || "" }));
-  for (const line of stdout.split("\n")) {
-    const [pid, elapsed] = line.trim().split(/\s+/);
+// The process table from `ps`: each process's parent and when it started, from its elapsed time ([[dd-]hh:]mm:ss).
+export function processTable(output: string, now = Date.now()) {
+  const table = new Map<number, { parent: number; started: number }>();
+  for (const line of output.split("\n")) {
+    const [pid, parent, elapsed] = line.trim().split(/\s+/);
     if (!elapsed) continue;
     const [days, clock] = elapsed.includes("-") ? elapsed.split("-") : ["0", elapsed];
     const seconds = clock.split(":").map(Number).reduce((total, part) => total * 60 + part, 0) + Number(days) * 86400;
-    started.set(Number(pid), Date.now() - seconds * 1000);
+    table.set(Number(pid), { parent: Number(parent), started: now - seconds * 1000 });
   }
-  return started;
+  return table;
+}
+
+// When each Codex process started, and when each process below it started. A background terminal recorded before its
+// Codex process started belongs to an earlier run and is gone; one with no process below Codex from when it started has
+// exited, even if the thread never polled it again.
+export function codexProcesses(table: ReturnType<typeof processTable>, pids: number[]) {
+  const started = new Map<number, number>();
+  const descendants = new Map<number, number[]>();
+  for (const pid of pids) {
+    const own = table.get(pid);
+    if (!own) continue;
+    started.set(pid, own.started);
+    descendants.set(pid, []);
+  }
+  for (const [pid, { started: at }] of table) {
+    for (let parent = table.get(pid)?.parent, depth = 0; parent && depth < 32; parent = table.get(parent)?.parent, depth++) {
+      if (descendants.has(parent)) { descendants.get(parent)!.push(at); break; }
+    }
+  }
+  return { started, descendants };
 }
 
 async function liveFiles() {
   const files = await readOpenFiles();
-  files.started = await startTimes([...new Set(files.writers.values())]);
-  return files;
+  const writers = [...new Set(files.writers.values())];
+  if (!writers.length) return files;
+  const { stdout } = await run("/bin/ps", ["-axo", "pid=,ppid=,etime="], { timeout: 3000, maxBuffer: 8 * 1024 * 1024 }).catch(error => ({ stdout: error.stdout || "" }));
+  return { ...files, ...codexProcesses(processTable(stdout), writers) };
 }
 
 async function readOpenFiles() {
@@ -255,7 +274,8 @@ async function codexThreads(home: string, files: LiveFiles | null, turns: Map<st
     if (!turn || (turn.state === "active" && !rollouts)) return null;
     let state: Thread["state"] = turn.state === "active" && !live ? "interrupted" : turn.state;
     const tasks = live && state === "completed"
-      ? await codexTasks(path, info.size, taskCache, files?.started.get(files.writers.get(id) || 0) || 0).catch(() => [])
+      ? await codexTasks(path, info.size, taskCache, files?.started.get(files.writers.get(id) || 0) || 0,
+        files?.descendants?.get(files.writers.get(id) || 0) ?? null).catch(() => [])
       : [];
     if (tasks.length) state = "background";
     const source = row.source === "exec" || ["codex_exec", "codex-tui"].includes(row.originator) || row.source === "cli" ? "CLI"
@@ -463,14 +483,15 @@ async function transcriptUsage(path: string, cache: UsageCache) {
 // Codex runs commands as terminal sessions. A tool result that still lists a session's ID means it is running; a later
 // call that polls that ID and gets no ID back (it gets an exit code) means it ended. A session recorded before the Codex
 // process that holds the thread started belongs to an earlier run and is gone.
-type CodexTaskCache = Map<string, { offset: number; calls: Map<string, string>; running: Map<string, { commands: string[]; at: number }> }>;
+type CodexTaskCache = Map<string, { offset: number; calls: Map<string, { input: string; at: number }>; running: Map<string, { commands: string[]; from: number; at: number }> }>;
 
 // A shell command as a one-line label: drop a leading `cd <dir> &&`, collapse whitespace, keep 60 characters.
 export function commandLabel(command: string) {
   const text = command.replace(/^\s*cd\s+(?:"[^"]*"|'[^']*'|\S+)\s*&&\s*/, "").replace(/\s+/g, " ").trim();
   return text.length > 60 ? `${text.slice(0, 59).trimEnd()}…` : text;
 }
-export async function codexTasks(path: string, size: number, cache: CodexTaskCache, since: number): Promise<Task[]> {
+// `processes` holds when each process below the Codex process started; null when the process table is unknown.
+export async function codexTasks(path: string, size: number, cache: CodexTaskCache, since: number, processes: number[] | null = null): Promise<Task[]> {
   let entry = cache.get(path);
   if (!entry || size < entry.offset) entry = { offset: 0, calls: new Map(), running: new Map() };
   cache.set(path, entry);
@@ -484,22 +505,24 @@ export async function codexTasks(path: string, size: number, cache: CodexTaskCac
       const payload = record.payload || {};
       if (call) {
         const input = string(payload.input ?? payload.arguments);
-        if (/session_id|exec_command/.test(input)) calls.set(payload.call_id, input);
+        if (/session_id|exec_command/.test(input)) calls.set(payload.call_id, { input, at: Date.parse(string(record.timestamp)) || 0 });
         return;
       }
       const output = typeof payload.output === "string" ? payload.output
         : Array.isArray(payload.output) ? payload.output.map((part: JSONObject) => string(part?.text)).join("\n") : JSON.stringify(payload.output ?? "");
-      const input = calls.get(payload.call_id) || "";
+      const { input, at: from } = calls.get(payload.call_id) || { input: "", at: 0 };
       calls.delete(payload.call_id);
       const seen = new Set([...output.matchAll(/"session_id"\s*:\s*(\d+)/g)].map(match => match[1]));
       const commands = [...input.matchAll(/\bcmd["']?\s*:\s*"((?:[^"\\]|\\.)*)"/g)].map(match => { try { return JSON.parse(`"${match[1]}"`); } catch { return match[1]; } });
       const at = Date.parse(string(record.timestamp)) || 0;
-      for (const id of seen) if (!running.has(id)) running.set(id, { commands, at });
+      for (const id of seen) if (!running.has(id)) running.set(id, { commands, from: from || at, at });
       for (const match of input.matchAll(/session_id["']?\s*:\s*(\d+)/g)) if (!seen.has(match[1])) running.delete(match[1]);
     } catch { /* a line written mid-read is retried next time */ }
   });
   // One script can start several commands; its result does not say which one is still running, so name them all.
-  return [...running.values()].filter(task => task.at >= since).map(({ commands }) => ({
+  // A terminal's process starts while the call that opened it runs; `ps` times are whole seconds, so allow a little slack.
+  const alive = (task: { from: number; at: number }) => !processes || processes.some(start => start >= task.from - 2000 && start <= task.at + 2000);
+  return [...running.values()].filter(task => task.at >= since && alive(task)).map(({ commands }) => ({
     kind: "command" as const,
     label: commands.length === 1 ? commandLabel(commands[0]) || "Background command" : commands.length ? `One of ${commands.length} commands` : "Background command",
     ...(commands.length ? { detail: commands.map(command => command.length > 400 ? `${command.slice(0, 399)}…` : command).join("\n") } : {}),
