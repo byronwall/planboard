@@ -185,9 +185,13 @@ function resetPageNavigation() {
   elements.chunks.classList.remove("tasks-page", "steps-page", "library-page", "diagrams-page", "code-page", "plans-page", "issues-page", "slack-page", "activity-page", "setup-page");
 }
 
+// A rail row is the current page only while a document is open: on Code, Steps and the other pages their own nav
+// button is the one current row, even though selectedPath still names the last document.
+const railCurrent = (path) => state.view === "document" && path === state.selectedPath;
+
 function documentButton(doc, dailyChild = false) {
   const label = dailyChild ? dailyDocumentLabel(doc) : doc.title;
-  return `<button class="document-link" data-path="${escapeHtml(doc.path)}" aria-current="${doc.path === state.selectedPath ? "page" : "false"}">
+  return `<button class="document-link" data-path="${escapeHtml(doc.path)}" aria-current="${railCurrent(doc.path) ? "page" : "false"}">
     <strong title="${escapeHtml(doc.title)}">${escapeHtml(label)}</strong>
   </button>`;
 }
@@ -207,7 +211,7 @@ function renderLibrary() {
     const target = plan || docs[0];
     const focus = dayFocus(plan);
     const lead = focus[0] || (plan ? "" : target.title.replace(/^Reference\s+[—-]\s*/i, ""));
-    const current = docs.some((doc) => doc.path === state.selectedPath);
+    const current = docs.some((doc) => railCurrent(doc.path));
     return `<button class="day-row${isToday ? " is-today" : ""}${lead ? "" : " is-bare"}" type="button" data-path="${escapeHtml(target.path)}" data-day="${date}" aria-current="${current ? "page" : "false"}">
       <time datetime="${date}"><span>${day.toLocaleDateString("en-US", { weekday: "short" })}</span>${day.getDate()}</time>
       <span class="day-focus">${escapeHtml(lead || "Plan")}</span>${focus.length > 1 ? `<span class="day-more">+${focus.length - 1}</span>` : ""}
@@ -512,7 +516,7 @@ function renderTasksPage() {
   state.view = "tasks";
   resetPageNavigation();
   elements.tasksButton.setAttribute("aria-current", "page");
-  for (const file of elements.documents.querySelectorAll('.document-link[aria-current="page"]')) file.setAttribute("aria-current", "false");
+  for (const file of elements.documents.querySelectorAll('.document-link[aria-current="page"], .day-row[aria-current="page"]')) file.setAttribute("aria-current", "false");
   elements.title.textContent = "Tasks";
   elements.count.textContent = `${filtering ? `${tasks.length} of ${total}` : tasks.length} ${(filtering ? total : tasks.length) === 1 ? "task" : "tasks"}`;
   elements.chunkNav.hidden = true;
@@ -696,7 +700,7 @@ function renderLibraryPage(view) {
   state.view = view;
   resetPageNavigation();
   elements[`${view}Button`].setAttribute("aria-current", "page");
-  for (const file of elements.documents.querySelectorAll('.document-link[aria-current="page"]')) file.setAttribute("aria-current", "false");
+  for (const file of elements.documents.querySelectorAll('.document-link[aria-current="page"], .day-row[aria-current="page"]')) file.setAttribute("aria-current", "false");
   elements.title.textContent = config.title;
   elements.count.textContent = `${docs.length} ${docs.length === 1 ? "file" : "files"}`;
   elements.chunkNav.hidden = true;
@@ -761,7 +765,7 @@ function renderDiagramsPage() {
   state.view = "diagrams";
   resetPageNavigation();
   elements.diagramsButton.setAttribute("aria-current", "page");
-  for (const file of elements.documents.querySelectorAll('.document-link[aria-current="page"]')) file.setAttribute("aria-current", "false");
+  for (const file of elements.documents.querySelectorAll('.document-link[aria-current="page"], .day-row[aria-current="page"]')) file.setAttribute("aria-current", "false");
   elements.title.textContent = "Diagrams";
   elements.count.textContent = state.diagrams ? plural(state.diagrams.length, "diagram") : "";
   elements.chunkNav.hidden = true;
@@ -834,7 +838,7 @@ function renderCode(tab = new URLSearchParams(location.search).get("tab") || "")
   state.view = "code";
   resetPageNavigation();
   elements.codeButton.setAttribute("aria-current", "page");
-  for (const file of elements.documents.querySelectorAll('.document-link[aria-current="page"]')) file.setAttribute("aria-current", "false");
+  for (const file of elements.documents.querySelectorAll('.document-link[aria-current="page"], .day-row[aria-current="page"]')) file.setAttribute("aria-current", "false");
   elements.title.textContent = "Code";
   elements.count.textContent = "";
   elements.chunkNav.hidden = true;
@@ -861,7 +865,7 @@ function renderPlans() {
   state.view = "plans";
   resetPageNavigation();
   elements.plansButton.setAttribute("aria-current", "page");
-  for (const file of elements.documents.querySelectorAll('.document-link[aria-current="page"]')) file.setAttribute("aria-current", "false");
+  for (const file of elements.documents.querySelectorAll('.document-link[aria-current="page"], .day-row[aria-current="page"]')) file.setAttribute("aria-current", "false");
   elements.title.textContent = "Plans";
   elements.count.textContent = "";
   elements.chunkNav.hidden = true;
@@ -888,7 +892,7 @@ function renderIssues(tab = new URLSearchParams(location.search).get("tab") || "
   state.view = "issues";
   resetPageNavigation();
   elements.issuesButton.setAttribute("aria-current", "page");
-  for (const file of elements.documents.querySelectorAll('.document-link[aria-current="page"]')) file.setAttribute("aria-current", "false");
+  for (const file of elements.documents.querySelectorAll('.document-link[aria-current="page"], .day-row[aria-current="page"]')) file.setAttribute("aria-current", "false");
   elements.title.textContent = "Issues";
   const { jql, linear, github } = config().issues;
   elements.count.textContent = "";
@@ -915,7 +919,7 @@ function renderSlack() {
   state.view = "slack";
   resetPageNavigation();
   elements.slackButton.setAttribute("aria-current", "page");
-  for (const file of elements.documents.querySelectorAll('.document-link[aria-current="page"]')) file.setAttribute("aria-current", "false");
+  for (const file of elements.documents.querySelectorAll('.document-link[aria-current="page"], .day-row[aria-current="page"]')) file.setAttribute("aria-current", "false");
   elements.title.textContent = "Slack";
   elements.count.textContent = "";
   elements.chunkNav.hidden = true;
@@ -936,7 +940,7 @@ function renderChatThreadsPage() {
   state.view = "chat-threads";
   resetPageNavigation();
   elements.chatThreadsButton.setAttribute("aria-current", "page");
-  for (const file of elements.documents.querySelectorAll('.document-link[aria-current="page"]')) file.setAttribute("aria-current", "false");
+  for (const file of elements.documents.querySelectorAll('.document-link[aria-current="page"], .day-row[aria-current="page"]')) file.setAttribute("aria-current", "false");
   elements.title.textContent = "Chat Threads";
   elements.count.textContent = "";
   elements.chunkNav.hidden = true;
@@ -958,7 +962,7 @@ function renderSetup() {
   state.view = "setup";
   resetPageNavigation();
   elements.setupButton.setAttribute("aria-current", "page");
-  for (const file of elements.documents.querySelectorAll('.document-link[aria-current="page"]')) file.setAttribute("aria-current", "false");
+  for (const file of elements.documents.querySelectorAll('.document-link[aria-current="page"], .day-row[aria-current="page"]')) file.setAttribute("aria-current", "false");
   elements.title.textContent = "Setup";
   elements.count.textContent = "";
   elements.chunkNav.hidden = true;
@@ -984,7 +988,7 @@ function renderActivity() {
   state.view = "activity";
   resetPageNavigation();
   elements.activityButton.setAttribute("aria-current", "page");
-  for (const file of elements.documents.querySelectorAll('.document-link[aria-current="page"]')) file.setAttribute("aria-current", "false");
+  for (const file of elements.documents.querySelectorAll('.document-link[aria-current="page"], .day-row[aria-current="page"]')) file.setAttribute("aria-current", "false");
   elements.title.textContent = "Activity";
   elements.count.textContent = "";
   elements.chunkNav.hidden = true;
@@ -2597,7 +2601,7 @@ function renderStepsPage() {
   resetPageNavigation();
   const outbox = stepsFilters.kind === "outbound";
   (outbox ? elements.outboxButton : elements.stepsButton).setAttribute("aria-current", "page");
-  for (const file of elements.documents.querySelectorAll('.document-link[aria-current="page"]')) file.setAttribute("aria-current", "false");
+  for (const file of elements.documents.querySelectorAll('.document-link[aria-current="page"], .day-row[aria-current="page"]')) file.setAttribute("aria-current", "false");
   elements.title.textContent = outbox ? "Outbox" : "Steps";
   elements.chunkNav.hidden = true;
   elements.chunkNav.replaceChildren();
@@ -2900,6 +2904,7 @@ async function selectDocument(path, { historyMode = "push", anchor = "", scrollY
     closeComposer();
     // Opening a document closes an open image viewer; a live refresh of the same document (refreshFromMarkdown) leaves it open.
     if (elements.imageViewer.open) closeImageViewer(false);
+    state.view = "document"; // set before the rail draws so its row for this document is current (renderDocument sets it too)
     renderLibrary();
     elements.chunks.classList.remove("is-live-refresh");
     renderedParts = null; // opening a document draws it whole
