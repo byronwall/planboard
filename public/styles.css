@@ -1954,6 +1954,10 @@ button.dock-doc-crumb:active { background: var(--selected); }
 .code-review-ready { color: var(--requested); }
 .code-review-draft { color: var(--muted); }
 .code-review-revising { color: var(--mine); }
+.code-review-start { min-height: 24px; align-items: center; color: var(--quiet-text); }
+.code-review-start .code-icon { margin-top: 0; }
+.code-review-start b { font-weight: 500; }
+.code-row:hover .code-review-start, .code-row[aria-selected="true"] .code-review-start, .code-review-start:focus-visible { color: var(--action-ink); }
 .code-review-moved { color: #a15c00; }
 .code-review-approved { color: var(--pass); }
 .code-review-changes { color: var(--fail); }

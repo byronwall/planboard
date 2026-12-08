@@ -83,6 +83,7 @@ const ICONS = {
   minimize: GLYPHS["minimize"],
   keyboard: GLYPHS["keyboard"],
   more: GLYPHS["ellipsis"],
+  plus: GLYPHS["plus"],
 };
 const icon = (name) => `<svg class="code-icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ICONS.unknown}</svg>`;
 const iconButton = (name, tip, attrs) => `<button type="button" class="code-icon-button" data-tip="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}" ${attrs}>${icon(name)}</button>`;
@@ -273,15 +274,36 @@ const reviewAttrs = (pr, review) => review.path ? `data-code-review="${escapeHtm
 const reviewTip = (review) => `${review.tip}${review.modified ? ` · saved ${ago(review.modified)} ago` : ""}${review.drafts.length > 1 ? ` · ${review.drafts.length} drafts on this PR` : ""} · click to ${review.path ? "peek the draft" : "open the PR overview"}`;
 function reviewButton(pr, className = "code-review") {
   const review = myReview(pr, myLogin());
-  if (!review) return "";
+  if (!review) return waitsOnMyReview(pr) && (!pr.state || pr.state === "OPEN") ? startReviewButton(pr, className) : "";
   // An unsent draft says how fresh it is (a minute-old draft is likely still being written); a posted review, when.
   const detail = review.modified ? `${review.detail} · ${ago(review.modified)}` : review.detail || (review.at ? `${ago(review.at)} ago` : "");
   return `<button type="button" class="${className} code-review-${review.kind}" ${reviewAttrs(pr, review)} data-tip="${escapeHtml(reviewTip(review))}" aria-label="${escapeHtml(reviewTip(review))}">${icon(REVIEW_GLYPHS[review.kind] || "review")}<span><b>${escapeHtml(review.label)}</b>${detail ? `<small>${escapeHtml(detail)}</small>` : ""}</span></button>`;
 }
+// Requested of you and not reviewed yet: a quiet "+ Review" that starts your review move (`code.reviewMove`, the
+// Stacks board's Your review button) for this one PR, as an Up next note or a draft in the agent app.
+const startReviewButton = (pr, className) => `<button type="button" class="${className} code-review-start" data-code-review-start="${escapeHtml(`${pr.slug}#${pr.number}`)}" data-tip="${escapeHtml(`Your review is requested and not started · ${reviewMove().label || "Review"}: save an Up next note, or draft it in ${appName()}`)}" aria-label="Start your review of #${pr.number}">${icon("plus")}<span><b>Review</b></span></button>`;
+function prReviewPrompt(pr, note = "") {
+  const parent = stackParent(pr);
+  const files = pr.changedFiles ? `, ${pr.changedFiles} files` : "";
+  const line = `- ${pr.url} — ${pr.title} (+${pr.additions} −${pr.deletions}${files}; author ${personName(pr.author)}${parent ? `; stacked on #${parent.number}` : ""})`;
+  return `${reviewAsk()}\n\n${line}${note.trim() ? `\n\nNote: ${note.trim()}` : ""}\n`;
+}
+function startReview(anchor, key) {
+  const [slug, number] = key.split("#");
+  const pr = ui.data?.prs.find((candidate) => candidate.slug === slug && candidate.number === Number(number));
+  if (!pr) return;
+  const title = `${reviewMove().label || "Review"}: #${pr.number} ${pr.title}`;
+  openNotePopover(anchor, {
+    heading: title, detail: `${personName(pr.author)} · +${pr.additions} −${pr.deletions}`, notify,
+    prompt: async (note) => prReviewPrompt(pr, note),
+    send: { label: `Draft in ${appName()}`, run: async (note) => { await post("group-move", { title, prompt: prReviewPrompt(pr, note), app: agentApp(), commentary: title }); notify(`Drafted "${title}" in ${appName()}. Review it and press Enter to send.`); } },
+  });
+}
+
 // The inspector and overview row: the state, then every draft for this PR (a second round, a delta), newest first.
 function reviewFacts(pr) {
   const review = myReview(pr, myLogin());
-  if (!review) return "";
+  if (!review) return reviewButton(pr, "code-review code-review-side");
   const drafts = review.drafts.slice(0, 4).map((draft) => `<button type="button" class="code-review-file" data-code-review="${escapeHtml(draft.path)}" data-tip="${escapeHtml(draft.path)}"><span>${escapeHtml(draft.title.replace(/`/g, ""))}</span><small>${escapeHtml(draft.status)}</small></button>`).join("");
   const more = review.drafts.length > 4 ? `<span class="code-muted">+${review.drafts.length - 4} more</span>` : "";
   return `${reviewButton(pr, "code-review code-review-side")}${drafts ? `<span class="code-review-drafts">${drafts}${more}</span>` : ""}`;
@@ -3451,6 +3473,7 @@ async function handleClick(event) {
     if ("codeWtOverlay" in dataset) { const { tree } = selectedItem(); return tree && openWorktreeOverlay(tree.path); }
     if (dataset.diffWt) return openWorktreeOverlay(dataset.diffWt);
     if (dataset.codeReview) return planning.peek(dataset.codeReview);
+    if (dataset.codeReviewStart) return startReview(anchor, dataset.codeReviewStart);
     if (dataset.codeReviewPr) { const [slug, number] = dataset.codeReviewPr.split("#"); return openPrOverlay(slug, Number(number)); }
     if (dataset.codeGotoPr) { ui.tab = "prs"; ui.prScope = "all"; syncUrl(); render({ animate: true }); return select(dataset.codeGotoPr, true); }
     if (dataset.codeRowDiff) { select(dataset.codeRowDiff); return openDiff(); }
