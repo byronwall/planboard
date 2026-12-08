@@ -56,3 +56,13 @@ test('a standing review shows its verdict; someone else\'s review is not mine', 
   assert.equal(myReview({ myDrafts: [draft('dropped')] }, 'me').kind, 'dropped');
   assert.equal(hasMyReview({ myDrafts: [draft('dropped')] }, 'me'), true);
 });
+
+test('a draft says what its status means: ready leaves only approval, draft may leave a choice, revise is an agent at work', () => {
+  assert.match(myReview({ myDrafts: [draft('ready')] }, 'me').tip, /only your approval is left/);
+  assert.match(myReview({ myDrafts: [draft('draft', 'comment')] }, 'me').tip, /recommends comment/);
+  assert.match(myReview({ myDrafts: [draft('draft', '')] }, 'me').tip, /leaves the verdict/);
+  const revising = myReview({ myDrafts: [draft('revise')] }, 'me');
+  assert.equal(revising.kind, 'revising');
+  assert.match(revising.tip, /agent is revising/);
+  assert.equal(revising.modified, 1);
+});

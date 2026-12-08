@@ -1601,10 +1601,9 @@ button.dock-doc-crumb:active { background: var(--selected); }
   .code-split { grid-template-columns: fit-content(calc(100% - 470px)) minmax(460px, 1fr); } .code-detail { display: block; }
   /* an empty list keeps the table's column instead of shrinking to its message */
   .code-split:has(> .code-list > .code-empty) { grid-template-columns: minmax(0, 1fr) 460px; }
-  /* beside the inspector, drop the columns it repeats (labels, size bar) before the PR table overflows under it.
-     ponytail: breakpoints measured from today's ~990px table; revisit if columns change */
-  @container (max-width: 1500px) { .code-table .code-col-labels { display: none; } }
-  @container (max-width: 1390px) { .code-table .code-col-size { display: none; } }
+  /* beside the inspector, drop Size (the inspector repeats it) before the PR table overflows under it.
+     ponytail: measured from the ~830px narrowest PR table (labels inline, one actions column); revisit if columns change */
+  @container (max-width: 1300px) { .code-table .code-col-size { display: none; } }
 }
 .code-list { min-width: 0; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); padding: 2px 8px 8px; }
 .code-detail { overflow-wrap: anywhere; position: sticky; top: var(--code-bar-h, 0px); max-height: calc(100vh - var(--code-bar-h, 0px) - 10px); overflow: hidden auto; overscroll-behavior: contain; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); padding: 12px 14px; font-size: .82rem; }
@@ -1922,8 +1921,8 @@ button.dock-doc-crumb:active { background: var(--selected); }
 .code-flag-local { color: var(--pass); }
 .code-flag-conflict { color: var(--fail); }
 .code-flag-draft { color: var(--quiet-text); }
-.code-col-labels { width: 120px; min-width: 120px; max-width: 120px; }
-.code-col-labels .code-label { margin: 1px 4px 1px 0; }
+.code-title-labels { margin-left: 6px; font-weight: 400; }
+.code-title-labels .code-label { margin: 0 4px 0 0; vertical-align: 1px; }
 .code-file-add, .code-file-del { text-align: right; font-weight: 600; font-style: normal; font-variant-numeric: tabular-nums; }
 .code-file-add { color: var(--pass); }
 .code-file-del { color: var(--fail); }
@@ -1943,7 +1942,7 @@ button.dock-doc-crumb:active { background: var(--selected); }
 .code-state-dot.is-optional { background: var(--mine); }
 .code-state-dot.is-needed { background: var(--pass); }
 /* Your review: one fixed-width button per row (state, then the verdict or when), colored only when it asks for a move */
-.code-col-review { width: 136px; min-width: 136px; max-width: 136px; }
+.code-col-review { width: 132px; min-width: 132px; max-width: 132px; }
 .code-review { display: flex; align-items: flex-start; gap: 6px; width: 100%; min-height: 32px; padding: 3px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font: inherit; text-align: left; cursor: pointer; transition: background-color 120ms ease; }
 .code-review .code-icon { flex-shrink: 0; width: 14px; height: 14px; margin-top: 2px; }
 .code-review > span { display: grid; min-width: 0; }
@@ -1954,6 +1953,7 @@ button.dock-doc-crumb:active { background: var(--selected); }
 .code-review:focus-visible { outline: 2px solid var(--action); outline-offset: -2px; }
 .code-review-ready { color: var(--requested); }
 .code-review-draft { color: var(--muted); }
+.code-review-revising { color: var(--mine); }
 .code-review-moved { color: #a15c00; }
 .code-review-approved { color: var(--pass); }
 .code-review-changes { color: var(--fail); }
@@ -1965,12 +1965,26 @@ button.dock-doc-crumb:active { background: var(--selected); }
 .code-review-inline small { display: none; }
 .code-review-side { width: auto; margin: -3px 0 0 -6px; }
 .code-review-drafts { display: grid; gap: 1px; width: 100%; }
-.code-review-draft { display: flex; justify-content: space-between; gap: 8px; min-width: 0; padding: 2px 6px; margin-left: -6px; border: 0; border-radius: 5px; background: transparent; color: var(--action-ink); font: inherit; font-size: .78rem; text-align: left; cursor: pointer; }
-.code-review-draft > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
-.code-review-draft small { flex-shrink: 0; color: var(--quiet-text); }
-@media (hover: hover) { .code-review-draft:hover { background: var(--paper); box-shadow: inset 0 0 0 1px var(--line-strong); } }
-.code-review-draft:active { background: var(--quiet-field); }
-.code-review-draft:focus-visible { outline: 2px solid var(--action); outline-offset: -2px; }
+.code-review-file { display: flex; justify-content: space-between; gap: 8px; min-width: 0; padding: 2px 6px; margin-left: -6px; border: 0; border-radius: 5px; background: transparent; color: var(--action-ink); font: inherit; font-size: .78rem; text-align: left; cursor: pointer; }
+.code-review-file > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.code-review-file small { flex-shrink: 0; color: var(--quiet-text); }
+@media (hover: hover) { .code-review-file:hover { background: var(--paper); box-shadow: inset 0 0 0 1px var(--line-strong); } }
+.code-review-file:active { background: var(--quiet-field); }
+.code-review-file:focus-visible { outline: 2px solid var(--action); outline-offset: -2px; }
+/* a PR row's ⋯ menu: the review skills and open actions that used to be two icon columns */
+.code-table td.code-col-actions { width: 56px; padding-left: 2px; padding-right: 4px; }
+.code-row-menu { position: fixed; inset: auto; margin: 0; min-width: 236px; padding: 4px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); box-shadow: 0 8px 24px #18212f24; font-size: .82rem; }
+.code-row-menu-head { margin: 0; padding: 6px 8px 2px; color: var(--label-text); font-size: .68rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; }
+.code-row-menu-head + .code-row-menu-item { margin-top: 0; }
+.code-row-menu-item { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 28px; padding: 3px 8px; border: 0; border-radius: 5px; background: transparent; color: var(--body-ink); font: inherit; text-align: left; text-decoration: none; cursor: pointer; }
+.code-row-menu-item .code-icon { flex-shrink: 0; width: 15px; height: 15px; color: var(--muted); }
+.code-row-menu-item span { flex: 1; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.code-row-menu-item kbd { flex-shrink: 0; }
+@media (hover: hover) { .code-row-menu-item:hover { background: var(--hover-field); color: var(--ink); } }
+.code-row-menu-item:hover .code-icon, .code-row-menu-item:focus-visible .code-icon { color: var(--action-ink); }
+.code-row-menu-item:active { background: var(--quiet-field); }
+.code-row-menu-item:focus-visible { outline: 2px solid var(--action); outline-offset: -2px; background: var(--hover-field); }
+.code-col-actions [aria-expanded="true"], .code-chain-tools [aria-expanded="true"] { background: var(--paper); border-color: var(--line-strong); color: var(--action-ink); }
 /* skills and links sit in two headed columns; both stay quiet until the row is hovered or selected */
 .code-col-skills { white-space: nowrap; }
 .code-table thead th.code-col-skills { text-align: left; }
@@ -1982,10 +1996,9 @@ button.dock-doc-crumb:active { background: var(--selected); }
 .code-col-skills .code-icon-button:hover, .code-col-actions .code-icon-button:hover { color: var(--action-ink); }
 .code-table .code-icon-button { transition: background-color 140ms, color 140ms, border-color 140ms; }
 .code-table .code-icon-button:focus-visible { outline: 2px solid var(--action); outline-offset: -2px; color: var(--action-ink); }
-/* without the inspector the table still has to fit the list: drop labels, then the size bar, before it scrolls.
-   ponytail: labels squeeze the title below ~1040px of list; revisit if columns change */
-@container (max-width: 1040px) { .code-table .code-col-labels { display: none; } }
-@container (max-width: 900px) { .code-table .code-col-size { display: none; } }
+/* without the inspector the table still has to fit the list: drop the size bar before it scrolls.
+   ponytail: measured from the ~830px narrowest PR table; revisit if columns change */
+@container (max-width: 860px) { .code-table .code-col-size { display: none; } }
 .code-group-toggle { display: inline-flex; align-items: center; cursor: pointer; border-radius: 5px; padding: 2px 6px 2px 0; transition: color 140ms ease; }
 .code-group-toggle:hover { color: var(--ink); }
 .code-col-flags .code-comments { display: inline-flex; width: 34px; margin-left: 4px; vertical-align: middle; }

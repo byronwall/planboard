@@ -68,7 +68,8 @@ export const PAGE_SHORTCUTS = {
     { keys: ["Y"], label: "Copy the SHA, link or path" },
     { keys: ["D"], label: "Open the PR’s deployment", when: "a PR with a preview is selected", shadows: "acts on the selected PR instead of drafting about a file" },
     { keys: ["L"], label: "Start or stop a local server" },
-    { keys: ["1", "2", "3", "4"], label: "Run a skill on the row" },
+    { keys: ["1–9"], label: "Run a review skill on the row (Discuss is the last)", shadows: "runs the selected PR's skills, listed in its ⋯ menu" },
+    { keys: ["O"], label: "Open your review of the PR", when: "a PR you have reviewed is selected" },
     { keys: ["Esc"], label: "Clear the filters" },
   ] },
   issues: { title: "Issues", keys: [

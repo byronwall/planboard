@@ -14,7 +14,8 @@ export const reviewBackToMe = (pr, me) => !!pr.requestedOfMe && pr.reviewDecisio
 // One state, ranked by what I do next: a draft waiting on me to send it, then a posted review the author has pushed
 // past, then a review that stands. `path` is the draft to open; none means the review is only on GitHub.
 const VERDICTS = { approve: "approve", changes: "request changes", comment: "comment", manual: "send by hand" };
-const POSTED = { APPROVED: ["approved", "Approved"], CHANGES_REQUESTED: ["changes", "Changes requested"], COMMENTED: ["commented", "Commented"], DISMISSED: ["quiet", "Dismissed"] };
+// [tone, the short label the column fits, what you did]
+const POSTED = { APPROVED: ["approved", "Approved", "approved"], CHANGES_REQUESTED: ["changes", "Changes", "requested changes"], COMMENTED: ["commented", "Commented", "commented"], DISMISSED: ["quiet", "Dismissed", "were dismissed"] };
 const UNSENT = new Set(["draft", "ready", "revise", "approved"]);
 export function myReview(pr, me) {
   const drafts = pr.myDrafts || [];
@@ -24,19 +25,27 @@ export function myReview(pr, me) {
   if (!live.length && !posted) return drafts.length ? { kind: "dropped", label: "Dropped", detail: plural(drafts.length, "draft"), tip: "Your review draft was dropped", path: drafts[0].path, drafts } : null;
   const unsent = live.find((draft) => UNSENT.has(draft.status));
   const verdict = (draft) => VERDICTS[draft.verdict] || "verdict open";
-  const earlier = posted ? ` · you ${POSTED[posted.state]?.[1].toLowerCase() || "reviewed"} before` : sent ? " · an earlier one was sent" : "";
+  const earlier = posted ? ` · you ${POSTED[posted.state]?.[2] || "reviewed"} before` : sent ? " · an earlier one was sent" : "";
+  // Status is what the draft's own front matter says, not whether anything is running: `ready` means the agent finished
+  // and only your approval is left; `draft` means it stopped short of ready (a verdict or a send-or-not call left to
+  // you, or still being written); `revise` means you sent it back and an agent is revising it.
   if (unsent) {
     const ready = unsent.status === "ready" || unsent.status === "approved";
-    return { kind: ready ? "ready" : "draft", label: ready ? "Ready to send" : unsent.status === "revise" ? "Revising" : "Draft", detail: verdict(unsent), tip: `${ready ? "Your review is drafted and ready to send" : "Your review is still a draft"}: ${verdict(unsent)}${earlier}`, path: unsent.path, drafts };
+    const revising = unsent.status === "revise";
+    const why = ready ? `Ready to send: the agent finished and recommends ${verdict(unsent)}; only your approval is left`
+      : revising ? "An agent is revising it after you sent it back; it returns as ready to send"
+      : unsent.verdict ? `Drafted, not marked ready to send: it recommends ${verdict(unsent)}, and its notes may leave you a choice (or an agent is still writing it)`
+      : "Drafted, not marked ready to send: it leaves the verdict, or whether to send it at all, to you";
+    return { kind: ready ? "ready" : revising ? "revising" : "draft", label: ready ? "Ready to send" : revising ? "Revising" : "Draft", detail: verdict(unsent), tip: `${why}${earlier}`, path: unsent.path, modified: unsent.modified, drafts };
   }
   // New commits since: the commit GitHub recorded for my review, else the head a sent draft names.
   const readAt = posted?.commit || sent?.head || "";
   const moved = Boolean(readAt && pr.head && !pr.head.startsWith(readAt) && !readAt.startsWith(pr.head) && (!pr.state || pr.state === "OPEN"));
-  const [tone, said] = posted ? POSTED[posted.state] || ["quiet", "Reviewed"] : sent?.verdict === "approve" ? POSTED.APPROVED : sent?.verdict === "changes" ? POSTED.CHANGES_REQUESTED : POSTED.COMMENTED;
+  const [tone, said, did] = posted ? POSTED[posted.state] || ["quiet", "Reviewed", "reviewed"] : sent?.verdict === "approve" ? POSTED.APPROVED : sent?.verdict === "changes" ? POSTED.CHANGES_REQUESTED : POSTED.COMMENTED;
   const at = posted?.at || sent?.sent || "";
   const base = { path: (sent || live[0])?.path || "", at, drafts, posted: Boolean(posted) };
-  if (moved) return { ...base, kind: "moved", label: "New commits", detail: `since you ${said.toLowerCase()}`, tip: `The author pushed after your review (${said.toLowerCase()} at ${readAt.slice(0, 7)}; head is ${pr.head.slice(0, 7)})` };
-  return { ...base, kind: tone, label: said, detail: "", tip: `You ${said.toLowerCase()}${posted ? " on GitHub" : ""}${base.path ? "" : " · no draft in the planning workspace"}` };
+  if (moved) return { ...base, kind: "moved", label: "New commits", detail: `since you ${did}`, tip: `The author pushed after your review (${did} at ${readAt.slice(0, 7)}; head is ${pr.head.slice(0, 7)})` };
+  return { ...base, kind: tone, label: said, detail: "", tip: `You ${did}${posted ? " on GitHub" : ""}${base.path ? "" : " · no draft in the planning workspace"}` };
 }
 const plural = (count, noun) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 // The "Your reviews" scope: any PR I've drafted or posted a review on.

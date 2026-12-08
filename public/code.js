@@ -82,6 +82,7 @@ const ICONS = {
   branch: GLYPHS["git-branch"],
   minimize: GLYPHS["minimize"],
   keyboard: GLYPHS["keyboard"],
+  more: GLYPHS["ellipsis"],
 };
 const icon = (name) => `<svg class="code-icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ICONS.unknown}</svg>`;
 const iconButton = (name, tip, attrs) => `<button type="button" class="code-icon-button" data-tip="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}" ${attrs}>${icon(name)}</button>`;
@@ -198,6 +199,15 @@ function treeActions(tree, keys = true, pr = null) { // keys: the Code page shor
     + (url ? `<a class="code-icon-button" href="${escapeHtml(url)}" target="_blank" rel="noreferrer" aria-label="Branch on GitHub">${icon("external")}</a>` : `<span class="code-icon-button is-blank"></span>`);
 }
 
+// A PR row keeps one launch in sight, Discuss (an open chat about the PR), and puts the rest (the other review skills,
+// run, deployment, copy link, editor, GitHub) in its ⋯ menu; their keys (1–9, L, D, Y, E) work on the selected row.
+function discussButton(pr, workspace, tree) {
+  const index = (meta().skills || []).findIndex((skill) => skill.id === "discuss");
+  return index < 0 ? "" : iconButton("discuss", `Discuss: chat about this PR in context · ${tree ? "worktree" : "main checkout"} (${index + 1}) · ${altKey}-click copies the prompt`, `data-code-skill="discuss" data-url="${escapeHtml(pr.url)}" data-path="${escapeHtml(workspace)}"`);
+}
+const rowMenuButton = (pr) => `<button type="button" class="code-icon-button" data-code-row-menu="${escapeHtml(`${pr.slug}#${pr.number}`)}" aria-haspopup="menu" aria-expanded="false" data-tip="More: review skills, run, deployment, copy link, editor" aria-label="More actions for #${pr.number}">${icon("more")}</button>`;
+const prRowActions = (pr, workspace, tree) => `${discussButton(pr, workspace, tree)}${rowMenuButton(pr)}`;
+
 // `copy` is the Copy row: the same skills, copying the prompt instead of opening a draft.
 function skillButtons(pr, workspace, tree, copy = false) {
   return (meta().skills || []).map((skill, index) => iconButton(skill.icon || skill.id, copy ? `Copy the ${skill.label} prompt, to paste into an open chat` : `${skill.label}: save a note, or open ${appName()} · ${tree ? "worktree" : "main checkout"} (${index + 1}) · ${altKey}-click copies the prompt`, `${copy ? "data-copy-prompt " : ""}data-code-skill="${skill.id}" data-url="${escapeHtml(pr.url)}" data-path="${escapeHtml(workspace)}"`)).join("");
@@ -258,20 +268,21 @@ const prState = (pr) => {
 // Your review, one button per row in a fixed-width column: what it says and what you do next (send the draft, look
 // at new commits, or nothing), named on hover. A click peeks the newest draft; a review only on GitHub opens the PR
 // overview, whose discussion holds it. The same state leads the inspector's "You" row and the PR overview.
-const REVIEW_GLYPHS = { ready: "doc", draft: "draft", moved: "refresh", approved: "approved", changes: "diff", commented: "comment", quiet: "review", dropped: "fail" };
+const REVIEW_GLYPHS = { ready: "doc", draft: "draft", revising: "progress", moved: "refresh", approved: "approved", changes: "diff", commented: "comment", quiet: "review", dropped: "fail" };
 const reviewAttrs = (pr, review) => review.path ? `data-code-review="${escapeHtml(review.path)}"` : `data-code-review-pr="${escapeHtml(`${pr.slug}#${pr.number}`)}"`;
-const reviewTip = (review) => `${review.tip}${review.drafts.length > 1 ? ` · ${review.drafts.length} drafts on this PR` : ""} · click to ${review.path ? "peek the draft" : "open the PR overview"}`;
+const reviewTip = (review) => `${review.tip}${review.modified ? ` · saved ${ago(review.modified)} ago` : ""}${review.drafts.length > 1 ? ` · ${review.drafts.length} drafts on this PR` : ""} · click to ${review.path ? "peek the draft" : "open the PR overview"}`;
 function reviewButton(pr, className = "code-review") {
   const review = myReview(pr, myLogin());
   if (!review) return "";
-  const detail = review.detail || (review.at ? `${ago(review.at)} ago` : "");
+  // An unsent draft says how fresh it is (a minute-old draft is likely still being written); a posted review, when.
+  const detail = review.modified ? `${review.detail} · ${ago(review.modified)}` : review.detail || (review.at ? `${ago(review.at)} ago` : "");
   return `<button type="button" class="${className} code-review-${review.kind}" ${reviewAttrs(pr, review)} data-tip="${escapeHtml(reviewTip(review))}" aria-label="${escapeHtml(reviewTip(review))}">${icon(REVIEW_GLYPHS[review.kind] || "review")}<span><b>${escapeHtml(review.label)}</b>${detail ? `<small>${escapeHtml(detail)}</small>` : ""}</span></button>`;
 }
 // The inspector and overview row: the state, then every draft for this PR (a second round, a delta), newest first.
 function reviewFacts(pr) {
   const review = myReview(pr, myLogin());
   if (!review) return "";
-  const drafts = review.drafts.slice(0, 4).map((draft) => `<button type="button" class="code-review-draft" data-code-review="${escapeHtml(draft.path)}" data-tip="${escapeHtml(draft.path)}"><span>${escapeHtml(draft.title.replace(/`/g, ""))}</span><small>${escapeHtml(draft.status)}</small></button>`).join("");
+  const drafts = review.drafts.slice(0, 4).map((draft) => `<button type="button" class="code-review-file" data-code-review="${escapeHtml(draft.path)}" data-tip="${escapeHtml(draft.path)}"><span>${escapeHtml(draft.title.replace(/`/g, ""))}</span><small>${escapeHtml(draft.status)}</small></button>`).join("");
   const more = review.drafts.length > 4 ? `<span class="code-muted">+${review.drafts.length - 4} more</span>` : "";
   return `${reviewButton(pr, "code-review code-review-side")}${drafts ? `<span class="code-review-drafts">${drafts}${more}</span>` : ""}`;
 }
@@ -478,16 +489,14 @@ function prRow(pr, rail) {
   const key = `pr:${pr.slug}#${pr.number}`;
   return `<tr class="code-row" data-code-row="${escapeHtml(key)}" aria-selected="${ui.sel === key}">
     ${railCell(pr, rail)}${repoCell(pr.repo)}<td class="code-col-num"><a class="code-pr-link" href="${escapeHtml(pr.url)}" target="_blank" rel="noreferrer">${ciBadge(pr)}#${pr.number}</a></td>
-    <td class="code-col-main"><div class="code-pr-title">${escapeHtml(pr.title)}</div>
+    <td class="code-col-main"><div class="code-pr-title">${escapeHtml(pr.title)}${pr.labels?.length ? `<span class="code-title-labels">${labelDots(pr)}</span>` : ""}</div>
       <div class="code-sub">${authorButton(pr.author, pr.author, authorName(pr.author), true)}${stackNote(pr, rail)}${branchChip(pr.branch)}</div></td>
     <td class="code-col-flags">${prFlags(pr, tree)}</td>
-    <td class="code-col-labels">${labelDots(pr)}</td>
     <td class="code-col-state">${prState(pr)}</td>
     <td class="code-col-size">${sizeCount(pr)}</td>
     <td class="code-col-when">${when(prWhen(pr))}<span class="code-age" data-tip="Opened ${escapeHtml(new Date(pr.createdAt).toLocaleDateString())}">${ago(pr.createdAt)} old</span></td>
     <td class="code-col-review">${reviewButton(pr)}</td>
-    <td class="code-col-skills">${skillButtons(pr, workspace, tree)}</td>
-    <td class="code-col-actions">${runButton(pr.repo, tree, pr.branch, pr)}${previewButton(pr)}${copyButton(pr.url, "Copy PR link (Y)")}${pr.branch && !pr.isCrossRepository ? prEditorButton(pr, tree) : `<span class="code-icon-button is-blank"></span>`}</td></tr>`;
+    <td class="code-col-actions">${prRowActions(pr, workspace, tree)}</td></tr>`;
 }
 
 // Two fixed slots, so the same flag lines up from row to row; the toolbar legend names them.
@@ -505,7 +514,7 @@ function prsBody() {
   if (ui.prState !== "done" && ui.prLayout === "stacks") return stacksBody(prs);
   const rows = ui.prState === "done" ? prs.map((pr) => ({ pr, rail: null })) : stackOrder(prs);
   const lanes = ui.prState === "done" ? 1 : Math.max(1, ...stackOrder(unnarrowedPrs()).map(({ rail }) => rail?.width || 0));
-  return `<table class="code-table" style="--lanes:${lanes}">${tableHead([["code-col-stack", ""], ...repoHead(), ["code-col-num", "PR"], ["code-col-main", "Title · author · branch"], ["code-col-flags", "Flags"], ["code-col-labels", "Labels"], ["code-col-state", "State"], ["code-col-size", "Size"], ["code-col-when", ui.prState === "done" ? "Closed" : "Updated"], ["code-col-review", "Your review"], ["code-col-skills", `Send to ${appName()}`], ["code-col-actions", "Open"]])}<tbody>${rows.map(({ pr, rail }) => prRow(pr, rail)).join("")}</tbody></table>`;
+  return `<table class="code-table" style="--lanes:${lanes}">${tableHead([["code-col-stack", ""], ...repoHead(), ["code-col-num", "PR"], ["code-col-main", "Title · labels · author · branch"], ["code-col-flags", "Flags"], ["code-col-state", "State"], ["code-col-size", "Size"], ["code-col-when", ui.prState === "done" ? "Closed" : "Updated"], ["code-col-review", "Your review"], ["code-col-actions", ""]])}<tbody>${rows.map(({ pr, rail }) => prRow(pr, rail)).join("")}</tbody></table>`;
 }
 
 // ---------- stacks layout ----------
@@ -607,7 +616,7 @@ function stackRow(pr, position, column, stack = [pr]) {
   return `<li class="code-chain-row" data-code-row="${escapeHtml(key)}" aria-selected="${ui.sel === key}">${position ? `<i class="code-chain-n${position === 1 ? " is-base" : ""}" data-tip="${escapeHtml(place)}">${position}</i>` : ""}
     <div class="code-chain-line"><span class="code-chain-faces">${faces}</span><span><a class="code-pr-link" href="${escapeHtml(pr.url)}" target="_blank" rel="noreferrer">${ciBadge(pr)}#${pr.number}</a> <span class="code-chain-title">${escapeHtml(pr.title)}</span></span></div>
     <div class="code-chain-sub"><span class="code-chain-step">${reviewButton(pr, "code-review code-review-inline")}<span class="code-next code-next-${tone}">${escapeHtml(step)}</span></span>${sizeBar(pr)}<span class="code-chain-age">${when(prWhen(pr))}</span></div>
-    <span class="code-chain-tools">${skillButtons(pr, tree?.path || pr.repo, tree)}</span></li>`;
+    <span class="code-chain-tools">${prRowActions(pr, tree?.path || pr.repo, tree)}</span></li>`;
 }
 
 const chainHtml = (stack, column) => stack.length > 1
@@ -3077,7 +3086,7 @@ function patch(region, html) {
 function render({ animate = false } = {}) {
   if (!host || !ui.data || !host.querySelector(".code-surface, .code-loading")) return;
   if (!host.querySelector(".code-surface")) {
-    host.innerHTML = `<section class="code-surface" aria-label="Code dashboard"><div data-region="toolbar"></div><div data-region="errors"></div><div class="code-split"><div class="code-list" data-region="list"></div><aside class="code-detail" data-region="detail" aria-live="polite"></aside></div><div id="code-settings" class="code-settings" popover data-region="repos" aria-label="Code dashboard settings"></div><div id="code-move" class="code-settings code-move-pop" popover="manual" aria-label="Draft a section's next move"></div><div id="code-branches" class="code-settings code-branch-pop" popover aria-label="Filter by branch"><label class="code-filter"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.search}</svg><input type="search" data-branch-query placeholder="Find a branch" spellcheck="false" autocomplete="off"></label><ul class="code-branch-list" data-branch-list></ul><div class="code-branch-actions" data-branch-actions></div><p class="code-muted"><kbd>↑</kbd><kbd>↓</kbd> move · <kbd>Enter</kbd> toggle · <kbd>Shift</kbd>+<kbd>Enter</kbd> only this · <kbd>Esc</kbd> close</p></div><div id="code-authors" class="code-settings code-branch-pop code-author-pop" popover aria-label="Filter by author"><label class="code-filter"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.search}</svg><input type="search" data-author-query placeholder="Find an author" spellcheck="false" autocomplete="off"></label><ul class="code-branch-list code-author-list" data-author-list></ul><div class="code-branch-actions" data-author-actions></div><p class="code-muted"><kbd>↑</kbd><kbd>↓</kbd> · <kbd>Enter</kbd> toggle · <kbd>Shift</kbd>+<kbd>Enter</kbd> only · <kbd>Esc</kbd> close</p></div><div id="code-repos" class="code-settings code-branch-pop code-repo-pop" popover tabindex="-1" aria-label="Filter by repository"><ul class="code-branch-list code-repo-list-pick" data-repo-list></ul><div class="code-branch-actions" data-repo-actions></div><p class="code-muted"><kbd>↑</kbd><kbd>↓</kbd> · <kbd>Enter</kbd> toggle · <kbd>Shift</kbd>+<kbd>Enter</kbd> only · <kbd>Esc</kbd> close</p></div></section>`;
+    host.innerHTML = `<section class="code-surface" aria-label="Code dashboard"><div data-region="toolbar"></div><div data-region="errors"></div><div class="code-split"><div class="code-list" data-region="list"></div><aside class="code-detail" data-region="detail" aria-live="polite"></aside></div><div id="code-row-menu" class="code-row-menu" popover role="menu" aria-label="Row actions"></div><div id="code-settings" class="code-settings" popover data-region="repos" aria-label="Code dashboard settings"></div><div id="code-move" class="code-settings code-move-pop" popover="manual" aria-label="Draft a section's next move"></div><div id="code-branches" class="code-settings code-branch-pop" popover aria-label="Filter by branch"><label class="code-filter"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.search}</svg><input type="search" data-branch-query placeholder="Find a branch" spellcheck="false" autocomplete="off"></label><ul class="code-branch-list" data-branch-list></ul><div class="code-branch-actions" data-branch-actions></div><p class="code-muted"><kbd>↑</kbd><kbd>↓</kbd> move · <kbd>Enter</kbd> toggle · <kbd>Shift</kbd>+<kbd>Enter</kbd> only this · <kbd>Esc</kbd> close</p></div><div id="code-authors" class="code-settings code-branch-pop code-author-pop" popover aria-label="Filter by author"><label class="code-filter"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.search}</svg><input type="search" data-author-query placeholder="Find an author" spellcheck="false" autocomplete="off"></label><ul class="code-branch-list code-author-list" data-author-list></ul><div class="code-branch-actions" data-author-actions></div><p class="code-muted"><kbd>↑</kbd><kbd>↓</kbd> · <kbd>Enter</kbd> toggle · <kbd>Shift</kbd>+<kbd>Enter</kbd> only · <kbd>Esc</kbd> close</p></div><div id="code-repos" class="code-settings code-branch-pop code-repo-pop" popover tabindex="-1" aria-label="Filter by repository"><ul class="code-branch-list code-repo-list-pick" data-repo-list></ul><div class="code-branch-actions" data-repo-actions></div><p class="code-muted"><kbd>↑</kbd><kbd>↓</kbd> · <kbd>Enter</kbd> toggle · <kbd>Shift</kbd>+<kbd>Enter</kbd> only · <kbd>Esc</kbd> close</p></div></section>`;
     animate = true;
     // The toolbar stays stuck at the top; table headers and the inspector stick just below its live height.
     new ResizeObserver(([entry]) => host.style.setProperty("--code-bar-h", `${Math.ceil(entry.borderBoxSize[0].blockSize)}px`)).observe(host.querySelector('[data-region="toolbar"]'));
@@ -3403,10 +3412,13 @@ async function handleClick(event) {
     if (row.matches(".code-chain-row")) { const { pr } = selectedItem(); if (pr) openPrOverlay(pr.slug, pr.number); }
     return;
   }
-  if (target.matches("a")) return;
+  if (target.matches("a")) { if (target.closest("#code-row-menu")) closeRowMenu(); return; }
   const { dataset } = target;
+  // An item in a row's ⋯ menu acts like the button it replaced, anchored on the ⋯ button once the menu closes.
+  const anchor = target.closest("#code-row-menu") ? closeRowMenu() || target : target;
   try {
-    if (dataset.codeCopy !== undefined) return copy(target, dataset.codeCopy);
+    if (dataset.codeRowMenu) return openRowMenu(target);
+    if (dataset.codeCopy !== undefined) return copy(anchor, dataset.codeCopy);
     if (dataset.codeTab) { ui.tab = codeTab(dataset.codeTab); syncUrl(); return render({ animate: true }); }
     if (dataset.codeGuard) {
       cleanupGuard = dataset.codeGuard;
@@ -3469,14 +3481,14 @@ async function handleClick(event) {
       return renderDetail();
     }
     if ("codeSelectNone" in dataset) { ui.selected.clear(); return render(); }
-    if ("codeCheckout" in dataset) return await checkoutPr({ repo: dataset.repo, branch: dataset.branch, open: dataset.codeCheckout, button: target });
+    if ("codeCheckout" in dataset) return await checkoutPr({ repo: dataset.repo, branch: dataset.branch, open: dataset.codeCheckout, button: anchor });
     if ("codeRun" in dataset) return await startRun({ path: dataset.path, repo: dataset.repo, branch: dataset.branch });
     if (dataset.codeStopRun) return stopRun(dataset.codeStopRun);
     if (dataset.codePreview) { notify(`Opening the PR #${dataset.codePreview} deployment…`); await post("preview", { repo: dataset.repo, number: dataset.codePreview }); return; }
     if (dataset.codeOpen) { await post("open", { kind: dataset.codeOpen, path: dataset.path }); return; }
-    if ("codeSession" in dataset) return sessionNote(target, dataset.path);
-    if (dataset.codeSkill && (event.altKey || "copyPrompt" in dataset)) return copyPrompt(post("agent", { app: agentApp(), skill: dataset.codeSkill, url: dataset.url, path: dataset.path, comment: dataset.comment || "", copy: true }), target);
-    if (dataset.codeSkill) return skillNote(target, dataset.codeSkill, dataset.url, dataset.path, dataset.comment || "");
+    if ("codeSession" in dataset) return sessionNote(anchor, dataset.path);
+    if (dataset.codeSkill && (event.altKey || "copyPrompt" in dataset)) return copyPrompt(post("agent", { app: agentApp(), skill: dataset.codeSkill, url: dataset.url, path: dataset.path, comment: dataset.comment || "", copy: true }), anchor);
+    if (dataset.codeSkill) return skillNote(anchor, dataset.codeSkill, dataset.url, dataset.path, dataset.comment || "");
     if (dataset.codeRemoveRepo) {
       if (!confirm(`Stop tracking ${dataset.codeRemoveRepo}? Nothing on disk changes.`)) return;
       await post("remove-repo", { path: dataset.codeRemoveRepo });
@@ -3568,7 +3580,8 @@ function handleKey(event) {
       if (item.pr?.isCrossRepository) return;
       return startRun({ path: item.pr ? "" : tree?.path, repo, branch: tree?.branch || pr.branch });
     },
-    1: () => skill(0), 2: () => skill(1), 3: () => skill(2), 4: () => skill(3),
+    ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [n, () => skill(n - 1)])),
+    o: () => { const review = item.pr && myReview(item.pr, myLogin()); if (!review) return notify(`No review of #${item.pr?.number ?? ""} yet.`); return review.path ? planning.peek(review.path) : openPrOverlay(item.pr.slug, item.pr.number); },
   };
   const always = ["arrowdown", "arrowup", "j", "k", "f", "r", "a", "b", "g", "m", "escape"];
   if (key === "a" && !["prs", "commits"].includes(ui.tab)) return; // elsewhere A stays the global Activity shortcut
@@ -3760,6 +3773,48 @@ export function installCommitCards({ showNotice } = {}) {
   document.addEventListener("scroll", () => { if (cardFor) hideCard(); }, { capture: true, passive: true });
 }
 
+// The ⋯ menu of a PR row: one shared popover filled for the row that opened it, items carrying the same data
+// attributes as the buttons they replace, so handleClick runs them with the ⋯ button as their anchor.
+const menuItem = (glyph, label, attrs, key = "") => `<button type="button" role="menuitem" class="code-row-menu-item" ${attrs}>${icon(glyph)}<span>${escapeHtml(label)}</span>${key ? `<kbd>${key}</kbd>` : ""}</button>`;
+let rowMenuAnchor = null;
+function openRowMenu(button) {
+  const menu = host.querySelector("#code-row-menu");
+  const [slug, number] = button.dataset.codeRowMenu.split("#");
+  const pr = ui.data.prs.find((candidate) => candidate.slug === slug && candidate.number === Number(number));
+  if (!menu || !pr) return;
+  if (rowMenuAnchor === button && menu.matches(":popover-open")) return closeRowMenu();
+  const tree = worktreeFor(pr);
+  const workspace = tree?.path || pr.repo;
+  const on = (attrs) => `${attrs} data-url="${escapeHtml(pr.url)}" data-path="${escapeHtml(workspace)}"`;
+  const skills = (meta().skills || []).map((skill, index) => menuItem(skill.icon || skill.id, skill.label, on(`data-code-skill="${escapeHtml(skill.id)}"`), index < 9 ? String(index + 1) : ""));
+  const run = runFor(tree?.path);
+  const open = [
+    meta().runnable?.includes(pr.repo) && !pr.isCrossRepository && (run && run.state !== "exited"
+      ? menuItem("stop", "Stop local server", `data-code-stop-run="${escapeHtml(tree.path)}"`, "L")
+      : menuItem("play", tree ? "Run local server" : "Check out and run local server", `data-code-run data-path="" data-repo="${escapeHtml(pr.repo)}" data-branch="${escapeHtml(pr.branch)}"`, "L")),
+    meta().previews?.includes(pr.repo) && menuItem("preview", "Open signed-in deployment", `data-code-preview="${pr.number}" data-repo="${escapeHtml(pr.repo)}"`, "D"),
+    pr.branch && !pr.isCrossRepository && menuItem("vscode", tree ? "Open in VS Code" : "Check out and open in VS Code", `data-code-checkout="vscode" ${checkoutAttrs(pr.repo, pr.branch)}`, "E"),
+    menuItem("copy", "Copy PR link", `data-code-copy="${escapeHtml(pr.url)}"`, "Y"),
+    `<a role="menuitem" class="code-row-menu-item" href="${escapeHtml(pr.url)}" target="_blank" rel="noreferrer">${icon("external")}<span>Open on GitHub</span></a>`,
+  ].filter(Boolean);
+  menu.innerHTML = `<p class="code-row-menu-head">Send to ${escapeHtml(appName())}</p>${skills.join("")}<p class="code-row-menu-head">Open</p>${open.join("")}`;
+  rowMenuAnchor?.setAttribute("aria-expanded", "false");
+  rowMenuAnchor = button;
+  button.setAttribute("aria-expanded", "true");
+  if (!menu.matches(":popover-open")) menu.showPopover();
+  const box = button.getBoundingClientRect(), width = menu.offsetWidth, height = menu.offsetHeight;
+  menu.style.left = `${Math.max(8, Math.min(box.right - width, innerWidth - width - 8))}px`;
+  menu.style.top = `${box.bottom + 4 + height > innerHeight - 8 ? Math.max(8, box.top - height - 4) : box.bottom + 4}px`;
+  menu.querySelector("[role=menuitem]")?.focus({ preventScroll: true });
+}
+// Closes the menu and returns the ⋯ button, which anchors whatever the picked item opens (a note popover, a toast).
+function closeRowMenu() {
+  const anchor = rowMenuAnchor;
+  const menu = host?.querySelector("#code-row-menu");
+  if (menu?.matches(":popover-open")) menu.hidePopover();
+  return anchor;
+}
+
 // Re-reads the Code page's lists when something outside it changed what they show (a review draft sent from a peek).
 export const reloadCode = () => { if (host?.isConnected && ui.data) load().catch(noop); };
 
@@ -3776,6 +3831,21 @@ export function renderCodePage(container, { tab, showNotice }) {
     ui.boardMove = move in MOVES ? move : "all";
     ui.stackedOnly = new URLSearchParams(location.search).get("stacked") === "1";
     // The move popover holds typed text, so only Esc, its own buttons, or an outside click while it is empty close it.
+    // ↑↓ (and J/K, Home, End) walk the ⋯ menu's items; Esc closes it (a popover's own light dismiss) and focus goes back.
+    container.addEventListener("keydown", (event) => {
+      if (!event.target.closest?.("#code-row-menu")) return;
+      const items = [...container.querySelectorAll("#code-row-menu [role=menuitem]")];
+      const at = items.indexOf(event.target);
+      const to = { ArrowDown: at + 1, j: at + 1, ArrowUp: at - 1, k: at - 1, Home: 0, End: items.length - 1 }[event.key];
+      if (to === undefined) return;
+      event.preventDefault();
+      items[(to + items.length) % items.length]?.focus();
+    });
+    container.addEventListener("toggle", (event) => {
+      if (event.target.id !== "code-row-menu" || event.newState !== "closed") return;
+      rowMenuAnchor?.setAttribute("aria-expanded", "false");
+      if (event.target.contains(document.activeElement) || document.activeElement === document.body) rowMenuAnchor?.focus({ preventScroll: true });
+    }, true);
     container.addEventListener("keydown", (event) => {
       if (!event.target.closest?.("#code-move")) return;
       if (event.key === "Escape") { event.preventDefault(); container.querySelector("#code-move")?.hidePopover(); }

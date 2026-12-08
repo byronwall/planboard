@@ -3227,6 +3227,7 @@ async function peekDocument(path, anchor = "") {
     peekDialog = createOverlay("issue-overview doc-peek");
     peekDialog.innerHTML = `<header class="code-diff-head" data-o="head"></header><div class="issue-overview-main" data-o="main"></div>`;
     peekDialog.addEventListener("close", () => {
+      if (peekDialog.raising) { peekDialog.raising = false; return; } // "close" fires a task later, after the reopen
       if (peekDialog.open) return;
       if (peekDialog.dataset.path) announceClosed(); // not when Open took you to the document
       setOverlayParams({ peek: "" });
@@ -3256,6 +3257,11 @@ async function peekDocument(path, anchor = "") {
   peekDialog.querySelector('[data-o="head"]').innerHTML = `<span class="slack-overview-mark">${summary.task ? SERVICE_ICONS.task : icon("doc")}</span><div class="issue-overview-title"><h3>${summary.task ? `<code>${escapeHtml(summary.task.id)}</code>` : ""}${escapeHtml(summary.task?.title || summary.title)}</h3><p class="code-muted">${[summary.task?.status, summary.date && formatDate(summary.date), path].filter(Boolean).map(escapeHtml).join(" · ")}</p></div><span class="code-spacer"></span><a class="code-bar-button is-primary" href="${escapeHtml(documentHref(path, ""))}" data-peek-open>Open <kbd>Enter</kbd></a><button type="button" class="code-icon-button" data-peek-close aria-label="Close (Esc)">${icon("fail")}</button>`;
   const main = peekDialog.querySelector('[data-o="main"]');
   main.innerHTML = `<p class="code-muted doc-peek-loading">Loading…</p>`;
+  // Asked for while open under a later overlay (a review peeked, then the PR overview opened over it, then the review
+  // clicked again): reopen it so it comes back to the top instead of updating out of sight.
+  // Document order says nothing about the top layer, so ask what sits at the peek's center.
+  const box = peekDialog.open && peekDialog.getBoundingClientRect();
+  if (box && !peekDialog.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2))) { peekDialog.raising = true; peekDialog.close(); }
   if (!peekDialog.open) { peekDialog.showModal(); peekDialog.focus({ preventScroll: true }); }
   try {
     const response = await fetch(`/api/document?path=${encodeURIComponent(path)}`);
