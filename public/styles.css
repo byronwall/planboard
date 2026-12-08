@@ -1942,6 +1942,35 @@ button.dock-doc-crumb:active { background: var(--selected); }
 .code-state-dot { position: absolute; right: 0; top: 1px; width: 7px; height: 7px; border-radius: 50%; box-shadow: 0 0 0 1.5px var(--paper); }
 .code-state-dot.is-optional { background: var(--mine); }
 .code-state-dot.is-needed { background: var(--pass); }
+/* Your review: one fixed-width button per row (state, then the verdict or when), colored only when it asks for a move */
+.code-col-review { width: 136px; min-width: 136px; max-width: 136px; }
+.code-review { display: flex; align-items: flex-start; gap: 6px; width: 100%; min-height: 32px; padding: 3px 6px; border: 0; border-radius: 6px; background: transparent; color: var(--muted); font: inherit; text-align: left; cursor: pointer; transition: background-color 120ms ease; }
+.code-review .code-icon { flex-shrink: 0; width: 14px; height: 14px; margin-top: 2px; }
+.code-review > span { display: grid; min-width: 0; }
+.code-review b { overflow: hidden; font-size: .78rem; font-weight: 600; white-space: nowrap; text-overflow: ellipsis; }
+.code-review small { overflow: hidden; color: var(--quiet-text); font-size: .68rem; white-space: nowrap; text-overflow: ellipsis; }
+@media (hover: hover) { .code-review:hover { background: var(--paper); box-shadow: inset 0 0 0 1px var(--line-strong); } }
+.code-review:active { background: var(--quiet-field); }
+.code-review:focus-visible { outline: 2px solid var(--action); outline-offset: -2px; }
+.code-review-ready { color: var(--requested); }
+.code-review-draft { color: var(--muted); }
+.code-review-moved { color: #a15c00; }
+.code-review-approved { color: var(--pass); }
+.code-review-changes { color: var(--fail); }
+.code-review-commented, .code-review-quiet, .code-review-dropped { color: var(--muted); }
+.code-chain-step { display: flex; align-items: flex-start; gap: 6px; min-width: 0; }
+.code-chain-step .code-next { min-width: 0; }
+.code-review-inline { flex-shrink: 0; width: auto; min-height: 18px; margin: 0 0 0 -5px; padding: 0 5px; align-items: center; gap: 4px; }
+.code-review-inline .code-icon { margin-top: 0; width: 13px; height: 13px; }
+.code-review-inline small { display: none; }
+.code-review-side { width: auto; margin: -3px 0 0 -6px; }
+.code-review-drafts { display: grid; gap: 1px; width: 100%; }
+.code-review-draft { display: flex; justify-content: space-between; gap: 8px; min-width: 0; padding: 2px 6px; margin-left: -6px; border: 0; border-radius: 5px; background: transparent; color: var(--action-ink); font: inherit; font-size: .78rem; text-align: left; cursor: pointer; }
+.code-review-draft > span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.code-review-draft small { flex-shrink: 0; color: var(--quiet-text); }
+@media (hover: hover) { .code-review-draft:hover { background: var(--paper); box-shadow: inset 0 0 0 1px var(--line-strong); } }
+.code-review-draft:active { background: var(--quiet-field); }
+.code-review-draft:focus-visible { outline: 2px solid var(--action); outline-offset: -2px; }
 /* skills and links sit in two headed columns; both stay quiet until the row is hovered or selected */
 .code-col-skills { white-space: nowrap; }
 .code-table thead th.code-col-skills { text-align: left; }
@@ -2792,6 +2821,7 @@ p.slack-row-new { margin: 8px 0 0; font-size: .78rem; }
 .doc-peek-text h2, .doc-peek-text h3, .doc-peek-text h4 { margin: 22px 0 6px; color: var(--ink); font-size: .95rem; font-weight: 650; letter-spacing: 0; text-transform: none; }
 .doc-peek-text > :first-child { margin-top: 10px; }
 .doc-peek-loading { padding: 16px 28px; }
+.doc-peek-outbound { max-width: 860px; padding: 14px 28px 0; }
 .slack-walk { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .slack-row-title { display: flex; align-items: baseline; gap: 7px; min-width: 0; }
 .slack-row-title .code-avatar { align-self: center; flex: none; }

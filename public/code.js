@@ -6,7 +6,7 @@ import { decorate, lineClasses, markWords } from "./word-diff.js";
 import { splitHighlightedLines } from "./code-highlight.js";
 import { mapHtml, mapSvg, moveGroups, svgToPng, tileCard } from "./diff-map.js";
 import { anchorNote } from "./note-anchor.js";
-import { draftsKeepingMyRequest, reviewBackToMe, waitsOnMyReview } from "./review-scope.js";
+import { draftsKeepingMyRequest, hasMyReview, myReview, reviewBackToMe, waitsOnMyReview } from "./review-scope.js";
 import { openNotePopover } from "./note-popover.js";
 import { announceClosed, createOverlay, setOverlayParams } from "./overlay.js";
 
@@ -255,6 +255,26 @@ const prState = (pr) => {
   const dot = mine ? `<i class="code-state-dot is-${mine}"></i>` : key === "requested" ? `<b class="code-state-count">${people.length}</b>` : "";
   return `<span class="code-state code-state-${name}" role="img" aria-label="${escapeHtml(tip)}" data-tip="${escapeHtml(tip)}">${icon(glyph)}${dot}</span>`;
 };
+// Your review, one button per row in a fixed-width column: what it says and what you do next (send the draft, look
+// at new commits, or nothing), named on hover. A click peeks the newest draft; a review only on GitHub opens the PR
+// overview, whose discussion holds it. The same state leads the inspector's "You" row and the PR overview.
+const REVIEW_GLYPHS = { ready: "doc", draft: "draft", moved: "refresh", approved: "approved", changes: "diff", commented: "comment", quiet: "review", dropped: "fail" };
+const reviewAttrs = (pr, review) => review.path ? `data-code-review="${escapeHtml(review.path)}"` : `data-code-review-pr="${escapeHtml(`${pr.slug}#${pr.number}`)}"`;
+const reviewTip = (review) => `${review.tip}${review.drafts.length > 1 ? ` · ${review.drafts.length} drafts on this PR` : ""} · click to ${review.path ? "peek the draft" : "open the PR overview"}`;
+function reviewButton(pr, className = "code-review") {
+  const review = myReview(pr, myLogin());
+  if (!review) return "";
+  const detail = review.detail || (review.at ? `${ago(review.at)} ago` : "");
+  return `<button type="button" class="${className} code-review-${review.kind}" ${reviewAttrs(pr, review)} data-tip="${escapeHtml(reviewTip(review))}" aria-label="${escapeHtml(reviewTip(review))}">${icon(REVIEW_GLYPHS[review.kind] || "review")}<span><b>${escapeHtml(review.label)}</b>${detail ? `<small>${escapeHtml(detail)}</small>` : ""}</span></button>`;
+}
+// The inspector and overview row: the state, then every draft for this PR (a second round, a delta), newest first.
+function reviewFacts(pr) {
+  const review = myReview(pr, myLogin());
+  if (!review) return "";
+  const drafts = review.drafts.slice(0, 4).map((draft) => `<button type="button" class="code-review-draft" data-code-review="${escapeHtml(draft.path)}" data-tip="${escapeHtml(draft.path)}"><span>${escapeHtml(draft.title.replace(/`/g, ""))}</span><small>${escapeHtml(draft.status)}</small></button>`).join("");
+  const more = review.drafts.length > 4 ? `<span class="code-muted">+${review.drafts.length - 4} more</span>` : "";
+  return `${reviewButton(pr, "code-review code-review-side")}${drafts ? `<span class="code-review-drafts">${drafts}${more}</span>` : ""}`;
+}
 const labelDots = (pr) => (pr.labels || []).map((label) => `<span class="code-label" style="--label:#${escapeHtml(label.color.replace(/[^0-9a-f]/gi, ""))}">${escapeHtml(label.name)}</span>`).join("");
 
 // ---------- worktrees ----------
@@ -303,7 +323,7 @@ function treeRow(tree) {
 
 // Names everything narrowing the list and offers one way back to all of it.
 function emptyState(noun) {
-  const scopes = { requested: "review requested", today: "last 24h", week: "this week", dirty: "uncommitted", pr: "with an open PR" };
+  const scopes = { requested: "review requested", reviewed: "your reviews", today: "last 24h", week: "this week", dirty: "uncommitted", pr: "with an open PR" };
   const narrowing = [
     ui.tab === "prs" && ui.prState !== "done" && ui.prScope !== "all" && scopes[ui.prScope],
     ui.tab === "prs" && ui.prState !== "done" && ui.hideDrafts && "no drafts",
@@ -360,7 +380,7 @@ function visiblePrs() {
     size: (a, b) => (b.additions + b.deletions) - (a.additions + a.deletions),
   };
   return prList()
-    .filter((pr) => ui.prState === "done" || ui.prScope === "all" || waitsOnMyReview(pr))
+    .filter((pr) => ui.prState === "done" || ui.prScope === "all" || (ui.prScope === "reviewed" ? hasMyReview(pr, myLogin()) : waitsOnMyReview(pr)))
     .filter(authorFilter)
     .filter(repoFilter)
     .filter((pr) => ui.prState === "done" || !(ui.hideDrafts && pr.draft))
@@ -465,6 +485,7 @@ function prRow(pr, rail) {
     <td class="code-col-state">${prState(pr)}</td>
     <td class="code-col-size">${sizeCount(pr)}</td>
     <td class="code-col-when">${when(prWhen(pr))}<span class="code-age" data-tip="Opened ${escapeHtml(new Date(pr.createdAt).toLocaleDateString())}">${ago(pr.createdAt)} old</span></td>
+    <td class="code-col-review">${reviewButton(pr)}</td>
     <td class="code-col-skills">${skillButtons(pr, workspace, tree)}</td>
     <td class="code-col-actions">${runButton(pr.repo, tree, pr.branch, pr)}${previewButton(pr)}${copyButton(pr.url, "Copy PR link (Y)")}${pr.branch && !pr.isCrossRepository ? prEditorButton(pr, tree) : `<span class="code-icon-button is-blank"></span>`}</td></tr>`;
 }
@@ -484,7 +505,7 @@ function prsBody() {
   if (ui.prState !== "done" && ui.prLayout === "stacks") return stacksBody(prs);
   const rows = ui.prState === "done" ? prs.map((pr) => ({ pr, rail: null })) : stackOrder(prs);
   const lanes = ui.prState === "done" ? 1 : Math.max(1, ...stackOrder(unnarrowedPrs()).map(({ rail }) => rail?.width || 0));
-  return `<table class="code-table" style="--lanes:${lanes}">${tableHead([["code-col-stack", ""], ...repoHead(), ["code-col-num", "PR"], ["code-col-main", "Title · author · branch"], ["code-col-flags", "Flags"], ["code-col-labels", "Labels"], ["code-col-state", "State"], ["code-col-size", "Size"], ["code-col-when", ui.prState === "done" ? "Closed" : "Updated"], ["code-col-skills", `Send to ${appName()}`], ["code-col-actions", "Open"]])}<tbody>${rows.map(({ pr, rail }) => prRow(pr, rail)).join("")}</tbody></table>`;
+  return `<table class="code-table" style="--lanes:${lanes}">${tableHead([["code-col-stack", ""], ...repoHead(), ["code-col-num", "PR"], ["code-col-main", "Title · author · branch"], ["code-col-flags", "Flags"], ["code-col-labels", "Labels"], ["code-col-state", "State"], ["code-col-size", "Size"], ["code-col-when", ui.prState === "done" ? "Closed" : "Updated"], ["code-col-review", "Your review"], ["code-col-skills", `Send to ${appName()}`], ["code-col-actions", "Open"]])}<tbody>${rows.map(({ pr, rail }) => prRow(pr, rail)).join("")}</tbody></table>`;
 }
 
 // ---------- stacks layout ----------
@@ -585,7 +606,7 @@ function stackRow(pr, position, column, stack = [pr]) {
   const tree = worktreeFor(pr);
   return `<li class="code-chain-row" data-code-row="${escapeHtml(key)}" aria-selected="${ui.sel === key}">${position ? `<i class="code-chain-n${position === 1 ? " is-base" : ""}" data-tip="${escapeHtml(place)}">${position}</i>` : ""}
     <div class="code-chain-line"><span class="code-chain-faces">${faces}</span><span><a class="code-pr-link" href="${escapeHtml(pr.url)}" target="_blank" rel="noreferrer">${ciBadge(pr)}#${pr.number}</a> <span class="code-chain-title">${escapeHtml(pr.title)}</span></span></div>
-    <div class="code-chain-sub"><span class="code-next code-next-${tone}">${escapeHtml(step)}</span>${sizeBar(pr)}<span class="code-chain-age">${when(prWhen(pr))}</span></div>
+    <div class="code-chain-sub"><span class="code-chain-step">${reviewButton(pr, "code-review code-review-inline")}<span class="code-next code-next-${tone}">${escapeHtml(step)}</span></span>${sizeBar(pr)}<span class="code-chain-age">${when(prWhen(pr))}</span></div>
     <span class="code-chain-tools">${skillButtons(pr, tree?.path || pr.repo, tree)}</span></li>`;
 }
 
@@ -1294,6 +1315,8 @@ function ensureDiffDialog() {
       event.preventDefault();
       return planning.peek(planningLink.dataset.planningPath);
     }
+    const reviewDraft = event.target.closest("[data-code-review]");
+    if (reviewDraft) return planning.peek(reviewDraft.dataset.codeReview);
     const commitPr = event.target.closest("[data-commit-pr]");
     if (commitPr) { const [slug, number] = commitPr.dataset.commitPr.split("#"); return openPrOverlay(slug, Number(number)); }
     const noteButton = event.target.closest("[data-note-file], [data-note-new], [data-note-save], [data-note-cancel], [data-note-edit], [data-note-delete], [data-note-jump], [data-note-filter], [data-note-clear]");
@@ -1991,6 +2014,7 @@ function prFacts(pr, tree, wtPath, overlay = false) {
     ["Branch", pr.branch ? `${branchChip(pr.branch)}${pr.base ? `<span class="code-muted code-side-base" data-tip="Merges into ${escapeHtml(pr.base)}">→ ${escapeHtml(pr.base)}</span>` : ""}` : ""],
     ["Size", pr.additions !== undefined ? `<span class="code-side-size"><span class="code-add">+${pr.additions}</span><span class="code-del">−${pr.deletions}</span></span>${labelDots(pr)}` : ""],
     ["Reviews", prReviewers(pr)],
+    ["You", reviewFacts(pr)],
     [appName(), open ? sideSkills(pr, tree?.path || pr.repo, tree) : ""],
     ["Copy", open ? sideSkills(pr, tree?.path || pr.repo, tree, true) : ""],
     ["Open", overlay && pr.url ? `<span class="code-side-tools">${meta().previews?.includes(pr.repo) ? previewButton(pr, "") : ""}${iconButton("copy", "Copy PR link (Y)", `data-code-copy="${escapeHtml(pr.url)}" data-copy-pr-link`)}<a class="code-icon-button" href="${escapeHtml(pr.url)}" target="_blank" rel="noreferrer" data-tip="Open PR on GitHub" aria-label="Open PR on GitHub">${icon("external")}</a></span>` : ""],
@@ -3002,6 +3026,7 @@ function toolbar() {
     + (done ? "" : segment("data-code-scope", ui.prScope, {
       all: `All${count(facetCount({ prScope: "all" }), most)}`,
       requested: `Review requested${count(facetCount({ prScope: "requested" }), most)}${draftNote()}`,
+      reviewed: `<span data-tip="PRs you have drafted or posted a review on">Your reviews</span>${count(facetCount({ prScope: "reviewed" }), most)}`,
     }))
     + authorTrigger()
     + (done ? "" : segment("data-code-pr-layout", ui.prLayout, { list: "List", stacks: "Stacks" }))
@@ -3413,6 +3438,8 @@ async function handleClick(event) {
     if ("codePrOverlay" in dataset) { const { pr } = selectedItem(); return pr && openPrOverlay(pr.slug, pr.number); }
     if ("codeWtOverlay" in dataset) { const { tree } = selectedItem(); return tree && openWorktreeOverlay(tree.path); }
     if (dataset.diffWt) return openWorktreeOverlay(dataset.diffWt);
+    if (dataset.codeReview) return planning.peek(dataset.codeReview);
+    if (dataset.codeReviewPr) { const [slug, number] = dataset.codeReviewPr.split("#"); return openPrOverlay(slug, Number(number)); }
     if (dataset.codeGotoPr) { ui.tab = "prs"; ui.prScope = "all"; syncUrl(); render({ animate: true }); return select(dataset.codeGotoPr, true); }
     if (dataset.codeRowDiff) { select(dataset.codeRowDiff); return openDiff(); }
     if (dataset.codePrState) { ui.prState = dataset.codePrState; return render({ animate: true }); }
@@ -3732,6 +3759,9 @@ export function installCommitCards({ showNotice } = {}) {
   document.addEventListener("keydown", (event) => { if (event.key === "Escape" && cardFor) hideCard(); });
   document.addEventListener("scroll", () => { if (cardFor) hideCard(); }, { capture: true, passive: true });
 }
+
+// Re-reads the Code page's lists when something outside it changed what they show (a review draft sent from a peek).
+export const reloadCode = () => { if (host?.isConnected && ui.data) load().catch(noop); };
 
 export function renderCodePage(container, { tab, showNotice }) {
   notify = showNotice;

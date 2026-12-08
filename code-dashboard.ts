@@ -9,6 +9,8 @@ import { fillPrompt } from "./prompts.ts";
 import { createLocalRuns } from "./local-runs.ts";
 import { createPrNotes } from "./pr-notes.ts";
 import { config, withNote } from "./public/config.js";
+import { memo } from "./memo.ts";
+import { listOutbound, type OutboundDraft } from "./outbound.ts";
 
 const exec = promisify(execFile);
 const STATUS_TTL_MS = 3 * 60_000;
@@ -33,6 +35,29 @@ const runCommand = (command: string[], values: Record<string, string>) =>
 const postSkill = () => config().code.postNotesSkill ? ` Read and follow ${config().code.postNotesSkill}.` : "";
 const notePrompt = (id: string) => (planning: string, url: string, where: string, path: string) => fillPrompt(planning, id, { url, where, "post-skill": postSkill(), path });
 const NOTE_PROMPTS = { "notes-post": notePrompt("pr-notes-post"), "notes-work": notePrompt("pr-notes-work") };
+
+// The user's own review of a PR, as the planning workspace holds it: every `outbound: pr-comment` draft whose `target`
+// names the PR (`owner/repo#123`), newest first. `send:` gives the verdict (`--review approve`, `--review request-changes`,
+// `--review comment` or `comment`); a blank one means the user hasn't picked yet. `review_head` (optional) is the commit
+// the review read. Keys are lower-case, as GitHub owners and repositories are case-insensitive.
+export type ReviewDraft = { path: string; title: string; status: string; verdict: string; head: string; modified: number; sent: string };
+export const reviewVerdict = (send = "") => {
+  const review = send.match(/--review\s+(approve|request-changes|comment)/)?.[1];
+  if (review) return review === "request-changes" ? "changes" : review;
+  return /^\s*comment\b/.test(send) ? "comment" : /^\s*manual\b/.test(send) ? "manual" : "";
+};
+export function reviewDrafts(drafts: OutboundDraft[]) {
+  const byPr = new Map<string, ReviewDraft[]>();
+  for (const draft of drafts) {
+    const target = draft.fields.outbound === "pr-comment" && draft.fields.target?.trim().match(/^([\w.-]+\/[\w.-]+)#(\d+)$/);
+    if (!target) continue;
+    const key = `${target[1].toLowerCase()}#${target[2]}`;
+    const entry = { path: draft.path, title: draft.title, status: draft.fields.status || "draft", verdict: reviewVerdict(draft.fields.send), head: draft.fields.review_head || "", modified: draft.modified, sent: draft.fields.sent || "" };
+    byPr.set(key, [...(byPr.get(key) || []), entry]);
+  }
+  for (const list of byPr.values()) list.sort((a, b) => b.modified - a.modified);
+  return byPr;
+}
 
 // Conversation comments, line comments and review summaries from GitHub's REST API, oldest first. Reviews with no
 // text (a bare approval) are left out; bots are flagged, not dropped, so the overview can hide them by default.
@@ -112,6 +137,12 @@ export function createCodeDashboard(root: string) {
   let known = new Set<string>();
   let lastWorktrees: Worktree[] = [];
   let login = "";
+  // The user's review drafts by PR, read again only when a workspace file changes (memo.ts).
+  const reviewIndex = memo(() => listOutbound(planning).then(reviewDrafts));
+  const withReviews = async (prs: any[]) => {
+    const index = await reviewIndex().catch(() => new Map<string, ReviewDraft[]>());
+    return prs.map((pr) => { const drafts = index.get(`${String(pr.slug).toLowerCase()}#${pr.number}`); return drafts ? { ...pr, myDrafts: drafts } : pr; });
+  };
 
   // PR lists survive restarts in tmp/code-cache.json, so ⌘K and the Code page answer from disk while gh catches up.
   const cachePath = join(root, "tmp", "code-cache.json");
@@ -231,7 +262,7 @@ export function createCodeDashboard(root: string) {
   // for the rollup state alone, 40 PRs a page (~8s total), in the background.
   async function loadPrExtras(slug: string) {
     const [owner, name] = slug.split("/");
-    const query = `query($owner:String!,$name:String!,$endCursor:String){repository(owner:$owner,name:$name){pullRequests(states:OPEN,first:40,after:$endCursor,orderBy:{field:UPDATED_AT,direction:DESC}){pageInfo{hasNextPage endCursor} nodes{number mergeable labels(first:6){nodes{name color}} comments{totalCount} latestReviews(first:10){nodes{author{login} state}} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}}`;
+    const query = `query($owner:String!,$name:String!,$endCursor:String){repository(owner:$owner,name:$name){pullRequests(states:OPEN,first:40,after:$endCursor,orderBy:{field:UPDATED_AT,direction:DESC}){pageInfo{hasNextPage endCursor} nodes{number mergeable labels(first:6){nodes{name color}} comments{totalCount} latestReviews(first:10){nodes{author{login} state submittedAt commit{oid}}} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}}`;
     const { stdout } = await exec("gh", ["api", "graphql", "--paginate", "-F", `owner=${owner}`, "-F", `name=${name}`, "-f", `query=${query}`], { maxBuffer: 64 << 20 });
     const byNumber = new Map<number, any>();
     // --paginate concatenates one JSON document per page
@@ -242,7 +273,7 @@ export function createCodeDashboard(root: string) {
           mergeable: pr.mergeable,
           labels: pr.labels.nodes,
           comments: pr.comments.totalCount,
-          reviews: pr.latestReviews.nodes.map((review: any) => ({ login: review.author?.login || "", state: review.state })),
+          reviews: pr.latestReviews.nodes.map((review: any) => ({ login: review.author?.login || "", state: review.state, at: review.submittedAt || "", commit: review.commit?.oid || "" })),
         });
       }
     }
@@ -267,7 +298,7 @@ export function createCodeDashboard(root: string) {
   }
 
   async function listPrs(repo: string, slug: string) {
-    const fields = "number,title,author,isCrossRepository,headRefName,baseRefName,isDraft,reviewDecision,updatedAt,createdAt,url,additions,deletions,changedFiles,reviewRequests";
+    const fields = "number,title,author,isCrossRepository,headRefName,headRefOid,baseRefName,isDraft,reviewDecision,updatedAt,createdAt,url,additions,deletions,changedFiles,reviewRequests";
     const [all, requested, closed, repoInfo] = await Promise.all([
       exec("gh", ["pr", "list", "-R", slug, "--state", "open", "--limit", "500", "--json", fields], { maxBuffer: 32 << 20 }),
       exec("gh", ["pr", "list", "-R", slug, "--state", "open", "--limit", "500", "--search", "review-requested:@me", "--json", "number"]),
@@ -279,7 +310,7 @@ export function createCodeDashboard(root: string) {
     const defaultBranch = repoInfo.stdout.trim();
     const requestedOfMe = new Set(JSON.parse(requested.stdout).map((pr: { number: number }) => pr.number));
     const shape = (pr: any) => ({
-      repo, slug, number: pr.number, title: pr.title, url: pr.url, author: pr.author?.login || "", isCrossRepository: pr.isCrossRepository, branch: pr.headRefName, base: pr.baseRefName,
+      repo, slug, number: pr.number, title: pr.title, url: pr.url, author: pr.author?.login || "", isCrossRepository: pr.isCrossRepository, branch: pr.headRefName, head: pr.headRefOid || "", base: pr.baseRefName,
       fromDefault: !!defaultBranch && pr.headRefName === defaultBranch, draft: pr.isDraft, reviewDecision: pr.reviewDecision || "", updatedAt: pr.updatedAt, createdAt: pr.createdAt,
       additions: pr.additions, deletions: pr.deletions, changedFiles: pr.changedFiles || 0, requestedOfMe: requestedOfMe.has(pr.number),
       reviewers: (pr.reviewRequests || []).map((request: any) => request.login || request.name || request.slug).filter(Boolean),
@@ -324,7 +355,7 @@ export function createCodeDashboard(root: string) {
       prs.push(...open, ...(prHistory.get(slug)?.prs || []).filter((pr) => !openNumbers.has(pr.number)).map((pr) => ({ repo, slug, ...pr, url: `https://github.com/${slug}/pull/${pr.number}` })));
     }
     if (!login) login = (await exec("gh", ["api", "user", "--jq", ".login"]).catch(() => ({ stdout: "" }))).stdout.trim();
-    return { prs, me: login, skills: prSkills(), previews: repos.filter(hasPreview), runnable: repos.filter(hasRun), runs: runs.list(), loading: openPrsLoading.size > 0 || Boolean(scan) };
+    return { prs: await withReviews(prs), me: login, skills: prSkills(), previews: repos.filter(hasPreview), runnable: repos.filter(hasRun), runs: runs.list(), loading: openPrsLoading.size > 0 || Boolean(scan) };
   }
 
   // Every worktree's branch, for joining issue keys to local work; `git worktree list` per repo, no status scan.
@@ -376,7 +407,7 @@ export function createCodeDashboard(root: string) {
     const richPrs = prs.map((pr: any) => ({ ...pr, ...prExtras.get(pr.slug)?.byNumber.get(pr.number) }));
     const previews = repos.filter(hasPreview);
     const runnable = repos.filter(hasRun);
-    return { repos, me: login, slugs: Object.fromEntries(slugs), worktrees, prs: richPrs, donePrs, skills: prSkills(), previews, runnable, runs: runs.list(), scanning: scanning || Boolean(scan) || openPrsLoading.size > 0, errors };
+    return { repos, me: login, slugs: Object.fromEntries(slugs), worktrees, prs: await withReviews(richPrs), donePrs: await withReviews(donePrs), skills: prSkills(), previews, runnable, runs: runs.list(), scanning: scanning || Boolean(scan) || openPrsLoading.size > 0, errors };
   }
 
   // The overview can open a worktree from a ?wt= URL before the Code page has scanned anything; one scan settles it.

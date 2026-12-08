@@ -12,7 +12,7 @@ import "./keycaps.js";
 import { selecting, whenNotSelecting } from "./selection-hold.js";
 import { assetHref, delimitedTable, diagramHref, documentHref, refreshAssetImages, escapeHtml, inlineMarkdown, isSlackLink, markdownOutline, relativeDate, renderChatLinks, renderMarkdown as renderMarkdownSource, renderUpdates, SERVICE_ICONS } from "./markdown.js";
 import { GLOBAL_SHORTCUTS, OVERLAY_SHORTCUTS, PAGE_SHORTCUTS, keyName, overlayFor, pageClaim } from "./shortcuts.js";
-import { TABS as CODE_TABS, connectPlanning, setPeople, ago, copyPrompt, cachedPrIndex, commitLinkMatch, diffSize, hideTip, icon, showTip, modKey, installCommitCards, loadPrIndex, openCommit, openPrOverlay, openWorktreeOverlay, openServers, isSummonKey, prefetchPr, renderCodePage } from "./code.js";
+import { TABS as CODE_TABS, connectPlanning, setPeople, ago, copyPrompt, cachedPrIndex, commitLinkMatch, diffSize, hideTip, icon, showTip, modKey, installCommitCards, loadPrIndex, openCommit, openPrOverlay, openWorktreeOverlay, openServers, isSummonKey, prefetchPr, reloadCode, renderCodePage } from "./code.js";
 import { TABS as ISSUE_TABS, cachedIssues, isMyIssue, loadIssues, openIssue, renderIssuesPage } from "./issues.js";
 import { renderChatThreads } from "./chat-threads.js";
 import { openSession, setSessionNotice } from "./session.js";
@@ -3239,6 +3239,13 @@ async function peekDocument(path, anchor = "") {
       if (event.target.closest("[data-peek-close]")) peekDialog.close();
       else if (event.target.closest("[data-peek-open]") && plain) { event.preventDefault(); openPeeked(); }
     });
+    // A peeked outbound draft (a PR review from the Code page) shows its outgoing text with Approve and send, Send back
+    // and Drop, so a review can be read and dispatched without leaving the list.
+    bindOutbound(peekDialog, {
+      notice: (message, error = false) => showNotice(message, error),
+      refresh: () => { if (peekDialog.open && peekDialog.dataset.path) peekDocument(peekDialog.dataset.path); reloadCode(); },
+      bodyOf: (path) => peekDialog.outbound?.path === path ? peekDialog.outbound.body : "",
+    });
     peekDialog.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !event.target.closest("a, button, input, textarea") && !(event.metaKey || event.ctrlKey || event.altKey)) { event.preventDefault(); openPeeked(); }
     });
@@ -3255,7 +3262,8 @@ async function peekDocument(path, anchor = "") {
     const doc = await response.json();
     if (!response.ok) throw new Error(doc.error || "Could not open that document.");
     if (peekDialog.dataset.path !== path) return;
-    main.innerHTML = `<article class="issue-overview-text doc-peek-text">${doc.chunks.map((chunk, index) => doc.format === "text" ? `<pre class="plain-text">${escapeHtml(chunk.markdown)}</pre>`
+    peekDialog.outbound = doc.outbound || null;
+    main.innerHTML = `${doc.outbound ? `<div class="doc-peek-outbound">${outboundPanel(doc.outbound, { showBody: true })}</div>` : ""}<article class="issue-overview-text doc-peek-text">${doc.chunks.map((chunk, index) => doc.format === "text" ? `<pre class="plain-text">${escapeHtml(chunk.markdown)}</pre>`
       : `${index || chunk.kind !== "overview" ? `<h${Math.min(chunk.level + 1, 4)} id="peek-${escapeHtml(chunk.anchor)}">${escapeHtml(chunk.title)}</h${Math.min(chunk.level + 1, 4)}>` : ""}<div class="markdown">${renderMarkdownSource(chunk.markdown, path)}</div>`).join("")}</article>`;
     const target = anchor && main.querySelector(`#peek-${CSS.escape(anchor)}`);
     main.scrollTop = target ? target.getBoundingClientRect().top - main.getBoundingClientRect().top - 8 : 0;
