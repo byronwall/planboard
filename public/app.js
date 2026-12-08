@@ -170,30 +170,27 @@ function resetPageNavigation() {
   elements.taskPathStatus.textContent = "";
   elements.copyTaskPath.classList.remove("is-copied", "copy-error");
   elements.copyTaskPath.title = "Click to copy path";
-  elements.tasksButton.setAttribute("aria-current", "false");
-  elements.stepsButton.setAttribute("aria-current", "false");
-  elements.outboxButton.setAttribute("aria-current", "false");
-  elements.referenceButton.setAttribute("aria-current", "false");
-  elements.setupButton.setAttribute("aria-current", "false");
-  elements.diagramsButton.setAttribute("aria-current", "false");
-  elements.codeButton.setAttribute("aria-current", "false");
-  elements.plansButton.setAttribute("aria-current", "false");
-  elements.issuesButton.setAttribute("aria-current", "false");
-  elements.slackButton.setAttribute("aria-current", "false");
-  elements.chatThreadsButton.setAttribute("aria-current", "false");
-  elements.activityButton.setAttribute("aria-current", "false");
+  syncRailCurrent();
   elements.chunks.classList.remove("tasks-page", "steps-page", "library-page", "diagrams-page", "code-page", "plans-page", "issues-page", "slack-page", "activity-page", "setup-page");
 }
 
-// A rail row is the current page only while a document is open: on Code, Steps and the other pages their own nav
-// button is the one current row, even though selectedPath still names the last document.
-const railCurrent = (path) => state.view === "document" && path === state.selectedPath;
-
-function documentButton(doc, dailyChild = false) {
-  const label = dailyChild ? dailyDocumentLabel(doc) : doc.title;
-  return `<button class="document-link" data-path="${escapeHtml(doc.path)}" aria-current="${railCurrent(doc.path) ? "page" : "false"}">
-    <strong title="${escapeHtml(doc.title)}">${escapeHtml(label)}</strong>
-  </button>`;
+// The one place that marks rail rows current (rail.test.js holds it to that): the page's nav button, or on a document
+// the day row it belongs to, or else a favorite of this exact URL. At most one row is current; selectedPath still
+// names the last document on other pages, so nothing else may read it to light a row. Called from
+// resetPageNavigation (every page and document draw) and after the rail or favorites redraw.
+function syncRailCurrent() {
+  const rail = document.querySelector(".library");
+  if (!rail) return;
+  const doc = state.view === "document" ? state.documents.find((candidate) => candidate.path === state.selectedPath) : null;
+  const navKey = state.view === "steps" && stepsFilters.kind === "outbound" ? "outbox" : state.view;
+  const day = doc && (doc.group === "Today" || doc.group === "Daily") ? doc.date : "";
+  let current = rail.querySelector(`.view-navigation-link[data-view="${CSS.escape(navKey)}"]`)
+    || (day && rail.querySelector(`.day-row[data-day="${CSS.escape(day)}"]`));
+  if (!current) {
+    const key = visitKey(new URL(location.href));
+    current = [...rail.querySelectorAll(".favorite-link")].find((link) => visitKey(new URL(link.href)) === key);
+  }
+  for (const row of rail.querySelectorAll(".view-navigation-link, .day-row, .document-link")) row.setAttribute("aria-current", row === current ? "page" : "false");
 }
 
 function renderLibrary() {
@@ -211,8 +208,7 @@ function renderLibrary() {
     const target = plan || docs[0];
     const focus = dayFocus(plan);
     const lead = focus[0] || (plan ? "" : target.title.replace(/^Reference\s+[—-]\s*/i, ""));
-    const current = docs.some((doc) => railCurrent(doc.path));
-    return `<button class="day-row${isToday ? " is-today" : ""}${lead ? "" : " is-bare"}" type="button" data-path="${escapeHtml(target.path)}" data-day="${date}" aria-current="${current ? "page" : "false"}">
+    return `<button class="day-row${isToday ? " is-today" : ""}${lead ? "" : " is-bare"}" type="button" data-path="${escapeHtml(target.path)}" data-day="${date}" aria-current="false">
       <time datetime="${date}"><span>${day.toLocaleDateString("en-US", { weekday: "short" })}</span>${day.getDate()}</time>
       <span class="day-focus">${escapeHtml(lead || "Plan")}</span>${focus.length > 1 ? `<span class="day-more">+${focus.length - 1}</span>` : ""}
     </button>`;
@@ -229,6 +225,7 @@ function renderLibrary() {
   }
   hideLinkTip();
   elements.documents.innerHTML = sections.join("") || `<p class="empty-library">No daily plans yet.</p>`;
+  syncRailCurrent();
   if (elements.searchDialog.open) renderSearchResults();
 }
 
@@ -515,8 +512,6 @@ function renderTasksPage() {
   const filtering = Boolean(taskQuery.trim());
   state.view = "tasks";
   resetPageNavigation();
-  elements.tasksButton.setAttribute("aria-current", "page");
-  for (const file of elements.documents.querySelectorAll('.document-link[aria-current="page"], .day-row[aria-current="page"]')) file.setAttribute("aria-current", "false");
   elements.title.textContent = "Tasks";
   elements.count.textContent = `${filtering ? `${tasks.length} of ${total}` : tasks.length} ${(filtering ? total : tasks.length) === 1 ? "task" : "tasks"}`;
   elements.chunkNav.hidden = true;
@@ -699,8 +694,6 @@ function renderLibraryPage(view) {
   const docs = state.documents.filter((doc) => doc.group === config.group);
   state.view = view;
   resetPageNavigation();
-  elements[`${view}Button`].setAttribute("aria-current", "page");
-  for (const file of elements.documents.querySelectorAll('.document-link[aria-current="page"], .day-row[aria-current="page"]')) file.setAttribute("aria-current", "false");
   elements.title.textContent = config.title;
   elements.count.textContent = `${docs.length} ${docs.length === 1 ? "file" : "files"}`;
   elements.chunkNav.hidden = true;
@@ -764,8 +757,6 @@ function renderDiagramsPage() {
   const query = params.get("q") || "";
   state.view = "diagrams";
   resetPageNavigation();
-  elements.diagramsButton.setAttribute("aria-current", "page");
-  for (const file of elements.documents.querySelectorAll('.document-link[aria-current="page"], .day-row[aria-current="page"]')) file.setAttribute("aria-current", "false");
   elements.title.textContent = "Diagrams";
   elements.count.textContent = state.diagrams ? plural(state.diagrams.length, "diagram") : "";
   elements.chunkNav.hidden = true;
@@ -837,8 +828,6 @@ function showCode({ historyMode = "push", tab = "" } = {}) {
 function renderCode(tab = new URLSearchParams(location.search).get("tab") || "") {
   state.view = "code";
   resetPageNavigation();
-  elements.codeButton.setAttribute("aria-current", "page");
-  for (const file of elements.documents.querySelectorAll('.document-link[aria-current="page"], .day-row[aria-current="page"]')) file.setAttribute("aria-current", "false");
   elements.title.textContent = "Code";
   elements.count.textContent = "";
   elements.chunkNav.hidden = true;
@@ -864,8 +853,6 @@ function renderPlans() {
   const fresh = state.view !== "plans";
   state.view = "plans";
   resetPageNavigation();
-  elements.plansButton.setAttribute("aria-current", "page");
-  for (const file of elements.documents.querySelectorAll('.document-link[aria-current="page"], .day-row[aria-current="page"]')) file.setAttribute("aria-current", "false");
   elements.title.textContent = "Plans";
   elements.count.textContent = "";
   elements.chunkNav.hidden = true;
@@ -891,8 +878,6 @@ function showIssues({ historyMode = "push", tab = "" } = {}) {
 function renderIssues(tab = new URLSearchParams(location.search).get("tab") || "") {
   state.view = "issues";
   resetPageNavigation();
-  elements.issuesButton.setAttribute("aria-current", "page");
-  for (const file of elements.documents.querySelectorAll('.document-link[aria-current="page"], .day-row[aria-current="page"]')) file.setAttribute("aria-current", "false");
   elements.title.textContent = "Issues";
   const { jql, linear, github } = config().issues;
   elements.count.textContent = "";
@@ -918,8 +903,6 @@ function showSlack({ historyMode = "push" } = {}) {
 function renderSlack() {
   state.view = "slack";
   resetPageNavigation();
-  elements.slackButton.setAttribute("aria-current", "page");
-  for (const file of elements.documents.querySelectorAll('.document-link[aria-current="page"], .day-row[aria-current="page"]')) file.setAttribute("aria-current", "false");
   elements.title.textContent = "Slack";
   elements.count.textContent = "";
   elements.chunkNav.hidden = true;
@@ -939,8 +922,6 @@ function showChatThreads() {
 function renderChatThreadsPage() {
   state.view = "chat-threads";
   resetPageNavigation();
-  elements.chatThreadsButton.setAttribute("aria-current", "page");
-  for (const file of elements.documents.querySelectorAll('.document-link[aria-current="page"], .day-row[aria-current="page"]')) file.setAttribute("aria-current", "false");
   elements.title.textContent = "Chat Threads";
   elements.count.textContent = "";
   elements.chunkNav.hidden = true;
@@ -961,8 +942,6 @@ function showSetup() {
 function renderSetup() {
   state.view = "setup";
   resetPageNavigation();
-  elements.setupButton.setAttribute("aria-current", "page");
-  for (const file of elements.documents.querySelectorAll('.document-link[aria-current="page"], .day-row[aria-current="page"]')) file.setAttribute("aria-current", "false");
   elements.title.textContent = "Setup";
   elements.count.textContent = "";
   elements.chunkNav.hidden = true;
@@ -987,8 +966,6 @@ function showActivity({ historyMode = "push" } = {}) {
 function renderActivity() {
   state.view = "activity";
   resetPageNavigation();
-  elements.activityButton.setAttribute("aria-current", "page");
-  for (const file of elements.documents.querySelectorAll('.document-link[aria-current="page"], .day-row[aria-current="page"]')) file.setAttribute("aria-current", "false");
   elements.title.textContent = "Activity";
   elements.count.textContent = "";
   elements.chunkNav.hidden = true;
@@ -2600,8 +2577,6 @@ function renderStepsPage() {
   state.view = "steps";
   resetPageNavigation();
   const outbox = stepsFilters.kind === "outbound";
-  (outbox ? elements.outboxButton : elements.stepsButton).setAttribute("aria-current", "page");
-  for (const file of elements.documents.querySelectorAll('.document-link[aria-current="page"], .day-row[aria-current="page"]')) file.setAttribute("aria-current", "false");
   elements.title.textContent = outbox ? "Outbox" : "Steps";
   elements.chunkNav.hidden = true;
   elements.chunkNav.replaceChildren();
@@ -2904,7 +2879,6 @@ async function selectDocument(path, { historyMode = "push", anchor = "", scrollY
     closeComposer();
     // Opening a document closes an open image viewer; a live refresh of the same document (refreshFromMarkdown) leaves it open.
     if (elements.imageViewer.open) closeImageViewer(false);
-    state.view = "document"; // set before the rail draws so its row for this document is current (renderDocument sets it too)
     renderLibrary();
     elements.chunks.classList.remove("is-live-refresh");
     renderedParts = null; // opening a document draws it whole
@@ -5139,9 +5113,10 @@ function renderFavorites() {
   favoritesNav.hidden = !favorites.length;
   favoritesNav.innerHTML = `<h2 class="group-label">Favorites</h2>${favorites.map((favorite) => {
     const { icon, tone, title } = visitResult(favorite.href);
-    return `<a class="document-link favorite-link" href="${escapeHtml(favorite.href)}" data-visit-href="${escapeHtml(favorite.href)}" aria-current="${favorite.key === current ? "page" : "false"}"><span class="search-icon is-${tone || icon}"><svg viewBox="0 0 24 24" aria-hidden="true">${SEARCH_ICONS[icon]}</svg></span><strong>${title}</strong></a>`;
+    return `<a class="document-link favorite-link" href="${escapeHtml(favorite.href)}" data-visit-href="${escapeHtml(favorite.href)}" aria-current="false"><span class="search-icon is-${tone || icon}"><svg viewBox="0 0 24 24" aria-hidden="true">${SEARCH_ICONS[icon]}</svg></span><strong>${title}</strong></a>`;
   }).join("")}`;
   for (const link of favoritesNav.querySelectorAll("strong")) link.parentElement.title = link.textContent;
+  syncRailCurrent();
   const on = favorites.some((favorite) => favorite.key === current);
   favoriteStar.setAttribute("aria-pressed", String(on));
   favoriteStar.setAttribute("aria-label", `${on ? "Remove from favorites" : "Favorite"} (${modKey}D)`);

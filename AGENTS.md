@@ -90,6 +90,7 @@ The server is TypeScript run by `node --experimental-strip-types`. There is no `
 - Load the `byron-ui-taste` skill in full before any UI change in `public/`.
 - A title link inside a selectable row carries `data-row-link`, so the app-wide handler that opens PR, issue and Slack overviews on a plain click leaves it alone: one click selects the row, a double click opens it.
 - A `:hover` that changes an element's look (background, color, underline, border) is only for something a click acts on. Tooltip-only marks (`data-tip`, `title`) and plain rows keep their look; a row may still reveal its own buttons on hover.
+- Only `syncRailCurrent` in `app.js` marks a library rail row (page button, day row, document link, favorite) current; a page calls `resetPageNavigation()` and never sets `aria-current` on a rail row itself. `rail.test.js` fails on any other writer, and `node scripts/check-rail.mjs` (the Check workflow's `rail` job) walks every page in Chrome and fails on two current rows.
 
 ## Rules
 
