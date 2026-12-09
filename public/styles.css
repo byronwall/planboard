@@ -1954,6 +1954,7 @@ button.dock-doc-crumb:active { background: var(--selected); }
 .code-review-ready { color: var(--requested); }
 .code-review-draft { color: var(--muted); }
 .code-review-revising { color: var(--mine); }
+.code-review-queued { color: var(--muted); }
 .code-review-start { min-height: 24px; align-items: center; color: var(--quiet-text); }
 .code-review-start .code-icon { margin-top: 0; }
 .code-review-start b { font-weight: 500; }

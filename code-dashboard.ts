@@ -11,6 +11,7 @@ import { createPrNotes } from "./pr-notes.ts";
 import { config, withNote } from "./public/config.js";
 import { memo } from "./memo.ts";
 import { listOutbound, type OutboundDraft } from "./outbound.ts";
+import { listNotes } from "./steps.ts";
 
 const exec = promisify(execFile);
 const STATUS_TTL_MS = 3 * 60_000;
@@ -56,6 +57,27 @@ export function reviewDrafts(drafts: OutboundDraft[]) {
     byPr.set(key, [...(byPr.get(key) || []), entry]);
   }
   for (const list of byPr.values()) list.sort((a, b) => b.modified - a.modified);
+  return byPr;
+}
+
+// Open Up next notes that start a review of one PR: the Code page's + Review saves one titled `<review move>: #N title`
+// whose prompt names the PR's URL. While one is open the PR shows it waiting for pickup instead of + Review, so a
+// second click doesn't queue a second review. `created` comes from the note's file name (`YYYY-MM-DD-HHMMSS-…`).
+export type ReviewNote = { path: string; title: string; created: number };
+export function reviewNotes(notes: { path: string; title: string; prompt?: string; kind?: string }[], label = "Review") {
+  const byPr = new Map<string, ReviewNote[]>();
+  const heading = new RegExp(`^${label.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}: #(\\d+)\\b`);
+  for (const note of notes) {
+    const number = note.kind === "note" || !note.kind ? note.title.match(heading)?.[1] : undefined;
+    if (!number) continue;
+    const url = [...(note.prompt || "").matchAll(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/g)].find((match) => match[2] === number);
+    if (!url) continue;
+    const stamp = note.path.match(/\/(\d{4}-\d{2}-\d{2})-(\d{2})(\d{2})(\d{2})-[^/]*$/);
+    const created = stamp ? Date.parse(`${stamp[1]}T${stamp[2]}:${stamp[3]}:${stamp[4]}`) : 0;
+    const key = `${url[1].toLowerCase()}#${number}`;
+    byPr.set(key, [...(byPr.get(key) || []), { path: note.path, title: note.title, created }]);
+  }
+  for (const list of byPr.values()) list.sort((a, b) => b.created - a.created);
   return byPr;
 }
 
@@ -138,10 +160,15 @@ export function createCodeDashboard(root: string) {
   let lastWorktrees: Worktree[] = [];
   let login = "";
   // The user's review drafts by PR, read again only when a workspace file changes (memo.ts).
+  // Open review notes (+ Review's Save note) by PR, read the same way.
   const reviewIndex = memo(() => listOutbound(planning).then(reviewDrafts));
+  const noteIndex = memo(() => listNotes(planning).then((notes) => reviewNotes(notes, config().code.reviewMove?.label || "Review")));
   const withReviews = async (prs: any[]) => {
-    const index = await reviewIndex().catch(() => new Map<string, ReviewDraft[]>());
-    return prs.map((pr) => { const drafts = index.get(`${String(pr.slug).toLowerCase()}#${pr.number}`); return drafts ? { ...pr, myDrafts: drafts } : pr; });
+    const [index, notes] = await Promise.all([reviewIndex().catch(() => new Map<string, ReviewDraft[]>()), noteIndex().catch(() => new Map<string, ReviewNote[]>())]);
+    return prs.map((pr) => {
+      const key = `${String(pr.slug).toLowerCase()}#${pr.number}`, drafts = index.get(key), waiting = notes.get(key);
+      return drafts || waiting ? { ...pr, ...(drafts && { myDrafts: drafts }), ...(waiting && { myNotes: waiting }) } : pr;
+    });
   };
 
   // PR lists survive restarts in tmp/code-cache.json, so ⌘K and the Code page answer from disk while gh catches up.

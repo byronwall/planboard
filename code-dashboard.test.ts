@@ -207,3 +207,19 @@ test("review drafts join PRs by target, case-insensitively, newest first, with t
   assert.deepEqual(index.get("acme/widgets#12")!.map((entry) => [entry.path, entry.verdict, entry.head]), [["tasks/TASK-0001/review-12-r2.md", "", "abc1234"], ["tasks/TASK-0001/review-12.md", "approve", ""]]);
   assert.deepEqual(["--review request-changes", "--review comment", "comment", "manual", ""].map(reviewVerdict), ["changes", "comment", "comment", "manual", ""]);
 });
+
+test("open review notes join PRs by the URL their review-move title names, newest first", async () => {
+  const { reviewNotes } = await import("./code-dashboard.ts");
+  const url = (repo: string, number: number) => `- https://github.com/${repo}/pull/${number} — Widget fix`;
+  const index = reviewNotes([
+    { path: "reference/notes/2026-12-08-091500-review-12-widget-fix.md", title: "Review gate: #12 Widget fix", prompt: `Review each…\n\n${url("Acme/Widgets", 12)}`, kind: "note" },
+    { path: "reference/notes/2026-12-09-101500-review-12-widget-fix.md", title: "Review gate: #12 Widget fix", prompt: url("acme/widgets", 12), kind: "note" },
+    // Another move about the PR, a title naming one PR over another's URL, and a flag stay out.
+    { path: "reference/notes/2026-12-09-110000-discuss-12.md", title: "Discuss: #12 Widget fix", prompt: url("acme/widgets", 12), kind: "note" },
+    { path: "reference/notes/2026-12-09-120000-review-13.md", title: "Review gate: #13 Other", prompt: url("acme/widgets", 12), kind: "note" },
+    { path: "reference/notes/2026-12-09-130000-flag.md", title: "Review gate: #12 Widget fix", prompt: url("acme/widgets", 12), kind: "flag" },
+  ], "Review gate");
+  assert.deepEqual([...index.keys()], ["acme/widgets#12"]);
+  assert.deepEqual(index.get("acme/widgets#12")!.map((note) => note.path), ["reference/notes/2026-12-09-101500-review-12-widget-fix.md", "reference/notes/2026-12-08-091500-review-12-widget-fix.md"]);
+  assert.equal(index.get("acme/widgets#12")![0].created, new Date(2026, 11, 9, 10, 15, 0).getTime());
+});

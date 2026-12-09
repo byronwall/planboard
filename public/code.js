@@ -7,7 +7,7 @@ import { splitHighlightedLines } from "./code-highlight.js";
 import { mapHtml, mapSvg, moveGroups, svgToPng, tileCard } from "./diff-map.js";
 import { anchorNote } from "./note-anchor.js";
 import { draftsKeepingMyRequest, hasMyReview, myReview, reviewBackToMe, waitsOnMyReview } from "./review-scope.js";
-import { openNotePopover } from "./note-popover.js";
+import { openNotePopover, saveUpNextNote } from "./note-popover.js";
 import { announceClosed, createOverlay, setOverlayParams } from "./overlay.js";
 
 // Code dashboard: tracked repos' worktrees (most recent first), their open PRs, and worktree cleanup.
@@ -274,7 +274,7 @@ const reviewAttrs = (pr, review) => review.path ? `data-code-review="${escapeHtm
 const reviewTip = (review) => `${review.tip}${review.modified ? ` · saved ${ago(review.modified)} ago` : ""}${review.drafts.length > 1 ? ` · ${review.drafts.length} drafts on this PR` : ""} · click to ${review.path ? "peek the draft" : "open the PR overview"}`;
 function reviewButton(pr, className = "code-review") {
   const review = myReview(pr, myLogin());
-  if (!review) return waitsOnMyReview(pr) && (!pr.state || pr.state === "OPEN") ? startReviewButton(pr, className) : "";
+  if (!review) return pr.myNotes?.length ? queuedReviewButton(pr, className) : waitsOnMyReview(pr) && (!pr.state || pr.state === "OPEN") ? startReviewButton(pr, className) : "";
   // An unsent draft says how fresh it is (a minute-old draft is likely still being written); a posted review, when.
   const detail = review.modified ? `${review.detail} · ${ago(review.modified)}` : review.detail || (review.at ? `${ago(review.at)} ago` : "");
   return `<button type="button" class="${className} code-review-${review.kind}" ${reviewAttrs(pr, review)} data-tip="${escapeHtml(reviewTip(review))}" aria-label="${escapeHtml(reviewTip(review))}">${icon(REVIEW_GLYPHS[review.kind] || "review")}<span><b>${escapeHtml(review.label)}</b>${detail ? `<small>${escapeHtml(detail)}</small>` : ""}</span></button>`;
@@ -282,6 +282,14 @@ function reviewButton(pr, className = "code-review") {
 // Requested of you and not reviewed yet: a quiet "+ Review" that starts your review move (`code.reviewMove`, the
 // Stacks board's Your review button) for this one PR, as an Up next note or a draft in the agent app.
 const startReviewButton = (pr, className) => `<button type="button" class="${className} code-review-start" data-code-review-start="${escapeHtml(`${pr.slug}#${pr.number}`)}" data-tip="${escapeHtml(`Your review is requested and not started · ${reviewMove().label || "Review"}: save an Up next note, or draft it in ${appName()}`)}" aria-label="Start your review of #${pr.number}">${icon("plus")}<span><b>Review</b></span></button>`;
+// A review note saved from + Review and not picked up yet (`pr.myNotes`, open Up next notes for this PR): it replaces
+// + Review, so a second click can't queue the same review twice, and peeks the note. A draft, once an agent writes one,
+// takes over the cell.
+function queuedReviewButton(pr, className) {
+  const [note] = pr.myNotes, more = pr.myNotes.length > 1 ? ` · ${pr.myNotes.length} open notes for this PR` : "";
+  const tip = `Your review note is saved in Up next and waits for an agent to pick it up${note.created ? ` · saved ${ago(note.created)} ago` : ""}${more} · click to peek the note`;
+  return `<button type="button" class="${className} code-review-queued" data-code-review="${escapeHtml(note.path)}" data-tip="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}">${icon("pending")}<span><b>Note queued</b><small>${note.created ? `waiting · ${escapeHtml(ago(note.created))}` : "waiting for pickup"}</small></span></button>`;
+}
 function prReviewPrompt(pr, note = "") {
   const parent = stackParent(pr);
   const files = pr.changedFiles ? `, ${pr.changedFiles} files` : "";
@@ -296,6 +304,13 @@ function startReview(anchor, key) {
   openNotePopover(anchor, {
     heading: title, detail: `${personName(pr.author)} · +${pr.additions} −${pr.deletions}`, notify,
     prompt: async (note) => prReviewPrompt(pr, note),
+    // Saved: the row shows the note waiting at once, before the reload that reads it back from the workspace.
+    save: async (note) => {
+      const saved = await saveUpNextNote({ title, comment: note, prompt: prReviewPrompt(pr) });
+      pr.myNotes = [{ path: saved.note, title, created: Date.now() }, ...(pr.myNotes || [])];
+      render();
+      notify(`Saved a note for Up next: ${saved.note}`);
+    },
     send: { label: `Draft in ${appName()}`, run: async (note) => { await post("group-move", { title, prompt: prReviewPrompt(pr, note), app: agentApp(), commentary: title }); notify(`Drafted "${title}" in ${appName()}. Review it and press Enter to send.`); } },
   });
 }
@@ -3604,7 +3619,7 @@ function handleKey(event) {
       return startRun({ path: item.pr ? "" : tree?.path, repo, branch: tree?.branch || pr.branch });
     },
     ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [n, () => skill(n - 1)])),
-    o: () => { const review = item.pr && myReview(item.pr, myLogin()); if (!review) return notify(`No review of #${item.pr?.number ?? ""} yet.`); return review.path ? planning.peek(review.path) : openPrOverlay(item.pr.slug, item.pr.number); },
+    o: () => { const review = item.pr && myReview(item.pr, myLogin()); if (!review) return item.pr?.myNotes?.length ? planning.peek(item.pr.myNotes[0].path) : notify(`No review of #${item.pr?.number ?? ""} yet.`); return review.path ? planning.peek(review.path) : openPrOverlay(item.pr.slug, item.pr.number); },
   };
   const always = ["arrowdown", "arrowup", "j", "k", "f", "r", "a", "b", "g", "m", "escape"];
   if (key === "a" && !["prs", "commits"].includes(ui.tab)) return; // elsewhere A stays the global Activity shortcut
