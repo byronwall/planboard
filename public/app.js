@@ -1108,22 +1108,45 @@ function closeComposer(returnFocus = false) {
   else if (returnFocus) trigger?.focus();
 }
 
-// Images in an open overlay (an issue's description) page among themselves; elsewhere among the document's.
+// Images in an open overlay (an issue's description, an expanded table) page among themselves; elsewhere among the
+// document's. The set is every picture in reading order: embedded images, link thumbnails and plain links to an image
+// file (a table cell's `[shot-01](shot-01.png)`), each image once, so a link and its thumbnail open the same entry.
+const IMAGE_SET = ".markdown-image-trigger:not([hidden]), a[data-image-link]";
 function imageViewerItems(trigger) {
-  return [...(trigger.closest("dialog") || elements.chunks).querySelectorAll(".markdown-image-trigger:not([hidden])")].filter((trigger) => !trigger.closest("[hidden]")).map((trigger, index) => {
-    const image = trigger.querySelector(".markdown-image");
-    return {
-      trigger,
+  const items = [];
+  const byPath = new Map();
+  for (const node of (trigger.closest("dialog") || elements.chunks).querySelectorAll(IMAGE_SET)) {
+    if (node.closest("[hidden]")) continue;
+    const path = node.dataset.imageLink || node.dataset.imagePath || node.dataset.diagram || "";
+    if (path && byPath.has(path)) {
+      byPath.get(path).triggers.push(node);
+      continue;
+    }
+    const image = node.querySelector(".markdown-image");
+    const item = image ? {
+      trigger: node,
       src: image.currentSrc || image.src,
-      alt: image.alt || `Image ${index + 1}`,
-      diagram: trigger.dataset.diagram || "",
+      alt: image.alt || `Image ${items.length + 1}`,
+      diagram: node.dataset.diagram || "",
       // On the Diagrams page each card sits under its task's heading; the rail repeats that grouping.
-      group: [...(trigger.closest(".diagram-group")?.querySelector(".diagram-group-title")?.children || [])].map((part) => part.textContent.trim()).join(" "),
+      group: [...(node.closest(".diagram-group")?.querySelector(".diagram-group-title")?.children || [])].map((part) => part.textContent.trim()).join(" "),
       width: image.naturalWidth,
       height: image.naturalHeight,
+    } : {
+      trigger: node,
+      src: node.href,
+      alt: node.textContent.trim() || path.split("/").pop(),
+      diagram: "",
+      group: "",
     };
-  });
+    item.triggers = [node];
+    if (path) byPath.set(path, item);
+    items.push(item);
+  }
+  return items;
 }
+
+const imageItemIndex = (items, trigger) => items.findIndex((item) => item.trigger === trigger || item.triggers?.includes(trigger));
 
 function resetImageViewerTransform() {
   fitImageViewer();
@@ -1255,7 +1278,18 @@ function renderImageViewer() {
 
 function showImageViewer(trigger) {
   const items = imageViewerItems(trigger);
-  openImageViewerAt(items, items.findIndex((item) => item.trigger === trigger), trigger);
+  const index = imageItemIndex(items, trigger);
+  openImageViewerAt(items, index, trigger);
+  return index >= 0;
+}
+
+// A plain click on a link to an image file opens it in the viewer among the page's images; a modified click still
+// opens the file in a tab.
+function openImageLink(event, link) {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return false;
+  if (!showImageViewer(link)) return false;
+  event.preventDefault();
+  return true;
 }
 
 // A `.draft` named by a link or the URL opens among the document's images, at its embed when it has one.
@@ -3568,10 +3602,12 @@ elements.meta.addEventListener("click", (event) => {
   const step = event.target.closest("[data-doc-step]");
   if (step) stepTaskDocument(Number(step.dataset.docStep));
 });
-// Images inside an overlay (an issue's description) open the same viewer, stacked above the overlay.
+// Images inside an overlay (an issue's description, an expanded table) open the same viewer, stacked above the overlay.
 document.addEventListener("click", (event) => {
   const imageTrigger = event.target.closest("dialog .markdown-image-trigger");
   if (imageTrigger) showImageViewer(imageTrigger);
+  const imageLink = event.target.closest("dialog a[data-image-link]");
+  if (imageLink) openImageLink(event, imageLink);
 });
 elements.chunks.addEventListener("click", (event) => {
   if (event.target.closest("[data-dock-draft]")) {
@@ -3616,12 +3652,7 @@ elements.chunks.addEventListener("click", (event) => {
     return;
   }
   const imageLink = event.target.closest("a[data-image-link]");
-  const imageThumb = imageLink && [...elements.chunks.querySelectorAll(".markdown-image-trigger[data-image-path]")].find((thumb) => thumb.dataset.imagePath === imageLink.dataset.imageLink);
-  if (imageThumb && !(event.metaKey || event.ctrlKey || event.shiftKey)) {
-    event.preventDefault();
-    showImageViewer(imageThumb);
-    return;
-  }
+  if (imageLink && openImageLink(event, imageLink)) return;
   const diagramLink = event.target.closest("a[data-diagram-link]");
   if (diagramLink && !(event.metaKey || event.ctrlKey || event.shiftKey)) {
     event.preventDefault();
@@ -4744,8 +4775,8 @@ document.addEventListener("click", (event) => {
   if (download) return downloadTable(download);
   const expand = event.target.closest("[data-table-expand]");
   if (expand) return showTableViewer(expand.closest(".markdown-table"));
-  // A link followed from the overlay lands on the page underneath.
-  if (event.target.closest(".table-viewer a[href]")) elements.tableViewer.close();
+  // A link followed from the overlay lands on the page underneath; an image link opens the viewer above it instead.
+  if (event.target.closest(".table-viewer a[href]:not([data-image-link])")) elements.tableViewer.close();
 });
 
 for (const dialog of [elements.searchDialog, elements.shortcutsDialog, elements.tableViewer]) {

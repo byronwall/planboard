@@ -470,7 +470,7 @@ export function inlineMarkdown(value, currentPath = "", bare = true) {
         const accessibleLabel = labelSource ? `Open ${labelSource} in image viewer` : "Open image in viewer";
         push(asset.diagram
           ? `<button class="markdown-image-trigger diagram-thumb" type="button" aria-label="${escapeHtml(labelSource ? `Open the ${labelSource} diagram` : "Open the diagram")}" data-diagram="${escapeHtml(asset.path)}"><span class="diagram-thumb-frame"><img class="markdown-image" src="${escapeHtml(asset.href)}" alt="${escapeHtml(labelSource)}" loading="lazy" decoding="async"></span><span class="diagram-thumb-caption">${escapeHtml(labelSource || asset.path.split("/").pop())}</span></button>`
-          : `<button class="markdown-image-trigger" type="button" aria-label="${escapeHtml(accessibleLabel)}"><img class="markdown-image" src="${escapeHtml(asset.href || assetHref(asset.path))}" alt="${escapeHtml(labelSource)}" loading="lazy" decoding="async"></button>`);
+          : `<button class="markdown-image-trigger" type="button" aria-label="${escapeHtml(accessibleLabel)}"${asset.path ? ` data-image-path="${escapeHtml(asset.path)}"` : ""}><img class="markdown-image" src="${escapeHtml(asset.href || assetHref(asset.path))}" alt="${escapeHtml(labelSource)}" loading="lazy" decoding="async"></button>`);
       } else {
         const label = formatInlineText(labelSource || "Image", currentPath);
         push(`<span class="markdown-unavailable-image" role="img" aria-label="Unavailable image: ${escapeHtml(labelSource || "Image")}">${label} <span aria-hidden="true">— image unavailable</span></span>`);

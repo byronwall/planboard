@@ -105,3 +105,11 @@ test("no emphasis markers leak from the example workspace or the fixtures", () =
   }
   assert.deepEqual(leaks, []);
 });
+
+// The image viewer builds one set from embedded images and image links, joined by path, so both carry it.
+test("image links in a table cell and embedded images carry the path the image viewer joins on", () => {
+  const html = renderMarkdown("| Tried | Evidence |\n| --- | --- |\n| Flights | [fl-01](fl-01.png), [log](run.log) |\n\n![Shot](fl-01.png)\n", "tasks/TASK-0001/TASK-0001.md");
+  assert.match(html, /<a class="markdown-asset-link" href="[^"]*fl-01\.png[^"]*" data-image-link="tasks\/TASK-0001\/fl-01\.png"/);
+  assert.match(html, /<button class="markdown-image-trigger"[^>]* data-image-path="tasks\/TASK-0001\/fl-01\.png"/);
+  assert.doesNotMatch(html, /data-image-link="[^"]*run\.log"/);
+});
