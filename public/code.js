@@ -296,6 +296,17 @@ function prReviewPrompt(pr, note = "") {
   const line = `- ${pr.url} — ${pr.title} (+${pr.additions} −${pr.deletions}${files}; author ${personName(pr.author)}${parent ? `; stacked on #${parent.number}` : ""})`;
   return `${reviewAsk()}\n\n${line}${note.trim() ? `\n\nNote: ${note.trim()}` : ""}\n`;
 }
+// Review notes saved from + Review, by `slug#number`, until an /api/code answer requested after the save comes back.
+// The page polls while a scan runs, and a poll already in flight when the note saved answers without it; replacing
+// the PRs with that answer would flip the row back to + Review until the next poll.
+const savedNotes = new Map();
+function keepSavedNotes(prs, requested) {
+  for (const [key, note] of savedNotes) {
+    if (requested > note.created) { savedNotes.delete(key); continue; } // a fresh answer knows (or has seen it picked up)
+    const pr = prs.find((candidate) => `${candidate.slug}#${candidate.number}` === key);
+    if (pr && !pr.myNotes?.some((known) => known.path === note.path)) pr.myNotes = [note, ...(pr.myNotes || [])];
+  }
+}
 function startReview(anchor, key) {
   const [slug, number] = key.split("#");
   const pr = ui.data?.prs.find((candidate) => candidate.slug === slug && candidate.number === Number(number));
@@ -307,7 +318,9 @@ function startReview(anchor, key) {
     // Saved: the row shows the note waiting at once, before the reload that reads it back from the workspace.
     save: async (note) => {
       const saved = await saveUpNextNote({ title, comment: note, prompt: prReviewPrompt(pr) });
-      pr.myNotes = [{ path: saved.note, title, created: Date.now() }, ...(pr.myNotes || [])];
+      const queued = { path: saved.note, title, created: Date.now() };
+      savedNotes.set(key, queued);
+      pr.myNotes = [queued, ...(pr.myNotes || [])];
       render();
       notify(`Saved a note for Up next: ${saved.note}`);
     },
@@ -3150,9 +3163,11 @@ function render({ animate = false } = {}) {
 async function load(refresh = false) {
   window.clearTimeout(ui.poll);
   try {
+    const requested = Date.now();
     const response = await fetch(refresh ? "/api/code?refresh" : "/api/code");
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "Could not load the code dashboard.");
+    keepSavedNotes(data.prs, requested);
     ui.data = data;
     const paths = new Set(data.worktrees.map((tree) => tree.path));
     for (const path of ui.selected) if (!paths.has(path)) ui.selected.delete(path);
