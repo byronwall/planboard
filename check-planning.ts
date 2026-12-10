@@ -212,12 +212,18 @@ export async function checkPlanning(args: string[], root = ROOT) {
     const message = `${old}: this workspace uses the older folder layout. Run planboard migrate, fix what it lists, then planboard migrate --write.`;
     return staged ? { files: 0, errors: [], warnings: [`${message} Nothing staged was checked.`] } : { files: 0, errors: [message], warnings: [] };
   }
+  const errors: string[] = [];
+  // A folder under tasks/ that holds its own .git is a working tree, not task content: git lists it untracked as `dir/`
+  // and stages a clone as a gitlink to a commit nobody else has. The full run and the commit hook both catch it.
+  const checkouts = staged
+    ? (await git(["ls-files", "-s", "-z", "--", "tasks"])).split("\0").filter(line => line.startsWith("160000 ")).map(line => line.split("\t")[1])
+    : args.length ? [] : listed.filter(path => path.startsWith("tasks/") && path.endsWith("/")).map(path => path.slice(0, -1));
+  for (const path of checkouts) errors.push(`${path}: is a checkout (it holds .git), not task content. Move it to tmp/${path}/, which git ignores and the viewer never reads, and say in the run folder how you made it.`);
   const paths = [...new Set(listed)].filter(path => path.endsWith(".md") && isViewableDocumentPath(path));
   // Diagrams are checked when they are staged or named, so a diagram you touch gets grounded and old ones don't fail
   // the full-corpus run.
   const diagrams = (staged || args.length) && config().steps.groundReferencesFrom ? [...new Set(listed)].filter(path => path.endsWith(".draft")) : [];
   if (args.length && !staged && paths.length + diagrams.length !== new Set(listed).size) throw new Error("Pass authored Markdown paths under daily/, tasks/ or reference/ (outside the folders config/viewer.json excludes).");
-  const errors: string[] = [];
   for (const path of diagrams) {
     try {
       const source = staged ? await git(["show", `:${path}`]) : await readFile(resolve(root, path), "utf8");

@@ -1,15 +1,21 @@
-// The files in one task folder, as paths relative to it. Task folders also hold work products (a break-it run, a test
-// harness), so this skips node_modules, dot folders and symlinks: a symlinked node_modules into a code checkout is a
-// million files, and following it froze the Steps page.
+// The files under a workspace folder, as paths relative to `root`. Task folders also hold work products (a break-it
+// run, a test harness), so the walk skips symlinks, node_modules, dot folders and any folder that is its own checkout
+// (it holds .git, even an empty `git init`): a symlinked node_modules into a code checkout is a million files and froze
+// the Steps page, and two copied repos put 1,675 of their documents and 334 of their diagrams on the Activity and
+// Diagrams pages. Working trees belong in the workspace's tmp/tasks/ (see the workspace AGENTS.md).
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 
-export async function taskFolderFiles(folder: string, prefix = ""): Promise<string[]> {
-  const entries = await readdir(join(folder, prefix), { withFileTypes: true }).catch(() => []);
+export async function walkFiles(root: string, folder = "", skip: (path: string) => boolean = () => false): Promise<string[]> {
+  const entries = await readdir(join(root, folder), { withFileTypes: true }).catch(() => []);
+  if (folder && entries.some((entry) => entry.name === ".git")) return [];
   const found = await Promise.all(entries.map((entry) => {
-    const path = prefix ? `${prefix}/${entry.name}` : entry.name;
-    if (entry.isDirectory()) return entry.name === "node_modules" || entry.name.startsWith(".") ? [] : taskFolderFiles(folder, path);
+    const path = folder ? `${folder}/${entry.name}` : entry.name;
+    if (skip(path)) return [];
+    if (entry.isDirectory()) return entry.name === "node_modules" || entry.name.startsWith(".") ? [] : walkFiles(root, path, skip);
     return entry.isFile() ? [path] : [];
   }));
   return found.flat();
 }
+
+export const taskFolderFiles = (folder: string) => walkFiles(folder);

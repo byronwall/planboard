@@ -117,6 +117,18 @@ test("planning lint and the commit hook check the index rather than the correcte
   await git(["add", taskPath]);
   await rm(join(root, taskPath));
   assert.deepEqual((await checkPlanning([], root)).errors, [], "an unstaged move must not fail the full lint");
+
+  // A repo copied or cloned into a task's run folder fails the full lint and, staged as a gitlink, the commit.
+  const clone = join(root, "tasks", "TASK-0042", "break-it", "probes", "app");
+  await mkdir(clone, { recursive: true });
+  await writeFile(join(clone, "README.md"), "# App\n");
+  await run("git", ["init", "--quiet"], { cwd: clone });
+  const message = "tasks/TASK-0042/break-it/probes/app: is a checkout";
+  assert.ok((await checkPlanning([], root)).errors.some(error => error.startsWith(message)));
+  await run("git", ["add", "."], { cwd: clone });
+  await run("git", ["-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "--quiet", "-m", "app"], { cwd: clone });
+  await git(["add", "tasks/TASK-0042/break-it/probes/app"]).catch(() => {});
+  assert.ok((await checkPlanning(["--staged"], root)).errors.some(error => error.startsWith(message)));
 });
 
 test("step lint: known kinds, waiting only on others, choices with one default, sizes on new tasks, banned prompt words", async (t) => {

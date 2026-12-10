@@ -27,6 +27,7 @@ import { filePrompt, firstTaskPrompt, integrationPrompt, promptEditPrompt, routi
 import { CONFIG_FILE, DOC_ROOTS, dailyFile, isTaskAsset, isTaskFile, taskDir, taskFile, taskOfPath } from "./public/layout.js";
 import { applyRule, closeNote, followUpNote, saveLaunchNote, loadSteps, markStepDone, pickChoice, planMentions, runStatement, saveNote, setStepNext, setTaskPriority, startStep } from "./steps.ts";
 import { editStep } from "./steps.ts"; // the Steps table's inline edits
+import { walkFiles } from "./task-files.ts";
 import { approveOutbound, draftFromText, dropOutbound, listOutbound, markOutboundSent, outboundFields, sendBackOutbound, stripFrontMatter } from "./outbound.ts";
 import { enableMemo, invalidateMemo, memo } from "./memo.ts";
 import { activityExtras } from "./activity.ts";
@@ -368,20 +369,8 @@ const followThroughDraft = (path: string, fields: Record<string, string>, did: s
 
 // `extensions: null` takes every file (a task's assets folder for its world view).
 async function walkDocuments(directory: string, extensions: string[] | null = [".md", ".txt"]): Promise<string[]> {
-  let entries;
-  try {
-    entries = await readdir(join(ROOT, directory), { withFileTypes: true });
-  } catch {
-    return [];
-  }
-
-  const found = await Promise.all(entries.map(async (entry) => {
-    const child = join(directory, entry.name);
-    if (isExcluded(child)) return [];
-    if (entry.isDirectory()) return walkDocuments(child, extensions);
-    return entry.isFile() && (!extensions || extensions.includes(extname(entry.name))) ? [child] : [];
-  }));
-  return found.flat().sort();
+  const paths = await walkFiles(ROOT, directory, isExcluded);
+  return paths.filter((path) => !extensions || extensions.includes(extname(path))).sort();
 }
 
 export function isViewableDocumentPath(path: string) {
