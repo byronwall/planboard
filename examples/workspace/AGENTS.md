@@ -15,6 +15,8 @@ config/                        # what the tooling reads: viewer.json, data files
 
 Put a file where its rule says. Work on a task goes in its folder; standing knowledge goes in `reference/`; anything a script or the viewer reads goes in `config/`.
 
+Working trees stay out of `tasks/`. A clone or copy of a repository, a fixture repository made with `git init`, installed dependencies, or a generated input corpus goes in `tmp/tasks/TASK-NNNN/<run>/`, which git ignores and the viewer never reads. Keep the evidence in the task folder (the ledger, probe scripts, outputs, the report), and write one line there for each working tree: where it is and the command that made it, so anyone can make it again after `tmp/` is cleared. `lint` fails on a folder under `tasks/` that holds `.git`.
+
 ## Daily plans
 
 - Start with `# Daily plan — <Month D, YYYY>`.
