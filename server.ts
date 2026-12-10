@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { execFile, spawn } from "node:child_process";
 import { readFileSync, unwatchFile, watch, watchFile, type FSWatcher } from "node:fs";
@@ -981,7 +982,7 @@ const contentTypes: Record<string, string> = {
 
 // A `.draft` diagram is drawn from its source on request by the draftably CLI (`diagrams.command`), so the
 // picture never goes stale. Cached by modification time; a source that fails to compile draws its error instead.
-const diagramCache = new Map<string, { mtime: number; svg: string }>();
+const diagramCache = new Map<string, { stamp: string; svg: string }>();
 
 // A diff diagram (one with `+ - ~` marks or a `compare` line; isDiffDiagram is shared with the viewer) draws inline, as
 // one drawing with change marks, or, with a `compare` line, as panels side by side (`right`) or stacked (`down`); the viewer can
@@ -1007,23 +1008,67 @@ async function withDiagramFile<T>(absolute: string, panels: string, run: (file: 
   }
 }
 
+// Drawings also persist in the workspace's ignored tmp/diagram-cache/, so a restart (every pull, every edit to the
+// viewer's own code) answers from disk instead of running draftably again for each thumbnail on screen. An entry is
+// named by the file and arrangement, then by its modification time and the draftably version that drew it, so an
+// edit or an upgrade draws it again; writing one removes the older drawings of the same file. Failures are drawn but
+// never kept on disk. Requests for a drawing already being drawn share that run.
+const DIAGRAM_CACHE = "diagram-cache";
+const drawing = new Map<string, Promise<string>>();
+let diagramVersion: { command: string; at: number; version: Promise<string> } | null = null;
+function drawerVersion(command: string, args: string[]) {
+  const name = [command, ...args].join(" ");
+  if (diagramVersion?.command !== name || Date.now() - diagramVersion.at > 60_000) {
+    diagramVersion = { command: name, at: Date.now(), version: promisify(execFile)(command, [...args, "--version"], { timeout: 10_000 }).then(({ stdout }) => stdout.trim(), () => "") };
+  }
+  return diagramVersion.version;
+}
+// Tests drop the in-memory copies to read the disk cache as a restarted server would.
+export const forgetDiagramDrawings = () => diagramCache.clear();
+const hashOf = (value: string) => createHash("sha1").update(value).digest("hex").slice(0, 16);
+
 export async function renderDiagram(requested: string, panels = "") {
   const asset = safeAssetPath(requested);
   if (extname(asset.relative) !== ".draft") throw new Error("Invalid diagram path.");
   const mtime = (await stat(asset.absolute)).mtimeMs;
-  const key = PANELS.has(panels) ? `${asset.relative}|${panels}` : asset.relative;
-  const cached = diagramCache.get(key);
-  if (cached?.mtime === mtime) return cached.svg;
   const [command, ...args] = config().diagrams.command;
+  const version = await drawerVersion(command, args);
+  const key = PANELS.has(panels) ? `${asset.relative}|${panels}` : asset.relative;
+  const stamp = `${mtime}|${version}|${[command, ...args].join(" ")}`;
+  const cached = diagramCache.get(key);
+  if (cached?.stamp === stamp) return cached.svg;
+  const run = `${key}|${stamp}`;
+  if (!drawing.has(run)) drawing.set(run, drawDiagram(asset, panels, key, stamp, command, args, version).finally(() => drawing.delete(run)));
+  return drawing.get(run)!;
+}
+
+async function drawDiagram(asset: { relative: string; absolute: string }, panels: string, key: string, stamp: string, command: string, args: string[], version: string) {
+  const folder = join(ROOT, "tmp", DIAGRAM_CACHE);
+  const prefix = `${hashOf(key)}-`;
+  const file = join(folder, `${prefix}${hashOf(stamp)}.svg`);
+  const kept = version ? await readFile(file, "utf8").catch(() => null) : null;
+  if (kept !== null) {
+    diagramCache.set(key, { stamp, svg: kept });
+    return kept;
+  }
   let svg: string;
+  let drawn = false;
   try {
-    svg = await withDiagramFile(asset.absolute, panels, async (file) => (await promisify(execFile)(command, [...args, "inspect", file, "--svg"], { maxBuffer: 32 * 1024 * 1024, timeout: 30_000 })).stdout);
+    svg = await withDiagramFile(asset.absolute, panels, async (path) => (await promisify(execFile)(command, [...args, "inspect", path, "--svg"], { maxBuffer: 32 * 1024 * 1024, timeout: 30_000 })).stdout);
+    drawn = true;
   } catch (error: any) {
     const message = error.code === "ENOENT" ? [`${command} is not installed: npm install -g draftably`]
       : String(error.stderr || error.message || "draftably failed").trim().split("\n").slice(0, 6);
     svg = `<svg xmlns="http://www.w3.org/2000/svg" width="720" height="${40 + message.length * 20}" font-family="ui-monospace, monospace" font-size="13"><rect width="100%" height="100%" fill="#fff6f4" stroke="#e6b4aa"/><text x="16" y="28" fill="#8a2c1b" font-weight="600">${escapeXml(basename(asset.relative))} did not draw</text>${message.map((line, index) => `<text x="16" y="${52 + index * 20}" fill="#5b2a20">${escapeXml(line.slice(0, 100))}</text>`).join("")}</svg>`;
   }
-  diagramCache.set(key, { mtime, svg });
+  diagramCache.set(key, { stamp, svg });
+  if (drawn && version) {
+    try {
+      await mkdir(folder, { recursive: true });
+      await writeFile(file, svg);
+      for (const name of await readdir(folder)) if (name.startsWith(prefix) && join(folder, name) !== file) await rm(join(folder, name), { force: true });
+    } catch {}
+  }
   return svg;
 }
 

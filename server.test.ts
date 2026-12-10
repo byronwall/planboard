@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { join } from "node:path";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { createLinkMetadataStore, refreshSlackChannels } from "./link-metadata.ts";
 import { claudeNewSessionUrl, CodexDesktopClient, codexNewTaskUrl, taskTitle, withImages } from "./codex-desktop.ts";
@@ -11,7 +11,7 @@ import { config, setConfig } from "./public/config.js";
 import { comparePanels, isDiffDiagram, sourceHtml, statementId } from "./public/diagram.js";
 import { taskItems } from "./public/world.js";
 import { parseUpdates, renderUpdates } from "./public/markdown.js";
-import { ROOT, buildCodexPrompt, describeChange, saveHandoffImages, planFocus, buildDocumentCodexPrompt, buildGlobalCodexPrompt, isViewableDocumentPath, listDocuments, watchMarkdownSources, loadDocument, markdownHeadingId, outline, parseChunks, parseTaskDocument, buildDiagramPrompt, listDiagrams, listTaskWorld, renderDiagram, diagramReportLink, safeAssetPath, withPanels, setTaskStatus, slackDeepLink, summarize, waitingSignals, watchedReferences } from "./server.ts";
+import { ROOT, buildCodexPrompt, describeChange, saveHandoffImages, planFocus, buildDocumentCodexPrompt, buildGlobalCodexPrompt, isViewableDocumentPath, listDocuments, watchMarkdownSources, loadDocument, markdownHeadingId, outline, parseChunks, parseTaskDocument, buildDiagramPrompt, listDiagrams, listTaskWorld, renderDiagram, diagramReportLink, forgetDiagramDrawings, safeAssetPath, withPanels, setTaskStatus, slackDeepLink, summarize, waitingSignals, watchedReferences } from "./server.ts";
 
 test("Slack refresh updates renamed channels, adds linked channels, and preserves other Markdown", async (t) => {
   const previous = process.env.SLACK_TOKEN;
@@ -310,6 +310,38 @@ test("serves only traversal-safe repository image paths", () => {
   assert.throws(() => safeAssetPath("viewer/public/index.html"), /Invalid asset path/);
   assert.throws(() => safeAssetPath("reference/topic/diagram.pdf"), /Invalid asset path/);
   assert.equal(safeAssetPath("reference/topic/diagram.dot").relative, "reference/topic/diagram.dot");
+});
+
+test("drawn diagrams persist on disk across a restart, and an edit or a new draftably version draws them again", async () => {
+  const previous = config();
+  const work = await mkdtemp(join(tmpdir(), "plan-viewer-draw-"));
+  const count = join(work, "count");
+  const cache = join(ROOT, "tmp", "diagram-cache");
+  const drawer = (version: string) => ["/bin/sh", "-c", `if [ "$1" = --version ]; then echo ${version}; else echo x >> ${count}; echo "<svg>drawn</svg>"; fi`, "sh"];
+  const draws = async () => (await readFile(count, "utf8").catch(() => "")).split("\n").filter(Boolean).length;
+  try {
+    await rm(cache, { recursive: true, force: true });
+    setConfig({ ...previous, diagrams: { command: drawer("1.0.0") } });
+    const [first, again] = await Promise.all([renderDiagram("tasks/TASK-0001/flow.draft"), renderDiagram("tasks/TASK-0001/flow.draft")]);
+    assert.equal(first.trim(), "<svg>drawn</svg>");
+    assert.equal(again, first);
+    assert.equal(await draws(), 1, "two requests at once share one run");
+    forgetDiagramDrawings();
+    assert.equal((await renderDiagram("tasks/TASK-0001/flow.draft")).trim(), "<svg>drawn</svg>");
+    assert.equal(await draws(), 1, "a restarted server reads the drawing from disk");
+    setConfig({ ...previous, diagrams: { command: drawer("1.1.0") } });
+    await renderDiagram("tasks/TASK-0001/flow.draft");
+    assert.equal(await draws(), 2, "a new draftably version draws it again");
+    assert.equal((await readdir(cache)).length, 1, "the older drawing of the file is removed");
+    setConfig({ ...previous, diagrams: { command: ["/bin/sh", "-c", 'if [ "$1" = --version ]; then echo 1.2.0; else echo broken >&2; exit 1; fi', "sh"] } });
+    assert.match(await renderDiagram("tasks/TASK-0001/flow.draft"), /did not draw/);
+    assert.equal((await readdir(cache)).length, 1, "a failure is not kept on disk");
+  } finally {
+    setConfig(previous);
+    forgetDiagramDrawings();
+    await rm(work, { recursive: true, force: true });
+    await rm(cache, { recursive: true, force: true });
+  }
 });
 
 test("Report asks the diagram command for draftably's report link and passes on the link it prints", async () => {
