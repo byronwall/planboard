@@ -11,7 +11,7 @@ import { config, setConfig } from "./public/config.js";
 import { comparePanels, isDiffDiagram, sourceHtml, statementId } from "./public/diagram.js";
 import { taskItems } from "./public/world.js";
 import { parseUpdates, renderUpdates } from "./public/markdown.js";
-import { ROOT, buildCodexPrompt, describeChange, saveHandoffImages, planFocus, buildDocumentCodexPrompt, buildGlobalCodexPrompt, isViewableDocumentPath, listDocuments, watchMarkdownSources, loadDocument, markdownHeadingId, outline, parseChunks, parseTaskDocument, buildDiagramPrompt, listDiagrams, listTaskWorld, renderDiagram, safeAssetPath, withPanels, setTaskStatus, slackDeepLink, summarize, waitingSignals, watchedReferences } from "./server.ts";
+import { ROOT, buildCodexPrompt, describeChange, saveHandoffImages, planFocus, buildDocumentCodexPrompt, buildGlobalCodexPrompt, isViewableDocumentPath, listDocuments, watchMarkdownSources, loadDocument, markdownHeadingId, outline, parseChunks, parseTaskDocument, buildDiagramPrompt, listDiagrams, listTaskWorld, renderDiagram, diagramReportLink, safeAssetPath, withPanels, setTaskStatus, slackDeepLink, summarize, waitingSignals, watchedReferences } from "./server.ts";
 
 test("Slack refresh updates renamed channels, adds linked channels, and preserves other Markdown", async (t) => {
   const previous = process.env.SLACK_TOKEN;
@@ -310,6 +310,21 @@ test("serves only traversal-safe repository image paths", () => {
   assert.throws(() => safeAssetPath("viewer/public/index.html"), /Invalid asset path/);
   assert.throws(() => safeAssetPath("reference/topic/diagram.pdf"), /Invalid asset path/);
   assert.equal(safeAssetPath("reference/topic/diagram.dot").relative, "reference/topic/diagram.dot");
+});
+
+test("Report asks the diagram command for draftably's report link and passes on the link it prints", async () => {
+  const previous = config();
+  try {
+    setConfig({ ...previous, diagrams: { command: ["/bin/sh", "-c", 'echo "Mark the problem and send it here:"; echo "https://draftably.dev/report#s=$(basename "$2")-$3"', "sh"] } });
+    assert.equal(await diagramReportLink("tasks/TASK-0001/flow.draft"), "https://draftably.dev/report#s=flow.draft---no-open");
+    await assert.rejects(diagramReportLink("reference/topic/diagram.dot"), /Not a \.draft diagram/);
+    setConfig({ ...previous, diagrams: { command: ["/bin/sh", "-c", 'echo "Unknown command: report" >&2; exit 1', "sh"] } });
+    await assert.rejects(diagramReportLink("tasks/TASK-0001/flow.draft"), /draftably 0\.25 or later/);
+    setConfig({ ...previous, diagrams: { command: ["/bin/sh", "-c", "echo nothing here", "sh"] } });
+    await assert.rejects(diagramReportLink("tasks/TASK-0001/flow.draft"), /printed no link/);
+  } finally {
+    setConfig(previous);
+  }
 });
 
 test("embeds .draft diagrams as images drawn by the diagram command, and draws a failure as its error", async () => {

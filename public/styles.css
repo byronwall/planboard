@@ -1053,8 +1053,8 @@ button.task-list-id:hover { text-decoration: underline; }
   .chunk-card:nth-child(3) { animation-delay: 70ms; }
   @keyframes settle { from { transform: translateY(7px); filter: blur(2px); } to { transform: none; filter: none; } }
   @keyframes popover-in { from { transform: translate(-50%, calc(-50% - 7px)) scale(.985); opacity: .7; } to { transform: translate(-50%, -50%) scale(1); opacity: 1; } }
-  .image-viewer[open] { animation: image-viewer-in .2s cubic-bezier(.16, 1, .3, 1); }
-  @keyframes image-viewer-in { from { transform: translateY(9px) scale(.992); filter: blur(2px); opacity: .72; } to { transform: none; filter: none; opacity: 1; } }
+  .image-viewer[open] { animation: image-viewer-in .16s cubic-bezier(.16, 1, .3, 1); }
+  @keyframes image-viewer-in { from { transform: translateY(6px); opacity: .72; } to { transform: none; opacity: 1; } }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -3346,6 +3346,7 @@ button.plan-doc-link:hover { background: var(--hover-field); }
    text when zoomed in. Left unpromoted, the browser redraws the vector drawing sharp at every zoom. */
 .image-viewer-main-image.image-viewer-diagram { will-change: auto; border-radius: 8px; background: var(--paper); line-height: 0; }
 .image-viewer-diagram svg { display: block; }
+.image-viewer-diagram [data-href] { cursor: pointer; }
 .image-viewer-diagram [data-id] { transition: opacity 140ms ease, filter 140ms ease; }
 .image-viewer-diagram:has(.is-linked) [data-id]:not(.is-linked):not(:has(.is-linked)) { opacity: .38; }
 .image-viewer-diagram .is-linked { filter: drop-shadow(0 0 3px color-mix(in srgb, var(--action) 70%, transparent)); }
@@ -3425,7 +3426,8 @@ li > .diagram-strip { margin: 6px 0 8px; }
 .diagram-filter:focus { outline: 0; border-color: var(--action); box-shadow: 0 0 0 3px rgba(49, 87, 213, .14); }
 .diagram-filter-key { margin-left: -36px; width: 20px; pointer-events: none; color: var(--muted); text-align: center; font: 600 .68rem/1 ui-monospace, SFMono-Regular, Menlo, monospace; border: 1px solid var(--line); border-radius: 4px; padding: 3px 0; }
 .diagram-filter:focus + .diagram-filter-key, .diagram-filter:not(:placeholder-shown) + .diagram-filter-key { visibility: hidden; }
-.diagram-group { display: grid; gap: 10px; }
+/* Offscreen groups skip layout, so a page-wide relayout (the viewer adding a diagram's fonts) stays cheap with hundreds of cards. */
+.diagram-group { display: grid; gap: 10px; content-visibility: auto; contain-intrinsic-size: auto 420px; }
 .diagram-group-head { min-width: 0; display: flex; align-items: baseline; gap: 14px; }
 .diagram-group-title { min-width: 0; display: flex; align-items: baseline; gap: 8px; overflow: hidden; color: var(--ink); text-decoration: none; }
 .diagram-group-title.markdown-document-link::after { content: none; }

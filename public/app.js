@@ -1166,8 +1166,9 @@ function fitImageViewer() {
   const blockInset = Number.parseFloat(styles.getPropertyValue("--image-fit-block")) || 0;
   const availableWidth = Math.max(1, rect.width - inlineInset);
   const availableHeight = Math.max(1, rect.height - blockInset);
-  // A drawn diagram is vector, so it may grow to fill the stage; raster images stop at their own size.
-  imageViewerState.fitScale = Math.max(.01, Math.min(item?.svg ? 2 : 1, availableWidth / width, availableHeight / height));
+  // A drawn diagram is vector, so it may grow to fill the stage; raster images stop at their own size. A diagram's
+  // placeholder picture fits the same way, so the inline drawing that replaces it lands at the same size.
+  imageViewerState.fitScale = Math.max(.01, Math.min(item?.svg || item?.diagram ? 2 : 1, availableWidth / width, availableHeight / height));
   imageViewerState.scale = imageViewerState.fitScale;
   imageViewerState.isFitView = true;
   imageViewerState.offset = { x: 0, y: 0 };
@@ -1214,7 +1215,7 @@ function renderImageViewer() {
   const source = item.diagram && imageViewerState.showSource;
   if (item.diagram) {
     setOverlayParams({ diagram: item.diagram });
-    if (!item.loaded) loadDiagram(item);
+    if (!item.loaded && !usePrefetchedDiagram(item)) loadDiagram(item);
   }
   const dimensions = item.width && item.height ? `${item.width} × ${item.height}` : "Loading dimensions…";
   elements.imageViewer.innerHTML = `<section class="image-viewer-shell">
@@ -1226,7 +1227,7 @@ function renderImageViewer() {
       </div>
       <div class="image-viewer-controls" aria-label="Image controls">
         ${item.diagram && isDiffDiagram(item.source) ? panelsToggle(item) : ""}
-        ${item.diagram ? `<button class="image-viewer-text" type="button" data-image-action="toggle-source" aria-pressed="${imageViewerState.showSource}" data-tip="Show the .draft source beside the drawing (S)">Source</button><button class="image-viewer-text" type="button" data-image-action="copy-png" data-tip="Copy the drawing as a PNG that carries its source (C)">Copy PNG</button><button class="image-viewer-text image-viewer-edit" type="button" data-image-action="edit-diagram" data-tip="Open ${escapeHtml(item.diagram.split("/").pop())} in the draftably editor; saves redraw here (E)">Edit</button>` : ""}
+        ${item.diagram ? `<button class="image-viewer-text" type="button" data-image-action="toggle-source" aria-pressed="${imageViewerState.showSource}" data-tip="Show the .draft source beside the drawing (S)">Source</button><button class="image-viewer-text" type="button" data-image-action="copy-png" data-tip="Copy the drawing as a PNG that carries its source (C)">Copy PNG</button><button class="image-viewer-text" type="button" data-image-action="report-diagram" data-tip="Report a bad drawing to draftably: opens its report page with this diagram, words hidden, to mark what is wrong (R)">Report</button><button class="image-viewer-text image-viewer-edit" type="button" data-image-action="edit-diagram" data-tip="Open ${escapeHtml(item.diagram.split("/").pop())} in the draftably editor; saves redraw here (E)">Edit</button>` : ""}
         <button type="button" data-image-action="zoom-out" aria-label="Zoom out">−</button>
         <button class="image-viewer-reset" type="button" data-image-action="reset" aria-label="Reset image to fit"><span data-image-zoom>Fit</span><span>Reset</span></button>
         <button type="button" data-image-action="zoom-in" aria-label="Zoom in">+</button>
@@ -3793,8 +3794,11 @@ elements.imageViewer.addEventListener("click", (event) => {
   else if (action === "copy-prompt") askAboutDiagram(true);
   else if (action === "diagram-open") askAboutDiagram(false, true);
   else if (action === "copy-png") copyDiagramPng();
+  else if (action === "report-diagram") reportDiagram();
   else if (action === "panels") setDiagramPanels(event.target.closest("[data-panels]").dataset.panels);
   else if (!imageViewerState.moved) {
+    const link = event.target.closest(".image-viewer-diagram [data-href]");
+    if (link) { openDiagramLink(link.dataset.href); return; }
     // A click (not a drag) on a drawn object scrolls its statement into view.
     const id = event.target.closest(".image-viewer-diagram [data-id]")?.dataset.id;
     const line = id && elements.imageViewer.querySelector(`.draft-line[data-id="${CSS.escape(id)}"]`);
@@ -3939,34 +3943,87 @@ async function copyDiagramSource(button) {
   button.classList.add("is-copied");
 }
 
-// Draws the item inline from the server's SVG and reads its source; re-renders the viewer if it is still showing it.
-// A request that fails or takes over 15 seconds leaves `source` null, which the source pane shows with a Retry.
-async function loadDiagram(item) {
-  item.loaded = true;
+// A diagram's drawing and source, fetched once per open (or on hover over a link to it, so the click finds it ready).
+// A drawing is ready once its fonts are, so it never draws first in a fallback font. A fetch that fails or takes over
+// 15 seconds leaves `source` null, which the source pane shows with a Retry.
+const diagramFetches = new Map();
+const PREFETCH_FOR = 30_000;
+function fetchDiagram(path, panels = imageViewerState.panels) {
+  const key = `${path}|${panels}`;
+  const cached = diagramFetches.get(key);
+  if (cached && Date.now() - cached.at < PREFETCH_FOR) return cached.promise;
   const signal = AbortSignal.timeout(15_000);
-  const [svg, source] = await Promise.all([
-    fetch(`${diagramHref(item.diagram)}&panels=${imageViewerState.panels}&v=${Date.now()}`, { signal }).then((response) => response.text()).catch(() => ""),
-    fetch(`/api/asset?${new URLSearchParams({ path: item.diagram })}`, { signal }).then((response) => response.ok ? response.text() : null).catch(() => null),
-  ]);
-  const drawn = inlineSvg(svg);
+  const entry = { at: Date.now(), result: null };
+  entry.promise = Promise.all([
+    fetch(`${diagramHref(path)}&panels=${panels}&v=${Date.now()}`, { signal }).then((response) => response.text()).catch(() => ""),
+    fetch(`/api/asset?${new URLSearchParams({ path })}`, { signal }).then((response) => response.ok ? response.text() : null).catch(() => null),
+  ]).then(async ([svg, source]) => {
+    const drawn = inlineSvg(svg);
+    await drawn?.fonts;
+    if (!drawn || source === null) diagramFetches.delete(key); // a failure is asked again, not remembered
+    return (entry.result = { drawn, source });
+  });
+  diagramFetches.set(key, entry);
+  return entry.promise;
+}
+
+function applyDiagram(item, { drawn, source }) {
   if (drawn) Object.assign(item, { svg: drawn.html, width: drawn.width, height: drawn.height });
-  const wasDiff = isDiffDiagram(item.source);
   item.source = source;
-  if (elements.imageViewer.open && imageViewerState.items[imageViewerState.index] === item) {
-    // A redraw swaps the drawing and source in place, so zoom, pan, scroll and a half-typed request stay put.
-    const drawing = elements.imageViewer.querySelector(".image-viewer-diagram");
-    const pre = elements.imageViewer.querySelector(".diagram-source pre");
-    if (drawing && item.svg && typeof source === "string" && wasDiff === isDiffDiagram(source)) {
+}
+
+// When a hover already fetched the diagram, the viewer draws it inline on its first render, with no placeholder.
+function usePrefetchedDiagram(item) {
+  const entry = diagramFetches.get(`${item.diagram}|${imageViewerState.panels}`);
+  if (!entry?.result || Date.now() - entry.at >= PREFETCH_FOR) return false;
+  item.loaded = true;
+  applyDiagram(item, entry.result);
+  diagramFetches.delete(`${item.diagram}|${imageViewerState.panels}`);
+  return true;
+}
+
+document.addEventListener("pointerover", (event) => {
+  const trigger = event.target.closest?.("[data-diagram], a[data-diagram-link], .image-viewer-thumbnail.is-diagram");
+  if (!trigger) return;
+  const path = trigger.dataset.diagram || trigger.dataset.diagramLink || imageViewerState.items[Number(trigger.dataset.imageIndex)]?.diagram;
+  const item = imageViewerState.items.find((each) => each.diagram === path);
+  if (path && !(item?.loaded && elements.imageViewer.open)) fetchDiagram(path);
+}, { passive: true });
+
+// Draws the item inline and reads its source, swapping both in place when the viewer still shows it, so zoom, pan,
+// scroll, focus and a half-typed request stay put. `fresh` skips a prefetched copy (a saved file redraws).
+async function loadDiagram(item, { fresh = false } = {}) {
+  item.loaded = true;
+  if (fresh) diagramFetches.delete(`${item.diagram}|${imageViewerState.panels}`);
+  const key = `${item.diagram}|${imageViewerState.panels}`;
+  const result = await fetchDiagram(item.diagram);
+  if (diagramFetches.get(key)?.result === result) diagramFetches.delete(key);
+  const wasDiff = isDiffDiagram(item.source);
+  const hadSource = typeof item.source === "string";
+  applyDiagram(item, result);
+  if (!elements.imageViewer.open || imageViewerState.items[imageViewerState.index] !== item) return;
+  const main = elements.imageViewer.querySelector(".image-viewer-main-image");
+  const pre = elements.imageViewer.querySelector(".diagram-source pre");
+  const sameControls = typeof item.source === "string" && wasDiff === isDiffDiagram(item.source) && (hadSource || !isDiffDiagram(item.source));
+  if (main && item.svg && sameControls) {
+    if (main.classList.contains("image-viewer-diagram")) main.innerHTML = item.svg;
+    else {
+      const drawing = document.createElement("div");
+      drawing.className = "image-viewer-main-image image-viewer-diagram";
+      drawing.setAttribute("role", "img");
+      drawing.setAttribute("aria-label", item.alt);
       drawing.innerHTML = item.svg;
-      if (pre) { const scroll = pre.scrollTop; pre.innerHTML = sourceHtml(item.source); pre.scrollTop = scroll; }
-    } else {
-      const scroll = pre?.scrollTop || 0;
-      renderImageViewer();
-      const next = elements.imageViewer.querySelector(".diagram-source pre");
-      if (next) next.scrollTop = scroll;
+      main.replaceWith(drawing);
     }
-    if (imageViewerState.isFitView) fitImageViewer();
+    if (pre) { const scroll = pre.scrollTop; pre.innerHTML = sourceHtml(item.source); pre.scrollTop = scroll; }
+    updateImageViewerTransform();
+  } else {
+    const scroll = pre?.scrollTop || 0;
+    renderImageViewer();
+    const next = elements.imageViewer.querySelector(".diagram-source pre");
+    if (next) next.scrollTop = scroll;
   }
+  if (imageViewerState.isFitView) fitImageViewer();
 }
 
 // Hovering a drawn object marks its statement, and hovering a statement marks what it draws.
@@ -3989,6 +4046,57 @@ async function openDiagramEditor(path) {
   showNotice(response.ok ? "Opening the draftably editor. Saves redraw the diagram here." : result.error || "Could not open the draftably editor.", !response.ok);
 }
 
+// Report opens draftably's report page on this diagram, words hidden, to mark what is drawn badly and send it. The
+// server builds the link with `draftably report --no-open`; the copy rides after the link's #, so nothing is sent until
+// the page's own Send. The tab opens on the click itself, so a popup blocker lets it through.
+async function reportDiagram() {
+  const item = currentDiagram();
+  const button = elements.imageViewer.querySelector('[data-image-action="report-diagram"]');
+  if (!item || button?.getAttribute("aria-busy") === "true") return;
+  button?.setAttribute("aria-busy", "true");
+  const tab = window.open("", "_blank");
+  try {
+    const response = await fetch("/api/diagram/report", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: item.diagram, panels: imageViewerState.panels }) });
+    const result = await response.json().catch(() => ({}));
+    if (!response.ok || !result.url) throw new Error(result.error || "draftably could not build the report link.");
+    if (tab) { tab.opener = null; tab.location.href = result.url; }
+    else window.open(result.url, "_blank", "noreferrer");
+  } catch (error) {
+    tab?.close();
+    showNotice(error.message, true);
+  } finally {
+    elements.imageViewer.querySelector('[data-image-action="report-diagram"]')?.removeAttribute("aria-busy");
+  }
+}
+
+// A linked object in a drawing (`href=` in its source) opens what it names: a PR, commit, initiative, issue or Slack
+// thread in its in-app overview (over the viewer); a workspace document in the page (closing the viewer); another
+// `.draft` in this viewer; any other URL in a new tab. A relative path starts at the diagram's folder, as draftably writes it.
+function openDiagramLink(href) {
+  if (/^[a-z][\w+.-]*:/i.test(href)) {
+    const target = /^https?:/i.test(href) ? inAppTarget({ href, dataset: {} }) : null;
+    if (target) target.open();
+    else window.open(href, "_blank", "noreferrer");
+    return;
+  }
+  const from = currentDiagram()?.diagram || "";
+  const url = new URL(href, `https://workspace/${from.split("/").slice(0, -1).map(encodeURIComponent).join("/")}/`);
+  const path = decodeURIComponent(url.pathname.slice(1)).replace(/:\d+(?::\d+)?$/, "");
+  const anchor = decodeURIComponent(url.hash.slice(1));
+  if (path.endsWith(".draft")) {
+    const index = imageViewerState.items.findIndex((item) => item.diagram === path);
+    if (index >= 0) return selectImageViewerItem(index);
+    imageViewerState.items.push({ diagram: path, src: diagramHref(path), alt: state.diagrams?.find((diagram) => diagram.path === path)?.title || path.split("/").pop().replace(/\.draft$/, ""), group: "" });
+    return selectImageViewerItem(imageViewerState.items.length - 1);
+  }
+  if (state.documents.some((doc) => doc.path === path)) {
+    closeImageViewer(false);
+    selectDocument(path, { historyMode: "push", anchor });
+    return;
+  }
+  showNotice(`${path} is not a file in this workspace.`, true, { description: "The diagram links to a path outside it. Give the link a URL, or set link-base in the diagram's config line." });
+}
+
 // A saved `.draft` or image redraws every picture of it on the page (embeds, thumbnails, inspectors, the image
 // viewer's rail and stage); views rendered later ask for the new version.
 function refreshDiagram(path) {
@@ -3998,8 +4106,9 @@ function refreshDiagram(path) {
     if (itemPath !== path) continue;
     item.src = item.diagram ? diagramHref(path) : assetHref(path);
     if (!item.diagram) continue;
-    if (item === currentDiagram() && elements.imageViewer.open) loadDiagram(item);
+    if (item === currentDiagram() && elements.imageViewer.open) loadDiagram(item, { fresh: true });
     else item.loaded = false;
+    for (const key of diagramFetches.keys()) if (key.startsWith(`${path}|`)) diagramFetches.delete(key);
   }
 }
 elements.imageViewer.addEventListener("wheel", (event) => {
@@ -4092,6 +4201,7 @@ function imageViewerKeydown(event) {
   else if (key === "e" && currentDiagram() && !(event.metaKey || event.ctrlKey || event.altKey)) openDiagramEditor(currentDiagram().diagram);
   else if (key === "d" && currentDiagram() && !(event.metaKey || event.ctrlKey || event.altKey)) focusDiagramAsk();
   else if (key === "c" && currentDiagram() && !(event.metaKey || event.ctrlKey || event.altKey)) copyDiagramPng();
+  else if (key === "r" && currentDiagram() && !(event.metaKey || event.ctrlKey || event.altKey)) reportDiagram();
   else if (key === "l" && isDiffDiagram(currentDiagram()?.source) && !(event.metaKey || event.ctrlKey || event.altKey)) setDiagramPanels(DIFF_LAYOUTS[(DIFF_LAYOUTS.findIndex(([layout]) => layout === (imageViewerState.panels || comparePanels(currentDiagram().source))) + 1) % DIFF_LAYOUTS.length][0]);
   else return;
   event.preventDefault();

@@ -11,7 +11,7 @@ const WRITES = [
   "[data-set-status]", "[data-outbound-action]", "[data-setting]", "[data-setup-reset]", "[data-setup-prompt-reset]",
   "[data-code-run]", "[data-code-stop-run]", "[data-code-checkout]", "[data-code-remove]", "[data-code-add-repo]",
   "[data-slack-sync]", "[data-issue-refresh]",
-  "[data-image-action=copy-prompt]", "[data-image-action=diagram-open]", "[data-image-action=edit-diagram]",
+  "[data-image-action=copy-prompt]", "[data-image-action=diagram-open]", "[data-image-action=edit-diagram]", "[data-image-action=report-diagram]",
 ].join(",");
 
 function markWrites() {

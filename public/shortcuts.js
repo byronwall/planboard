@@ -146,6 +146,7 @@ export const OVERLAY_SHORTCUTS = {
     { keys: ["E"], label: "Edit the diagram" },
     { keys: ["D"], label: "Ask about the diagram", hint: "Enter saves a note, ⌘Enter opens the draft now" },
     { keys: ["C"], label: "Copy the diagram as PNG" },
+    { keys: ["R"], label: "Report a bad drawing to draftably", hint: "opens its report page with the words hidden" },
     { keys: ["L"], label: "Cycle a before/after diagram’s layout" },
     { keys: ["↓", "↑"], label: "In the rail’s filter: next / previous match", hint: "Enter shows the first match; Esc clears it" },
   ] },

@@ -1027,6 +1027,26 @@ export async function renderDiagram(requested: string, panels = "") {
   return svg;
 }
 
+// The link to draftably's report page for a bad drawing, from `draftably report --no-open`: the file with its words
+// hidden rides after the link's #, so nothing leaves this machine until the reader sends it from that page. A diff
+// diagram is reported as the viewer draws it (inline or in panels).
+export async function diagramReportLink(requested: string, panels = "") {
+  const asset = safeAssetPath(requested);
+  if (extname(asset.relative) !== ".draft") throw Object.assign(new Error("Not a .draft diagram."), { status: 400 });
+  const [command, ...args] = config().diagrams.command;
+  let stdout = "";
+  try {
+    ({ stdout } = await withDiagramFile(asset.absolute, panels, (file) => promisify(execFile)(command, [...args, "report", file, "--no-open"], { cwd: dirname(asset.absolute), maxBuffer: 8 * 1024 * 1024, timeout: 30_000 })));
+  } catch (error: any) {
+    const message = error.code === "ENOENT" ? `${command} is not installed: npm install -g draftably`
+      : String(error.stderr || error.message || "draftably could not build the report link.").trim().split("\n")[0];
+    throw new Error(/unknown command/i.test(message) ? `${message} (Report needs draftably 0.25 or later: npm install -g draftably)` : message);
+  }
+  const link = stdout.split("\n").map((line) => line.trim()).filter((line) => /^https?:\/\/\S+$/.test(line)).at(-1);
+  if (!link) throw new Error(`${command} report printed no link; Report needs draftably 0.25 or later (npm install -g draftably).`);
+  return link;
+}
+
 const escapeXml = (value: string) => value.replace(/[&<>"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[char]!);
 
 // Every open step of every unfinished task, highest priority first (the Steps page, the Today lead and `planboard next`).
@@ -1054,7 +1074,7 @@ const chatThreads = createChatThreads();
 const readSession = createSessionReader();
 const sessionNotes = createSessionNotes(ROOT);
 
-const READ_ONLY_POSTS = new Set(["/api/link-metadata", "/api/diagram/copy", "/api/diagram/open", "/api/open-slack", "/api/issues/fetch", "/api/session-notes/prompt"]);
+const READ_ONLY_POSTS = new Set(["/api/link-metadata", "/api/diagram/copy", "/api/diagram/open", "/api/diagram/report", "/api/open-slack", "/api/issues/fetch", "/api/session-notes/prompt"]);
 
 export async function handleRequest(request: IncomingMessage, response: ServerResponse) {
   // A write may change what the cached indexes hold; drop them before and after it, ahead of the file events. A few
@@ -1143,6 +1163,14 @@ export async function handleRequest(request: IncomingMessage, response: ServerRe
         return json(response, 500, { error: String(error.stderr || error.message || "draftably could not copy the drawing.").trim().split("\n")[0] });
       }
       return json(response, 200, { copied: true });
+    }
+    if (request.method === "POST" && url.pathname === "/api/diagram/report") {
+      const body = await readJson(request);
+      try {
+        return json(response, 200, { url: await diagramReportLink(String(body.path || ""), String(body.panels || "")) });
+      } catch (error: any) {
+        return json(response, error.status || 500, { error: error.message });
+      }
     }
     // Opens the draftably editor on the file (it reuses a running one for the folder and opens the browser itself).
     if (request.method === "POST" && url.pathname === "/api/diagram/open") {

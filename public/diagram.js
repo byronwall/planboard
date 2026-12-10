@@ -2,12 +2,24 @@
 import { escapeHtml } from "./markdown.js";
 
 // The server draws the SVG with draftably; it is placed inline (so hover can link it to the source), minus anything
-// that could run. Returns the markup and its intrinsic size.
+// that could run. Returns the markup, its intrinsic size, and `fonts`, a promise that settles once its fonts can draw.
 export function inlineSvg(text) {
   const doc = new DOMParser().parseFromString(text, "image/svg+xml");
   const svg = doc.documentElement;
   if (svg.nodeName !== "svg") return null;
   for (const node of svg.querySelectorAll("script, foreignObject, iframe, metadata")) node.remove();
+  const fonts = hoistFonts(svg);
+  // A linked object (`href=` in the source) keeps its target as data, so a click never navigates the page; the viewer
+  // opens it (an in-app overview, a workspace document or diagram, or a new tab) and the hover tip names it.
+  for (const link of svg.querySelectorAll("a")) {
+    const href = link.getAttribute("href") || link.getAttribute("xlink:href") || "";
+    link.removeAttribute("href");
+    link.removeAttribute("xlink:href");
+    link.removeAttribute("target");
+    if (!href || /^\s*javascript:/i.test(href)) continue;
+    link.setAttribute("data-href", href);
+    link.setAttribute("data-tip", href);
+  }
   // SVG <title> elements show as native browser tooltips on hover; the diagram's own title stays as its accessible name.
   const name = svg.querySelector(":scope > title")?.textContent.trim();
   if (name && !svg.hasAttribute("aria-label")) svg.setAttribute("aria-label", name);
@@ -21,7 +33,41 @@ export function inlineSvg(text) {
   const box = svg.getAttribute("viewBox")?.split(/[\s,]+/).map(Number);
   const width = Number(svg.getAttribute("width")) || box?.[2] || 800;
   const height = Number(svg.getAttribute("height")) || box?.[3] || 600;
-  return { html: new XMLSerializer().serializeToString(svg), width, height };
+  return { html: new XMLSerializer().serializeToString(svg), width, height, fonts };
+}
+
+// draftably embeds its fonts in every drawing as `@font-face` rules. Left in an inline `<style>`, each insert and removal
+// of the drawing changes the page's font set, and the browser lays out the whole page again (about 350 ms on the
+// Diagrams page, on every open, redraw and close). The rules are moved to `document.fonts` once per face instead, where
+// they stay, so the next drawing that uses the same face costs nothing.
+const addedFonts = new Map();
+function hoistFonts(svg) {
+  const loads = [];
+  for (const style of svg.querySelectorAll("style")) {
+    const rest = style.textContent.replace(/@font-face\s*\{([^}]*)\}/g, (rule, body) => { loads.push(addFont(body)); return ""; });
+    if (rest.trim()) style.textContent = rest;
+    else style.remove();
+  }
+  return Promise.all(loads);
+}
+
+function addFont(body) {
+  const family = body.match(/font-family:\s*(['"]?)([^;'"]+)\1/)?.[2]?.trim();
+  const src = body.match(/src:\s*(url\([^)]*\)[^;]*)/)?.[1];
+  if (!family || !src || !globalThis.FontFace || !globalThis.document?.fonts) return Promise.resolve();
+  const weight = body.match(/font-weight:\s*([^;]+)/)?.[1]?.trim() || "normal";
+  const style = body.match(/font-style:\s*([^;]+)/)?.[1]?.trim() || "normal";
+  const key = `${family}|${weight}|${style}`;
+  if (!addedFonts.has(key)) {
+    try {
+      const face = new FontFace(family, src, { weight, style });
+      document.fonts.add(face);
+      addedFonts.set(key, face.load().catch(() => {}));
+    } catch {
+      addedFonts.set(key, Promise.resolve());
+    }
+  }
+  return addedFonts.get(key);
 }
 
 // A diff diagram: `draftably compare` output, with `+ - ~` change marks or a `compare` line that draws them as panels.
