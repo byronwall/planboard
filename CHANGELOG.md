@@ -1,5 +1,64 @@
 # planboard
 
+## 0.3.0
+
+### Minor Changes
+
+- a8e5ebd: Activity is one feed of what happened across your tasks: each document once with its save count, diagrams, the chats you asked for, PRs, issues and Slack, with agent working files folded into one row per burst. The five most recently active tasks get git-graph lanes, and a Task picker (T) with activity strips filters the page to one task.
+- bd7ce84: C now drafts about what you have selected on every page: the task on Tasks, the step on Steps, the PR, worktree or commit on Code, the initiative, issue or Slack thread you picked, any Activity row, and the overview open on top (PR, issue, Slack thread, initiative, step, session). The draft names the item and carries the task it belongs to, and Enter saves it as a note on that task.
+- d6dcaaa: Diagram viewer: Report (R) opens draftably's report page on the open diagram, linked boxes open their PR, issue, document or diagram in the app, and diagrams open without the page stalling or growing into place.
+- c8ab6be: Lint refuses an unsent outbound draft whose outgoing text names workspace-only things (task and step IDs, workspace and home paths), and accepts a github-issue outbound kind.
+- 53af963: Outbound drafts can use one workspace approve command (`outbound.approve`) for Approve and send, so an approval given in an agent chat runs the same steps; `planboard follow-up` saves a finished step's follow-through note, and the note says whether the approval came from the viewer or chat.
+- 9b8f852: Tasks: a narrower list without the Project column or grouping, a 3d range of the last three working days as the default, a hover card on activity strips that says what each tick was, and a quieter inspector (one-line Steps header and updates, no rules between sections).
+- ac0f2c0: Tasks: an Activity column draws each task's saves, working files and chats across Today, 7d or 30d and sorts by them; Updated shows the last touch as "12m ago"; the list opens ungrouped, newest touch first, keeps its sort in the URL, and J/K walk it. Activity opens on 7 days, its task picker's strip follows the range and shows every touch, and Show all loads every row. The world view is gone.
+- cb4f572: Tasks: one line per task with a status mark by the ID, a wider inspector on wide monitors that keeps its scroll when the list redraws, and an inspector with Activity, Documents and Referenced in ranked newest first and capped with Show N more.
+- 84f02c1: Tasks: Only touched (on by default) lists just the tasks with activity in the window; an Events view draws each strip as one block per touch; a click pins a strip's hover card so its rows open, and working files fold into one quiet row.
+- 4c508d2: The Code page shows your own review of every PR: a Your review column (ready to send, draft, new commits since you reviewed, or your verdict), a Your reviews filter, and a click that peeks the review draft with Approve and send.
+
+### Patch Changes
+
+- e7f8ad5: A favorite of the open page no longer lights up beside that page's button or day row; the rail marks one row as current.
+- e07478a: A link to an image, such as a screenshot named in a table cell, opens in the image viewer instead of a new tab, with every image the document shows or links to in its rail.
+- 00d6a31: Activity: every row's title opens a hover card that previews its inspector panel, so most rows need no click.
+- dac8fc0: Activity: hover cards are built for each kind of row: rendered changed sections and front-matter facts for documents, review state, size and description for PRs, latest updates for tasks, your messages for chats, and the drawing for diagrams.
+- f32c968: Activity moves to A and Tasks to V. The ? guide lists every overview's keys and opens over an overview with its keys first.
+- 97a3b9a: Activity: the hover card opens from anywhere on a row, not only its title.
+- 17a087c: Activity: the task key button no longer shows a tooltip; the row hover card is the preview.
+- 8ff0f1a: Activity: the task picker moves to S (T is Today's plan again), completed tasks hide by default with U to show them, the picker lists every task with its status, hovering a You asked row shows your message, and one click anywhere on a row selects it. Every keyboard shortcut now lives in one registry, and the ? guide lists the open page's keys first.
+- 46fd4ab: Activity: the You asked card opens while the pointer is still moving, the list appears whole once every source has loaded instead of rows flying in, and the toolbar and sidebar no longer jump on load.
+- e6d1edd: Activity: the You asked hover card sits right of the pointer and follows it, opens only on real pointer movement, and the selected chat shows your first and latest messages in full in the inspector.
+- 1d3c097: Bold and italic around links now render instead of showing their asterisks (`**[label](url).**`, `**Primary: [label](url)**`), along with strikethrough, `_em_`, escaped asterisks and bold that wraps across a list item's lines; day rows, outlines and step titles drop the markers too.
+- e6b0d82: Chat Threads no longer lists Codex threads as running background tasks after their commands have exited.
+- 27aa329: Check workspace draft readiness before recording approval
+- f8ccc28: Code page: a PR that requests your review and has none from you yet shows a quiet + Review in the Your review column, which saves your review move for that PR as an Up next note or drafts it in the agent app.
+- 142dc2b: Code page: a PR whose author asked you to review again after you requested changes shows as your review, not Changes requested.
+- 119d99b: Code page: a review note saved from + Review keeps showing Note queued when a refresh that started before the save comes back without it.
+- d3deacf: Code page: once + Review has saved a review note for a PR, the Your review cell shows Note queued with how long it has waited, instead of + Review, until an agent writes the draft or the note is marked done.
+- b976317: Code page PR rows are narrower so the table fits beside the inspector: Discuss stays on the row and the other review skills and open actions move into a ⋯ menu, labels sit after the title, O opens your review, and a review peek buried under the PR overview comes back on top when clicked.
+- e4e51e8: Code view: a Ready to merge filter shows open PRs that are approved, not drafts, free of conflicts, green, and not waiting on a stack parent.
+- abf5394: Code view: Review requested no longer counts or lists draft PRs that still carry your review request; they show as a muted +N draft beside the count and stay in All.
+- 82f9e2d: Code view: the PR filters' counts (All, Review requested, Failing CI, Ready to merge) follow the search, author, repository and other filters already set.
+- 0d9a9c2: Code view: toggling a PR filter, the author or the search no longer moves the toolbar or resizes the table's columns.
+- ea741ab: Commit lists in the PR and worktree overviews and the Code and Activity inspectors are one trail: base branch at the top, commits oldest to newest with author avatars and sizes, branch head at the bottom. The PR overview always says Draft or Ready for review, and its Linked list groups each task's documents under the task.
+- 5e502ef: Diagram viewer: a click on a linked box, or on a link in a footnote, note or label, follows the link again; a drag that starts on one still pans.
+- 04cc180: Diagram viewer: relative links open their document again after you pick a diff layout (Inline, Side by side, Stacked); a diagram that isn't a diff is always drawn from its own file, and a link that isn't a file from the diagram's folder is tried from the workspace root.
+- ed0a765: Diagrams keep their drawings in tmp/diagram-cache/, so after a restart the Diagrams page and embeds load from disk instead of running draftably again.
+- 1d2d256: Every keyboard key in the app is one keycap style with full-size ⌘ and arrow glyphs. The keyboard guide opens on App-wide, with every page and overview in its rail and their keys in two columns that fit without scrolling.
+- aa65cdf: In the keyboard guide, clicking an App-wide row does what its key does.
+- f9145e0: Inspector panes beside a list fit in the window below their top edge and scroll on their own, instead of running off the bottom until the page is scrolled.
+- d69a3c8: Linked (on a PR) and In planning (on an issue) put the canonical task first, rank the rest by latest edit and show 8 at a time; hovering a row shows the sections that mention the PR or issue, each one click from opening the document there. Opening a peeked document keeps the section you scrolled to.
+- 927f27d: Live updates no longer drop a text selection: redraws wait while text is selected and run once it clears.
+- 816fe15: Live updates no longer pull you back to the page you just left: a refresh that finishes after you open another document is dropped, and of two quick opens the last one shows.
+- 9d35dec: Live updates redraw only the document sections that changed, so selection, focus, open panels and find matches elsewhere survive an agent's edits; a changed section holding your selection waits until you clear it.
+- fc1a867: Outbound pr-comment drafts show their GitHub verdict (Approval, Request changes, Comment review or plain comment) as a chip and name it on the send button.
+- f7edb7b: planboard task explains a task file whose front matter it can't read yet (a reserved stub) instead of crashing.
+- 1a8ba2a: Tasks: an activity strip's hover card names the nearest touches before and after the pointer, with how far away they are, so landing between ticks still says what is close.
+- c55f115: Tasks: the inspector stops at 640px, Waiting on reads at the inspector's size, the toolbar fits on one line, and a pinned activity card can Show earlier and Show later to scroll a task's whole history.
+- 98d8e7d: The keyboard guide is a fixed-size dialog with a rail of pages and overviews, a filter, clearer keycaps, and Keyboard shortcuts in ⌘K.
+- a409148: The PR and worktree overviews' commit lists show each commit's author avatar and the lines it added and removed.
+- 6b691d0: The rail marks only the open page as current: a day you visited no longer stays highlighted beside Code, Steps or another page.
+- 72aa935: The viewer and planboard lint skip a repository copied into a task folder (any folder that holds .git), and lint names the tmp/tasks/ path to move it to.
+
 ## 0.2.0
 
 ### Minor Changes
