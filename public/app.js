@@ -823,11 +823,40 @@ function stripCardHtml({ id, axis, list, lo, hi, at }, pinned) {
     if (event.label.endsWith(".draft")) return `data-task-diagram="${escapeHtml(event.label)}"`;
     return /\.(md|txt)$/.test(event.label) && state.documents.some((doc) => doc.path === event.label) ? `data-task-peek="${escapeHtml(event.label)}"` : "";
   };
-  const row = (group, extra = "") => {
+  const row = (group, extra = "", fact = "") => {
     const attr = pinned ? openAttr(group.event) : "";
     const tag = attr ? "button" : "div";
-    return `<${tag}${tag === "button" ? ' type="button"' : ""} class="strip-card-row is-${group.event.kind}${extra}" ${attr}>${glyph(iconOf(group.event))}<span>${escapeHtml(nameOf(group.event))}</span><em>${group.count > 1 ? `×${group.count} · ` : ""}${escapeHtml(rowTime(group.last))}</em></${tag}>`;
+    return `<${tag}${tag === "button" ? ' type="button"' : ""} class="strip-card-row is-${group.event.kind}${extra}" ${attr}>${glyph(iconOf(group.event))}<span>${escapeHtml(nameOf(group.event))}</span><em>${fact || `${group.count > 1 ? `×${group.count} · ` : ""}${escapeHtml(rowTime(group.last))}`}</em></${tag}>`;
   };
+  // With fewer than three things under the pointer (often none, between ticks), the card also names the nearest
+  // touches either side, so landing between ticks still says what is close: later ones above, earlier ones below,
+  // each with how far away it is. The very nearest comes first whatever it is; the next is the nearest document or
+  // chat, since a working file says less.
+  const nearby = (from, step, limit) => {
+    const out = [];
+    const seen = new Set();
+    for (let i = from; i >= 0 && i < list.length && out.length < limit; i += step) {
+      const event = list[i];
+      const key = `${event.what}:${event.label}`;
+      if (seen.has(key) || (out.length && event.what === "save" && event.kind === "work")) continue;
+      seen.add(key);
+      out.push(event);
+    }
+    return out;
+  };
+  const gap = (ms) => { const minutes = Math.max(1, Math.round(ms / 60_000)); return minutes < 60 ? `${minutes}m` : minutes < 48 * 60 ? `${Math.round(minutes / 60)}h` : `${Math.round(minutes / 1440)}d`; };
+  const shownGroups = all.filter((group) => !isWork(group)).length + (all.some(isWork) ? 1 : 0);
+  let laterRows = "";
+  let earlierRows = "";
+  if (shownGroups < 3) {
+    const want = Math.max(1, Math.ceil((4 - shownGroups) / 2));
+    const [edgeFrom, edgeTo] = near.length ? [from, to] : [at, at];
+    const context = (event, word, ms) => row({ event, count: 1, last: event.at }, " is-context", `${gap(ms)} ${word} · ${escapeHtml(clock(event.at))}`);
+    const later = nearby(hi, 1, want);
+    const earlier = nearby(lo - 1, -1, want);
+    if (later.length) laterRows = `<div class="strip-card-label">Next →</div>${later.map((event) => context(event, "later", event.at - edgeTo)).join("")}`;
+    if (earlier.length) earlierRows = `<div class="strip-card-label">← Before</div>${earlier.map((event) => context(event, "earlier", edgeFrom - event.at)).join("")}`;
+  }
   const cap = pinned ? Infinity : 8;
   let body = main.slice(0, cap).map((group) => row(group)).join("");
   if (main.length > cap) body += `<div class="strip-card-more">+ ${main.length - cap} more · click to pin the card</div>`;
@@ -842,7 +871,7 @@ function stripCardHtml({ id, axis, list, lo, hi, at }, pinned) {
   // Newest first, so later touches come in at the top and earlier ones at the bottom, STRIP_STEP at a time.
   const later = pinned && hi < list.length ? `<button type="button" class="strip-card-reach" data-strip-reach="later">Show later <span>${list.length - hi}</span></button>` : "";
   const earlier = pinned && lo > 0 ? `<button type="button" class="strip-card-reach" data-strip-reach="earlier">Show earlier <span>${lo}</span></button>` : "";
-  return `<div class="strip-card-head"><b>${escapeHtml(stretch)}</b><span>${near.length ? `${near.length} touch${near.length === 1 ? "" : "es"}` : "nothing here"}</span>${close}</div>${later}${body}${earlier}`;
+  return `<div class="strip-card-head"><b>${escapeHtml(stretch)}</b><span>${near.length ? `${near.length} touch${near.length === 1 ? "" : "es"}` : "nothing here"}</span>${close}</div>${later}${laterRows}${body ? `${laterRows || earlierRows ? '<div class="strip-card-label">Here</div>' : ""}${body}` : ""}${earlierRows}${earlier}`;
 }
 const STRIP_STEP = 25;
 function stripCard(strip, clientX, pinned = false, reach = null) {

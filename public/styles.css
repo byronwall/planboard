@@ -4667,3 +4667,7 @@ button.strip-card-row:focus-visible, .strip-card-close:focus-visible { outline: 
 @media (hover: hover) { .strip-card-reach:hover { background: var(--quiet-field); } }
 .strip-card-reach:active { background: var(--line); }
 .strip-card-reach:focus-visible { outline: 2px solid var(--action); outline-offset: -2px; }
+/* Nearest touches either side of an empty or sparse spot, labelled by direction and a little quieter. */
+.strip-card-label { margin: 4px 0 1px; color: var(--quiet-text); font-size: .66rem; font-weight: 600; }
+.strip-card-head + .strip-card-label { margin-top: 0; }
+.strip-card-row.is-context > span { color: var(--body-ink); }
