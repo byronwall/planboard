@@ -814,11 +814,12 @@ button.tip-row:focus-visible { outline: 2px solid rgba(49, 87, 213, .35); outlin
 @container (min-width: 1000px) { .task-browser { grid-template-columns: minmax(0, 1fr) minmax(340px, 420px); } .task-detail { display: block; } }
 /* The Tasks page uses a wide monitor, as Activity does: the list stops at a readable width and the inspector takes the rest. */
 .tasks-page:has(> [data-tasks-browser]) { max-width: none; }
-/* The list stops at 1040px, where a title still reads in about 50 characters; the inspector takes the rest. */
-@container (min-width: 1000px) { .task-browser[data-tasks-browser] { grid-template-columns: minmax(0, 1040px) minmax(380px, 1fr); } }
-.task-index-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 28px; margin: 0 0 8px 2px; }
+/* The list stops at 1040px, where a title still reads in about 50 characters; the inspector grows to 640px beside it
+   and no further, and a very wide window leaves the rest empty on the right. */
+@container (min-width: 1000px) { .task-browser[data-tasks-browser] { grid-template-columns: minmax(0, 1040px) minmax(380px, 640px); } }
+.task-index-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 10px; min-height: 28px; margin: 0 0 8px 2px; }
 .task-index-tools .show-done { margin: 0; white-space: nowrap; }
-.task-index-tools .task-filter { flex: 1 1 160px; max-width: 320px; }
+.task-index-tools .task-filter { flex: 1 1 140px; max-width: 280px; }
 .task-index-tools .code-segment button { height: 26px; }
 .task-table tbody tr.task-group-row { cursor: default; }
 .task-group-row th { padding: 16px 8px 6px; }
@@ -886,10 +887,9 @@ button.task-list-id:hover { text-decoration: underline; }
 .task-detail .ref-row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-detail .ref-row code { flex: none; color: var(--action-ink); font: 650 .7rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
 .task-detail .ref-row::after { content: none; }
-.task-detail-waiting ul { margin: 0; padding: 0; list-style: none; }
+.task-detail-waiting ul { margin: 0; padding: 0; list-style: none; font-size: .8rem; }
 .task-detail-checkin { margin: 0 0 4px; color: var(--muted); font-size: .76rem; }
 .task-detail-checkin strong { color: var(--ink); font-weight: 650; }
-.task-detail .waiting-item span { white-space: normal; }
 .task-detail .waiting-item em { flex: none; margin-left: auto; color: var(--muted); font-size: .7rem; font-style: normal; }
 .task-detail .waiting-item em[data-tone="done"] { color: var(--success-ink); }
 .task-detail .waiting-item em[data-tone="closed"] { color: #8a2f2f; }
@@ -4659,3 +4659,11 @@ button.strip-card-row:active, .strip-card-close:active { background: var(--line)
 button.strip-card-row:focus-visible, .strip-card-close:focus-visible { outline: 2px solid var(--action); outline-offset: -2px; }
 /* Steps keeps one width whatever rows a filter or range leaves, so Title never moves. */
 [data-tasks-browser] .task-table th.task-col-steps { width: 128px; min-width: 128px; }
+.task-index-tools .task-strip-view { display: grid; place-items: center; width: 28px; padding: 0; }
+.task-strip-view svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+/* Show later / Show earlier in a pinned strip card. */
+.strip-card-reach { display: flex; gap: 6px; width: calc(100% + 12px); min-height: 24px; margin: 2px -6px; padding: 0 6px; border: 0; border-radius: 6px; background: none; color: var(--action-ink); font: inherit; font-size: .72rem; font-weight: 600; text-align: left; cursor: pointer; align-items: center; }
+.strip-card-reach span { color: var(--quiet-text); font-weight: 500; font-variant-numeric: tabular-nums; }
+@media (hover: hover) { .strip-card-reach:hover { background: var(--quiet-field); } }
+.strip-card-reach:active { background: var(--line); }
+.strip-card-reach:focus-visible { outline: 2px solid var(--action); outline-offset: -2px; }

@@ -1,6 +1,6 @@
 import { waitsOnMyReview } from "./review-scope.js";
 import { contextScore, fuzzyChunks, searchDocuments, searchPrs, termMatch, textScore } from "./search.js";
-import { isSettled, renderActions, renderWorkGraph, showDoneToggle, workDiagnostics, workStatusIcon, workStatusLabel } from "./actions.js";
+import { isSettled, renderActions, renderWorkGraph, workDiagnostics, workStatusIcon, workStatusLabel } from "./actions.js";
 import { applyLinkMetadata, collectLinks, documentFolder, metadataKey, mountReferenceRow, openDocumentFolder, renderDock, selectDocumentSort, selectDockSource, taskDocumentSequence, toggleDocumentNested, updateDocumentBrowser } from "./dock.js";
 import { GLYPHS } from "./icons.js";
 import { enhanceTable } from "./table-viewer.js";
@@ -618,7 +618,7 @@ function renderTasksPage() {
   const rangeTips = { day: "Since 7am", work: "The last 3 working days; Saturday and Sunday are left out", week: "The last 7 days", month: "The last 30 days" };
   const ranges = Object.entries(TASK_RANGES).map(([id, label]) => `<button type="button" data-task-range="${id}" aria-pressed="${taskRange === id}" data-tip="${rangeTips[id]}">${label}</button>`).join("");
   const [from, to] = windowLabels(touches().span);
-  const views = [["time", "Time", "Each strip on a time axis"], ["events", "Events", "One block per touch, quiet stretches left out"]].map(([id, label, tip]) => `<button type="button" data-task-strip="${id}" aria-pressed="${taskStripView === id}" data-tip="${tip}">${label}</button>`).join("");
+  const views = [["time", "clock", "Time: each strip on a time axis"], ["events", "square-stack", "Events: one block per touch, quiet stretches left out"]].map(([id, icon, tip]) => `<button type="button" class="task-strip-view" data-task-strip="${id}" aria-pressed="${taskStripView === id}" aria-label="${tip.split(":")[0]}" data-tip="${tip}">${glyph(icon)}</button>`).join("");
   const touchedToggle = `<label class="show-done" data-tip="${escapeHtml(`Hide tasks with no save, working file or chat ${rangeWords(taskRange)}${quiet ? ` (${quiet} hidden)` : ""}; a due check-in always shows`)}"><input type="checkbox" data-task-touched${taskTouchedOnly ? " checked" : ""}> Only touched</label>`;
   // One line per task: status mark, ID, title (cut with an ellipsis; the inspector has it in full), then the facts.
   const row = (doc) => `<tr data-select-task="${escapeHtml(doc.path)}" aria-selected="${doc.path === selectedTaskPath}"${isSettled(doc.task.status) ? ' class="is-done"' : ""}>
@@ -638,7 +638,7 @@ function renderTasksPage() {
     : "No unfinished tasks found.";
   // The inspector stays the same element across redraws (a live update, a sort, a filter), so it keeps its scroll;
   // only the list is drawn again.
-  const index = `<div class="task-index"><div class="task-index-tools"><label class="code-filter task-filter"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.search}</svg><input type="search" data-task-filter placeholder="Filter  (F)" value="${escapeHtml(taskQuery)}" spellcheck="false" autocomplete="off" aria-label="Filter tasks"></label><span class="code-group-pick"><span class="plan-group-label">Group</span><div class="code-segment">${segment}</div></span><span class="code-group-pick"><span class="plan-group-label">Activity</span><div class="code-segment">${ranges}</div></span><div class="code-segment" aria-label="Strip view">${views}</div>${touchedToggle}${settled ? showDoneToggle(settled, `data-show-done-tasks${showDoneTasks ? " checked" : ""}`) : ""}</div>${tasks.length ? `<table class="task-table">
+  const index = `<div class="task-index"><div class="task-index-tools"><label class="code-filter task-filter"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.search}</svg><input type="search" data-task-filter placeholder="Filter  (F)" value="${escapeHtml(taskQuery)}" spellcheck="false" autocomplete="off" aria-label="Filter tasks"></label><span class="code-group-pick"><span class="plan-group-label">Group</span><div class="code-segment">${segment}</div></span><span class="code-group-pick"><span class="plan-group-label">Activity</span><div class="code-segment">${ranges}</div></span><div class="code-segment" aria-label="Strip view">${views}</div>${touchedToggle}${settled ? `<label class="show-done" data-tip="Completed and deferred tasks, below the open ones"><input type="checkbox" data-show-done-tasks${showDoneTasks ? " checked" : ""}> Show ${settled} done</label>` : ""}</div>${tasks.length ? `<table class="task-table">
       <thead><tr>${taskSortHeader("status", `${glyph("circle-dot")}<span class="sr-only">Status</span>`)}${taskSortHeader("id", "ID")}${taskSortHeader("title", "Task")}${taskSortHeader("steps", "Steps")}${taskSortHeader("contents", "Contents")}${taskSortHeader("activity", "Activity", `<span class="task-strip-axis">${escapeHtml(from)} → ${escapeHtml(to)}</span>`)}${taskSortHeader("updated", "Updated")}</tr></thead>
       <tbody>${body}</tbody>
     </table>` : `<p class="task-empty">${empty}</p>`}</div>`;
@@ -658,7 +658,7 @@ function waitingSection(task, path) {
   if (task.status !== "waiting") return "";
   const items = [...(waitingSignals[path] || [])].sort((a, b) => b.moved - a.moved);
   const date = `<p class="task-detail-checkin">Check in <strong>${escapeHtml(formatDate(task.checkIn))}</strong>${task.checkInDerived ? " · a week after its last update" : ""}</p>`;
-  const rows = items.map((item) => `<li><a class="ref-row waiting-item${item.moved ? " is-moved" : ""}" href="${escapeHtml(item.href)}" target="_blank" rel="noreferrer"><code>${escapeHtml(itemLabel(item))}</code><span>${escapeHtml(item.title || "")}</span><em data-tone="${escapeHtml(item.tone)}">${escapeHtml(item.state)}${item.moved ? ` · ${escapeHtml(shortDate(item.when.slice(0, 10)))}` : ""}</em></a></li>`).join("");
+  const rows = items.map((item) => `<li><a class="ref-row waiting-item${item.moved ? " is-moved" : ""}" href="${escapeHtml(item.href)}" target="_blank" rel="noreferrer"><code>${escapeHtml(itemLabel(item))}</code><span${item.title ? ` data-tip="${escapeHtml(item.title)}"` : ""}>${escapeHtml(item.title || "")}</span><em data-tone="${escapeHtml(item.tone)}">${escapeHtml(item.state)}${item.moved ? ` · ${escapeHtml(shortDate(item.when.slice(0, 10)))}` : ""}</em></a></li>`).join("");
   return `<section class="task-detail-section task-detail-waiting"><h4>Waiting on${items.length ? ` <span>${items.length}</span>` : ""}</h4>${date}${rows ? `<ul>${rows}</ul>` : '<p class="task-detail-empty">Its Next actions name no PR or issue to watch, so only the date brings it back.</p>'}</section>`;
 }
 
@@ -765,25 +765,36 @@ let stripCardEl = null;
 let stripPin = null; // { id, x } while a card is pinned
 const stripOpenRows = new Set(); // unfolded working-file rows, by task
 const localDayKey = (time) => new Date(time).toDateString();
+// The touches under the pointer, as a slice [lo, hi) of the task's touches in time order (they are always contiguous),
+// so a pinned card can widen it: Show earlier and Show later.
 function stripNear(strip, clientX) {
   const id = strip.dataset.stripTask;
   const { span, events } = touches();
   const list = events.get(id) || [];
   const rect = strip.getBoundingClientRect();
   const axis = axisOf(span);
+  let lo = -1, hi = -1, at = null;
   if (strip.classList.contains("is-blocks")) {
     // Events view: the blocks under the pointer (4px either side), or the nearest one.
     const blocks = eventBlocks(list);
-    const marks = [...strip.querySelectorAll("i[data-block]")].map((mark) => ({ mark, box: mark.getBoundingClientRect() })).filter(({ box }) => box.right > rect.left);
+    const starts = [];
+    blocks.reduce((sum, block) => { starts.push(sum); return sum + block.events.length; }, 0);
+    const marks = [...strip.querySelectorAll("i[data-block]")].map((mark) => ({ index: Number(mark.dataset.block), box: mark.getBoundingClientRect() })).filter(({ box }) => box.right > rect.left);
     let hit = marks.filter(({ box }) => box.right >= clientX - 4 && box.left <= clientX + 4);
     if (!hit.length && marks.length) hit = [marks.reduce((best, mark) => Math.abs((mark.box.left + mark.box.right) / 2 - clientX) < Math.abs((best.box.left + best.box.right) / 2 - clientX) ? mark : best)];
-    return { id, axis, near: hit.flatMap(({ mark }) => blocks[Number(mark.dataset.block)]?.events || []), at: null };
+    if (hit.length) { const first = Math.min(...hit.map((mark) => mark.index)); const last = Math.max(...hit.map((mark) => mark.index)); lo = starts[first]; hi = starts[last] + blocks[last].events.length; }
+  } else {
+    const fraction = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+    const reach = 6 / rect.width;
+    at = axis.timeAt(fraction);
+    list.forEach((event, index) => { const where = axis.at(event.at); if (where !== null && Math.abs(where - fraction) <= reach) { if (lo < 0) lo = index; hi = index + 1; } });
+    if (lo < 0) { lo = hi = list.findIndex((event) => event.at > at); if (lo < 0) lo = hi = list.length; }
   }
-  const fraction = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
-  const reach = 6 / rect.width;
-  return { id, axis, near: list.filter((event) => { const at = axis.at(event.at); return at !== null && Math.abs(at - fraction) <= reach; }), at: axis.timeAt(fraction) };
+  if (lo < 0) lo = hi = list.length;
+  return { id, axis, list, lo, hi, at };
 }
-function stripCardHtml({ id, axis, near, at }, pinned) {
+function stripCardHtml({ id, axis, list, lo, hi, at }, pinned) {
+  const near = list.slice(lo, hi);
   const hour = (time) => formatDateTime(time, "en-US", { hour: "numeric", minute: "2-digit" });
   const clock = (time) => formatDateTime(time, "en-US", axis.multiDay ? { weekday: "short", hour: "numeric", minute: "2-digit" } : { hour: "numeric", minute: "2-digit" });
   const times = near.map((event) => event.at);
@@ -828,12 +839,17 @@ function stripCardHtml({ id, axis, near, at }, pinned) {
     body += pinned ? `<button type="button" class="strip-card-row strip-card-work" data-strip-expand aria-expanded="${open}">${summary}</button>${open ? work.map((group) => row(group, " is-sub")).join("") : ""}` : `<div class="strip-card-row strip-card-work">${summary}</div>`;
   }
   const close = pinned ? `<button type="button" class="strip-card-close" data-strip-close aria-label="Close">${glyph("x")}</button>` : "";
-  return `<div class="strip-card-head"><b>${escapeHtml(stretch)}</b><span>${near.length ? `${near.length} touch${near.length === 1 ? "" : "es"}` : "nothing here"}</span>${close}</div>${body}`;
+  // Newest first, so later touches come in at the top and earlier ones at the bottom, STRIP_STEP at a time.
+  const later = pinned && hi < list.length ? `<button type="button" class="strip-card-reach" data-strip-reach="later">Show later <span>${list.length - hi}</span></button>` : "";
+  const earlier = pinned && lo > 0 ? `<button type="button" class="strip-card-reach" data-strip-reach="earlier">Show earlier <span>${lo}</span></button>` : "";
+  return `<div class="strip-card-head"><b>${escapeHtml(stretch)}</b><span>${near.length ? `${near.length} touch${near.length === 1 ? "" : "es"}` : "nothing here"}</span>${close}</div>${later}${body}${earlier}`;
 }
-function stripCard(strip, clientX, pinned = false) {
+const STRIP_STEP = 25;
+function stripCard(strip, clientX, pinned = false, reach = null) {
   const rect = strip.getBoundingClientRect();
   if (!rect.width) return hideStripCard();
   const model = stripNear(strip, clientX);
+  if (reach) Object.assign(model, { lo: Math.max(0, Math.min(model.lo, reach.lo)), hi: Math.min(model.list.length, Math.max(model.hi, reach.hi)) });
   if (!stripCardEl) {
     stripCardEl = document.createElement("div");
     stripCardEl.className = "strip-card";
@@ -856,16 +872,24 @@ function stripCard(strip, clientX, pinned = false) {
   const finalHeight = stripCardEl.offsetHeight;
   stripCardEl.style.left = `${Math.round(left)}px`;
   stripCardEl.style.top = `${Math.round(up ? rect.top - finalHeight - 8 : rect.bottom + 8)}px`;
-  if (pinned) stripPin = { id: model.id, x: clientX, strip };
+  if (pinned) stripPin = { id: model.id, x: clientX, strip, lo: model.lo, hi: model.hi, total: model.list.length };
 }
 function hideStripCard() { if (stripCardEl && !stripPin) stripCardEl.hidden = true; }
 function unpinStripCard() { stripPin = null; if (stripCardEl) stripCardEl.hidden = true; }
 function stripCardClick(event) {
   if (event.target.closest("[data-strip-close]")) return unpinStripCard();
-  if (event.target.closest("[data-strip-expand]") && stripPin) {
-    stripOpenRows.has(stripPin.id) ? stripOpenRows.delete(stripPin.id) : stripOpenRows.add(stripPin.id);
+  const reach = event.target.closest("[data-strip-reach]");
+  if ((reach || event.target.closest("[data-strip-expand]")) && stripPin) {
+    if (reach) {
+      if (reach.dataset.stripReach === "earlier") stripPin.lo = Math.max(0, stripPin.lo - STRIP_STEP);
+      else stripPin.hi = Math.min(stripPin.total, stripPin.hi + STRIP_STEP);
+    } else stripOpenRows.has(stripPin.id) ? stripOpenRows.delete(stripPin.id) : stripOpenRows.add(stripPin.id);
     const strip = stripPin.strip.isConnected ? stripPin.strip : document.querySelector(`.task-strip[data-strip-task="${stripPin.id}"]`);
-    if (strip) stripCard(strip, stripPin.x, true);
+    // Earlier touches come in at the bottom, later ones at the top; the scroll keeps what you were reading in place.
+    const scroll = stripCardEl.scrollTop;
+    const height = stripCardEl.scrollHeight;
+    if (strip) stripCard(strip, stripPin.x, true, { lo: stripPin.lo, hi: stripPin.hi });
+    stripCardEl.scrollTop = reach?.dataset.stripReach === "later" ? scroll + (stripCardEl.scrollHeight - height) : scroll;
     return;
   }
   const peek = event.target.closest("[data-task-peek]");
