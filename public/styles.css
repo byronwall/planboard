@@ -4640,3 +4640,22 @@ div.session-calls { display: grid; }
 .strip-card-more { margin-top: 2px; color: var(--quiet-text); font-size: .7rem; }
 /* A narrow list (a 1440px window) gives its title more room: a shorter strip. */
 @container (max-width: 760px) { [data-tasks-browser] .task-activity { grid-template-columns: 92px 2.8em; } }
+/* Events view: one block per touch, newest at the right, no gaps; the oldest drop off the left when they don't fit. */
+.task-strip.is-blocks { display: flex; justify-content: flex-end; align-items: flex-end; gap: 1px; overflow: hidden; }
+.task-strip.is-blocks i { position: static; flex: 1 1 0; min-width: 2px; max-width: 8px; margin: 0; }
+/* Working files are the quiet kind: a lighter tick on the strip, one folded row in the card. */
+.task-strip i.is-work { background: #c7cdd8; }
+.strip-card-work { color: var(--muted); }
+.strip-card-work > span i { color: var(--quiet-text); font-style: normal; }
+.strip-card-row.is-sub { padding-left: 14px; color: var(--muted); }
+.strip-card.is-pinned { overflow: auto; pointer-events: auto; overscroll-behavior: contain; }
+.strip-card-head { position: relative; }
+.strip-card.is-pinned .strip-card-head { padding-right: 24px; }
+.strip-card-close { position: absolute; top: -3px; right: -4px; display: grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: 6px; background: none; color: var(--quiet-text); cursor: pointer; }
+.strip-card-close svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+button.strip-card-row { width: calc(100% + 12px); margin-inline: -6px; padding: 0 6px; border: 0; border-radius: 6px; background: none; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+@media (hover: hover) { button.strip-card-row:hover, .strip-card-close:hover { background: var(--quiet-field); color: var(--ink); } }
+button.strip-card-row:active, .strip-card-close:active { background: var(--line); }
+button.strip-card-row:focus-visible, .strip-card-close:focus-visible { outline: 2px solid var(--action); outline-offset: -2px; }
+/* Steps keeps one width whatever rows a filter or range leaves, so Title never moves. */
+[data-tasks-browser] .task-table th.task-col-steps { width: 128px; min-width: 128px; }

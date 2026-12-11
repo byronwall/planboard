@@ -83,7 +83,7 @@ export function taskEvents({ extras, threads = [], taskOf = (title) => title.mat
   const out = new Map();
   const axis = axisOf(span);
   // Each event says what it was (a save of a file, a chat) for the strip's hover card.
-  const add = (id, at, kind, what, label) => { if (!id || !(at >= start && at <= end) || axis.at(at) === null) return; if (!out.has(id)) out.set(id, []); out.get(id).push({ at, kind, what, label }); };
+  const add = (id, at, kind, what, label, ref = "") => { if (!id || !(at >= start && at <= end) || axis.at(at) === null) return; if (!out.has(id)) out.set(id, []); out.get(id).push({ at, kind, what, label, ref }); };
   const saves = extras?.saves || {};
   const seen = new Set();
   for (const file of extras?.files || []) {
@@ -107,8 +107,9 @@ export function taskEvents({ extras, threads = [], taskOf = (title) => title.mat
     const last = timeOf(thread.updatedAt);
     const first = timeOf(thread.startedAt);
     const what = kind === "ask" ? "asked" : "run";
-    add(id, last, kind, what, thread.title || "");
-    if (first && last - first > 5 * 60_000) add(id, first, kind, what, thread.title || "");
+    const ref = thread.session || thread.url || "";
+    add(id, last, kind, what, thread.title || "", ref);
+    if (first && last - first > 5 * 60_000) add(id, first, kind, what, thread.title || "", ref);
   }
   for (const list of out.values()) list.sort((a, b) => a.at - b.at);
   return out;
@@ -130,6 +131,27 @@ export function stripHtml(events = [], span) {
   }
   for (const event of slots.values()) html += `<i class="is-${event.kind}" style="left:${(axis.at(event.at) * 100).toFixed(2)}%"></i>`;
   return html;
+}
+
+// The Events view of a strip: one block per touch in time order with the gaps left out, so a quiet stretch takes no
+// room. Back-to-back touches of the same file or chat are one block. Events must be in time order (taskEvents sorts).
+export function eventBlocks(events = []) {
+  const blocks = [];
+  for (const event of events) {
+    const last = blocks[blocks.length - 1];
+    if (last && last.label === event.label && last.what === event.what) {
+      last.events.push(event);
+      last.last = event.at;
+      if (RANK[event.kind] > RANK[last.kind]) last.kind = event.kind;
+    } else blocks.push({ kind: event.kind, what: event.what, label: event.label, first: event.at, last: event.at, events: [event] });
+  }
+  return blocks;
+}
+// The newest `cap` blocks, newest at the right; each knows its index for the hover card.
+export function blocksHtml(blocks, cap) {
+  const shown = blocks.slice(-cap);
+  const offset = blocks.length - shown.length;
+  return shown.map((block, i) => `<i class="is-${block.kind}" data-block="${offset + i}"></i>`).join("");
 }
 
 // What each task's folder holds, for the Tasks table, from /api/task-files: { "TASK-0082": { document, diagram, image } }.
