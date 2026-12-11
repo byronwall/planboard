@@ -10,7 +10,7 @@ import "./detail-height.js";
 import "./code-highlight.js";
 import "./keycaps.js";
 import { selecting, whenNotSelecting } from "./selection-hold.js";
-import { assetHref, delimitedTable, diagramHref, documentHref, refreshAssetImages, escapeHtml, inlineMarkdown, isSlackLink, markdownOutline, relativeDate, renderChatLinks, renderMarkdown as renderMarkdownSource, renderUpdates, SERVICE_ICONS } from "./markdown.js";
+import { assetHref, delimitedTable, diagramHref, documentHref, refreshAssetImages, escapeHtml, inlineMarkdown, isSlackLink, markdownOutline, relativeDate, renderChatLinks, renderMarkdown as renderMarkdownSource, renderUpdates, SERVICE_ICONS, sessionKey } from "./markdown.js";
 import { GLOBAL_SHORTCUTS, OVERLAY_SHORTCUTS, PAGE_SHORTCUTS, keyName, overlayFor, pageClaim } from "./shortcuts.js";
 import { TABS as CODE_TABS, connectPlanning, setPeople, ago, copyPrompt, cachedPrIndex, commitLinkMatch, diffSize, hideTip, icon, showTip, modKey, installCommitCards, loadPrIndex, openCommit, openPrOverlay, openWorktreeOverlay, openServers, isSummonKey, prefetchPr, reloadCode, renderCodePage } from "./code.js";
 import { TABS as ISSUE_TABS, cachedIssues, isMyIssue, loadIssues, openIssue, renderIssuesPage } from "./issues.js";
@@ -268,12 +268,24 @@ function checkInReason(task, path) {
 const statusRank = (doc) => checkInReason(doc.task, doc.path) ? -1 : TASK_STATUS_ORDER[doc.task.status];
 const shortDate = (date) => formatDateTime(`${date}T12:00:00`, "en-US", { month: "short", day: "numeric" });
 
-function statusPill(task, path) {
+// What a task's status says: its label ("Check in", "Waiting · Dec 17") and why, for the pill and the Tasks list's mark.
+function statusFacts(task, path) {
   const reason = checkInReason(task, path);
   const waiting = task.status === "waiting" && task.checkIn;
-  const label = reason ? "Check in" : waiting ? `Waiting · ${shortDate(task.checkIn)}` : TASK_STATUS_LABELS[task.status];
-  const title = reason ? `${reason} · change status` : waiting ? `Check in ${formatDate(task.checkIn, true)}${task.checkInDerived ? " (a week after its last update)" : ""} · change status` : "Change status";
-  return `<button type="button" class="task-status task-status-${task.status}${reason ? " task-status-due" : ""}" data-status-path="${escapeHtml(path)}" data-status="${task.status}" aria-haspopup="menu" title="${escapeHtml(title)}">${label}</button>`;
+  const label = reason ? "Check in" : waiting ? `Waiting · ${shortDate(task.checkIn)}` : TASK_STATUS_LABELS[task.status] || task.status;
+  const why = reason || (waiting ? `Check in ${formatDate(task.checkIn, true)}${task.checkInDerived ? " (a week after its last update)" : ""}` : "");
+  return { reason, label, why };
+}
+function statusPill(task, path) {
+  const { reason, label, why } = statusFacts(task, path);
+  return `<button type="button" class="task-status task-status-${task.status}${reason ? " task-status-due" : ""}" data-status-path="${escapeHtml(path)}" data-status="${task.status}" aria-haspopup="menu" title="${escapeHtml(why ? `${why} · change status` : "Change status")}">${label}</button>`;
+}
+// The Tasks list's status: one glyph in the status's color, the same menu on click. A due check-in is the one filled mark.
+const STATUS_GLYPHS = { open: "circle", active: "circle-dot", waiting: "clock", deferred: "circle-dashed", completed: "circle-check" };
+function statusMark(task, path) {
+  const { reason, label, why } = statusFacts(task, path);
+  const tip = `${label}${why ? ` · ${why}` : ""} · click to change`;
+  return `<button type="button" class="task-status-mark task-status-ink-${task.status}${reason ? " is-due" : ""}" data-status-path="${escapeHtml(path)}" data-status="${task.status}" aria-haspopup="menu" aria-label="${escapeHtml(`${label}, change status`)}" data-tip="${escapeHtml(tip)}">${glyph(reason ? "circle-alert" : STATUS_GLYPHS[task.status] || "circle")}</button>`;
 }
 
 // The rail's page links each carry the one number worth knowing, amber when it needs you (a due check-in, a review
@@ -594,27 +606,31 @@ function renderTasksPage() {
   const segment = Object.entries(TASK_GROUPS).map(([id, label]) => `<button type="button" data-task-group="${id}" aria-pressed="${taskGroup === id}">${label}</button>`).join("");
   const ranges = Object.entries(TASK_RANGES).map(([id, label]) => `<button type="button" data-task-range="${id}" aria-pressed="${taskRange === id}">${label}</button>`).join("");
   const [from, to] = windowLabels(touches().span);
+  // One line per task: status mark, ID, title (cut with an ellipsis; the inspector has it in full), then the facts.
   const row = (doc) => `<tr data-select-task="${escapeHtml(doc.path)}" aria-selected="${doc.path === selectedTaskPath}"${isSettled(doc.task.status) ? ' class="is-done"' : ""}>
+        <td class="task-col-status">${statusMark(doc.task, doc.path)}</td>
         <td class="task-col-id"><button class="task-list-id" type="button" data-task-path="${escapeHtml(doc.path)}" title="Open ${escapeHtml(doc.task.id)}">${escapeHtml(doc.task.id)}</button></td>
         <td class="task-col-title"><button class="task-row-select" type="button" data-select-task="${escapeHtml(doc.path)}">${escapeHtml(doc.task.title)}</button></td>
-        <td class="task-col-status">${statusPill(doc.task, doc.path)}</td>
-        <td class="task-col-project">${escapeHtml(doc.task.project)}</td>
-        <td class="task-col-steps">${isSettled(doc.task.status) ? "" : stepCountsHtml(doc.task.id, "")}</td>
+        <td class="task-col-project"><span>${escapeHtml(doc.task.project)}</span></td>
+        <td class="task-col-steps">${isSettled(doc.task.status) ? "" : stepCountsCompact(doc.task.id)}</td>
         <td class="task-col-contents">${contentCell(doc)}</td>
         <td class="task-col-activity">${activityCell(doc)}</td>
         <td class="task-col-updated">${updatedCell(doc)}</td>
       </tr>`;
-  const body = taskGroups(tasks).map(([label, docs]) => `${label ? `<tr class="code-group-row task-group-row"><th colspan="8"><b>${escapeHtml(label)}</b><span>${docs.length}</span></th></tr>` : ""}${docs.map(row).join("")}`).join("");
+  const body = taskGroups(tasks).map(([label, docs]) => `${label ? `<tr class="code-group-row task-group-row"><th colspan="9"><b>${escapeHtml(label)}</b><span>${docs.length}</span></th></tr>` : ""}${docs.map(row).join("")}`).join("");
   const empty = filtering
     ? `No ${showDoneTasks ? "" : "unfinished "}tasks match “${escapeHtml(taskQuery.trim())}”.${settled && !showDoneTasks ? ` ${settled} completed or deferred ${settled === 1 ? "does" : "do"}.` : ""}`
     : "No unfinished tasks found.";
-  elements.chunks.innerHTML = `<section class="task-browser" aria-label="Unfinished tasks">
-    <div class="task-index"><div class="task-index-tools"><label class="code-filter task-filter"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.search}</svg><input type="search" data-task-filter placeholder="Filter  (F)" value="${escapeHtml(taskQuery)}" spellcheck="false" autocomplete="off" aria-label="Filter tasks"></label><span class="code-group-pick"><span class="plan-group-label">Group</span><div class="code-segment">${segment}</div></span><span class="code-group-pick"><span class="plan-group-label">Activity</span><div class="code-segment">${ranges}</div></span>${settled ? showDoneToggle(settled, `data-show-done-tasks${showDoneTasks ? " checked" : ""}`) : ""}</div>${tasks.length ? `<table class="task-table">
-      <thead><tr>${taskSortHeader("id", "ID")}${taskSortHeader("title", "Task")}${taskSortHeader("status", "Status")}${taskSortHeader("project", "Project")}${taskSortHeader("steps", "Steps")}${taskSortHeader("contents", "Contents")}${taskSortHeader("activity", "Activity", `<span class="task-strip-axis">${escapeHtml(from)} → ${escapeHtml(to)}</span>`)}${taskSortHeader("updated", "Updated")}</tr></thead>
+  // The inspector stays the same element across redraws (a live update, a sort, a filter), so it keeps its scroll;
+  // only the list is drawn again.
+  const index = `<div class="task-index"><div class="task-index-tools"><label class="code-filter task-filter"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.search}</svg><input type="search" data-task-filter placeholder="Filter  (F)" value="${escapeHtml(taskQuery)}" spellcheck="false" autocomplete="off" aria-label="Filter tasks"></label><span class="code-group-pick"><span class="plan-group-label">Group</span><div class="code-segment">${segment}</div></span><span class="code-group-pick"><span class="plan-group-label">Activity</span><div class="code-segment">${ranges}</div></span>${settled ? showDoneToggle(settled, `data-show-done-tasks${showDoneTasks ? " checked" : ""}`) : ""}</div>${tasks.length ? `<table class="task-table">
+      <thead><tr>${taskSortHeader("status", `${glyph("circle-dot")}<span class="sr-only">Status</span>`)}${taskSortHeader("id", "ID")}${taskSortHeader("title", "Task")}${taskSortHeader("project", "Project")}${taskSortHeader("steps", "Steps")}${taskSortHeader("contents", "Contents")}${taskSortHeader("activity", "Activity", `<span class="task-strip-axis">${escapeHtml(from)} → ${escapeHtml(to)}</span>`)}${taskSortHeader("updated", "Updated")}</tr></thead>
       <tbody>${body}</tbody>
-    </table>` : `<p class="task-empty">${empty}</p>`}</div>
-    <aside class="task-detail" id="task-detail" aria-live="polite"></aside>
-  </section>`;
+    </table>` : `<p class="task-empty">${empty}</p>`}</div>`;
+  const browser = elements.chunks.querySelector(":scope > .task-browser[data-tasks-browser]");
+  if (browser) browser.querySelector(".task-index").outerHTML = index;
+  else elements.chunks.innerHTML = `<section class="task-browser" data-tasks-browser aria-label="Unfinished tasks">${index}<aside class="task-detail" id="task-detail"></aside></section>`;
+  markCutTitles();
   if (focused) { const input = elements.chunks.querySelector("[data-task-filter]"); input.focus(); input.setSelectionRange(caret, caret); }
   renderTaskDetail();
   if (!contentCountsAsked) loadContentCounts();
@@ -631,36 +647,104 @@ function waitingSection(task, path) {
   return `<section class="task-detail-section task-detail-waiting"><h4>Waiting on${items.length ? ` <span>${items.length}</span>` : ""}</h4>${date}${rows ? `<ul>${rows}</ul>` : '<p class="task-detail-empty">Its Next actions name no PR or issue to watch, so only the date brings it back.</p>'}</section>`;
 }
 
-async function renderTaskDetail() {
+// The Tasks inspector: the selected task's header (status, last touch, Open), then what you need next, ranked and capped
+// so a busy task stays readable: Waiting on, Steps, Activity (its strip across the range, the chats you asked in, its
+// recent updates), its documents and diagrams newest first, and Referenced in. Each list shows a few rows and
+// "Show N more", which stays open for that task. A click on a document peeks it; Open (or a double-click) leaves.
+const expandedTaskLists = new Set(); // `${taskId}:${list}`
+let taskDetailShown = { path: "", html: "" };
+const cleanChatTitle = (title) => title.replace(/^[^\p{L}\p{N}#]+/u, "").replace(/^[a-z]+\s·\s/, "").trim() || title;
+function cappedRows(key, items, limit, render) {
+  const all = expandedTaskLists.has(key);
+  const rows = items.slice(0, all ? items.length : limit).map(render).join("");
+  return rows + (items.length > limit && !all ? `<button type="button" class="task-detail-more" data-task-more="${escapeHtml(key)}">Show ${items.length - limit} more</button>` : "");
+}
+const detailSection = (title, count, body, className = "") => `<section class="task-detail-section${className ? ` ${className}` : ""}"><h4>${title}${count !== "" ? ` <span>${count}</span>` : ""}</h4>${body}</section>`;
+// One row shape for every list in the inspector: an icon, the title (one line, cut), and a quiet fact at the right.
+const detailRow = (attrs, iconName, title, fact = "", tip = "") => `<button type="button" class="task-detail-row" ${attrs}${tip ? ` data-tip="${escapeHtml(tip)}"` : ""}>${glyph(iconName)}<span>${escapeHtml(title)}</span><em>${fact}</em></button>`;
+const agoFact = (at) => at ? `<time data-task-ago="${Math.round(at)}">${escapeHtml(relativeTime(at))}</time>` : "";
+
+function taskActivitySection(task) {
+  const { span, events } = touches();
+  const list = events.get(task.id) || [];
+  const [from, to] = windowLabels(span);
+  const rangeWord = taskRange === "day" ? "today" : `in ${TASK_RANGES[taskRange]}`;
+  const strip = `<span class="task-strip is-large">${stripHtml(list, span)}</span><span class="task-detail-axis"><span>${escapeHtml(from)}</span><span>${escapeHtml(to)}</span></span>`;
+  // Chats that name the task, newest first. A Desktop chat is one you asked in and gets a row; subagents, headless runs
+  // and automations are agent runs, counted on one line, as the Activity page folds them.
+  const named = (taskThreads || []).filter((thread) => (thread.title || "").includes(task.id)).sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
+  const isAsked = (thread) => thread.source === "Desktop" && thread.kind !== "subagent" && thread.kind !== "automation";
+  const chats = named.filter(isAsked);
+  const runs = named.length - chats.length;
+  const chatRows = cappedRows(`${task.id}:chats`, chats, 4, (thread) => {
+    const key = thread.session || sessionKey(thread.url || "");
+    return detailRow(key ? `data-task-session="${escapeHtml(key)}"` : `data-task-href="${escapeHtml(thread.url || "")}"`, "message-square", cleanChatTitle(thread.title), agoFact(new Date(thread.updatedAt).getTime()), `${thread.provider || "Chat"}${key ? " · opens its token use and tool calls" : ""}`);
+  }) + (runs ? `<p class="task-detail-note">+ ${runs} agent run${runs === 1 ? "" : "s"} (subagents, headless and scheduled)</p>` : "");
+  const updates = taskExtras?.updates?.[task.id] || [];
+  const updateRows = cappedRows(`${task.id}:updates`, updates, 3, (update) => `<div class="task-detail-update"><time>${escapeHtml(shortDate(update.date))}</time><p data-tip="${escapeHtml([update.title, update.body].filter(Boolean).join(": "))}"><b>${escapeHtml(update.title || "Update")}</b>${update.body ? ` ${escapeHtml(update.body)}` : ""}</p></div>`);
+  const body = `${strip}${named.length ? `<h5>You asked <span>${chats.length}</span></h5>${chatRows}` : ""}${updates.length ? `<h5>Updates <span>${updates.length}</span></h5>${updateRows}` : ""}`;
+  return detailSection("Activity", list.length ? `${list.length} touch${list.length === 1 ? "" : "es"} ${rangeWord}` : `nothing ${rangeWord}`, body, "task-detail-activity");
+}
+
+// The task's own documents and diagrams (its folder's top level), newest first. Working files in subfolders and other
+// files are counted, not listed.
+function taskFilesSection(task, taskPath) {
+  const folder = `tasks/${task.id}/`;
+  const files = taskFiles?.tasks?.[task.id]?.files || state.documents.filter((doc) => doc.path.startsWith(folder) && doc.path !== taskPath).map((doc) => ({ path: doc.path, kind: "document", modified: doc.modified || 0 }));
+  const top = files.filter((file) => !file.path.slice(folder.length).includes("/") && (file.kind === "document" || file.kind === "diagram")).sort((a, b) => b.modified - a.modified);
+  const other = files.length - top.length;
+  const titleOf = (file) => state.documents.find((doc) => doc.path === file.path)?.title?.replace(/^🚩\s*/u, "") || file.path.slice(folder.length).replace(/\.(md|draft|txt)$/, "");
+  const rows = cappedRows(`${task.id}:files`, top, 6, (file) => detailRow(file.kind === "diagram" ? `data-task-diagram="${escapeHtml(file.path)}"` : `data-task-peek="${escapeHtml(file.path)}"`, file.kind === "diagram" ? "workflow" : "file-text", titleOf(file), agoFact(file.modified), file.path.slice(folder.length)));
+  if (!top.length && !other) return "";
+  return detailSection("Documents", top.length, `${rows || ""}${other ? `<p class="task-detail-note">+ ${other} working file${other === 1 ? "" : "s"} in subfolders or other formats</p>` : ""}`);
+}
+
+// Where the task is linked from: the daily plans as one row of dates (newest first), then other tasks, then documents
+// (newest first), each capped.
+function taskReferencesSection(task) {
+  const docs = (task.referencedBy || []).map((path) => state.documents.find((doc) => doc.path === path) || { path, title: path });
+  if (!docs.length) return detailSection("Referenced in", 0, `<p class="task-detail-empty">Not referenced from any plan or note yet.</p>`);
+  const days = docs.filter((doc) => doc.date).sort((a, b) => b.date.localeCompare(a.date) || a.path.localeCompare(b.path));
+  const tasks = docs.filter((doc) => doc.task);
+  const others = docs.filter((doc) => !doc.date && !doc.task).sort((a, b) => (b.modified || 0) - (a.modified || 0));
+  const dayChips = cappedRows(`${task.id}:days`, days, 8, (doc) => { const label = dailyDocumentLabel(doc); return `<button type="button" class="task-detail-chip" data-task-peek="${escapeHtml(doc.path)}" data-tip="${escapeHtml(`${formatDate(doc.date, true)} · ${label}`)}">${escapeHtml(formatDateTime(`${doc.date}T12:00:00`, "en-US", { weekday: "short", month: "short", day: "numeric" }))}${label === "Plan" ? "" : ` · ${escapeHtml(label)}`}</button>`; });
+  const group = (label, count, html) => html ? `<h5>${label} <span>${count}</span></h5>${html}` : "";
+  return detailSection("Referenced in", docs.length, `${group("Daily plans", days.length, days.length ? `<div class="task-detail-chips">${dayChips}</div>` : "")}${group("Tasks", tasks.length, cappedRows(`${task.id}:tasks`, tasks, 4, (doc) => detailRow(`data-task-peek="${escapeHtml(doc.path)}"`, "square-check", `${doc.task.id} ${doc.task.title}`, escapeHtml(TASK_STATUS_LABELS[doc.task.status] || ""))))}${group("Documents", others.length, cappedRows(`${task.id}:docs`, others, 5, (doc) => detailRow(`data-task-peek="${escapeHtml(doc.path)}"`, doc.path.includes("/notes/") ? "flag" : "file-text", (doc.title || doc.path).replace(/^🚩\s*/u, ""), agoFact(doc.modified), doc.path)))}`);
+}
+
+function renderTaskDetail() {
   const pane = document.getElementById("task-detail");
   const summary = state.documents.find((doc) => doc.path === selectedTaskPath);
   if (!pane) return;
-  if (!summary) { pane.innerHTML = `<p class="task-detail-empty">Select a task to see its next actions and where it is referenced.</p>`; return; }
+  if (!summary) { pane.innerHTML = `<p class="task-detail-empty">Select a task to see its next actions and where it is referenced.</p>`; taskDetailShown = { path: "", html: "" }; return; }
   const { task } = summary;
-  const dateOf = (path) => state.documents.find((doc) => doc.path === path)?.date || "";
-  const references = [...(task.referencedBy || [])].sort((a, b) => dateOf(b).localeCompare(dateOf(a)) || a.localeCompare(b));
-  const docLink = (path, label, className = "") => `<a class="markdown-document-link ${className}" href="${escapeHtml(documentHref(path, ""))}" data-document-path="${escapeHtml(path)}" data-document-anchor="">${label}</a>`;
-  const head = `<header class="task-detail-head">
+  const meta = [task.project && `<span>${escapeHtml(task.project)}</span>`, `<span>Updated ${updatedCell(summary)}</span>`, task.tags.length && `<span class="task-detail-tags">${task.tags.map((tag) => `#${escapeHtml(tag)}`).join(" ")}</span>`].filter(Boolean).join("");
+  const head = `<div class="task-detail-top"><header class="task-detail-head">
       <div class="task-detail-badges"><span class="task-list-id">${escapeHtml(task.id)}</span>${statusPill(task, summary.path)}</div>
       <span class="task-detail-buttons"><button class="task-detail-open" type="button" data-task-path="${escapeHtml(summary.path)}">Open <span aria-hidden="true">→</span></button></span>
     </header>
-    <h3>${escapeHtml(task.title)}</h3>
-    <p class="task-detail-summary">${escapeHtml(task.summary)}</p>
-    <p class="task-detail-meta"><span>${escapeHtml(task.project)}</span><span>Updated ${updatedCell(summary)}</span>${task.tags.map((tag) => `<span class="task-detail-tag">${escapeHtml(tag)}</span>`).join("")}</p>`;
-  // Chats are the lowest-value links here, so they wait behind a disclosure at the end.
-  const chats = task.chatLinks?.length ? `<details class="task-detail-chats"><summary>Chats <span>${task.chatLinks.length}</span></summary>${renderChatLinks(task.chatLinks)}</details>` : "";
-  // References group by what they are: days, other tasks, then reference and notes.
-  const referenced = references.map((path) => state.documents.find((doc) => doc.path === path) || { path, title: path });
-  const days = new Map();
-  for (const doc of referenced.filter((doc) => doc.date)) days.set(doc.date, [...(days.get(doc.date) || []), doc]);
-  const dayRows = [...days].map(([date, docs]) => `<li class="ref-day"><span>${escapeHtml(formatDate(date))}</span><span class="ref-day-files">${docs.map((doc) => docLink(doc.path, escapeHtml(dailyDocumentLabel(doc)), "ref-chip")).join("")}</span></li>`).join("");
-  const taskRows = referenced.filter((doc) => doc.task).map((doc) => `<li>${docLink(doc.path, `<code>${escapeHtml(doc.task.id)}</code><span>${escapeHtml(doc.task.title)}</span>`, "ref-row")}</li>`).join("");
-  const otherRows = referenced.filter((doc) => !doc.date && !doc.task).map((doc) => `<li>${docLink(doc.path, `<span>${escapeHtml(doc.title)}</span>`, "ref-row")}</li>`).join("");
-  const refGroup = (label, rows) => rows ? `<div class="ref-group"><h5>${label}</h5><ul>${rows}</ul></div>` : "";
-  const refs = `<section class="task-detail-section"><h4>Referenced in <span>${references.length}</span></h4>${references.length
-    ? `${refGroup("Days", dayRows)}${refGroup("Tasks", taskRows)}${refGroup("Documents", otherRows)}`
-    : `<p class="task-detail-empty">Not referenced from any plan or note yet.</p>`}</section>`;
-  pane.innerHTML = `${head}${waitingSection(task, summary.path)}${taskDetailSteps(task)}${refs}${chats}`;
+    <h3>${escapeHtml(task.title)}</h3></div>
+    ${task.summary ? `<p class="task-detail-summary">${escapeHtml(task.summary)}</p>` : ""}
+    <p class="task-detail-meta">${meta}</p>`;
+  // Chat links written in the task file are the lowest-value links here, so they wait behind a disclosure at the end.
+  const chats = task.chatLinks?.length ? `<details class="task-detail-chats"><summary>Chat links in the task file <span>${task.chatLinks.length}</span></summary>${renderChatLinks(task.chatLinks)}</details>` : "";
+  const html = `${head}${waitingSection(task, summary.path)}${taskDetailSteps(task)}${taskActivitySection(task)}${taskFilesSection(task, summary.path)}${taskReferencesSection(task)}${chats}`;
+  if (taskDetailShown.path === summary.path && taskDetailShown.html === html && pane.firstChild) return;
+  const same = taskDetailShown.path === summary.path;
+  const top = pane.scrollTop;
+  const open = same && pane.querySelector(".task-detail-chats")?.open;
+  pane.innerHTML = html;
+  if (open) pane.querySelector(".task-detail-chats").open = true;
+  pane.scrollTop = same ? top : 0;
+  taskDetailShown = { path: summary.path, html };
+}
+
+// A title or project cut by its column gets the full text on hover; one that fits gets no tip.
+function markCutTitles() {
+  for (const cell of elements.chunks.querySelectorAll(".task-table .task-row-select, .task-table .task-col-project > span")) {
+    if (cell.scrollWidth > cell.clientWidth + 1) cell.dataset.tip = cell.textContent;
+    else delete cell.dataset.tip;
+  }
 }
 
 // The inspector's Steps: progress and who holds the open steps, then the steps of the first mover with anything waiting
@@ -2695,6 +2779,16 @@ function todayLeadHtml() {
 
 // What waits on whom in one task, for the Tasks table and a plan's Scheduled tasks: `2 you · 5 agent · 1 waiting`,
 // zeros left out, the part that is yours in the waiting color.
+// The Tasks list's Steps cell, on one line: what waits on you first ("2 you"), then an agent's and others' counts as
+// icons, each spelled out on hover.
+function stepCountsCompact(taskId) {
+  const steps = stepsData?.steps.filter((step) => step.task === taskId) || [];
+  const count = (moves) => steps.filter((step) => moves.includes(step.move)).length;
+  const [you, agent, others] = [count(MOVE_FILTERS.you), count(MOVE_FILTERS.agent), count(MOVE_FILTERS.others)];
+  const parts = [you && `<span class="step-count-you">${you} you</span>`, agent && `<span class="step-count-icon">${glyph("bot")}${agent}</span>`, others && `<span class="step-count-icon">${glyph("hourglass")}${others}</span>`].filter(Boolean);
+  const tip = [you && `${you} waiting on you`, agent && `${agent} with an agent`, others && `${others} waiting on others`].filter(Boolean).join(" · ");
+  return parts.length ? `<span class="task-steps-cell" data-tip="${escapeHtml(tip)}">${parts.join("")}</span>` : "";
+}
 function stepCountsHtml(taskId, separator = " · ") {
   const steps = stepsData?.steps.filter((step) => step.task === taskId) || [];
   const count = (moves) => steps.filter((step) => moves.includes(step.move)).length;
@@ -3766,6 +3860,17 @@ elements.chunks.addEventListener("click", (event) => {
     renderTasksPage();
     return;
   }
+  // The Tasks inspector's lists: Show N more stays open for this task; a row peeks, draws or opens in place.
+  const more = event.target.closest("[data-task-more]");
+  if (more) { expandedTaskLists.add(more.dataset.taskMore); renderTaskDetail(); return; }
+  const peek = event.target.closest("[data-task-peek]");
+  if (peek) { peekDocument(peek.dataset.taskPeek); return; }
+  const drawing = event.target.closest("[data-task-diagram]");
+  if (drawing) { openDiagram(drawing.dataset.taskDiagram, drawing); return; }
+  const session = event.target.closest("[data-task-session]");
+  if (session) { openSession(session.dataset.taskSession); return; }
+  const chat = event.target.closest("[data-task-href]");
+  if (chat) { if (chat.dataset.taskHref) location.href = chat.dataset.taskHref; return; }
   const selectTask = !event.target.closest("[data-task-path], a, [data-action-key], [data-status-path]") && event.target.closest("[data-select-task]");
   if (selectTask) {
     if (!taskPaneVisible()) { selectDocument(selectTask.dataset.selectTask); return; }

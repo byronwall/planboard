@@ -812,6 +812,9 @@ button.tip-row:focus-visible { outline: 2px solid rgba(49, 87, 213, .35); outlin
 .task-browser { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: start; }
 .task-detail { display: none; }
 @container (min-width: 1000px) { .task-browser { grid-template-columns: minmax(0, 1fr) minmax(340px, 420px); } .task-detail { display: block; } }
+/* The Tasks page uses a wide monitor, as Activity does: the list takes what it needs and the inspector grows to 640px. */
+.tasks-page:has(> [data-tasks-browser]) { max-width: none; }
+@container (min-width: 1000px) { .task-browser[data-tasks-browser] { grid-template-columns: minmax(0, 1fr) clamp(360px, 34%, 640px); } }
 .task-index-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 28px; margin: 0 0 8px 2px; }
 .task-index-tools .show-done { margin: 0; white-space: nowrap; }
 .task-index-tools .task-filter { flex: 1 1 160px; max-width: 320px; }
@@ -853,7 +856,7 @@ button.tip-row:focus-visible { outline: 2px solid rgba(49, 87, 213, .35); outlin
 .task-col-steps { width: 1%; color: var(--muted); font-size: .76rem; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .task-col-steps span { display: block; line-height: 1.35; }
 .step-count-you { color: var(--status-waiting-ink); font-weight: 650; }
-.task-contents { display: grid; grid-template-columns: repeat(3, 3.4em); color: var(--body-ink); font-size: .78rem; font-variant-numeric: tabular-nums; }
+.task-contents { display: grid; grid-template-columns: repeat(3, 3.9em); color: var(--body-ink); font-size: .78rem; font-variant-numeric: tabular-nums; }
 .task-contents > span { display: inline-flex; align-items: center; gap: 3px; }
 .task-contents svg { width: 13px; height: 13px; fill: none; stroke: var(--quiet-text); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .task-contents .is-none svg { visibility: hidden; }
@@ -875,25 +878,16 @@ button.task-list-id:hover { text-decoration: underline; }
 .markdown-details[open] > summary { margin-bottom: 6px; }
 .task-detail-summary { margin: 0; color: var(--body-ink); font-size: .82rem; line-height: 1.5; }
 .task-detail-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 8px 0 0; color: var(--muted); font-size: .72rem; }
-.task-detail-tag { border-radius: 999px; background: var(--quiet-field); padding: 1px 7px; color: var(--body-ink); }
 .task-detail-section { margin-top: 16px; padding-top: 12px; border-top: 1px solid var(--line); }
 .task-detail h4 { display: flex; justify-content: space-between; margin: 0 0 8px; color: var(--ink); font-size: .78rem; font-weight: 650; }
 .task-detail h4 span { color: var(--quiet-text); font-weight: 600; font-variant-numeric: tabular-nums; }
 .task-detail-progress { display: grid; gap: 6px; margin: 0 0 6px; color: var(--muted); font-size: .72rem; }
 .task-detail-progress > span[style] { height: 4px; border-radius: 999px; background: linear-gradient(90deg, var(--success) calc(var(--done) * 100%), var(--quiet-field) 0); }
-.ref-group + .ref-group { margin-top: 10px; }
-.ref-group h5 { margin: 0 0 3px; color: var(--quiet-text); font-size: .68rem; font-weight: 600; }
-.ref-group ul { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; font-size: .8rem; }
-.ref-group li { min-width: 0; }
-.ref-day { display: grid; grid-template-columns: 7.5em minmax(0, 1fr); align-items: center; gap: 8px; min-height: 26px; color: var(--body-ink); font-variant-numeric: tabular-nums; }
-.ref-day-files { display: flex; flex-wrap: wrap; gap: 4px; }
-.task-detail .ref-chip { border-radius: 6px; background: var(--quiet-field); padding: 2px 8px; color: var(--body-ink); font-size: .74rem; font-weight: 600; text-decoration: none; }
-.task-detail .ref-chip:hover { background: var(--selected); color: var(--action-ink); }
 .task-detail .ref-row { min-width: 0; display: flex; align-items: baseline; gap: 8px; border-radius: 6px; margin-inline: -6px; padding: 4px 6px; color: var(--ink); text-decoration: none; }
 .task-detail .ref-row:hover { background: var(--quiet-field); }
 .task-detail .ref-row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .task-detail .ref-row code { flex: none; color: var(--action-ink); font: 650 .7rem/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
-.task-detail .ref-chip::after, .task-detail .ref-row::after { content: none; }
+.task-detail .ref-row::after { content: none; }
 .task-detail-waiting ul { margin: 0; padding: 0; list-style: none; }
 .task-detail-checkin { margin: 0 0 4px; color: var(--muted); font-size: .76rem; }
 .task-detail-checkin strong { color: var(--ink); font-weight: 650; }
@@ -912,6 +906,8 @@ button.task-list-id:hover { text-decoration: underline; }
 .task-detail-progress > span[style] { height: 3px; }
 .task-detail .task-detail-more { margin-top: 6px; border: 0; background: transparent; padding: 0; color: var(--muted); font: inherit; font-size: .74rem; font-weight: 600; text-decoration: none; cursor: pointer; }
 .task-detail-steps .step-row { --step-lead: 64px; }
+/* A ranked step's lead (score and move) takes its own width, so the step's words get the rest of a narrow inspector. */
+.task-detail-steps .step-row.is-ranked { grid-template-columns: auto minmax(0, 1fr) auto; }
 .task-detail-steps .step-row-title { font-size: .8rem; }
 .task-detail .task-detail-more:hover { color: var(--action-ink); }
 .task-detail .task-detail-more::after { content: none; }
@@ -926,7 +922,7 @@ button.task-list-id:hover { text-decoration: underline; }
 .task-detail-chats .chat-links { display: grid; gap: 1px; margin-top: 6px; }
 .task-detail-chats .chat-link { overflow: hidden; border: 0; border-radius: 6px; margin-inline: -6px; padding: 4px 6px; color: var(--body-ink); text-overflow: ellipsis; white-space: nowrap; text-decoration: none; }
 .task-detail-chats .chat-link:hover { background: var(--quiet-field); color: var(--ink); }
-.task-table button:focus-visible, .task-detail-open:focus-visible, .task-detail .ref-chip:focus-visible, .task-detail .ref-row:focus-visible { outline: 3px solid rgba(49, 87, 213, .26); outline-offset: 2px; }
+.task-table button:focus-visible, .task-detail-open:focus-visible, .task-detail .ref-row:focus-visible { outline: 3px solid rgba(49, 87, 213, .26); outline-offset: 2px; }
 .task-empty { margin: 0; padding: 28px 10px; color: var(--muted); font-size: .86rem; }
 
 .folder-mark::before { content: "›"; display: block; color: var(--muted); font-size: 1rem; line-height: 1; transform-origin: center; transition: transform .14s ease; }
@@ -4566,3 +4562,59 @@ div.session-calls { display: grid; }
 .activity-stream-work { margin-top: 12px; }
 .activity-chat-line { margin: -4px 0 6px; font-size: .76rem; }
 .activity-chat-line + .activity-stream, .activity-chat-asks + .activity-stream { margin-top: 8px; padding-top: 4px; border-top: 1px solid var(--line); }
+
+/* ---------- Tasks page: one line per task, and the inspector ---------- */
+[data-tasks-browser] .task-table td { padding: 5px 8px; white-space: nowrap; }
+[data-tasks-browser] .task-col-title { width: 100%; max-width: 0; min-width: 150px; }
+[data-tasks-browser] .task-row-select { display: block; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+[data-tasks-browser] .task-col-project { width: 1%; }
+[data-tasks-browser] .task-col-project > span { display: block; max-width: 13em; overflow: hidden; text-overflow: ellipsis; }
+.task-col-steps .task-steps-cell { display: inline-flex; align-items: center; gap: 8px; }
+.task-col-steps .task-steps-cell > span { display: inline-flex; align-items: center; gap: 3px; }
+.step-count-icon svg { width: 13px; height: 13px; fill: none; stroke: var(--quiet-text); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+[data-tasks-browser] .task-table th.task-col-status button { padding-inline: 6px 2px; }
+[data-tasks-browser] .task-table th.task-col-status svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2.2; }
+[data-tasks-browser] td.task-col-status { width: 1%; padding: 2px 0 2px 4px; }
+.task-status-mark { display: grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: 6px; background: none; color: var(--status-ink); cursor: pointer; }
+.task-status-mark svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.task-status-mark.is-due { background: #f8e9c9; color: #8a5300; }
+@media (hover: hover) { .task-status-mark:hover { background: var(--line); } }
+.task-status-mark:active { background: var(--line-strong); transform: scale(.94); }
+.task-status-mark:focus-visible { outline: 2px solid var(--action); outline-offset: 1px; }
+
+/* The inspector: its ID, status, Open and title stick to the top while the rest scrolls under them. */
+.task-browser[data-tasks-browser] .task-detail { padding-top: 0; }
+.task-detail > .task-detail-empty { margin-top: 16px; }
+.task-detail-top { position: sticky; top: 0; z-index: 2; margin: 0 -18px; padding: 14px 18px 6px; background: var(--paper); }
+.task-detail-top h3 { margin: 8px 0 0; }
+.task-detail-summary + .task-detail-meta, .task-detail-top + .task-detail-meta { margin-top: 6px; }
+.task-detail-tags { color: var(--muted); }
+.task-detail-section h5 { display: flex; gap: 5px; margin: 10px 0 2px; color: var(--quiet-text); font-size: .68rem; font-weight: 600; }
+.task-detail-section h5 span { font-variant-numeric: tabular-nums; }
+.task-detail h4 span { font-weight: 500; }
+/* One row shape for every inspector list: icon, title cut to one line, a quiet time or state at the right. */
+.task-detail-row { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center; gap: 8px; width: calc(100% + 12px); min-height: 26px; margin-inline: -6px; padding: 3px 6px; border: 0; border-radius: 6px; background: none; color: var(--ink); font: inherit; font-size: .8rem; text-align: left; cursor: pointer; }
+.task-detail-row svg { width: 14px; height: 14px; fill: none; stroke: var(--quiet-text); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.task-detail-row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-detail-row > em { color: var(--quiet-text); font-size: .72rem; font-style: normal; font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (hover: hover) { .task-detail-row:hover { background: var(--quiet-field); } }
+.task-detail-row:active { background: var(--line); }
+.task-detail-row:focus-visible { outline: 2px solid var(--action); outline-offset: -2px; }
+.task-detail-chips { display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.task-detail-chip { border: 0; border-radius: 6px; background: var(--quiet-field); padding: 2px 8px; color: var(--body-ink); font: inherit; font-size: .74rem; font-weight: 600; font-variant-numeric: tabular-nums; cursor: pointer; }
+@media (hover: hover) { .task-detail-chip:hover { background: var(--selected); color: var(--action-ink); } }
+.task-detail-chip:active { background: var(--line); }
+.task-detail-chip:focus-visible { outline: 2px solid var(--action); outline-offset: 1px; }
+.task-detail-chips .task-detail-more { margin: 0 0 0 4px; }
+.task-detail-update { display: grid; grid-template-columns: 3.6em minmax(0, 1fr); gap: 8px; padding: 3px 0; font-size: .78rem; }
+.task-detail-update time { color: var(--quiet-text); font-variant-numeric: tabular-nums; }
+.task-detail-update p { display: -webkit-box; margin: 0; overflow: hidden; color: var(--body-ink); line-height: 1.4; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.task-detail-update b { color: var(--ink); font-weight: 600; }
+.task-strip.is-large { height: 26px; }
+.task-strip.is-large i { height: 8px; }
+.task-strip.is-large i.is-doc { height: 16px; }
+.task-strip.is-large i.is-ask { height: 25px; }
+.task-detail-axis { display: flex; justify-content: space-between; margin: 3px 0 2px; color: var(--quiet-text); font-size: .66rem; font-variant-numeric: tabular-nums; }
+.task-detail-note { margin: 4px 0 0; color: var(--quiet-text); font-size: .72rem; }
+/* A long step reads in three lines in the inspector; its own page shows the rest. */
+.task-detail-steps .step-row-title { display: -webkit-box; overflow: hidden; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
