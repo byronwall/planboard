@@ -784,6 +784,26 @@ export function buildGlobalCodexPrompt(commentary: string, document?: Awaited<Re
   return withAsk(`${config().user}'s request:`, commentary, (ask) => fill("global", { ask }));
 }
 
+// A request about the item selected or open on a page that is not a document: a pull request, worktree, commit, issue,
+// Slack thread, initiative, step, chat or diagram. The page names it (`chatItem` in public/chat-item.js); the planning
+// file it belongs to, when it has one, goes along as its context.
+const ITEM_FIELDS = { kind: 60, title: 300, ref: 600, link: 600, task: 9, facts: 4000 } as const;
+export type ChatItem = Record<keyof typeof ITEM_FIELDS, string>;
+export function chatItem(raw: unknown): ChatItem {
+  const value = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const item = Object.fromEntries(Object.entries(ITEM_FIELDS).map(([key, max]) => [key, String(value[key] ?? "").trim().slice(0, max)])) as ChatItem;
+  if (!item.kind || !item.title) throw new Error("Select something to draft about, or open it.");
+  if (item.task && !/^TASK-\d{4}$/.test(item.task)) item.task = "";
+  return item;
+}
+
+export function buildItemPrompt(item: ChatItem, commentary: string, document?: Awaited<ReturnType<typeof loadDocument>>) {
+  const kind = item.kind.charAt(0).toUpperCase() + item.kind.slice(1);
+  const lines = [`${kind}: ${item.title}`, item.ref && `Reference: ${item.ref}`, item.link && item.link !== item.ref && `Link: ${item.link}`, item.facts].filter(Boolean).join("\n");
+  const source = document ? `\nIts planning file, the context it belongs to:\n${sourceLines(document)}\n` : "";
+  return withAsk(`${config().user}'s request:`, commentary, (ask) => fill("item", { kind: item.kind, item: lines, source, ask }));
+}
+
 // A request about one `.draft` diagram, opened from the image viewer beside its source.
 export function buildDiagramPrompt(source: { relative: string; absolute: string }, commentary: string, document?: Awaited<ReturnType<typeof loadDocument>>) {
   const embedded = document ? `Embedded in: ${document.path}${document.task ? ` (${document.task.id} · ${document.task.title})` : ""}\n` : "";
@@ -837,11 +857,12 @@ export async function saveHandoffImages(images: unknown[]) {
 
 // `copy` hands the prompt back instead of opening the app (Copy prompt), so it can be pasted into a chat already open.
 // `note` saves the prompt as a note for an agent thread to pick up from Up next instead of opening it now.
-async function dispatchToCodex(path: string, scope: string, chunkId: string, commentary: string, requestId: string, actionId = "", expectedPrompt = "", app = "codex", images: string[] = [], workItem = "", mode = "", selection = "", section = "", copy = false, diagram = "", note = false) {
+async function dispatchToCodex(path: string, scope: string, chunkId: string, commentary: string, requestId: string, actionId = "", expectedPrompt = "", app = "codex", images: string[] = [], workItem = "", mode = "", selection = "", section = "", copy = false, diagram = "", note = false, item: unknown = null) {
+  let itemTask = "";
   const openDraft = async (title: string, prompt: string, step = "") => {
     if (copy) return { accepted: true, prompt: withImages(prompt, images) };
     if (note) {
-      const task = path.match(/^tasks\/(TASK-\d{4})/)?.[1] || "";
+      const task = path.match(/^tasks\/(TASK-\d{4})/)?.[1] || itemTask;
       const saved = await saveNote(ROOT, { commentary: commentary || title, prompt, source: path, task, step, images });
       viewerWrites.add(saved.path);
       dispatchLog(requestId, "note-saved", { note: saved.path });
@@ -880,6 +901,13 @@ async function dispatchToCodex(path: string, scope: string, chunkId: string, com
     const prompt = buildDiagramPrompt(source, commentary, path ? await loadDocument(path) : undefined);
     dispatchLog(requestId, "validated", { scope, diagram: source.relative, path, commentaryLength: commentary.length });
     return openDraft(`Diagram: ${basename(source.relative, ".draft")}`, prompt);
+  }
+  if (scope === "item") {
+    const subject = chatItem(item);
+    itemTask = subject.task;
+    const prompt = buildItemPrompt(subject, commentary, path ? await loadDocument(path) : undefined);
+    dispatchLog(requestId, "validated", { scope, kind: subject.kind, ref: subject.ref, path, commentaryLength: commentary.length });
+    return openDraft(subject.title, prompt);
   }
   if (scope === "global") {
     const prompt = buildGlobalCodexPrompt(commentary, path ? await loadDocument(path) : undefined);
@@ -1484,7 +1512,7 @@ export async function handleRequest(request: IncomingMessage, response: ServerRe
       const body = await readJson(request, 50_000_000);
       dispatchLog(requestId, "received", { path: String(body.path || ""), scope: String(body.scope || ""), chunkId: String(body.chunkId || "") });
       try {
-        return json(response, 202, await dispatchToCodex(String(body.path || ""), String(body.scope || ""), String(body.chunkId || ""), String(body.commentary || ""), requestId, String(body.actionId || ""), String(body.expectedPrompt || ""), String(body.app || "codex"), await saveHandoffImages(Array.isArray(body.images) ? body.images : []), String(body.workItem || ""), String(body.mode || ""), String(body.selection || ""), String(body.section || ""), body.copy === true, String(body.diagram || ""), body.note === true));
+        return json(response, 202, await dispatchToCodex(String(body.path || ""), String(body.scope || ""), String(body.chunkId || ""), String(body.commentary || ""), requestId, String(body.actionId || ""), String(body.expectedPrompt || ""), String(body.app || "codex"), await saveHandoffImages(Array.isArray(body.images) ? body.images : []), String(body.workItem || ""), String(body.mode || ""), String(body.selection || ""), String(body.section || ""), body.copy === true, String(body.diagram || ""), body.note === true, body.item));
       } catch (error) {
         dispatchLog(requestId, "failed", { error: error instanceof Error ? error.message : String(error) });
         throw error;

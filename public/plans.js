@@ -3,6 +3,7 @@ import { agentApp, agentName as appName } from "./config.js";
 import { termMatch } from "./search.js";
 import { ago, copied, fadeIn, hideTip, iconButton, isSummonKey, openPrOverlay, repoBadge, showTip, sideFacts, when, heat } from "./code.js";
 import { GLYPHS } from "./icons.js";
+import { planItem } from "./chat-item.js";
 import { announceClosed, createOverlay, setOverlayParams } from "./overlay.js";
 import { openNotePopover } from "./note-popover.js";
 
@@ -70,6 +71,11 @@ function all() {
   return list;
 }
 const byId = (id) => all().find((item) => item.id === id) || everything().find((item) => item.id === id);
+// What C drafts about (chat-item.js): an initiative by its ID, the selected row's by default.
+export function planChatItem(id = page.host?.isConnected ? page.sel : "") {
+  const item = id && byId(id);
+  return item ? planItem(item, folderPath(item)) : null;
+}
 // Where each copy of a row comes from, as quiet tags after its title: proposed in a PR, or uncommitted or unpushed here.
 function sourceTags(item) {
   return [item, ...(item.copies || [])].map((copy) => {

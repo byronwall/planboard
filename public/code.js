@@ -1,6 +1,7 @@
 import { documentHref, escapeHtml, plainInline, renderMarkdown, renderMarkdownInRepo, SERVICE_ICONS } from "./markdown.js";
 import { GLYPHS } from "./icons.js";
-import { dateOfPath, taskFile, taskOfPath } from "./layout.js";
+import { commitItem, prItem, worktreeItem } from "./chat-item.js";
+import { dateOfPath, isTaskFile, taskFile, taskOfPath } from "./layout.js";
 import { agentApp, agentName as appName, config, escapeRegExp, withNote } from "./config.js";
 import { decorate, lineClasses, markWords } from "./word-diff.js";
 import { splitHighlightedLines } from "./code-highlight.js";
@@ -2873,6 +2874,21 @@ function selectedItem() {
   if (ui.sel.startsWith("pr:")) return { kind: "pr", pr: prList().find((pr) => `pr:${pr.slug}#${pr.number}` === ui.sel) };
   if (ui.sel.startsWith("commit:")) return { kind: "commit", commit: commitFor(ui.sel) };
   return {};
+}
+
+// What C drafts about on the Code page (chat-item.js): the selected PR, worktree or commit.
+export function codeChatItem() {
+  if (!host?.isConnected) return null;
+  const item = selectedItem();
+  return item.pr ? prChatItem(item.pr) : item.tree ? worktreeItem(item.tree) : item.commit ? commitItem(item.commit) : null;
+}
+
+// A PR with the task it belongs to as context: the task whose title names it, else the newest task file that links it.
+export function prChatItem(pr) {
+  const ref = `${pr.slug.toLowerCase()}#${pr.number}`;
+  const tasks = planning.documents().filter((doc) => doc.task && isTaskFile(doc.path) && doc.pullRequests?.includes(ref));
+  const task = tasks.find((doc) => new RegExp(`#${pr.number}(?!\\d)`).test(doc.task.title || "")) || tasks.sort((a, b) => (b.task.updated || "").localeCompare(a.task.updated || ""))[0];
+  return task ? { ...prItem(pr), task: task.task.id, path: task.path } : prItem(pr);
 }
 
 // Porcelain "XY path" entries as tree files; untracked "??" shows as A.

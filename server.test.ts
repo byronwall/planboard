@@ -11,7 +11,7 @@ import { config, setConfig } from "./public/config.js";
 import { comparePanels, isDiffDiagram, sourceHtml, statementId } from "./public/diagram.js";
 import { taskFileCounts } from "./public/task-activity.js";
 import { parseUpdates, renderUpdates } from "./public/markdown.js";
-import { ROOT, buildCodexPrompt, describeChange, saveHandoffImages, planFocus, buildDocumentCodexPrompt, buildGlobalCodexPrompt, isViewableDocumentPath, listDocuments, watchMarkdownSources, loadDocument, markdownHeadingId, outline, parseChunks, parseTaskDocument, buildDiagramPrompt, listDiagrams, listTaskFiles, renderDiagram, diagramReportLink, forgetDiagramDrawings, safeAssetPath, withPanels, setTaskStatus, slackDeepLink, summarize, waitingSignals, watchedReferences } from "./server.ts";
+import { ROOT, buildCodexPrompt, describeChange, saveHandoffImages, planFocus, buildDocumentCodexPrompt, buildGlobalCodexPrompt, isViewableDocumentPath, listDocuments, watchMarkdownSources, loadDocument, markdownHeadingId, outline, parseChunks, parseTaskDocument, buildDiagramPrompt, buildItemPrompt, chatItem, listDiagrams, listTaskFiles, renderDiagram, diagramReportLink, forgetDiagramDrawings, safeAssetPath, withPanels, setTaskStatus, slackDeepLink, summarize, waitingSignals, watchedReferences } from "./server.ts";
 
 test("Slack refresh updates renamed channels, adds linked channels, and preserves other Markdown", async (t) => {
   const previous = process.env.SLACK_TOKEN;
@@ -639,6 +639,19 @@ test("a global handoff from a document page names the file and task", async () =
   const prompt = buildGlobalCodexPrompt("Close this issue.", await loadDocument("tasks/TASK-0001/TASK-0001.md"));
   assert.match(prompt, /Source file: tasks\/TASK-0001\/TASK-0001\.md\nTask: TASK-0001 · /);
   assert.doesNotMatch(prompt, /No plan, file, or chunk context/);
+});
+
+test("an item handoff names the selected PR, issue or thread and its planning file", async () => {
+  const pr = chatItem({ kind: "pull request", title: "#12 Retry the sync", ref: "acme/api#12", link: "https://github.com/acme/api/pull/12", facts: "Branch: retry-sync", extra: "dropped" });
+  const prompt = buildItemPrompt(pr, "Review it.");
+  assert.match(prompt, /about the pull request below[\s\S]*Pull request: #12 Retry the sync\nReference: acme\/api#12\nLink: https:\/\/github\.com\/acme\/api\/pull\/12\nBranch: retry-sync/);
+  assert.match(prompt, /request:\n\nReview it\./);
+  assert.doesNotMatch(prompt, /Source file:|\{[a-z][\w-]*\}/);
+  const step = buildItemPrompt(chatItem({ kind: "step", title: "TASK-0001 W1: Ship it", ref: "TASK-0001 W1", task: "TASK-0001" }), "", await loadDocument("tasks/TASK-0001/TASK-0001.md"));
+  assert.match(step, /Its planning file[^\n]*\nSource file: tasks\/TASK-0001\/TASK-0001\.md/);
+  assert.match(step, /request:\n\n$/, "a copied prompt ends on its heading");
+  assert.equal(chatItem({ kind: "issue", title: "x", task: "../etc" }).task, "", "only a task ID ties a note to a task");
+  assert.throws(() => chatItem({ kind: "issue" }), /Select something/);
 });
 
 test("rejects traversal outside the Markdown library", async () => {

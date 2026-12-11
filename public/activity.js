@@ -12,6 +12,7 @@ import { openSlackThread } from "./slack.js";
 import { openSession } from "./session.js";
 import { ago, avatar, ciBadge, commitOpen, copied, diffSize, fadeIn, hideTip, icon, iconButton, inspectorTrail, loadPrIndex, openPrOverlay, prBodyHtml, prefetchPr, reviewTag, showTip, sideFacts, sideHead, sideStatus, when } from "./code.js";
 import { formatDateTime } from "./dates.js";
+import { chatThreadItem, diagramItem, docItem, issueItem, prItem, slackItem } from "./chat-item.js";
 import { keyFor, pageAction } from "./shortcuts.js";
 import { whenNotSelecting } from "./selection-hold.js";
 import { DEFAULT_RANGE, RANGES, rangeWindow, stripHtml, taskEvents, windowLabels } from "./task-activity.js";
@@ -384,6 +385,21 @@ function render() {
 // ---------- inspector ----------
 
 const selectedRow = () => ui.visible.find((row) => row.id === ui.sel) || ui.model?.all.find((row) => row.id === ui.sel);
+// What C drafts about (chat-item.js): the selected row's document, PR, issue, Slack thread, chat or diagram; a burst of
+// agent work is its task's.
+export function activityChatItem() {
+  const row = ui.sel && ui.host?.isConnected ? selectedRow() : null;
+  if (!row) return null;
+  if (row.doc) return docItem(row.doc);
+  // The task a row belongs to goes along as its planning file.
+  const task = row.task ? { task: row.task, ...(row.taskDoc ? { path: row.taskDoc.path } : {}) } : {};
+  if (row.pr) return { ...prItem(row.pr), ...task };
+  if (row.issue) return { ...issueItem(row.issue), ...task };
+  if (row.slack) return { ...slackItem(permalink(row.slack), `${channelLabel(row.slack)}: ${row.title}`), ...task };
+  if (row.thread) return { ...chatThreadItem({ title: row.title, link: row.thread.url || "", folder: row.thread.cwd || "" }), ref: row.thread.url || row.thread.session || `${row.thread.provider}:${row.thread.id}`, ...task };
+  if (row.diagram) return diagramItem(row.diagram.path, row.title);
+  return docItem(row.taskDoc);
+}
 // With nothing selected the inspector shows the task in focus: the filtered task, else the most recently active one.
 const focusTask = (m = ui.model) => ui.task || m?.open[0]?.id || "";
 const tools = (open, external, copy) => `<span class="code-side-tools">${iconButton("expand", `${open} (Enter)`, "data-activity-expand")}${external ? `<a class="code-icon-button" href="${escapeHtml(external)}" target="_blank" rel="noreferrer" data-tip="Open in a new tab (O)" aria-label="Open in a new tab">${icon("external")}</a>` : ""}${iconButton("copy", "Copy link (Y)", `data-activity-copy="${escapeHtml(copy)}"`)}</span>`;

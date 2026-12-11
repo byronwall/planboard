@@ -4,6 +4,7 @@ import { agentApp, agentName as appName, config, escapeRegExp } from "./config.j
 import { ago, altKey, avatar, planning, planningSection, ciBadge, copied, copyPrompt, fadeIn, heat, hideTip, icon, iconButton, isSummonKey, mentionPatterns, openPrOverlay, openWorktreeOverlay, showTip, sideFacts, sideHead, sideStatus, when } from "./code.js";
 import { announceClosed, createOverlay, setOverlayParams } from "./overlay.js";
 import { openNotePopover } from "./note-popover.js";
+import { issueItem } from "./chat-item.js";
 
 // Issues page: Jira, Linear and GitHub issues in the configured scope (config/viewer.json `issues`), laid out like the Code page:
 // a dense list newest first, an inspector for the selected row, and a full overview on Enter. Read-only; changes go
@@ -61,6 +62,11 @@ const isMine = (issue) => issue.source === "github" ? Boolean(ui.data.githubMe) 
 // Linear keys are namespaced (`linear:MOD-12`) since a Jira project can share the prefix; the label is what shows.
 const label = (issue) => issue.label || issue.key;
 const keyLabel = (key) => { const issue = byKey().get(key); return issue ? label(issue) : key.replace(/^(linear|github):/, ""); };
+// What C drafts about (chat-item.js): an issue by its key, the selected row's by default.
+export function issueChatItem(key = host?.isConnected ? ui.sel : "") {
+  const issue = key && ui.data && byKey().get(key);
+  return issue ? { ...issueItem(issue), link: issueUrl(key) } : null;
+}
 const issueUrl = (key) => byKey().get(key)?.url || `https://${ui.data.site}/browse/${key}`;
 const TRACKERS = { jira: "Jira", linear: "Linear", github: "GitHub" };
 const trackerName = (issue) => TRACKERS[issue?.source] || "Jira";

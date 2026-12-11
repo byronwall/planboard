@@ -2,6 +2,7 @@ import { escapeHtml, renderMarkdown, SERVICE_ICONS } from "./markdown.js";
 import { avatar, fadeIn, hideTip, icon, iconButton, planning, showTip, when } from "./code.js";
 import { emojify } from "./emoji.js";
 import { GLYPHS } from "./icons.js";
+import { slackItem } from "./chat-item.js";
 import { openSlackThread, rememberSlackTitle, slackLastRead, slackMarkdown } from "./slack.js";
 
 // The Slack page: every thread the planning documents link (and any opened from elsewhere), favorites first, then by
@@ -82,6 +83,15 @@ function listBody() {
   return `<table class="code-table slack-table">${COLS}${top}${buckets.filter(([, rows]) => rows.length).map(([label, rows]) => section(label, rows, false)).join("")}</table>`;
 }
 
+// What C drafts about (chat-item.js): the selected thread.
+export function slackChatItem() {
+  const entry = host?.isConnected && ui.data?.threads.find((candidate) => candidate.key === ui.sel);
+  if (!entry) return null;
+  const text = opener(entry);
+  const said = entry.summary ? `${entry.summary.author}: ${text.length > 90 ? `${text.slice(0, 90)}…` : text}` : `thread from ${new Date(Number(entry.thread) * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" })}`;
+  const task = docsFor(entry).find((doc) => doc.task);
+  return slackItem(permalink(entry), `${channelLabel(entry)}: ${said}`, task?.task.id || "", task?.path || "");
+}
 const detail = () => threadDetail(ui.data.threads.find((candidate) => candidate.key === ui.sel));
 // The inspector for one thread, shared with the Activity page: its opening message, replies, and citing documents.
 export function threadDetail(entry) {

@@ -12,13 +12,14 @@ import "./keycaps.js";
 import { selecting, whenNotSelecting } from "./selection-hold.js";
 import { assetHref, delimitedTable, diagramHref, documentHref, refreshAssetImages, escapeHtml, inlineMarkdown, isSlackLink, markdownOutline, relativeDate, renderChatLinks, renderMarkdown as renderMarkdownSource, renderUpdates, SERVICE_ICONS, sessionKey } from "./markdown.js";
 import { GLOBAL_SHORTCUTS, OVERLAY_SHORTCUTS, PAGE_SHORTCUTS, keyName, overlayFor, pageClaim } from "./shortcuts.js";
-import { TABS as CODE_TABS, connectPlanning, setPeople, ago, copyPrompt, cachedPrIndex, commitLinkMatch, diffSize, hideTip, icon, showTip, modKey, installCommitCards, loadPrIndex, openCommit, openPrOverlay, openWorktreeOverlay, openServers, isSummonKey, prefetchPr, reloadCode, renderCodePage } from "./code.js";
-import { TABS as ISSUE_TABS, cachedIssues, isMyIssue, loadIssues, openIssue, renderIssuesPage } from "./issues.js";
+import { TABS as CODE_TABS, connectPlanning, setPeople, ago, copyPrompt, cachedPrIndex, commitLinkMatch, diffSize, hideTip, icon, showTip, modKey, installCommitCards, codeChatItem, prChatItem, loadPrIndex, openCommit, openPrOverlay, openWorktreeOverlay, openServers, isSummonKey, prefetchPr, reloadCode, renderCodePage } from "./code.js";
+import { TABS as ISSUE_TABS, cachedIssues, isMyIssue, issueChatItem, loadIssues, openIssue, renderIssuesPage } from "./issues.js";
 import { renderChatThreads } from "./chat-threads.js";
 import { openSession, setSessionNotice } from "./session.js";
-import { renderActivityPage } from "./activity.js";
+import { activityChatItem, renderActivityPage } from "./activity.js";
 import { openSlackThread, refreshSlackStars, setSlackFavorites, setSlackNotice, slackThreadTitle } from "./slack.js";
-import { channelLabel, fresh as freshThread, lastActive, opener, permalink, refreshSlackPage, renderSlackPage } from "./slack-page.js";
+import { channelLabel, fresh as freshThread, lastActive, opener, permalink, refreshSlackPage, renderSlackPage, slackChatItem } from "./slack-page.js";
+import { chatThreadItem, diagramItem, docItem, issueItem, sessionItem, slackItem, stepItem, worktreeItem } from "./chat-item.js";
 import { announceClosed, createOverlay, setOverlayParams } from "./overlay.js";
 import { installBrief } from "./brief.js";
 import { openNotePopover } from "./note-popover.js";
@@ -28,7 +29,7 @@ import { renderSetupPage } from "./setup-page.js";
 import { bindOutbound, outboundPanel } from "./outbound.js";
 import { MOVE_FILTERS, SORTS, GROUPS, FACETS, facetMenuHtml, presetKinds, attachScorePopover, moveCounts, movePill, promptHtml, showStepLayer, stepActionsHtml, stepBodyHtml, stepInspectorHtml, stepKey, scheduledTasks, stepListHtml, stepRowHtml, stepTitleText, stepsTableHtml, stepsToolbarHtml, stepToggleHtml, taskStepsHtml, visibleSteps } from "./steps-page.js";
 import { TASK_DEFAULT_RANGE as DEFAULT_RANGE, TASK_RANGES, axisOf, blocksHtml, eventBlocks, rangeWindow, rangeWords, stripHtml, taskEvents, taskFileCounts, windowLabels } from "./task-activity.js";
-import { cachedPlans, loadPlans, openPlan, planForLink, planTitle, plansSummary, renderPlansPage, searchPlans, setPlanNotice } from "./plans.js";
+import { cachedPlans, loadPlans, openPlan, planChatItem, planForLink, planTitle, plansSummary, renderPlansPage, searchPlans, setPlanNotice } from "./plans.js";
 import { AGENTS, agentApp, agentName, config, issuesOn, referenceConfig, setConfig, setAgentApp } from "./config.js";
 import { addDays, dateKey, localTodayKey, parseDateKey, startOfWeek, formatDateTime, relativeTime } from "./dates.js";
 import { dailyFile, dateOfPath, isTaskAsset, isTaskFile, taskFile, taskOfPath, taskRelative } from "./layout.js";
@@ -1418,9 +1419,14 @@ function composerTemplate(target) {
     : target.selection
       ? `<div class="composer-context"><div class="composer-context-body" id="composer-context-body"><blockquote class="composer-selection">${escapeHtml(target.selection)}</blockquote></div><button class="context-toggle" type="button" aria-expanded="false" aria-controls="composer-context-body" hidden>Show full selection</button></div>`
       : "";
-  const meta = target.scope === "document" || (target.scope === "global" && state.view === "document") ? escapeHtml(target.section ? `${state.selectedPath} · ${target.section}` : state.selectedPath) : "";
-  const fieldLabel = target.scope === "chunk" ? `What should ${agentName()} do with this chunk?` : target.selection ? `What should ${agentName()} do with this selection?` : `What should ${agentName()} do?`;
-  return `<form class="composer" data-composer-key="${escapeHtml(target.key)}" data-scope="${target.scope}" ${target.chunk ? `data-chunk-id="${target.chunk.id}"` : ""} ${target.selection ? `data-selection="${escapeHtml(target.selection)}" data-section="${escapeHtml(target.section)}"` : ""}>
+  // A draft about a page's selected item (`openFocusComposer`) names it: the document's path, or the item's kind and reference.
+  const path = target.path ?? state.selectedPath;
+  const meta = target.item ? `<span class="composer-kind">${escapeHtml(target.item.kind)}</span>${target.item.ref || target.item.diagram ? ` · ${escapeHtml(target.item.ref || target.item.diagram)}` : ""}${target.item.path && target.item.ref ? ` · ${escapeHtml(target.item.path)}` : ""}`
+    : target.scope === "document" || (target.scope === "global" && state.view === "document") ? escapeHtml(target.section ? `${path} · ${target.section}` : path) : "";
+  const fieldLabel = target.scope === "chunk" ? `What should ${agentName()} do with this chunk?` : target.selection ? `What should ${agentName()} do with this selection?` : target.item ? `What should ${agentName()} do with this ${target.item.kind}?` : `What should ${agentName()} do?`;
+  const subject = "path" in target ? `data-source-path="${escapeHtml(target.path)}"` : "";
+  const item = target.scope === "item" ? `data-item="${escapeHtml(JSON.stringify(target.item))}"` : target.scope === "diagram" ? `data-diagram="${escapeHtml(target.item.diagram)}"` : "";
+  return `<form class="composer" data-composer-key="${escapeHtml(target.key)}" data-scope="${target.scope}" ${subject} ${item} ${target.chunk ? `data-chunk-id="${target.chunk.id}"` : ""} ${target.selection ? `data-selection="${escapeHtml(target.selection)}" data-section="${escapeHtml(target.section)}"` : ""}>
     ${heading(meta)}
     <div class="composer-body">
       ${context}
@@ -1833,6 +1839,9 @@ function openComposer(target, trigger) {
   handoffTrigger?.setAttribute("aria-expanded", "false");
   state.openComposer = target.key;
   handoffTrigger = trigger;
+  // Over an overview the composer lives inside its <dialog>: anything outside a modal dialog is inert.
+  const host = trigger?.closest("dialog[open]") || [...document.querySelectorAll("dialog[open]")].pop() || document.body;
+  if (elements.handoffPopover.parentElement !== host) host.append(elements.handoffPopover);
   elements.handoffPopover.innerHTML = composerTemplate(target);
   trigger?.setAttribute("aria-expanded", "true");
   if (!elements.handoffPopover.matches(":popover-open")) elements.handoffPopover.showPopover();
@@ -2802,11 +2811,54 @@ function setActiveChunk(chunkId, outlinePath = null) {
 
 function syncGlobalHandoff() {
   elements.globalHandoff.disabled = false;
-  elements.globalHandoff.title = `Open a new ${agentName()} draft, about the open file if any (C)`;
-  elements.globalHandoff.setAttribute("aria-label", `Open a new ${agentName()} draft, about the open file if any, C`);
+  elements.globalHandoff.title = `Open a new ${agentName()} draft about what’s open or selected (C)`;
+  elements.globalHandoff.setAttribute("aria-label", `Open a new ${agentName()} draft about what’s open or selected, C`);
+}
+
+// What C and the toolbar's draft button are about when nothing narrower is under the pointer: the overview open over
+// the page, else the page's selected row (chat-item.js). Lists with no selection (Chat Threads, Diagrams) use the row
+// under the pointer or with focus. A document page has none: its draft is about the document.
+const PAGE_CHAT_ITEMS = {
+  tasks: () => elements.chunks.querySelector(`tr[data-select-task][aria-selected="true"]`) && docItem(state.documents.find((doc) => doc.path === selectedTaskPath)),
+  activity: activityChatItem,
+  code: codeChatItem,
+  plans: () => planChatItem(),
+  issues: () => issueChatItem(),
+  slack: slackChatItem,
+  steps: () => selectedStep && stepItem(stepsData?.steps.find((step) => stepKey(step) === selectedStep)),
+  "chat-threads": () => {
+    const row = pointedAt("tr[data-thread]");
+    const link = row?.querySelector(".chat-thread-link");
+    return link && chatThreadItem({ title: link.textContent.trim(), link: link.getAttribute("href") || "", folder: row.querySelector(".chat-folder")?.dataset.tip || "" });
+  },
+  diagrams: () => { const card = pointedAt("[data-diagram]"); return card && diagramItem(card.dataset.diagram, card.getAttribute("aria-label")?.match(/^Open the (.+) diagram$/)?.[1]); },
+};
+const pointedAt = (selector) => (cursorPosition && document.elementFromPoint(cursorPosition.x, cursorPosition.y)?.closest(selector)) || document.activeElement?.closest?.(selector);
+
+// The open overview's item, from its URL parameter (`OVERLAYS`); the image viewer and table have their own keys.
+function overlayChatItem(dialog) {
+  const name = overlayFor(dialog);
+  const entry = OVERLAYS.find((overlay) => overlay.param === (name === "pr" && !params().get("pr") ? "wt" : name));
+  const value = entry && params().get(entry.param);
+  return value ? entry.chat?.(value) || null : null;
+}
+const params = () => new URLSearchParams(location.search);
+
+function focusChatItem() {
+  const dialog = [...document.querySelectorAll("dialog[open]")].pop();
+  return dialog ? overlayChatItem(dialog) : PAGE_CHAT_ITEMS[state.view]?.() || null;
+}
+
+function openFocusComposer(item) {
+  const trigger = document.querySelector("dialog[open]") ? null : elements.globalHandoff;
+  if (item.diagram) return openComposer({ key: `diagram:${item.diagram}`, scope: "diagram", title: item.title, item, path: item.path || "" }, trigger);
+  if (!item.ref) return openComposer({ key: `document:${item.path}`, scope: "document", title: item.title, item: { kind: item.kind, ref: item.path }, path: item.path }, trigger);
+  openComposer({ key: `item:${item.kind}:${item.ref}`, scope: "item", title: item.title, item, path: item.path || "" }, trigger);
 }
 
 function openGlobalComposer() {
+  const item = focusChatItem();
+  if (item) return openFocusComposer(item);
   if (state.openComposer === "global" && elements.handoffPopover.matches(":popover-open")) {
     elements.handoffPopover.querySelector("textarea")?.focus();
     return;
@@ -3558,7 +3610,8 @@ async function requestDispatch(body, copy = false) {
 }
 function composerRequest(form) {
   const commentary = new FormData(form).get("commentary");
-  return { path: form.dataset.sourcePath || (form.dataset.scope !== "global" || state.view === "document" ? state.selectedPath : ""), scope: form.dataset.scope, chunkId: form.dataset.chunkId, actionId: form.dataset.actionId, expectedPrompt: form.dataset.expectedPrompt, workItem: form.dataset.workItem, mode: form.dataset.workMode, selection: form.dataset.selection, section: form.dataset.section, commentary, images: [...form.querySelectorAll(".composer-images img")].map((img) => img.src) };
+  const path = "sourcePath" in form.dataset ? form.dataset.sourcePath : form.dataset.scope !== "global" || state.view === "document" ? state.selectedPath : "";
+  return { path, item: form.dataset.item ? JSON.parse(form.dataset.item) : undefined, diagram: form.dataset.diagram, scope: form.dataset.scope, chunkId: form.dataset.chunkId, actionId: form.dataset.actionId, expectedPrompt: form.dataset.expectedPrompt, workItem: form.dataset.workItem, mode: form.dataset.workMode, selection: form.dataset.selection, section: form.dataset.section, commentary, images: [...form.querySelectorAll(".composer-images img")].map((img) => img.src) };
 }
 // The composer closes once copied, as it does once a draft opens; the prompt carries anything typed into it.
 async function copyComposerPrompt(form) {
@@ -5321,6 +5374,20 @@ for (const dialog of [elements.searchDialog, elements.shortcutsDialog, elements.
   });
 }
 
+// C over an overview drafts about what it shows. Overviews keep their keys to themselves (they stop propagation), so C
+// is caught on the way down and acted on once the overview has had it: one that takes C itself (the PR diff's line
+// note, the step graph, the image viewer's copy) has prevented its default by then.
+window.addEventListener("keydown", (event) => {
+  if (event.key.toLowerCase() !== "c" || event.repeat || event.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || state.openComposer) return;
+  const dialog = event.target.closest?.("dialog[open]") || [...document.querySelectorAll("dialog[open]")].pop();
+  if (!dialog || !overlayFor(dialog) || event.target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox']")) return;
+  setTimeout(() => {
+    if (event.defaultPrevented || state.openComposer || !dialog.open) return;
+    const item = overlayChatItem(dialog);
+    if (item) openFocusComposer(item);
+  });
+}, true);
+
 document.addEventListener("keydown", (event) => {
   if (event.defaultPrevented || event.isComposing || event.repeat) return;
   const key = event.key.toLowerCase();
@@ -5462,6 +5529,8 @@ elements.handoffPopover.addEventListener("click", (event) => {
   syncComposerDraftState();
 });
 elements.handoffPopover.addEventListener("keydown", (event) => {
+  // Inside an overview the composer's keys are its own, not the overview's (the Slack overview sends on Enter).
+  if (elements.handoffPopover.parentElement?.matches("dialog")) event.stopPropagation();
   if (event.key === "Escape") {
     event.preventDefault();
     requestComposerClose(true);
@@ -5540,26 +5609,32 @@ statusMenu.addEventListener("click", async (event) => {
 // all go through it. The document peek comes first because it opens over the others, so it is what the URL is "at".
 const OVERLAYS = [
   { param: "peek",
+    chat: (path) => docItem(state.documents.find((doc) => doc.path === path)) || { kind: "document", title: path.split("/").pop(), path },
     open: (params) => peekDocument(params.get("peek")),
     result: (params) => { const doc = state.documents.find((candidate) => candidate.path === params.get("peek")); return doc ? docResult(doc, []) : { icon: "file", title: escapeHtml(params.get("peek")), detail: "Document", side: "Document" }; },
     closed: (params) => { const doc = state.documents.find((candidate) => candidate.path === params.get("peek")); return ["document", doc ? `${doc.task ? `${doc.task.id} ` : ""}${doc.task?.title || doc.title}` : params.get("peek")]; } },
   { param: "step", extra: ["graph"],
+    chat: (value) => { const [task, id] = value.split(":"); const doc = state.documents.find((candidate) => candidate.path === taskFile(task)); return doc && stepItem({ task, id, path: doc.path, title: doc.task?.work?.find((candidate) => candidate.id === id)?.title || "" }); },
     open: (params) => openStep(params.get("step")),
     result: (params) => { const [task, id] = params.get("step").split(":"); const doc = state.documents.find((candidate) => candidate.path === taskFile(task)); const work = doc?.task?.work?.find((candidate) => candidate.id === id); return work ? workResult({ work, doc }, []) : { icon: "list", title: escapeHtml(params.get("step").replace(":", " ")), detail: "Step", side: "Step" }; },
     closed: (params) => { const [task, id] = params.get("step").split(":"); const doc = state.documents.find((candidate) => candidate.path === taskFile(task)); return ["step", `${task} ${id} ${doc?.task?.work?.find((candidate) => candidate.id === id)?.title || ""}`.trim()]; } },
   { param: "pr", extra: ["file", "scope"],
+    chat: (value) => { const [slug, number] = value.split("#"); return prChatItem(findPr(slug, Number(number)) || { slug, number: Number(number) }); },
     open: (params) => { const pr = params.get("pr").split("#"); if (pr.length === 2) openPrOverlay(pr[0], Number(pr[1]), params.get("file") || "", params.get("scope") || ""); },
     result: (params) => { const [slug, number] = params.get("pr").split("#"); return prResult(findPr(slug, Number(number)) || { slug, number: Number(number) }, []); },
     closed: (params) => { const [slug, number] = params.get("pr").split("#"); return ["PR overview", `${prNumberLabel(slug, number)} ${findPr(slug, Number(number))?.title || ""}`.trim()]; } },
   { param: "wt", extra: ["file", "scope"],
+    chat: (path) => worktreeItem({ path, branch: document.querySelector(".code-diff[open] .code-diff-title h3")?.textContent.trim() || "" }),
     open: (params) => openWorktreeOverlay(params.get("wt"), params.get("file") || "", params.get("scope") || ""),
     result: (params) => ({ icon: "branch", title: escapeHtml(params.get("wt").split("/").pop()), detail: escapeHtml(params.get("wt").replace(/^\/Users\/[^/]+/, "~")), side: "Worktree" }),
     closed: (params) => ["worktree overview", params.get("wt").split("/").pop()] },
   { param: "issue",
+    chat: (key) => issueChatItem(key) || issueItem(cachedIssues()?.issues?.find((candidate) => candidate.key === key)) || { kind: "issue", title: key.replace(/^linear:/, ""), ref: key.replace(/^linear:/, "") },
     open: (params) => openIssue(params.get("issue")),
     result: (params) => { const issue = cachedIssues()?.issues?.find((candidate) => candidate.key === params.get("issue")); return issue ? issueResult(issue, []) : { icon: "issue", title: escapeHtml(params.get("issue")), detail: "Jira issue", side: "Issue" }; },
     closed: (params) => { const key = params.get("issue"); const issue = cachedIssues()?.issues?.find((candidate) => candidate.key === key); return [`${issue?.type === "Project" ? "project" : "issue"} overview`, issue ? `${issue.type === "Project" ? "" : issue.label || issue.key} ${issue.summary}`.trim() : key.replace(/^linear:/, "")]; } },
   { param: "slack",
+    chat: (link) => slackItem(link, slackThreadTitle(link)),
     open: (params) => { if (isSlackLink(params.get("slack")) && config().slack.codex?.length) openSlackThread(params.get("slack")); },
     result: (params) => ({ icon: "slack", title: escapeHtml(slackThreadTitle(params.get("slack"))), detail: "Slack thread", side: "Slack" }),
     closed: (params) => ["Slack thread", slackThreadTitle(params.get("slack"))] },
@@ -5569,11 +5644,13 @@ const OVERLAYS = [
     result: (params) => ({ icon: "file", title: escapeHtml(params.get("diagram").split("/").pop()), detail: escapeHtml(params.get("diagram")), side: "Diagram" }),
     closed: (params) => ["diagram", params.get("diagram").split("/").pop()] },
   { param: "plan", extra: ["doc"],
+    chat: (plan) => planChatItem(plan) || { kind: "initiative", title: planTitle(plan) || plan.split("/").pop(), ref: plan },
     open: (params) => openPlan(params.get("plan"), params.get("doc") || ""),
     result: (params) => { const plan = params.get("plan"); return { icon: "initiative", title: escapeHtml(planTitle(plan) || plan.split("/").pop()), detail: escapeHtml(`${plan.split(":")[0].split("/").pop()} · ${params.get("doc")?.split("/").pop() || "initiative"}`), side: "Initiative" }; },
     closed: (params) => ["initiative reader", planTitle(params.get("plan")) || params.get("plan").split("/").pop()] },
 ];
 OVERLAYS.push({ param: "session", extra: ["session-tab", "session-agent", "session-pick"],
+  chat: (id) => sessionItem(id, document.querySelector(".session-overview[open] h3")?.textContent.trim().replace(/^Loading.*/, "") || ""),
   open: (params) => openSession(params.get("session"), { tab: params.get("session-tab") || "", agent: params.get("session-agent") || "", pick: params.get("session-pick") || "" }),
   result: (params) => ({ icon: "chats", title: escapeHtml(document.querySelector(".session-overview[open] h3")?.textContent || params.get("session")), detail: "Session analysis", side: "Session" }),
   closed: (params) => ["session analysis", document.querySelector(".session-overview h3")?.textContent || params.get("session")] });

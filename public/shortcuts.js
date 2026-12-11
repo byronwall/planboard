@@ -25,7 +25,7 @@ export const GLOBAL_SHORTCUTS = [
   { group: "Read", context: "rail", keys: ["→"], label: "In the sidebar: open a row’s menu", hint: "↑ ↓ walk it, ← or Esc closes it" },
   { id: "search", group: "Find and keep", keys: ["⌘K", "Ctrl+K", "/"], label: "Search", hint: "pages, plans, tasks, reference, PRs" },
   { id: "favorite", group: "Find and keep", keys: ["⌘D", "Ctrl+D"], label: "Favorite what’s open", hint: "listed at the top of the sidebar" },
-  { id: "draft-hovered", group: "Agent drafts", keys: ["C"], label: "Draft the hovered action or section", hint: "or the selected text; elsewhere a blank draft" },
+  { id: "draft-hovered", group: "Agent drafts", keys: ["C"], label: "Draft about what’s in focus", hint: "the hovered action or section, the selected text, else the selected row or open overview; a blank draft when there is none" },
   { id: "draft-document", group: "Agent drafts", keys: ["D"], label: "Draft about the current file" },
   { group: "Agent drafts", context: "draft", keys: ["Enter"], label: "In a draft: save it as a note", hint: "it waits under Up next" },
   { group: "Agent drafts", context: "draft", keys: ["⌘Enter", "Ctrl+Enter"], label: "In a draft: open it now" },
