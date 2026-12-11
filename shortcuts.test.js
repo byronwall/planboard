@@ -79,6 +79,5 @@ test("the guide finds the overview a key came from, the shared PR shell last", (
   assert.equal(overlayFor(dialog([".code-diff"])), "pr");
   assert.equal(overlayFor(dialog([".code-diff", ".issue-overview", ".slack-overview"])), "slack");
   assert.equal(overlayFor(dialog([".code-diff", ".issue-overview", ".doc-peek"])), "peek");
-  assert.equal(overlayFor(dialog([".code-diff", ".world-overlay"])), "world");
   assert.equal(overlayFor({ closest: () => null }), "");
 });

@@ -78,7 +78,7 @@ Each one has its own issue now. They run nightly until they pass 50 runs in a ro
 <!-- send:end -->
 `);
 
-  // Task files keep their days, so World views and Activity spread out the way a real week does.
+  // Task files keep their days, so Activity and the Tasks page spread out the way a real week does.
   for (const [rel, day] of [["tasks/TASK-0101/invite-flow.draft", 19], ["tasks/TASK-0101/invite-lifecycle.draft", 20], ["tasks/TASK-0101/invite-expiry-decision.md", 20], ["tasks/TASK-0101/invite-flow-change.draft", 21], ["tasks/TASK-0101/mailer-rollout-runbook.md", 22], ["tasks/TASK-0102/webhook-queue.draft", 20], ["tasks/TASK-0103/cold-start-path.draft", 21], ["tasks/TASK-0105/guide-publish.draft", 16]]) {
     const time = new Date(2026, 9, day, 15);
     await utimes(join(workspace, rel), time, time);

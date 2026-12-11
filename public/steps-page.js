@@ -307,7 +307,7 @@ export function stepsToolbarHtml(steps, filters, slots, runs = 0) {
   </div>`;
 }
 
-// The shared step list (today's plan, a task's Steps panel, the World's Today column, the step dialog's rail): one line per
+// The shared step list (today's plan, a task's Steps panel, the step dialog's rail): one line per
 // step, a short state pill only where it says who moves next, the full title, and right-aligned gray meta. Every row opens
 // the step dialog (`data-open-step`); none navigates.
 const PILLS = { "you-decide": ["you", "Decide"], "you-act": ["friction", "Friction"], agent: ["agent", "Agent"], others: ["others", "Waiting"], flags: ["flag", "Flag"], blocked: ["blocked", "Blocked"], unclassified: ["unclassified", "No kind"] };
@@ -335,7 +335,7 @@ export const stepRowHtml = ({ key, lead = "", pill = "", title, note = "", noteH
 // The segment a short step list opens on: the first mover with anything waiting, You first.
 export const firstMove = (counts) => ["you", "agent", "others"].find((move) => counts[move]) || "all";
 
-// A short step list with its toggle (today's plan, a task in the Tasks inspector, a task's World): every segment
+// A short step list with its toggle (today's plan, a task in the Tasks inspector): every segment
 // pre-rendered in one cell, `cap` rows each. `withTask` puts the task beside the step ID; `more(name, count)` renders
 // what follows a segment longer than the cap. `only` renders just the chosen segment, with no toggle or reserved height.
 export function stepListHtml(steps, { move = firstMove(moveCounts(steps)), cap = 8, withTask = false, more = () => "", only = false } = {}) {
@@ -368,7 +368,7 @@ export function scheduledTasks(markdown) {
 // A task's Steps panel (its page and its dock's Work panel): the toggle with this task's counts, then every step under a
 // light header line per workstream (top-level item), each row with its ID, status icon, a pill only when it waits on you,
 // the full title, and gray meta (`ready`, `after W1.2`, `running`, its note count). Completed and deferred steps sit behind
-// one quiet toggle at the bottom. `tools` (the page, not the dock) adds Graph, a popover with the dependency graph, and World.
+// one quiet toggle at the bottom. `tools` (the page, not the dock) adds Graph, a popover with the dependency graph.
 const CHOICE_KINDS = new Set(["pick-one", "pick-any"]);
 export function taskStepsHtml({ taskId = "", work, steps = [], actions = [], noteCount = () => 0, showDone = false, move = "all", tools = true }) {
   const { nodes } = work;
@@ -414,8 +414,7 @@ export function taskStepsHtml({ taskId = "", work, steps = [], actions = [], not
   const counts = { you: count("you"), agent: count("agent"), others: count("others") };
   const settledRows = rows.filter((n) => settled.has(n.id)).length;
   const graph = tools ? `<button type="button" class="code-bar-button" popovertarget="task-steps-graph" style="anchor-name: --task-steps-graph" aria-expanded="false">Graph</button>
-    <div class="step-graph" id="task-steps-graph" popover style="position-anchor: --task-steps-graph" role="dialog" aria-label="Dependency graph"><header><strong>Dependency graph</strong><span>Prerequisite → dependent</span><button type="button" class="work-graph-expand" data-graph-expand aria-label="Expand dependency graph" title="Expand"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9"/></svg></button></header>${renderWorkGraph(work, actions, "steps", noteCount)}</div>
-    ${taskId ? `<button type="button" class="code-bar-button" data-world-task-open="${escapeHtml(taskId)}" title="Everything filed for ${escapeHtml(taskId)} on one timeline (W)">World</button>` : ""}` : "";
+    <div class="step-graph" id="task-steps-graph" popover style="position-anchor: --task-steps-graph" role="dialog" aria-label="Dependency graph"><header><strong>Dependency graph</strong><span>Prerequisite → dependent</span><button type="button" class="work-graph-expand" data-graph-expand aria-label="Expand dependency graph" title="Expand"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9"/></svg></button></header>${renderWorkGraph(work, actions, "steps", noteCount)}</div>` : "";
   return `<div class="task-steps step-panel"${tools ? ' data-move-default="all"' : ""}>
     <div class="task-steps-tools">${stepToggleHtml(move, counts)}<span class="task-steps-spacer"></span>${graph}</div>
     ${stepStackHtml(move, Object.fromEntries(Object.keys(MOVE_FILTERS).map((name) => [name, layer(name)])))}

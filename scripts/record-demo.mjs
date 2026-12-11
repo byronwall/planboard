@@ -109,7 +109,7 @@ try {
   const code = await get("/api/code");
 
   const { documents } = await get("/api/documents");
-  for (const path of ["/api/config", "/api/people", "/api/changes", "/api/waiting", "/api/steps", "/api/task-world", "/api/outbound", "/api/code/pr-index", "/api/code/runs", "/api/slack"]) await get(path);
+  for (const path of ["/api/config", "/api/people", "/api/changes", "/api/waiting", "/api/steps", "/api/task-files", "/api/outbound", "/api/code/pr-index", "/api/code/runs", "/api/slack"]) await get(path);
   await get("/api/activity", { since: "1" });
   fixed("/api/version", { running: "", head: "", behind: 0, watched: false });
 

@@ -14,13 +14,13 @@ import { ago, avatar, ciBadge, commitOpen, copied, diffSize, fadeIn, hideTip, ic
 import { formatDateTime } from "./dates.js";
 import { keyFor, pageAction } from "./shortcuts.js";
 import { whenNotSelecting } from "./selection-hold.js";
+import { DEFAULT_RANGE, RANGES, rangeWindow, stripHtml, taskEvents, windowLabels } from "./task-activity.js";
 
 const DAY = 86_400_000;
 const BURST = 45 * 60_000; // working files closer together than this fold into one row
 const LANES = 5;
 const OWN = new Set(["docs", "tasks", "diagrams", "asked", "fold", "notes"]);
 export const SOURCES = { all: "All", docs: "Docs", diagrams: "Diagrams", asked: "You asked", tasks: "Tasks", prs: "PRs", notes: "Notes", issues: "Issues", slack: "Slack" };
-const RANGES = { day: "Today", week: "7d", month: "30d" };
 const stroke = (name) => glyph(name, "service-icon is-stroke");
 const TYPE_ICONS = { docs: stroke("file-text"), diagrams: stroke("workflow"), asked: stroke("message-square"), tasks: SERVICE_ICONS.task, prs: SERVICE_ICONS.github, notes: stroke("flag"), fold: stroke("folder"), jira: SERVICE_ICONS.jira, linear: SERVICE_ICONS.linear, github: SERVICE_ICONS.github, slack: SERVICE_ICONS.slack };
 const TYPE_TIPS = { docs: "Document", diagrams: "Diagram", asked: "You asked, in a chat", tasks: "Task", prs: "Pull request", notes: "Note", fold: "Agent working files", jira: "Jira issue", linear: "Linear issue", github: "GitHub issue", slack: "Slack thread" };
@@ -42,7 +42,7 @@ const DONE = new Set(["completed", "done"]);
 const isDone = (entry) => DONE.has(entry.doc?.task.status);
 
 const PAGE = 150;
-const ui = { host: null, done: false, documents: [], changes: [], diagrams: null, extras: null, threads: null, openDiagram: () => {}, issues: null, prs: null, slack: null, type: "all", task: "", range: "day", day: "", query: "", sel: "", visible: [], limit: 0, picker: false, pickerQuery: "", pickerAt: 0, model: null, docCache: new Map(), prCache: new Map(), openDocument: () => {}, timer: 0, extrasSince: 0 };
+const ui = { host: null, done: false, documents: [], changes: [], diagrams: null, extras: null, threads: null, openDiagram: () => {}, issues: null, prs: null, slack: null, type: "all", task: "", range: DEFAULT_RANGE, day: "", query: "", sel: "", visible: [], limit: 0, picker: false, pickerQuery: "", pickerAt: 0, model: null, docCache: new Map(), prCache: new Map(), openDocument: () => {}, timer: 0, extrasSince: 0 };
 
 const localDay = (time) => { const date = new Date(time); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`; };
 const dayStart = (key) => new Date(`${key}T00:00:00`).getTime();
@@ -62,7 +62,7 @@ const threadStage = (thread) => {
 
 function syncUrl() {
   const url = new URL(location.href);
-  url.search = new URLSearchParams({ view: "activity", ...(ui.type === "all" ? {} : { type: ui.type }), ...(ui.task ? { task: ui.task } : {}), ...(ui.done ? { done: "1" } : {}), ...(ui.day ? { day: ui.day } : ui.range === "day" ? {} : { range: ui.range }), ...(ui.query ? { q: ui.query } : {}), ...(ui.sel ? { sel: ui.sel } : {}) });
+  url.search = new URLSearchParams({ view: "activity", ...(ui.type === "all" ? {} : { type: ui.type }), ...(ui.task ? { task: ui.task } : {}), ...(ui.done ? { done: "1" } : {}), ...(ui.day ? { day: ui.day } : ui.range === DEFAULT_RANGE ? {} : { range: ui.range }), ...(ui.query ? { q: ui.query } : {}), ...(ui.sel ? { sel: ui.sel } : {}) });
   history.replaceState(null, "", url);
 }
 
@@ -292,20 +292,23 @@ function rowHtml(row, index, spans, colors) {
   return `<tr class="code-row activity-row is-${row.type}" data-activity-id="${escapeHtml(row.id)}" data-activity-peek="${escapeHtml(row.id)}" aria-selected="${ui.sel === row.id}">${cells}<td class="activity-col-source src-${glyphOf(row)}" data-tip="${TYPE_TIPS[glyphOf(row)]}">${TYPE_ICONS[glyphOf(row)]}</td><td class="code-col-main"><a class="activity-title" href="${escapeHtml(href)}" data-activity-open data-row-link>${escapeHtml(row.title)}</a><div class="activity-sub">${row.sub}</div></td><td class="activity-col-state">${row.state}</td></tr>`;
 }
 
-// The task picker: one line per task active in the range, with a 7am-to-now tick strip and its last touch.
-function stripStart() { const morning = dayStart(localDay(Date.now())) + 7 * 3_600_000; return Date.now() > morning + 3_600_000 ? morning : dayStart(localDay(Date.now())); }
+// The task picker: one line per task active in the range, each with a strip of every touch across the range the
+// toolbar picked (every save, working file and chat from task-activity.js, plus its PRs, issues and Slack threads),
+// and its last touch.
+const OUTSIDE = new Set(["prs", "issues", "slack"]);
 function pickerHtml(m) {
   const words = ui.pickerQuery.toLowerCase().split(/\s+/).filter(Boolean);
   const list = m.tasks.filter((entry) => words.every((word) => `${entry.id} ${entry.doc?.task.title || ""}`.toLowerCase().includes(word)));
   ui.pickerList = list.map((entry) => entry.id);
   ui.pickerAt = Math.min(ui.pickerAt, Math.max(0, list.length - 1));
-  const start = stripStart();
-  const span = Math.max(1, Date.now() - start);
+  const span = rangeWindow(ui.range, ui.day);
+  const events = taskEvents({ extras: ui.extras, threads: ui.threads || [], taskOf: joins().taskOfText }, span);
+  const [from, to] = windowLabels(span);
   const rows = list.map((entry, index) => {
-    const ticks = entry.rows.filter((row) => row.at >= start).map((row) => `<i class="is-${row.type === "asked" ? "ask" : row.type === "fold" ? "work" : "doc"}" style="left:${(((row.at - start) / span) * 100).toFixed(2)}%"></i>`).join("");
-    return `<button type="button" class="activity-pick${isDone(entry) ? " is-done" : ""}" role="option" data-activity-pick="${escapeHtml(entry.id)}" aria-selected="${index === ui.pickerAt}"${ui.task === entry.id ? ' aria-current="true"' : ""}><span class="activity-pick-n">${entry.rank < LANES ? entry.rank + 1 : ""}</span><i class="activity-task-dot" style="--lane:${entry.color}"></i><span class="activity-pick-key">${escapeHtml(entry.id)}</span><span class="activity-pick-name">${escapeHtml(entry.doc?.task.title || entry.id)}</span><span class="activity-pick-status is-${TASK_TONES[entry.doc?.task.status] || "quiet"}">${escapeHtml(entry.doc?.task.status || "")}</span><span class="activity-pick-strip">${ticks}</span><span class="activity-pick-ago">${ago(entry.last)}</span></button>`;
+    const ticks = stripHtml([...(events.get(entry.id) || []), ...entry.rows.filter((row) => OUTSIDE.has(row.type)).map((row) => ({ at: row.at, kind: "doc" }))], span);
+    return `<button type="button" class="activity-pick${isDone(entry) ? " is-done" : ""}" role="option" data-activity-pick="${escapeHtml(entry.id)}" aria-selected="${index === ui.pickerAt}"${ui.task === entry.id ? ' aria-current="true"' : ""}><span class="activity-pick-n">${entry.rank < LANES ? entry.rank + 1 : ""}</span><i class="activity-task-dot" style="--lane:${entry.color}"></i><span class="activity-pick-key">${escapeHtml(entry.id)}</span><span class="activity-pick-name">${escapeHtml(entry.doc?.task.title || entry.id)}</span><span class="activity-pick-status is-${TASK_TONES[entry.doc?.task.status] || "quiet"}">${escapeHtml(entry.doc?.task.status || "")}</span><span class="task-strip">${ticks}</span><span class="activity-pick-ago">${ago(entry.last)}</span></button>`;
   }).join("");
-  return `<div class="activity-picker" data-activity-picker role="dialog" aria-label="Pick a task"><label class="code-filter activity-picker-filter"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.search}</svg><input type="search" data-activity-pick-filter placeholder="Filter tasks" value="${escapeHtml(ui.pickerQuery)}" spellcheck="false" autocomplete="off"></label><div class="activity-pick-list" role="listbox">${rows || `<p class="code-muted activity-pick-empty">${m.tasks.length ? "No task matches." : "No task has activity in this range."}</p>`}</div><div class="activity-pick-foot"><span>${new Date(start).getHours() ? "7a" : "12a"}</span><span>now</span></div></div>`;
+  return `<div class="activity-picker" data-activity-picker role="dialog" aria-label="Pick a task"><label class="code-filter activity-picker-filter"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.search}</svg><input type="search" data-activity-pick-filter placeholder="Filter tasks" value="${escapeHtml(ui.pickerQuery)}" spellcheck="false" autocomplete="off"></label><div class="activity-pick-list" role="listbox">${rows || `<p class="code-muted activity-pick-empty">${m.tasks.length ? "No task matches." : "No task has activity in this range."}</p>`}</div><div class="activity-pick-foot"><span>${escapeHtml(from)}</span><span>${escapeHtml(to)}</span></div></div>`;
 }
 
 function taskButton(m) {
@@ -354,9 +357,9 @@ function render() {
   const taskName = ui.task ? `${ui.task} ${m.byTask.get(ui.task)?.doc?.task.title || ""}`.trim() : "";
   const empty = holding || (loading.length && !ui.extras) ? "Loading…"
     : ui.task || ui.type !== "all" ? `No ${typeName}${taskName ? ` on ${escapeHtml(taskName)}` : ""} ${ui.day ? "that day" : RANGES[ui.range] === "Today" ? "today" : `in ${RANGES[ui.range]}`}.${ui.type !== "all" ? ` <button type="button" class="activity-clear-day" data-activity-type="all">Show all types</button>` : ""}${ui.task ? `${ui.type !== "all" ? " · " : " "}<button type="button" class="activity-clear-day" data-activity-task-clear>Clear the task</button>` : ""}`
-    : `Nothing ${ui.day ? "that day" : RANGES[ui.range] === "Today" ? "today" : `in ${RANGES[ui.range]}`}${ui.query ? " matches the filter" : ""}. <button type="button" class="activity-clear-day" data-activity-range="week">Show 7 days</button>`;
+    : `Nothing ${ui.day ? "that day" : RANGES[ui.range] === "Today" ? "today" : `in ${RANGES[ui.range]}`}${ui.query ? " matches the filter" : ""}.${ui.day || ui.range !== "month" ? ` <button type="button" class="activity-clear-day" data-activity-range="${ui.range === "day" && !ui.day ? "week" : "month"}">Show ${ui.range === "day" && !ui.day ? "7" : "30"} days</button>` : ""}`;
   const emptyHead = `<tbody><tr class="code-group-row activity-day-row"><th colspan="6">${ui.day ? escapeHtml(dayLabel(dayStart(ui.day) + DAY / 2)) : RANGES[ui.range] === "Today" ? "Today" : RANGES[ui.range]} <span>${holding ? "" : 0}</span></th></tr><tr><td colspan="6" class="activity-empty">${empty}</td></tr></tbody>`;
-  const table = `<table class="code-table activity-table">${head}${ui.visible.length && !holding ? groups : emptyHead}</table>${!holding && shown.length > ui.visible.length ? `<p class="code-muted activity-more">Showing the newest ${ui.visible.length} of ${shown.length} · <button type="button" class="activity-clear-day" data-activity-more>Show ${Math.min(PAGE, shown.length - ui.visible.length)} more</button></p>` : ""}`;
+  const table = `<table class="code-table activity-table">${head}${ui.visible.length && !holding ? groups : emptyHead}</table>${!holding && shown.length > ui.visible.length ? `<p class="code-muted activity-more">Showing the newest ${ui.visible.length} of ${shown.length} · <button type="button" class="activity-clear-day" data-activity-more>Show ${Math.min(PAGE, shown.length - ui.visible.length)} more</button>${shown.length - ui.visible.length > PAGE ? ` · <button type="button" class="activity-clear-day" data-activity-more="all">Show all ${shown.length}</button>` : ""}</p>` : ""}`;
   const scroll = ui.host.querySelector(".activity-inspector")?.scrollTop || 0;
   const hadInspector = ui.host.querySelector(".activity-inspector");
   if (!hadInspector) ui.host.innerHTML = `<section class="activity-surface"><div data-region="toolbar"></div><div class="activity-split"><div class="activity-list code-list" data-region="list"></div><aside class="activity-inspector code-detail" aria-live="polite"></aside></div></section>`;
@@ -576,7 +579,7 @@ export function renderActivityPage(container, documents, { openDocument, openDia
   Object.assign(ui, { host: container, documents, ...(openDocument ? { openDocument } : {}), ...(openDiagram ? { openDiagram } : {}) });
   if (fresh) {
     const type = params.get("type") || params.get("source") || "all";
-    Object.assign(ui, { type: type in SOURCES ? type : "all", task: /^TASK-\d{4}$/.test(params.get("task") || "") ? params.get("task") : "", range: params.get("range") in RANGES ? params.get("range") : "day", day: /^\d{4}-\d{2}-\d{2}$/.test(params.get("day") || "") ? params.get("day") : "", query: params.get("q") || "", done: params.get("done") === "1", sel: params.get("sel") || "", inspected: null, picker: false, limit: 0 });
+    Object.assign(ui, { type: type in SOURCES ? type : "all", task: /^TASK-\d{4}$/.test(params.get("task") || "") ? params.get("task") : "", range: params.get("range") in RANGES ? params.get("range") : DEFAULT_RANGE, day: /^\d{4}-\d{2}-\d{2}$/.test(params.get("day") || "") ? params.get("day") : "", query: params.get("q") || "", done: params.get("done") === "1", sel: params.get("sel") || "", inspected: null, picker: false, limit: 0 });
     container.innerHTML = "";
     ui.holdUntil = Date.now() + 3000;
     window.setTimeout(render, 3050);
@@ -811,7 +814,8 @@ document.addEventListener("click", (event) => {
     if (event.target.closest("[data-issue-open], [data-issue-copy], [data-issue-skill], [data-issue-pr], [data-issue-wt], a[data-planning-path]")) return handleIssueClick(event);
     return;
   }
-  if (event.target.closest("[data-activity-more]")) { ui.limit += PAGE; return render(); }
+  const more = event.target.closest("[data-activity-more]");
+  if (more) { ui.limit = more.dataset.activityMore === "all" ? Infinity : ui.limit + PAGE; return render(); }
   if (event.target.closest("[data-activity-done]")) return toggleDone();
   const key = event.target.closest("[data-activity-task]");
   if (key) return setTask(key.dataset.activityTask);

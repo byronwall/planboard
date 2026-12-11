@@ -13,7 +13,6 @@ export const GLOBAL_SHORTCUTS = [
   { id: "code", group: "Go to", keys: ["G"], label: "Code", hint: "worktrees, pull requests, cleanup" },
   { id: "plans", group: "Go to", keys: ["M"], label: "Plans", hint: "initiatives in tracked repositories, by repo and status" },
   { id: "issues", group: "Go to", keys: ["I"], label: "Issues", hint: "triage, epics, activity" },
-  { id: "world", group: "Go to", keys: ["W"], label: "World view", hint: "the open task’s files, plans and updates by day; elsewhere every task" },
   { id: "history", group: "Go to", keys: ["H"], label: "Recently viewed", hint: "type to filter, 1–9 to jump, Tab for Recently changed; works over an overview" },
   { id: "next-section", group: "Read", row: "section", keys: ["J"], label: "Next / previous section" },
   { id: "previous-section", group: "Read", row: "section", keys: ["K"] },
@@ -117,6 +116,8 @@ export const PAGE_SHORTCUTS = {
     { keys: ["Esc"], label: "Clear the selection" },
   ] },
   tasks: { title: "Tasks", keys: [
+    { keys: ["J", "K", "↓", "↑"], label: "Next / previous task", shadows: "walks the list; a list has no sections" },
+    { keys: ["Enter", "O"], label: "Open the selected task" },
     { keys: ["F"], label: "Filter", hint: "Enter or ↓ selects the first task; Esc clears the filter" },
   ] },
   diagrams: { title: "Diagrams", keys: [
@@ -193,10 +194,6 @@ export const OVERLAY_SHORTCUTS = {
     { keys: ["O"], label: "Open in the tracker" },
     { keys: ["Y"], label: "Copy the link" },
     { keys: ["R"], label: "Re-read the issue" },
-  ] },
-  world: { title: "World view", dialog: ".world-overlay", keys: [
-    { keys: ["Backspace", "⌥←"], label: "Back" },
-    { keys: ["Enter"], label: "Open the task" },
   ] },
   servers: { title: "Local servers", dialog: ".servers-dialog", keys: [
     { keys: ["↓", "↑"], label: "Next / previous server" },

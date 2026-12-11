@@ -31,7 +31,7 @@ const browser = await chromium.launch({ channel: "chrome", args: ["--use-mock-ke
 // Most shots are 1440×900 at 1.5x. The landing page shows some larger, so those are 1280×800 at 2x.
 const wide = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1.5, colorScheme: "light" });
 const close = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, colorScheme: "light" });
-const closeShots = ["chats", "world-all"];
+const closeShots = ["chats"];
 let page = wide;
 // The Setup page reports the signed-in GitHub login and other local names; the shots show a fictional one.
 const me = (await import("node:os")).userInfo().username;
@@ -79,8 +79,6 @@ const around = (selectors, pad = 12) => page.evaluate(([list, pad]) => {
 }, [selectors, pad]);
 
 const task = "/?path=tasks%2FTASK-0101%2FTASK-0101.md";
-// The diagrams draw on request, so wait until every thumbnail has loaded.
-const worldDrawn = async () => { await page.waitForFunction(() => { const list = [...document.querySelectorAll(".world-overlay img")]; return list.length && list.every((img) => img.complete && img.naturalWidth); }, null, { timeout: 90000 }); await settle(1500); };
 const shots = {
   today: async () => {
     await go("/");
@@ -97,8 +95,6 @@ const shots = {
   graph: async () => {
     await go(`/?path=tasks%2FTASK-0101%2FTASK-0101.md&step=TASK-0101:W2.2&graph=1`);
   },
-  world: async () => { await go("/?world=TASK-0101"); await settle(4000); },
-  "world-all": async () => { await go("/?world=all"); await worldDrawn(); },
   tasks: async () => {
     await go("/?view=tasks");
     await click("tbody tr");
@@ -168,7 +164,6 @@ const openThreads = async () => {
   await go("/?view=chat-threads", '[data-chat-threads-state="ready"]');
   await page.unroute("**/api/chat-threads");
 };
-const openWeek = async () => { await go("/?world=all"); await worldDrawn(); };
 const scrollToSteps = () => page.evaluate(() => {
   const heading = [...document.querySelectorAll(".chunk-card h2")].find((el) => el.textContent === "Steps");
   window.scrollTo({ top: (heading?.getBoundingClientRect().top ?? 0) + scrollY - 84, behavior: "instant" });
@@ -228,14 +223,6 @@ const moments = {
   session: [[1280, 640], [520, 760], async (shoot) => {
     await go("/?view=chat-threads&session=claude:5e55a0c1-0103-4a11-9c3e-ac0e00000101&session-agent=all", '[data-session-state="ready"]');
     await shoot("session", view(), [[".session-chart"], [".session-findings tr >> nth=1", ".session-findings tr >> nth=3"]]);
-  }],
-  week: [[1280, 520], [520, 520], async (shoot, phone) => {
-    await openWeek();
-    // A phone shows the whole axis zoomed out.
-    if (phone) { await click('[data-world-fit="all"]'); await worldDrawn(); }
-    // The phone shot ends at the last task's row.
-    const panel = phone && await first(".world-overlay").boundingBox(), cell = phone && await first(".world-cell >> nth=-1").boundingBox();
-    await shoot("week", phone ? { x: panel.x, y: panel.y, width: panel.width, height: cell.y + cell.height - panel.y + 8 } : view(), [[".world-day >> nth=-2", ".world-day >> nth=-1"]]);
   }],
 };
 

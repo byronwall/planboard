@@ -32,3 +32,17 @@ export function formatDateTime(value, locale, options) {
   if (!formatter) formatters.set(key, (formatter = new Intl.DateTimeFormat(locale, options)));
   return formatter.format(typeof value === "number" || value instanceof Date ? value : new Date(value));
 }
+
+// When something last happened, for lists sorted by it: "now", "12m ago", "3h ago", "2d ago" within a week, then the
+// date ("Nov 23", with the year when it is not this year).
+export function relativeTime(value, now = Date.now()) {
+  const time = typeof value === "number" ? value : new Date(value || 0).getTime();
+  if (!time) return "";
+  const minutes = Math.floor((now - time) / 60_000);
+  if (minutes < 1) return "now";
+  if (minutes < 60) return `${minutes}m ago`;
+  if (minutes < 24 * 60) return `${Math.floor(minutes / 60)}h ago`;
+  if (minutes < 7 * 24 * 60) return `${Math.floor(minutes / 1440)}d ago`;
+  const year = new Date(time).getFullYear() !== new Date(now).getFullYear();
+  return formatDateTime(time, "en-US", { month: "short", day: "numeric", ...(year ? { year: "numeric" } : {}) });
+}

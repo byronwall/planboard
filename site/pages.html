@@ -28,7 +28,6 @@
       <li><a href="#today">Daily plan</a></li>
       <li><a href="#task">Task documents</a></li>
       <li><a href="#step">Step dialog and graph</a></li>
-      <li><a href="#world">World views</a></li>
       <li><a href="#tasks">Tasks</a></li>
       <li><a href="#steps">Steps</a></li>
       <li><a href="#outbox">Outbox</a></li>
@@ -176,7 +175,7 @@ cd planboard &amp;&amp; npm run dev:demo</code></pre>
     <dt>Recently viewed</dt><dd>The clock in the bottom-right corner (<kbd>H</kbd>) lists every page and overlay you opened, and the documents agents changed. See <a href="#find">Search and history</a>.</dd>
     <dt>Live updates</dt><dd>The server watches <code>daily/</code>, <code>tasks/</code> and <code>reference/</code>. When an agent or your editor changes a file, the open page redraws in place without moving you, and a toast names the document, the sections that changed and the line counts (<code>+3 −1</code>). New lines keep a green tint until you leave the document. All tabs share one connection.</dd>
     <dt>Version button</dt><dd>When the checkout is out of date, a button appears: <strong>Update viewer · N new</strong> pulls and restarts, <strong>Restart viewer</strong> or <strong>Reload viewer</strong> catch the page up.</dd>
-    <dt>Keys</dt><dd><kbd>T</kbd> today, <kbd>A</kbd> activity, <kbd>V</kbd> tasks, <kbd>G</kbd> code, <kbd>M</kbd> plans, <kbd>I</kbd> issues, <kbd>W</kbd> world view, <kbd>?</kbd> every shortcut. Letter keys pause in text fields. Reload, Back and Forward return to where you scrolled.</dd>
+    <dt>Keys</dt><dd><kbd>T</kbd> today, <kbd>A</kbd> activity, <kbd>V</kbd> tasks, <kbd>G</kbd> code, <kbd>M</kbd> plans, <kbd>I</kbd> issues, <kbd>?</kbd> every shortcut. Letter keys pause in text fields. Reload, Back and Forward return to where you scrolled.</dd>
   </dl>
 </section>
 
@@ -199,7 +198,7 @@ cd planboard &amp;&amp; npm run dev:demo</code></pre>
   <dl class="parts">
     <dt><span class="n">1</span>Breadcrumb and title</dt><dd>Task list, status, each folder of the path (click one to browse it), the copyable path and the star. A stepper (<code>‹ 3 of 14 ›</code>, keys <kbd>P</kbd> and <kbd>N</kbd>) walks the task's documents.</dd>
     <dt><span class="n">2</span>Dock</dt><dd><strong>Work</strong> (a ring of completed items; the task's steps in a panel), <strong>Updates</strong> (the dated timeline, newest first), <strong>Diagrams</strong> (embedded ones, then the task's other <code>.draft</code> files), <strong>Documents</strong> (every file in the task folder by day, with sections, word counts and a filter; sort by Edited, Created or Name; browse subfolders) and <strong>Links</strong> (every outgoing link grouped by source, with titles and states, and a <strong>Linked from</strong> tab for backlinks).</dd>
-    <dt><span class="n">3</span>Steps panel</dt><dd>The work breakdown in place of its Markdown: a group header per workstream with a progress bar, then each step with its ID, a ready check or a waiting lock, the full title, and <code>ready</code>, <code>after W1.2</code>, <code>active</code> or <code>waiting</code>. Completed steps hide behind <strong>Show N completed or deferred</strong>. <strong>Graph</strong> opens the dependency graph in a popover; <strong>World</strong> opens the <a href="#world">task's world</a>. A row opens the step dialog; <kbd>C</kbd> over a row drafts it.</dd>
+    <dt><span class="n">3</span>Steps panel</dt><dd>The work breakdown in place of its Markdown: a group header per workstream with a progress bar, then each step with its ID, a ready check or a waiting lock, the full title, and <code>ready</code>, <code>after W1.2</code>, <code>active</code> or <code>waiting</code>. Completed steps hide behind <strong>Show N completed or deferred</strong>. <strong>Graph</strong> opens the dependency graph in a popover. A row opens the step dialog; <kbd>C</kbd> over a row drafts it.</dd>
     <dt>Updates</dt><dd>Entries written as <code>- **2026-10-21 — Mailer limits (W2.2):** …</code>. An update that names a step is filed under it and counted on its row.</dd>
     <dt>Images and diagrams</dt><dd><code>.draft</code> diagrams embed like images and draw live from their source. Image links become thumbnails. Both open the <a href="#diagrams">image viewer</a>.</dd>
     <dt>Lint</dt><dd><code>planboard lint</code> checks front matter, step IDs, prerequisites and cycles, and the pre-commit hook runs it on staged plans. A task file that fails to parse still opens, as plain Markdown, listed under Reference as <strong>Invalid task</strong>.</dd>
@@ -214,7 +213,7 @@ cd planboard &amp;&amp; npm run dev:demo</code></pre>
     <figure><a href="images/graph.webp"><img src="images/graph.webp" loading="lazy" width="2160" height="1350" alt="The task's dependency graph in the same dialog"></a><figcaption>Graph view (<kbd>G</kbd>)</figcaption></figure>
   </div>
   <dl class="parts">
-    <dt>Top bar</dt><dd>The task name and progress, <strong>Item | Graph</strong>, <strong>World</strong>, and close. Click the task name to make it the page.</dd>
+    <dt>Top bar</dt><dd>The task name and progress, <strong>Item | Graph</strong> and close. Click the task name to make it the page.</dd>
     <dt>Rail</dt><dd>The task's steps under a <strong>You | Agent | All</strong> toggle. <kbd>J</kbd> and <kbd>K</kbd> walk it; <kbd>←</kbd> and <kbd>→</kbd> jump between steps with updates.</dd>
     <dt>Actions</dt><dd>The step's own action first (<strong>Start</strong>, <strong>Mark decided</strong>, <strong>Approve and run</strong>, <strong>Apply</strong>), then <strong>Note…</strong>, <strong>Up next</strong>, <strong>Send to agent</strong> and <strong>Update</strong> (a draft that revises the step in the task file).</dd>
     <dt>Facts</dt><dd><strong>Next move</strong> and why it is yours, then <strong>Waits on</strong>, <strong>Unblocks</strong> and <strong>Contains</strong>, one row per step with its full title.</dd>
@@ -223,27 +222,13 @@ cd planboard &amp;&amp; npm run dev:demo</code></pre>
   </dl>
 </section>
 
-<section class="page" id="world">
-  <h2>World views <span class="route">?world=TASK-0101 · ?world=all · W</span></h2>
-  <p class="intro">Work laid out by day, oldest at the left, so you can see what a task holds without clicking through it.</p>
-  <div class="pair">
-    <figure><a href="images/world.webp"><img src="images/world.webp" loading="lazy" width="2160" height="1350" alt="A task's world view"></a><figcaption>One task</figcaption></figure>
-    <figure><a href="images/world-all.webp"><img src="images/world-all.webp" loading="lazy" width="2560" height="1600" alt="Every task as a row"></a><figcaption>Every task</figcaption></figure>
-  </div>
-  <dl class="parts">
-    <dt>Task world</dt><dd>One column per day with activity (quiet stretches fold to a dashed line) and one lane each for work, diagrams, images, documents, updates, the daily plans that mention the task, and other files. Completed steps land on the day an update names them. A wider <strong>Today</strong> column lists the open steps with the same toggle as today's plan.</dd>
-    <dt>All tasks</dt><dd>One row per task in the Tasks page's order. Each day shows its newest picture and a dot per kind with a count. Click a mark to open that task's world at that day.</dd>
-    <dt>Moving around</dt><dd>Drag to pan, pinch or <kbd>⌘</kbd>-scroll to zoom. <strong>Recent</strong> and <strong>All</strong> reset the frame. <strong>Open task</strong> (<kbd>Enter</kbd>) makes the task the page; Backspace returns to all tasks. Pictures open the image viewer; documents open in a peek.</dd>
-  </dl>
-</section>
-
 <section class="page" id="tasks">
-  <h2>Tasks <span class="route">?view=tasks · A</span></h2>
+  <h2>Tasks <span class="route">?view=tasks · V</span></h2>
   <p class="intro">Every unfinished task in one table, with an inspector for the selected one.</p>
   <figure><a href="images/tasks.webp"><img src="images/tasks.webp" loading="lazy" width="2160" height="1350" alt="The Tasks page with a task selected"></a></figure>
   <dl class="parts">
-    <dt>Toolbar</dt><dd><strong>Filter</strong> (<kbd>F</kbd>) by ID, title, summary, project, tags or status. <strong>Group</strong> by Status (Check in, Active, Open, Waiting), Project, Next move, Updated or None. <strong>World view</strong>. <strong>Show N completed or deferred</strong>.</dd>
-    <dt>Table</dt><dd>ID, title, a status menu (click it, or right-click a row), project, <strong>Steps</strong> counted by who moves next, and <strong>Contents</strong> (documents, diagrams and images in the folder). Every column sorts.</dd>
+    <dt>Toolbar</dt><dd><strong>Filter</strong> (<kbd>F</kbd>) by ID, title, summary, project, tags or status. <strong>Group</strong> by None (the default), Status (Check in, Active, Open, Waiting), Project, Next move or Updated. <strong>Activity</strong> picks the window the Activity column covers: Today, 7d or 30d. <strong>Show N completed or deferred</strong>.</dd>
+    <dt>Table</dt><dd>ID, title, a status menu (click it, or right-click a row), project, <strong>Steps</strong> counted by who moves next, <strong>Contents</strong> (documents, diagrams and images in the folder), <strong>Activity</strong> (a strip of every save, working file and chat in the window, and their count) and <strong>Updated</strong> (the task's last touch, as <code>12m ago</code>). Every column sorts; Updated, newest first, is the default. <kbd>J</kbd> and <kbd>K</kbd> walk the rows, <kbd>Enter</kbd> opens one.</dd>
     <dt>Waiting and check-ins</dt><dd>Pick <strong>Waiting</strong> with a check-in of 3d, 1w, 2w or 4w. The task drops below open work and comes back as <strong>Check in</strong> when the date arrives or when a PR or issue named in its next actions moves.</dd>
     <dt>Inspector</dt><dd>The task's summary and tags, <strong>Waiting on</strong> with each watched item and its state, <strong>Steps</strong> with progress and the steps of the first mover with anything waiting, and <strong>Referenced in</strong> (the daily plans that link it). <strong>Open</strong> or a double-click opens the task file.</dd>
   </dl>
@@ -480,7 +465,7 @@ cd planboard &amp;&amp; npm run dev:demo</code></pre>
   <table>
     <thead><tr><th>Area</th><th>Routes</th></tr></thead>
     <tbody>
-      <tr><td>Documents</td><td><code>/api/documents</code>, <code>/api/document</code>, <code>/api/asset</code>, <code>/api/changes</code>, <code>/api/events</code> (live updates), <code>/api/task-status</code>, <code>/api/task-world</code>, <code>/api/waiting</code></td></tr>
+      <tr><td>Documents</td><td><code>/api/documents</code>, <code>/api/document</code>, <code>/api/asset</code>, <code>/api/changes</code>, <code>/api/events</code> (live updates), <code>/api/task-status</code>, <code>/api/task-files</code>, <code>/api/waiting</code></td></tr>
       <tr><td>Steps and notes</td><td><code>/api/steps</code> and <code>/api/steps/{pick,start,run,apply,done,edit,next,priority}</code>, <code>/api/notes</code>, <code>/api/dispatch</code> (agent drafts)</td></tr>
       <tr><td>Outbound</td><td><code>/api/outbound</code> and <code>/api/outbound/*</code> (approve, send back, drop, mark sent)</td></tr>
       <tr><td>Code and plans</td><td><code>/api/code</code>, <code>/api/code/{pr,diff,commit,commits,worktree,file,notes,sides,run,runs,pr-index,plans,plan-doc,plan-map}</code></td></tr>

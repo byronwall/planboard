@@ -27,10 +27,10 @@ import { diagramsPageHtml, filterDiagrams } from "./diagrams-page.js";
 import { renderSetupPage } from "./setup-page.js";
 import { bindOutbound, outboundPanel } from "./outbound.js";
 import { MOVE_FILTERS, SORTS, GROUPS, FACETS, facetMenuHtml, presetKinds, attachScorePopover, moveCounts, movePill, promptHtml, showStepLayer, stepActionsHtml, stepBodyHtml, stepInspectorHtml, stepKey, scheduledTasks, stepListHtml, stepRowHtml, stepTitleText, stepsTableHtml, stepsToolbarHtml, stepToggleHtml, taskStepsHtml, visibleSteps } from "./steps-page.js";
-import { connectWorld, fetchWorld, openPortfolio, openTaskWorld, taskCounts } from "./world.js";
+import { DEFAULT_RANGE, RANGES as TASK_RANGES, rangeWindow, stripHtml, taskEvents, taskFileCounts, windowLabels } from "./task-activity.js";
 import { cachedPlans, loadPlans, openPlan, planForLink, planTitle, plansSummary, renderPlansPage, searchPlans, setPlanNotice } from "./plans.js";
 import { AGENTS, agentApp, agentName, config, issuesOn, referenceConfig, setConfig, setAgentApp } from "./config.js";
-import { addDays, dateKey, localTodayKey, parseDateKey, startOfWeek, formatDateTime } from "./dates.js";
+import { addDays, dateKey, localTodayKey, parseDateKey, startOfWeek, formatDateTime, relativeTime } from "./dates.js";
 import { dailyFile, dateOfPath, isTaskAsset, isTaskFile, taskFile, taskOfPath, taskRelative } from "./layout.js";
 
 const state = { documents: [], defaultPath: "", selectedPath: "", document: null, activeChunkId: "", openComposer: null, view: "document" };
@@ -384,17 +384,23 @@ setInterval(loadWaiting, 10 * 60 * 1000);
 const TASK_SORTS = {
   id: (a, b) => a.task.id.localeCompare(b.task.id),
   title: (a, b) => a.task.title.localeCompare(b.task.title),
-  status: (a, b) => statusRank(a) - statusRank(b) || b.task.updated.localeCompare(a.task.updated),
+  status: (a, b) => statusRank(a) - statusRank(b) || lastTouch(b) - lastTouch(a),
   project: (a, b) => a.task.project.localeCompare(b.task.project),
   // Most waiting on you first (the default direction is descending), then most waiting on anyone.
   steps: (a, b) => stepTally(a.task.id).you - stepTally(b.task.id).you || stepTally(a.task.id).open - stepTally(b.task.id).open,
   contents: (a, b) => CONTENT_KINDS.reduce((sum, [kind]) => sum + contentCount(a, kind) - contentCount(b, kind), 0),
-  updated: (a, b) => a.task.updated.localeCompare(b.task.updated),
+  // Touches in the range picked above the table, then the most recent.
+  activity: (a, b) => touchCount(a) - touchCount(b) || lastTouch(a) - lastTouch(b),
+  updated: (a, b) => lastTouch(a) - lastTouch(b),
 };
-const taskSort = { key: "status", dir: 1 };
+// Columns whose first click sorts most first.
+const DESCENDING = new Set(["steps", "contents", "activity", "updated"]);
+const defaultDir = (key) => DESCENDING.has(key) ? -1 : 1;
+const taskSort = { key: "updated", dir: -1 };
 const stepTally = (id) => { const steps = stepsData?.steps.filter((step) => step.task === id && step.move !== "blocked" && step.move !== "flags") || []; return { you: steps.filter((step) => MOVE_FILTERS.you.includes(step.move)).length, open: steps.length }; };
-// What each task's assets folder holds (documents, diagrams, images), from the world view's file list; filled after the
-// first Tasks render so the table never waits on it, and refreshed on each visit.
+// What each task's folder holds (documents, diagrams, images) and when each file last changed, from /api/task-files;
+// filled after the first Tasks render so the table never waits on it, and refreshed on each visit.
+let taskFiles = null;
 let contentCounts = {};
 let contentCountsAsked = false;
 const contentCount = (doc, kind) => contentCounts[doc.task.id]?.[kind] || 0;
@@ -402,18 +408,65 @@ const CONTENT_KINDS = [["document", "file-text", "document"], ["diagram", "workf
 // One aligned slot per kind, so the column reads as three: an icon and its count, blank when there are none.
 const contentCell = (doc) => {
   const parts = CONTENT_KINDS.map(([kind, glyph, noun]) => [contentCount(doc, kind), glyph, noun]);
-  const label = parts.filter(([count]) => count).map(([count, , noun]) => `${count} ${noun}${count === 1 ? "" : "s"}`).join(", ") || "Nothing in its assets folder";
+  const label = parts.filter(([count]) => count).map(([count, , noun]) => `${count} ${noun}${count === 1 ? "" : "s"}`).join(", ") || "Nothing in its folder";
   return `<span class="task-contents" aria-label="${label}" title="${label}">${parts.map(([count, glyph]) => `<span${count ? "" : ' class="is-none"'}><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS[glyph]}</svg>${count || ""}</span>`).join("")}</span>`;
 };
 async function loadContentCounts() {
   contentCountsAsked = true;
   try {
-    const next = taskCounts(await fetchWorld(), state.documents);
-    const changed = JSON.stringify(next) !== JSON.stringify(contentCounts);
-    contentCounts = next;
-    if (changed && state.view === "tasks") renderTasksPage();
+    const response = await fetch("/api/task-files");
+    if (!response.ok) return;
+    taskFiles = await response.json();
+    contentCounts = taskFileCounts(taskFiles);
+    taskTouches = null; // file times move Updated too, even when no count changed
+    if (state.view === "tasks") whenNotSelecting("tasks-render", renderTasksPage);
   } catch {}
 }
+
+// The Activity column and Updated: every touch of each task in the range (saves, working files and chats, from
+// public/task-activity.js) and its last touch at any time (its newest file, save or chat). `&range=` picks Today, 7d
+// (the default) or 30d, as on the Activity page.
+let taskRange = DEFAULT_RANGE;
+let taskExtras = null;
+let taskExtrasSince = Infinity;
+let taskThreads = null;
+let taskTouches = null; // { span, events, last }, rebuilt when its inputs change
+let taskActivityKey = "";
+function touches() {
+  if (taskTouches && taskTouches.range === taskRange && taskTouches.documents === state.documents && Date.now() - taskTouches.at < 30_000) return taskTouches;
+  const span = rangeWindow(taskRange);
+  const events = taskEvents({ extras: taskExtras, threads: taskThreads || [] }, span);
+  const last = new Map();
+  const bump = (id, at) => { if (id && at > (last.get(id) || 0)) last.set(id, at); };
+  for (const doc of state.documents) if (doc.modified && doc.path.startsWith("tasks/")) bump(taskOfPath(doc.path), doc.modified);
+  for (const [id, entry] of Object.entries(taskFiles?.tasks || {})) for (const file of entry.files) bump(id, file.modified);
+  for (const [id, list] of events) bump(id, list.at(-1).at);
+  return (taskTouches = { range: taskRange, documents: state.documents, at: Date.now(), span, events, last });
+}
+// A task with no file times yet (before /api/task-files answers) falls back to its front matter's day.
+const lastTouch = (doc) => touches().last.get(doc.task.id) || new Date(`${doc.task.updated}T12:00:00`).getTime() || 0;
+const touchCount = (doc) => touches().events.get(doc.task.id)?.length || 0;
+async function loadTaskActivity() {
+  const [start] = rangeWindow("month");
+  const since = Math.floor(start / 3_600_000) * 3_600_000; // one request covers every range, reused for the hour
+  const [extras, threads] = await Promise.all([
+    fetch(`/api/activity?since=${since}`).then((response) => response.ok ? response.json() : null).catch(() => null),
+    fetch("/api/chat-threads").then((response) => response.ok ? response.json() : null).then((body) => body && [...(body.active || []), ...(body.completed || [])]).catch(() => null),
+  ]);
+  if (extras) { taskExtras = extras; taskExtrasSince = since; }
+  if (threads) taskThreads = threads;
+  const key = `${taskExtrasSince}|${taskExtras?.files.length}|${Object.values(taskExtras?.saves || {}).reduce((sum, list) => sum + list.length, 0)}|${(taskThreads || []).map((thread) => thread.updatedAt).join(",")}`;
+  if (key === taskActivityKey) return;
+  taskActivityKey = key;
+  taskTouches = null;
+  if (state.view === "tasks") whenNotSelecting("tasks-render", renderTasksPage);
+}
+// Relative times tick, and new touches (a chat reply, a save) land, while the page is open.
+setInterval(() => {
+  if (state.view !== "tasks" || document.hidden) return;
+  for (const time of elements.chunks.querySelectorAll("[data-task-ago]")) time.textContent = relativeTime(Number(time.dataset.taskAgo));
+  loadTaskActivity();
+}, 60_000);
 let selectedTaskPath = "";
 // `?view=tasks&task=TASK-0035` restores the selected row on refresh and history navigation.
 const taskFromUrl = () => {
@@ -426,16 +479,19 @@ const taskPaneVisible = () => elements.chunks.clientWidth >= 1000;
 // `&done=1` shows completed and deferred tasks, sorted the same way but after the live ones, as work breakdowns do.
 let showDoneTasks = new URLSearchParams(location.search).get("done") === "1";
 
-// `&q=` filters the list (ID, title, summary, project, tags, status); `&group=` sections it. Status is the default
-// grouping, so the list reads as Check in, Active, Open, Waiting with a count on each.
+// `&q=` filters the list (ID, title, summary, project, tags, status); `&group=` sections it (none by default, so the
+// list reads newest touch first); `&sort=` and `&dir=` order it, Updated newest first by default.
 const TASK_GROUPS = { status: "Status", project: "Project", move: "Next move", updated: "Updated", none: "None" };
 let taskQuery = "";
-let taskGroup = "status";
+let taskGroup = "none";
 function readTasksUrl() {
   const params = new URLSearchParams(location.search);
   taskQuery = params.get("q") || "";
-  taskGroup = params.get("group") in TASK_GROUPS ? params.get("group") : "status";
+  taskGroup = params.get("group") in TASK_GROUPS ? params.get("group") : "none";
   showDoneTasks = params.get("done") === "1";
+  taskRange = params.get("range") in TASK_RANGES ? params.get("range") : DEFAULT_RANGE;
+  taskSort.key = params.get("sort") in TASK_SORTS ? params.get("sort") : "updated";
+  taskSort.dir = params.get("dir") === "asc" ? 1 : params.get("dir") === "desc" ? -1 : defaultDir(taskSort.key);
 }
 readTasksUrl();
 
@@ -478,8 +534,8 @@ function taskGroups(tasks) {
     groups = bucket(live, moveOf, ([a], [b]) => rank.indexOf(a) - rank.indexOf(b));
   } else {
     const rank = ["Today", "This week", "This month", "Older"];
-    const today = new Date(`${localTodayKey()}T12:00:00`);
-    const ageOf = (doc) => { const days = Math.round((today - new Date(`${doc.task.updated}T12:00:00`)) / 864e5); return days <= 0 ? rank[0] : days < 7 ? rank[1] : days < 31 ? rank[2] : rank[3]; };
+    const today = new Date(`${localTodayKey()}T00:00:00`).getTime();
+    const ageOf = (doc) => { const days = (today - lastTouch(doc)) / 864e5; return days <= 0 ? rank[0] : days < 7 ? rank[1] : days < 31 ? rank[2] : rank[3]; };
     groups = bucket(live, ageOf, ([a], [b]) => rank.indexOf(a) - rank.indexOf(b));
   }
   if (taskGroup === "status") return [...groups, ...bucket(settled, (doc) => TASK_STATUS_LABELS[doc.task.status], ([a], [b]) => a.localeCompare(b))];
@@ -490,7 +546,7 @@ function updateTasksUrl(historyMode) {
   if (historyMode === "none") return;
   const url = new URL(location.href);
   const task = selectedTaskPath.match(/TASK-\d{4}/)?.[0];
-  url.search = new URLSearchParams({ view: "tasks", ...(task ? { task } : {}), ...(taskQuery.trim() ? { q: taskQuery.trim() } : {}), ...(taskGroup !== "status" ? { group: taskGroup } : {}), ...(showDoneTasks ? { done: "1" } : {}) });
+  url.search = new URLSearchParams({ view: "tasks", ...(task ? { task } : {}), ...(taskQuery.trim() ? { q: taskQuery.trim() } : {}), ...(taskGroup !== "none" ? { group: taskGroup } : {}), ...(taskRange !== DEFAULT_RANGE ? { range: taskRange } : {}), ...(taskSort.key !== "updated" ? { sort: taskSort.key } : {}), ...(taskSort.dir !== defaultDir(taskSort.key) ? { dir: taskSort.dir > 0 ? "asc" : "desc" } : {}), ...(showDoneTasks ? { done: "1" } : {}) });
   url.hash = "";
   history[historyMode === "push" ? "pushState" : "replaceState"](null, "", url);
 }
@@ -502,9 +558,23 @@ function referenceLabel(path) {
   return doc.task ? `${doc.task.id} · ${doc.task.title}` : doc.title;
 }
 
-function taskSortHeader(key, label) {
+// The arrow keeps its slot when the column is not sorted, so sorting never shifts a header.
+function taskSortHeader(key, label, extra = "") {
   const active = taskSort.key === key;
-  return `<th scope="col" aria-sort="${active ? (taskSort.dir > 0 ? "ascending" : "descending") : "none"}" class="task-col-${key}"><button type="button" data-task-sort="${key}">${label}<span aria-hidden="true">${active ? (taskSort.dir > 0 ? "↑" : "↓") : ""}</span></button></th>`;
+  return `<th scope="col" aria-sort="${active ? (taskSort.dir > 0 ? "ascending" : "descending") : "none"}" class="task-col-${key}"><button type="button" data-task-sort="${key}">${label}<span class="task-sort-arrow" aria-hidden="true">${active ? (taskSort.dir > 0 ? "↑" : "↓") : ""}</span></button>${extra}</th>`;
+}
+
+// One task's Activity cell: its strip across the range and how many touches that is; Updated, its last touch.
+const touchWord = (count) => `${count} touch${count === 1 ? "" : "es"}`;
+function activityCell(doc) {
+  const { span, events } = touches();
+  const list = events.get(doc.task.id) || [];
+  const tip = list.length ? `${touchWord(list.length)} ${taskRange === "day" ? "today" : `in ${TASK_RANGES[taskRange]}`}: saves, working files and chats` : `Nothing ${taskRange === "day" ? "today" : `in ${TASK_RANGES[taskRange]}`}`;
+  return `<span class="task-activity" data-tip="${escapeHtml(tip)}"><span class="task-strip">${stripHtml(list, span)}</span><span class="task-activity-n">${list.length || ""}</span></span>`;
+}
+function updatedCell(doc) {
+  const at = lastTouch(doc);
+  return at ? `<time datetime="${new Date(at).toISOString()}" data-task-ago="${Math.round(at)}" data-tip="${escapeHtml(formatDateTime(at, "en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }))}">${escapeHtml(relativeTime(at))}</time>` : "";
 }
 
 function renderTasksPage() {
@@ -522,6 +592,8 @@ function renderTasksPage() {
   const focused = document.activeElement?.matches?.("[data-task-filter]");
   const caret = focused ? document.activeElement.selectionStart : 0;
   const segment = Object.entries(TASK_GROUPS).map(([id, label]) => `<button type="button" data-task-group="${id}" aria-pressed="${taskGroup === id}">${label}</button>`).join("");
+  const ranges = Object.entries(TASK_RANGES).map(([id, label]) => `<button type="button" data-task-range="${id}" aria-pressed="${taskRange === id}">${label}</button>`).join("");
+  const [from, to] = windowLabels(touches().span);
   const row = (doc) => `<tr data-select-task="${escapeHtml(doc.path)}" aria-selected="${doc.path === selectedTaskPath}"${isSettled(doc.task.status) ? ' class="is-done"' : ""}>
         <td class="task-col-id"><button class="task-list-id" type="button" data-task-path="${escapeHtml(doc.path)}" title="Open ${escapeHtml(doc.task.id)}">${escapeHtml(doc.task.id)}</button></td>
         <td class="task-col-title"><button class="task-row-select" type="button" data-select-task="${escapeHtml(doc.path)}">${escapeHtml(doc.task.title)}</button></td>
@@ -529,15 +601,16 @@ function renderTasksPage() {
         <td class="task-col-project">${escapeHtml(doc.task.project)}</td>
         <td class="task-col-steps">${isSettled(doc.task.status) ? "" : stepCountsHtml(doc.task.id, "")}</td>
         <td class="task-col-contents">${contentCell(doc)}</td>
-        <td class="task-col-updated"><time datetime="${escapeHtml(doc.task.updated)}" title="${escapeHtml(formatDate(doc.task.updated, true))}">${escapeHtml(shortDate(doc.task.updated))}</time></td>
+        <td class="task-col-activity">${activityCell(doc)}</td>
+        <td class="task-col-updated">${updatedCell(doc)}</td>
       </tr>`;
-  const body = taskGroups(tasks).map(([label, docs]) => `${label ? `<tr class="code-group-row task-group-row"><th colspan="7"><b>${escapeHtml(label)}</b><span>${docs.length}</span></th></tr>` : ""}${docs.map(row).join("")}`).join("");
+  const body = taskGroups(tasks).map(([label, docs]) => `${label ? `<tr class="code-group-row task-group-row"><th colspan="8"><b>${escapeHtml(label)}</b><span>${docs.length}</span></th></tr>` : ""}${docs.map(row).join("")}`).join("");
   const empty = filtering
     ? `No ${showDoneTasks ? "" : "unfinished "}tasks match “${escapeHtml(taskQuery.trim())}”.${settled && !showDoneTasks ? ` ${settled} completed or deferred ${settled === 1 ? "does" : "do"}.` : ""}`
     : "No unfinished tasks found.";
   elements.chunks.innerHTML = `<section class="task-browser" aria-label="Unfinished tasks">
-    <div class="task-index"><div class="task-index-tools"><label class="code-filter task-filter"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.search}</svg><input type="search" data-task-filter placeholder="Filter  (F)" value="${escapeHtml(taskQuery)}" spellcheck="false" autocomplete="off" aria-label="Filter tasks"></label><span class="code-group-pick"><span class="plan-group-label">Group</span><div class="code-segment">${segment}</div></span>${settled ? showDoneToggle(settled, `data-show-done-tasks${showDoneTasks ? " checked" : ""}`) : ""}<button type="button" class="code-bar-button task-world-button" data-world-all title="Every listed task on one timeline (W)">World view</button></div>${tasks.length ? `<table class="task-table">
-      <thead><tr>${taskSortHeader("id", "ID")}${taskSortHeader("title", "Task")}${taskSortHeader("status", "Status")}${taskSortHeader("project", "Project")}${taskSortHeader("steps", "Steps")}${taskSortHeader("contents", "Contents")}${taskSortHeader("updated", "Updated")}</tr></thead>
+    <div class="task-index"><div class="task-index-tools"><label class="code-filter task-filter"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.search}</svg><input type="search" data-task-filter placeholder="Filter  (F)" value="${escapeHtml(taskQuery)}" spellcheck="false" autocomplete="off" aria-label="Filter tasks"></label><span class="code-group-pick"><span class="plan-group-label">Group</span><div class="code-segment">${segment}</div></span><span class="code-group-pick"><span class="plan-group-label">Activity</span><div class="code-segment">${ranges}</div></span>${settled ? showDoneToggle(settled, `data-show-done-tasks${showDoneTasks ? " checked" : ""}`) : ""}</div>${tasks.length ? `<table class="task-table">
+      <thead><tr>${taskSortHeader("id", "ID")}${taskSortHeader("title", "Task")}${taskSortHeader("status", "Status")}${taskSortHeader("project", "Project")}${taskSortHeader("steps", "Steps")}${taskSortHeader("contents", "Contents")}${taskSortHeader("activity", "Activity", `<span class="task-strip-axis">${escapeHtml(from)} → ${escapeHtml(to)}</span>`)}${taskSortHeader("updated", "Updated")}</tr></thead>
       <tbody>${body}</tbody>
     </table>` : `<p class="task-empty">${empty}</p>`}</div>
     <aside class="task-detail" id="task-detail" aria-live="polite"></aside>
@@ -545,6 +618,7 @@ function renderTasksPage() {
   if (focused) { const input = elements.chunks.querySelector("[data-task-filter]"); input.focus(); input.setSelectionRange(caret, caret); }
   renderTaskDetail();
   if (!contentCountsAsked) loadContentCounts();
+  if (!taskActivityKey) { taskActivityKey = "loading"; loadTaskActivity(); }
   if (!stepsData) loadSteps().then(() => state.view === "tasks" && renderTasksPage());
 }
 
@@ -568,11 +642,11 @@ async function renderTaskDetail() {
   const docLink = (path, label, className = "") => `<a class="markdown-document-link ${className}" href="${escapeHtml(documentHref(path, ""))}" data-document-path="${escapeHtml(path)}" data-document-anchor="">${label}</a>`;
   const head = `<header class="task-detail-head">
       <div class="task-detail-badges"><span class="task-list-id">${escapeHtml(task.id)}</span>${statusPill(task, summary.path)}</div>
-      <span class="task-detail-buttons"><button class="code-bar-button" type="button" data-world-task-open="${escapeHtml(task.id)}" title="Everything filed for ${escapeHtml(task.id)} on one timeline">World</button><button class="task-detail-open" type="button" data-task-path="${escapeHtml(summary.path)}">Open <span aria-hidden="true">→</span></button></span>
+      <span class="task-detail-buttons"><button class="task-detail-open" type="button" data-task-path="${escapeHtml(summary.path)}">Open <span aria-hidden="true">→</span></button></span>
     </header>
     <h3>${escapeHtml(task.title)}</h3>
     <p class="task-detail-summary">${escapeHtml(task.summary)}</p>
-    <p class="task-detail-meta"><span>${escapeHtml(task.project)}</span><span>Updated ${escapeHtml(formatDate(task.updated))}</span>${task.tags.map((tag) => `<span class="task-detail-tag">${escapeHtml(tag)}</span>`).join("")}</p>`;
+    <p class="task-detail-meta"><span>${escapeHtml(task.project)}</span><span>Updated ${updatedCell(summary)}</span>${task.tags.map((tag) => `<span class="task-detail-tag">${escapeHtml(tag)}</span>`).join("")}</p>`;
   // Chats are the lowest-value links here, so they wait behind a disclosure at the end.
   const chats = task.chatLinks?.length ? `<details class="task-detail-chats"><summary>Chats <span>${task.chatLinks.length}</span></summary>${renderChatLinks(task.chatLinks)}</details>` : "";
   // References group by what they are: days, other tasks, then reference and notes.
@@ -626,7 +700,10 @@ elements.chunks.addEventListener("input", (event) => {
   renderTasksPage();
 });
 elements.chunks.addEventListener("click", (event) => {
-  const group = state.view === "tasks" && event.target.closest("[data-task-group]");
+  if (state.view !== "tasks") return;
+  const range = event.target.closest("[data-task-range]");
+  if (range) { taskRange = range.dataset.taskRange; taskTouches = null; updateTasksUrl("replace"); renderTasksPage(); return; }
+  const group = event.target.closest("[data-task-group]");
   if (!group) return;
   taskGroup = group.dataset.taskGroup;
   updateTasksUrl("replace");
@@ -650,7 +727,29 @@ document.addEventListener("keydown", (event) => {
     }
     return;
   }
-  if (event.key.toLowerCase() !== "f" || event.shiftKey || event.target.closest?.("input, textarea, select, [contenteditable]")) return;
+  if (event.shiftKey || event.target.closest?.("input, textarea, select, [contenteditable]")) return;
+  // J/K and the arrows walk the rows; Enter or O opens the selected task.
+  const key = event.key.toLowerCase();
+  const rows = [...elements.chunks.querySelectorAll("tr[data-select-task]")];
+  if (["j", "k", "arrowdown", "arrowup"].includes(key) && rows.length) {
+    event.preventDefault();
+    event.stopPropagation();
+    const at = rows.findIndex((row) => row.dataset.selectTask === selectedTaskPath);
+    const next = rows[at < 0 ? 0 : Math.max(0, Math.min(rows.length - 1, at + (key === "j" || key === "arrowdown" ? 1 : -1)))];
+    selectedTaskPath = next.dataset.selectTask;
+    updateTasksUrl("replace");
+    for (const row of rows) row.setAttribute("aria-selected", row === next);
+    next.scrollIntoView({ block: "nearest", behavior: "instant" });
+    renderTaskDetail();
+    return;
+  }
+  if ((key === "enter" || key === "o") && selectedTaskPath && !event.target.closest?.("button, a")) {
+    event.preventDefault();
+    event.stopPropagation();
+    selectDocument(selectedTaskPath);
+    return;
+  }
+  if (key !== "f") return;
   const input = elements.chunks.querySelector("[data-task-filter]");
   if (!input) return;
   event.preventDefault();
@@ -1651,8 +1750,8 @@ function workItemGraph(doc, id, noteCount) {
   return graph?.outerHTML || '<p class="work-item-empty">No graph for this task.</p>';
 }
 
-// The step dialog (the work item dialog) reads one work item of any task, from any page: the task on top with Open task
-// and World, the task's steps as a rail on the left (You | Agent | All), and on the right the item's move, why it is
+// The step dialog (the work item dialog) reads one work item of any task, from any page: the task on top with Open task,
+// the task's steps as a rail on the left (You | Agent | All), and on the right the item's move, why it is
 // yours, a dependency strip, its choice, draft or machinery, its prompt, the updates filed under it, and other mentions.
 // It stays open until Esc or ×; J/K walk the rail, ← → the items with updates, G the graph. `?step=TASK-0101:W2.1` reopens it.
 let dialogDoc = null;
@@ -1766,7 +1865,6 @@ function openWorkItem(id, doc = state.document) {
       <button type="button" class="work-item-task-link" data-step-open-task title="${escapeHtml(task ? `Open ${task.id} · ${task.title} · ${TASK_STATUS_LABELS[task.status] || task.status}` : `Open ${doc.title}`)}">${task ? `<code>${escapeHtml(task.id)}</code>` : ""}<span>${escapeHtml(task ? task.title : doc.title)}</span></button>
       <span class="work-item-progress" title="${doneLeaves} of ${leaves.length} work items completed"><span style="--done:${leaves.length ? doneLeaves / leaves.length : 0}"></span>${doneLeaves}/${leaves.length} done</span>
       <span class="work-item-views" role="tablist" aria-label="View">${[["item", "Item"], ["graph", "Graph"]].map(([view, label]) => `<button type="button" role="tab" data-work-view="${view}" aria-selected="${workItemView === view}" title="${label} (G)">${label}</button>`).join("")}</span>
-      ${task ? `<button type="button" class="code-bar-button" data-step-world="${escapeHtml(task.id)}" title="Everything filed for ${escapeHtml(task.id)} on one timeline">World</button>` : ""}
       <button type="button" class="work-item-icon-button" data-dialog-close aria-label="Close">${glyph("x")}</button>
     </header>
     <nav class="work-item-rail" aria-label="Steps">${task ? `<div class="work-item-rail-head">${stepToggleHtml(railMove, null, ["you", "agent", "all"])}</div>` : ""}<ol>${rail}</ol><p><span><kbd>J</kbd><kbd>K</kbd> steps</span><span><kbd>←</kbd><kbd>→</kbd> updates</span><span><kbd>G</kbd> graph</span></p></nav>
@@ -1905,7 +2003,7 @@ workItemDialog.addEventListener("pointerup", endWorkGraphDrag);
 workItemDialog.addEventListener("pointercancel", endWorkGraphDrag);
 
 // Send and Update open the composer for the item; the dialog closes first so the composer is not inert behind it.
-// Leaving the dialog for somewhere else (a draft, the task, its world, a link) offers no Reopen; Esc and × do.
+// Leaving the dialog for somewhere else (a draft, the task, a link) offers no Reopen; Esc and × do.
 let quietClose = false;
 // The close event fires a task later, so the flag holds until its handler reads it.
 const closeQuietly = () => { if (!workItemDialog.open) return; quietClose = true; workItemDialog.close(); };
@@ -2004,8 +2102,6 @@ workItemDialog.addEventListener("click", async (event) => {
     if (dialogDoc.path === state.selectedPath && state.view === "document") return;
     return selectDocument(dialogDoc.path, { historyMode: "push" });
   }
-  const world = event.target.closest("[data-step-world]");
-  if (world) { closeQuietly(); return openTaskWorld(world.dataset.stepWorld); }
   const graphAction = event.target.closest("[data-graph-action]");
   if (graphAction) return workGraphActions[graphAction.dataset.graphAction](workItemDialog.querySelector(".work-item-graph"));
   const view = event.target.closest("[data-work-view]");
@@ -2092,7 +2188,7 @@ function chunkBody(doc, chunk) {
       || `<div class="markdown">${renderMarkdownSource(chunk.markdown, state.selectedPath)}</div>`;
 }
 
-// The task's Steps panel, on its page (with Graph and World) or in its dock's Work panel. All is the default on a task.
+// The task's Steps panel, on its page (with Graph) or in its dock's Work panel. All is the default on a task.
 function taskStepsPanel(doc, tools = true) {
   const updates = workUpdates(doc);
   const params = new URLSearchParams(location.search);
@@ -3615,12 +3711,6 @@ elements.chunks.addEventListener("click", (event) => {
     openDocumentComposer();
     return;
   }
-  const world = event.target.closest("[data-world-all], [data-world-task-open]");
-  if (world) {
-    if (world.dataset.worldTaskOpen) openTaskWorld(world.dataset.worldTaskOpen);
-    else openPortfolio(portfolioTasks());
-    return;
-  }
   const jump = event.target.closest("[data-dock-jump]");
   if (jump) {
     jump.closest("[popover]")?.hidePopover();
@@ -3670,8 +3760,9 @@ elements.chunks.addEventListener("click", (event) => {
   }
   const sort = event.target.closest("[data-task-sort]");
   if (sort) {
-    taskSort.dir = taskSort.key === sort.dataset.taskSort ? -taskSort.dir : ["steps", "updated", "contents"].includes(sort.dataset.taskSort) ? -1 : 1;
+    taskSort.dir = taskSort.key === sort.dataset.taskSort ? -taskSort.dir : defaultDir(sort.dataset.taskSort);
     taskSort.key = sort.dataset.taskSort;
+    updateTasksUrl("replace");
     renderTasksPage();
     return;
   }
@@ -4220,7 +4311,6 @@ const SHORTCUT_RUNS = {
   code: () => showCode(),
   plans: () => showPlans(),
   issues: () => issuesOn() && showIssues(),
-  world: openWorld,
   "next-section": () => jumpSection(1),
   "previous-section": () => jumpSection(-1),
   "next-document": () => stepTaskDocument(1),
@@ -5179,32 +5269,6 @@ OVERLAYS.push({ param: "table", extra: ["table-size", "table-fill"], page: true,
   open: (params) => { const wrapper = pageTables()[Number(params.get("table")) - 1]; if (wrapper && !elements.tableViewer.open) showTableViewer(wrapper, params.get("table-size") || "", params.has("table-size") ? params.get("table-fill") !== "0" : null); },
   result: (params) => { const doc = state.documents.find((candidate) => candidate.path === (params.get("path") || homePath())); return { ...(doc ? docResult(doc, []) : { icon: "file", title: escapeHtml(params.get("path") || "") }), detail: `Table ${Number(params.get("table"))}`, side: "Table" }; },
   closed: (params) => ["table", `Table ${Number(params.get("table"))}`] });
-OVERLAYS.push({ param: "world", extra: ["world-day"],
-  open: (params) => params.get("world") === "all" ? openPortfolio(portfolioTasks()) : /^TASK-\d{4}$/.test(params.get("world")) && openTaskWorld(params.get("world"), params.get("world-day") || ""),
-  result: (params) => { const id = params.get("world"); const doc = state.documents.find((candidate) => candidate.path === taskFile(id)); return { icon: "file", title: escapeHtml(id === "all" ? "All tasks" : `${id} ${doc?.task?.title || ""}`), detail: "World view", side: "World" }; },
-  closed: (params) => ["world view", params.get("world") === "all" ? "All tasks" : params.get("world")] });
-const portfolioTasks = () => taskDocuments().tasks.map((doc) => ({ id: doc.task.id, title: doc.task.title, status: doc.task.status }));
-// W opens the world of the task in view (a task or one of its documents), else every task's.
-function openWorld() {
-  const id = state.view === "document" && taskOfPath(state.selectedPath);
-  if (id) openTaskWorld(id);
-  else openPortfolio(portfolioTasks());
-}
-connectWorld({
-  documents: () => state.documents,
-  tasks: portfolioTasks,
-  steps: (id) => stepsData?.steps.filter((step) => step.task === id) || [],
-  // A step row opens the step dialog above the world, which stays underneath.
-  step: (key) => openStep(key),
-  // Open task: every overlay closes and the task becomes the page, with its own history entry so Back returns here.
-  open: (path) => { closeOverview(); selectDocument(path, { historyMode: "push" }); },
-  // An update opens the task in the peek at its Updates section, so the world stays underneath.
-  peek: async (path, anchor) => { await peekDocument(path); if (anchor) document.getElementById(`peek-${anchor}`)?.scrollIntoView({ block: "start", behavior: "instant" }); },
-  images: (items, index, trigger) => openImageViewerAt(items.map((item) => ({ ...item, trigger })), index, trigger),
-  copy: async (path, button) => {
-    try { await navigator.clipboard.writeText(path); button.classList.remove("is-copied"); void button.offsetWidth; button.classList.add("is-copied"); } catch { showNotice("Could not copy.", true); }
-  },
-});
 const overlayOf = (params) => OVERLAYS.find((overlay) => params.get(overlay.param));
 // Opens the overlays a URL names, bottom first, skipping any already open with the same subject.
 function openOverlays(params, open = new URLSearchParams()) {

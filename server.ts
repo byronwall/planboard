@@ -8,7 +8,7 @@ import { homedir, tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { parseActions, parseWorkBreakdown, REFERENCE_ROLES, stalledTaskReason } from "./public/actions.js";
-import { extractChatLinks, inlineMarkdown, parseUpdates, plainInline, pullRequestRefs } from "./public/markdown.js";
+import { extractChatLinks, inlineMarkdown, plainInline, pullRequestRefs } from "./public/markdown.js";
 import { isDiffDiagram } from "./public/diagram.js";
 import { metadataKey } from "./public/dock.js";
 import { CodexDesktopClient, taskTitle, withImages } from "./codex-desktop.ts";
@@ -368,7 +368,7 @@ async function followThroughAsset(path: string, did: string) {
 const followThroughDraft = (path: string, fields: Record<string, string>, did: string) =>
   fields.step ? followThroughStep(fields.step, did, path, fields.result || "") : Promise.resolve();
 
-// `extensions: null` takes every file (a task's assets folder for its world view).
+// `extensions: null` takes every file (a task's folder, for the Tasks page's counts).
 async function walkDocuments(directory: string, extensions: string[] | null = [".md", ".txt"]): Promise<string[]> {
   const paths = await walkFiles(ROOT, directory, isExcluded);
   return paths.filter((path) => !extensions || extensions.includes(extname(path))).sort();
@@ -568,24 +568,18 @@ export async function listDiagrams() {
   return diagrams.sort((a, b) => b.modified - a.modified);
 }
 
-const WORLD_KINDS: Record<string, string> = { ".md": "document", ".txt": "document", ".draft": "diagram", ".png": "image", ".jpg": "image", ".jpeg": "image", ".gif": "image", ".webp": "image", ".svg": "image" };
+const FILE_KINDS: Record<string, string> = { ".md": "document", ".txt": "document", ".draft": "diagram", ".png": "image", ".jpg": "image", ".jpeg": "image", ".gif": "image", ".webp": "image", ".svg": "image" };
 
-// Each task's world view: every other file in its folder (kind and when it last changed) and its dated Updates entries.
-export async function listTaskWorld() {
-  const tasks: Record<string, { files: { path: string; kind: string; modified: number }[]; updates: { date: string; title: string }[] }> = {};
-  const entry = (id: string) => (tasks[id] ||= { files: [], updates: [] });
+// Every file in each task's folder but the task file itself, with its kind and when it last changed: the Tasks page's
+// Contents counts and last touch.
+export async function listTaskFiles() {
+  const tasks: Record<string, { files: { path: string; kind: string; modified: number }[] }> = {};
   const paths = await walkDocuments("tasks", null);
   await Promise.all(paths.map(async (path) => {
     const id = taskOfPath(path);
-    if (!id) return;
-    if (isTaskFile(path)) {
-      const contents = await readFile(join(ROOT, path), "utf8");
-      const updates = parseChunks(contents).find((chunk) => /^updates$/i.test(chunk.title));
-      for (const { date, title } of parseUpdates(updates?.markdown).entries) entry(id).updates.push({ date, title: title || "Task update" });
-      return;
-    }
+    if (!id || isTaskFile(path)) return;
     const { mtimeMs } = await stat(join(ROOT, path));
-    entry(id).files.push({ path, kind: WORLD_KINDS[extname(path).toLowerCase()] || "file", modified: mtimeMs });
+    (tasks[id] ||= { files: [] }).files.push({ path, kind: FILE_KINDS[extname(path).toLowerCase()] || "file", modified: mtimeMs });
   }));
   return { tasks };
 }
@@ -1187,7 +1181,7 @@ export async function handleRequest(request: IncomingMessage, response: ServerRe
       response.end(await readFile(asset.absolute));
       return;
     }
-    if (request.method === "GET" && url.pathname === "/api/task-world") return json(response, 200, await listTaskWorld());
+    if (request.method === "GET" && url.pathname === "/api/task-files") return json(response, 200, await listTaskFiles());
     if (request.method === "GET" && url.pathname === "/api/diagrams") return json(response, 200, { diagrams: await listDiagrams() });
     if (request.method === "GET" && url.pathname === "/api/diagram") {
       const svg = await renderDiagram(url.searchParams.get("path") || "", url.searchParams.get("panels") || "");
