@@ -812,9 +812,10 @@ button.tip-row:focus-visible { outline: 2px solid rgba(49, 87, 213, .35); outlin
 .task-browser { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: start; }
 .task-detail { display: none; }
 @container (min-width: 1000px) { .task-browser { grid-template-columns: minmax(0, 1fr) minmax(340px, 420px); } .task-detail { display: block; } }
-/* The Tasks page uses a wide monitor, as Activity does: the list takes what it needs and the inspector grows to 640px. */
+/* The Tasks page uses a wide monitor, as Activity does: the list stops at a readable width and the inspector takes the rest. */
 .tasks-page:has(> [data-tasks-browser]) { max-width: none; }
-@container (min-width: 1000px) { .task-browser[data-tasks-browser] { grid-template-columns: minmax(0, 1fr) clamp(360px, 34%, 640px); } }
+/* The list stops at 1040px, where a title still reads in about 50 characters; the inspector takes the rest. */
+@container (min-width: 1000px) { .task-browser[data-tasks-browser] { grid-template-columns: minmax(0, 1040px) minmax(380px, 1fr); } }
 .task-index-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; min-height: 28px; margin: 0 0 8px 2px; }
 .task-index-tools .show-done { margin: 0; white-space: nowrap; }
 .task-index-tools .task-filter { flex: 1 1 160px; max-width: 320px; }
@@ -841,14 +842,12 @@ button.tip-row:focus-visible { outline: 2px solid rgba(49, 87, 213, .35); outlin
 .task-col-id, .task-col-status, .task-col-updated, .task-col-contents, .task-col-activity { width: 1%; white-space: nowrap; }
 /* Activity: the shared tick strip (public/task-activity.js) and its count; the header names the window's ends after its
    label ("Dec 4 → now"), so it reads which end is newest. Updated holds "59m ago" at most. */
-.task-activity { display: inline-grid; grid-template-columns: 112px 3.2em; align-items: end; gap: 6px; vertical-align: middle; }
+.task-activity { display: inline-grid; grid-template-columns: 136px 3.2em; align-items: end; gap: 6px; vertical-align: middle; }
 .task-activity-n { color: var(--muted); font-size: .76rem; font-variant-numeric: tabular-nums; text-align: right; line-height: 1; }
 .task-table th.task-col-activity { white-space: nowrap; }
 .task-strip-axis { padding-right: 8px; color: var(--quiet-text); font-size: .68rem; font-weight: 500; font-variant-numeric: tabular-nums; }
-/* The list is its own container, so columns drop by the list's width (the detail pane beside it takes the rest), lowest
-   value first: Project, then Contents. */
+/* The list is its own container, so Contents, the lowest-value column, drops by the list's width. */
 .tasks-page .task-index { container-type: inline-size; }
-@container (max-width: 1080px) { .task-table .task-col-project { display: none; } }
 @container (max-width: 900px) { .task-table .task-col-contents { display: none; } }
 .task-col-updated { min-width: 5.6em; font-size: .78rem; font-variant-numeric: tabular-nums; }
 .task-sort-arrow { display: inline-block; width: .8em; }
@@ -861,7 +860,6 @@ button.tip-row:focus-visible { outline: 2px solid rgba(49, 87, 213, .35); outlin
 .task-contents svg { width: 13px; height: 13px; fill: none; stroke: var(--quiet-text); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .task-contents .is-none svg { visibility: hidden; }
 .task-col-title { min-width: 260px; }
-.task-col-project { width: 18%; font-size: .76rem; line-height: 1.4; }
 .task-detail-more { display: inline-block; margin-top: 4px; font-size: .76rem; }
 .task-row-select { border: 0; background: none; padding: 0; color: var(--ink); font: inherit; font-weight: 600; line-height: 1.45; text-align: left; cursor: pointer; }
 .task-list-id { border: 0; background: none; padding: 0; color: var(--action); font: 700 .68rem/1.2 ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: .025em; cursor: pointer; }
@@ -1168,7 +1166,7 @@ button.task-list-id:hover { text-decoration: underline; }
   .action-go { display: none; }
 }
 @media (max-width: 760px) {
-  .task-col-project, .task-col-contents { display: none; }
+  .task-col-contents { display: none; }
 }
 /* Structured chunk bodies line up with the indented prose column. */
 .chunk-card > :not(.chunk-heading):not(.markdown):not(.plain-text) { margin-left: 24px; }
@@ -4567,8 +4565,6 @@ div.session-calls { display: grid; }
 [data-tasks-browser] .task-table td { padding: 5px 8px; white-space: nowrap; }
 [data-tasks-browser] .task-col-title { width: 100%; max-width: 0; min-width: 150px; }
 [data-tasks-browser] .task-row-select { display: block; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-[data-tasks-browser] .task-col-project { width: 1%; }
-[data-tasks-browser] .task-col-project > span { display: block; max-width: 13em; overflow: hidden; text-overflow: ellipsis; }
 .task-col-steps .task-steps-cell { display: inline-flex; align-items: center; gap: 8px; }
 .task-col-steps .task-steps-cell > span { display: inline-flex; align-items: center; gap: 3px; }
 .step-count-icon svg { width: 13px; height: 13px; fill: none; stroke: var(--quiet-text); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
@@ -4608,7 +4604,7 @@ div.session-calls { display: grid; }
 .task-detail-chips .task-detail-more { margin: 0 0 0 4px; }
 .task-detail-update { display: grid; grid-template-columns: 3.6em minmax(0, 1fr); gap: 8px; padding: 3px 0; font-size: .78rem; }
 .task-detail-update time { color: var(--quiet-text); font-variant-numeric: tabular-nums; }
-.task-detail-update p { display: -webkit-box; margin: 0; overflow: hidden; color: var(--body-ink); line-height: 1.4; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.task-detail-update p { margin: 0; overflow: hidden; color: var(--body-ink); line-height: 1.4; text-overflow: ellipsis; white-space: nowrap; }
 .task-detail-update b { color: var(--ink); font-weight: 600; }
 .task-strip.is-large { height: 26px; }
 .task-strip.is-large i { height: 8px; }
@@ -4618,3 +4614,29 @@ div.session-calls { display: grid; }
 .task-detail-note { margin: 4px 0 0; color: var(--quiet-text); font-size: .72rem; }
 /* A long step reads in three lines in the inspector; its own page shows the rest. */
 .task-detail-steps .step-row-title { display: -webkit-box; overflow: hidden; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+
+/* Less ink in the Tasks inspector: sections part by space, not rules; steps carry no row lines. */
+[data-tasks-browser] .task-detail-section { margin-top: 18px; padding-top: 0; border-top: 0; }
+[data-tasks-browser] .task-detail-chats { margin-top: 18px; padding-top: 0; border-top: 0; }
+[data-tasks-browser] .task-detail h4 { margin-bottom: 4px; }
+[data-tasks-browser] .task-detail-steps .step-row { border-top: 0; padding-block: 3px; }
+.task-detail-steps-head { display: inline-flex; align-items: center; gap: 8px; }
+.task-detail-steps-head > span { display: inline; }
+.task-detail-bar { display: inline-block; width: 44px; height: 4px; border-radius: 999px; background: linear-gradient(90deg, var(--success) calc(var(--done) * 100%), var(--quiet-field) 0); }
+/* A chat link and its token-use button share one line. */
+.task-detail-chats .chat-links { grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: 4px; }
+.task-detail-chats .chat-link:not(:has(+ .session-open)) { grid-column: 1 / -1; }
+.task-strip[data-strip-task] { cursor: crosshair; }
+/* The strip's hover card: the time under the pointer, then what was touched there. */
+.strip-card { position: fixed; z-index: 1000; width: max-content; min-width: 220px; max-width: 420px; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); padding: 6px 10px 7px; box-shadow: 0 6px 20px rgb(15 23 42 / .12); color: var(--ink); font-size: .76rem; pointer-events: none; }
+.strip-card[hidden] { display: none; }
+.strip-card-head { display: flex; gap: 8px; align-items: baseline; margin-bottom: 3px; color: var(--quiet-text); font-size: .7rem; }
+.strip-card-head b { color: var(--ink); font-weight: 650; font-variant-numeric: tabular-nums; }
+.strip-card-row { display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; align-items: center; gap: 7px; min-height: 22px; }
+.strip-card-row svg { width: 13px; height: 13px; fill: none; stroke: var(--quiet-text); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.strip-card-row.is-ask svg { stroke: var(--action); }
+.strip-card-row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.strip-card-row > em { color: var(--quiet-text); font-size: .7rem; font-style: normal; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.strip-card-more { margin-top: 2px; color: var(--quiet-text); font-size: .7rem; }
+/* A narrow list (a 1440px window) gives its title more room: a shorter strip. */
+@container (max-width: 760px) { [data-tasks-browser] .task-activity { grid-template-columns: 92px 2.8em; } }

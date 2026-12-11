@@ -8,6 +8,10 @@ import { formatDateTime } from "./dates.js";
 
 export const RANGES = { day: "Today", week: "7d", month: "30d" };
 export const DEFAULT_RANGE = "week";
+// The Tasks page adds 3d, the last three working days, and opens on it: little happens at weekends.
+export const TASK_RANGES = { day: "Today", work: "3d", week: "7d", month: "30d" };
+export const TASK_DEFAULT_RANGE = "work";
+export const rangeWords = (range) => range === "day" ? "today" : range === "work" ? "in the last 3 working days" : `in ${TASK_RANGES[range]}`;
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
 const SLOTS = 240; // ticks closer than 1/SLOTS of the strip merge into one, so a busy task draws at most this many
@@ -25,7 +29,37 @@ export function rangeWindow(range, day = "", now = Date.now()) {
     const morning = midnight + 7 * HOUR;
     return [now > morning + HOUR ? morning : midnight, now];
   }
+  if (range === "work") {
+    // Today (when a weekday) and the working days before it, three in all; Saturday and Sunday are left out of the strip.
+    const days = [];
+    for (let day = dayStart(localDay(now)); days.length < 3; day = dayStart(localDay(day - HOUR))) if (![0, 6].includes(new Date(day).getDay())) days.unshift(day);
+    return Object.assign([days[0], now], { segments: days.map((day) => [day, Math.min(now, nextMidnight(day))]) });
+  }
   return [now - (range === "month" ? 30 : 7) * DAY, now];
+}
+
+// Where a time sits across a strip (0 to 1, or null when it falls in a gap such as a weekend), the time at a point,
+// and the day lines: one at each midnight on a window of two to ten days, none on a longer one (30 lines are noise).
+export function axisOf(span) {
+  const [start, end] = span;
+  const segments = span.segments || [[start, end]];
+  const offsets = [];
+  let total = 0;
+  for (const [from, to] of segments) { offsets.push(total); total += Math.max(0, to - from); }
+  total = Math.max(1, total);
+  const at = (time) => {
+    for (let i = 0; i < segments.length; i += 1) if (time >= segments[i][0] && time <= segments[i][1]) return (offsets[i] + time - segments[i][0]) / total;
+    return null;
+  };
+  const timeAt = (fraction) => {
+    let left = fraction * total;
+    for (const [from, to] of segments) { if (left <= to - from) return from + left; left -= to - from; }
+    return end;
+  };
+  const lines = [];
+  if (span.segments) for (let i = 1; i < segments.length; i += 1) lines.push(offsets[i] / total);
+  else if (end - start > DAY + HOUR && end - start <= 10 * DAY + HOUR) for (let time = nextMidnight(start); time < end; time = nextMidnight(time)) lines.push(at(time));
+  return { at, timeAt, lines, multiDay: end - start > DAY + HOUR };
 }
 
 // The labels under a strip: where it starts and where it ends.
@@ -44,9 +78,12 @@ const timeOf = (value) => typeof value === "number" ? value : new Date(value || 
 
 // Map of task ID → [{ at, kind }] oldest first, for every event in [start, end]. `taskOf` names the task a chat title
 // belongs to (the Activity page also matches PR and issue keys); by default, a TASK-NNNN in the title.
-export function taskEvents({ extras, threads = [], taskOf = (title) => title.match(/TASK-\d{4}/)?.[0] || "" }, [start, end]) {
+export function taskEvents({ extras, threads = [], taskOf = (title) => title.match(/TASK-\d{4}/)?.[0] || "" }, span) {
+  const [start, end] = span;
   const out = new Map();
-  const add = (id, at, kind) => { if (!id || !(at >= start && at <= end)) return; if (!out.has(id)) out.set(id, []); out.get(id).push({ at, kind }); };
+  const axis = axisOf(span);
+  // Each event says what it was (a save of a file, a chat) for the strip's hover card.
+  const add = (id, at, kind, what, label) => { if (!id || !(at >= start && at <= end) || axis.at(at) === null) return; if (!out.has(id)) out.set(id, []); out.get(id).push({ at, kind, what, label }); };
   const saves = extras?.saves || {};
   const seen = new Set();
   for (const file of extras?.files || []) {
@@ -55,13 +92,13 @@ export function taskEvents({ extras, threads = [], taskOf = (title) => title.mat
     seen.add(file.path);
     const kind = kindOf(file.path, id);
     const commits = saves[file.path] || [];
-    for (const at of commits) add(id, at, kind);
+    for (const at of commits) add(id, at, kind, "save", file.path);
     // The file's own time is an uncommitted save, unless a commit already marks it.
-    if (!commits.some((at) => Math.abs(at - file.modified) < 60_000)) add(id, file.modified, kind);
+    if (!commits.some((at) => Math.abs(at - file.modified) < 60_000)) add(id, file.modified, kind, "save", file.path);
   }
   for (const [path, commits] of Object.entries(saves)) {
     const id = !seen.has(path) && taskOfPath(path);
-    if (id) for (const at of commits) add(id, at, kindOf(path, id));
+    if (id) for (const at of commits) add(id, at, kindOf(path, id), "save", path);
   }
   for (const thread of threads) {
     const id = taskOf(thread.title || "");
@@ -69,8 +106,9 @@ export function taskEvents({ extras, threads = [], taskOf = (title) => title.mat
     const kind = asked(thread) ? "ask" : "work";
     const last = timeOf(thread.updatedAt);
     const first = timeOf(thread.startedAt);
-    add(id, last, kind);
-    if (first && last - first > 5 * 60_000) add(id, first, kind);
+    const what = kind === "ask" ? "asked" : "run";
+    add(id, last, kind, what, thread.title || "");
+    if (first && last - first > 5 * 60_000) add(id, first, kind, what, thread.title || "");
   }
   for (const list of out.values()) list.sort((a, b) => a.at - b.at);
   return out;
@@ -79,19 +117,18 @@ export function taskEvents({ extras, threads = [], taskOf = (title) => title.mat
 const RANK = { work: 0, doc: 1, ask: 2 };
 // One task's events across the window as ticks (the caller's container sets the size), with a line at each midnight
 // when the window spans days. Ticks in the same slot merge, keeping the tallest kind.
-export function stripHtml(events = [], [start, end]) {
-  const span = Math.max(1, end - start);
-  const at = (time) => ((time - start) / span) * 100;
-  let html = "";
-  if (end - start > DAY + HOUR) for (let time = nextMidnight(start); time < end; time = nextMidnight(time)) html += `<b style="left:${at(time).toFixed(2)}%"></b>`;
+export function stripHtml(events = [], span) {
+  const axis = axisOf(span);
+  let html = axis.lines.map((line) => `<b style="left:${(line * 100).toFixed(2)}%"></b>`).join("");
   const slots = new Map();
   for (const event of events) {
-    if (event.at < start || event.at > end) continue;
-    const slot = Math.min(SLOTS - 1, Math.floor(((event.at - start) / span) * SLOTS));
+    const fraction = axis.at(event.at);
+    if (fraction === null) continue;
+    const slot = Math.min(SLOTS - 1, Math.floor(fraction * SLOTS));
     const held = slots.get(slot);
     if (!held || RANK[event.kind] > RANK[held.kind]) slots.set(slot, event);
   }
-  for (const event of slots.values()) html += `<i class="is-${event.kind}" style="left:${at(event.at).toFixed(2)}%"></i>`;
+  for (const event of slots.values()) html += `<i class="is-${event.kind}" style="left:${(axis.at(event.at) * 100).toFixed(2)}%"></i>`;
   return html;
 }
 

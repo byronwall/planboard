@@ -27,7 +27,7 @@ import { diagramsPageHtml, filterDiagrams } from "./diagrams-page.js";
 import { renderSetupPage } from "./setup-page.js";
 import { bindOutbound, outboundPanel } from "./outbound.js";
 import { MOVE_FILTERS, SORTS, GROUPS, FACETS, facetMenuHtml, presetKinds, attachScorePopover, moveCounts, movePill, promptHtml, showStepLayer, stepActionsHtml, stepBodyHtml, stepInspectorHtml, stepKey, scheduledTasks, stepListHtml, stepRowHtml, stepTitleText, stepsTableHtml, stepsToolbarHtml, stepToggleHtml, taskStepsHtml, visibleSteps } from "./steps-page.js";
-import { DEFAULT_RANGE, RANGES as TASK_RANGES, rangeWindow, stripHtml, taskEvents, taskFileCounts, windowLabels } from "./task-activity.js";
+import { TASK_DEFAULT_RANGE as DEFAULT_RANGE, TASK_RANGES, axisOf, rangeWindow, rangeWords, stripHtml, taskEvents, taskFileCounts, windowLabels } from "./task-activity.js";
 import { cachedPlans, loadPlans, openPlan, planForLink, planTitle, plansSummary, renderPlansPage, searchPlans, setPlanNotice } from "./plans.js";
 import { AGENTS, agentApp, agentName, config, issuesOn, referenceConfig, setConfig, setAgentApp } from "./config.js";
 import { addDays, dateKey, localTodayKey, parseDateKey, startOfWeek, formatDateTime, relativeTime } from "./dates.js";
@@ -397,7 +397,6 @@ const TASK_SORTS = {
   id: (a, b) => a.task.id.localeCompare(b.task.id),
   title: (a, b) => a.task.title.localeCompare(b.task.title),
   status: (a, b) => statusRank(a) - statusRank(b) || lastTouch(b) - lastTouch(a),
-  project: (a, b) => a.task.project.localeCompare(b.task.project),
   // Most waiting on you first (the default direction is descending), then most waiting on anyone.
   steps: (a, b) => stepTally(a.task.id).you - stepTally(b.task.id).you || stepTally(a.task.id).open - stepTally(b.task.id).open,
   contents: (a, b) => CONTENT_KINDS.reduce((sum, [kind]) => sum + contentCount(a, kind) - contentCount(b, kind), 0),
@@ -493,7 +492,7 @@ let showDoneTasks = new URLSearchParams(location.search).get("done") === "1";
 
 // `&q=` filters the list (ID, title, summary, project, tags, status); `&group=` sections it (none by default, so the
 // list reads newest touch first); `&sort=` and `&dir=` order it, Updated newest first by default.
-const TASK_GROUPS = { status: "Status", project: "Project", move: "Next move", updated: "Updated", none: "None" };
+const TASK_GROUPS = { status: "Status", move: "Next move", updated: "Updated", none: "None" };
 let taskQuery = "";
 let taskGroup = "none";
 function readTasksUrl() {
@@ -538,8 +537,6 @@ function taskGroups(tasks) {
   if (taskGroup === "status") {
     const rank = ["Check in", "Active", "Open", "Waiting"];
     groups = bucket(live, (doc) => checkInReason(doc.task, doc.path) ? "Check in" : TASK_STATUS_LABELS[doc.task.status], ([a], [b]) => rank.indexOf(a) - rank.indexOf(b));
-  } else if (taskGroup === "project") {
-    groups = bucket(live, (doc) => doc.task.project || "No project", ([a, x], [b, y]) => (a === "No project") - (b === "No project") || y.length - x.length || a.localeCompare(b));
   } else if (taskGroup === "move") {
     const rank = ["Waiting on you", "With an agent", "Waiting on others", "No open steps"];
     const moveOf = (doc) => { const steps = stepsData?.steps.filter((step) => step.task === doc.task.id) || []; const has = (moves) => steps.some((step) => moves.includes(step.move)); return has(MOVE_FILTERS.you) ? rank[0] : has(MOVE_FILTERS.agent) ? rank[1] : has(MOVE_FILTERS.others) ? rank[2] : rank[3]; };
@@ -581,8 +578,9 @@ const touchWord = (count) => `${count} touch${count === 1 ? "" : "es"}`;
 function activityCell(doc) {
   const { span, events } = touches();
   const list = events.get(doc.task.id) || [];
-  const tip = list.length ? `${touchWord(list.length)} ${taskRange === "day" ? "today" : `in ${TASK_RANGES[taskRange]}`}: saves, working files and chats` : `Nothing ${taskRange === "day" ? "today" : `in ${TASK_RANGES[taskRange]}`}`;
-  return `<span class="task-activity" data-tip="${escapeHtml(tip)}"><span class="task-strip">${stripHtml(list, span)}</span><span class="task-activity-n">${list.length || ""}</span></span>`;
+  const tip = list.length ? `${touchWord(list.length)} ${rangeWords(taskRange)}: saves, working files and chats` : `Nothing ${rangeWords(taskRange)}`;
+  // The strip answers hover with what each tick was (stripCard); the count carries the summary.
+  return `<span class="task-activity"><span class="task-strip" data-strip-task="${escapeHtml(doc.task.id)}">${stripHtml(list, span)}</span><span class="task-activity-n" data-tip="${escapeHtml(tip)}">${list.length || ""}</span></span>`;
 }
 function updatedCell(doc) {
   const at = lastTouch(doc);
@@ -604,27 +602,27 @@ function renderTasksPage() {
   const focused = document.activeElement?.matches?.("[data-task-filter]");
   const caret = focused ? document.activeElement.selectionStart : 0;
   const segment = Object.entries(TASK_GROUPS).map(([id, label]) => `<button type="button" data-task-group="${id}" aria-pressed="${taskGroup === id}">${label}</button>`).join("");
-  const ranges = Object.entries(TASK_RANGES).map(([id, label]) => `<button type="button" data-task-range="${id}" aria-pressed="${taskRange === id}">${label}</button>`).join("");
+  const rangeTips = { day: "Since 7am", work: "The last 3 working days; Saturday and Sunday are left out", week: "The last 7 days", month: "The last 30 days" };
+  const ranges = Object.entries(TASK_RANGES).map(([id, label]) => `<button type="button" data-task-range="${id}" aria-pressed="${taskRange === id}" data-tip="${rangeTips[id]}">${label}</button>`).join("");
   const [from, to] = windowLabels(touches().span);
   // One line per task: status mark, ID, title (cut with an ellipsis; the inspector has it in full), then the facts.
   const row = (doc) => `<tr data-select-task="${escapeHtml(doc.path)}" aria-selected="${doc.path === selectedTaskPath}"${isSettled(doc.task.status) ? ' class="is-done"' : ""}>
         <td class="task-col-status">${statusMark(doc.task, doc.path)}</td>
         <td class="task-col-id"><button class="task-list-id" type="button" data-task-path="${escapeHtml(doc.path)}" title="Open ${escapeHtml(doc.task.id)}">${escapeHtml(doc.task.id)}</button></td>
         <td class="task-col-title"><button class="task-row-select" type="button" data-select-task="${escapeHtml(doc.path)}">${escapeHtml(doc.task.title)}</button></td>
-        <td class="task-col-project"><span>${escapeHtml(doc.task.project)}</span></td>
         <td class="task-col-steps">${isSettled(doc.task.status) ? "" : stepCountsCompact(doc.task.id)}</td>
         <td class="task-col-contents">${contentCell(doc)}</td>
         <td class="task-col-activity">${activityCell(doc)}</td>
         <td class="task-col-updated">${updatedCell(doc)}</td>
       </tr>`;
-  const body = taskGroups(tasks).map(([label, docs]) => `${label ? `<tr class="code-group-row task-group-row"><th colspan="9"><b>${escapeHtml(label)}</b><span>${docs.length}</span></th></tr>` : ""}${docs.map(row).join("")}`).join("");
+  const body = taskGroups(tasks).map(([label, docs]) => `${label ? `<tr class="code-group-row task-group-row"><th colspan="7"><b>${escapeHtml(label)}</b><span>${docs.length}</span></th></tr>` : ""}${docs.map(row).join("")}`).join("");
   const empty = filtering
     ? `No ${showDoneTasks ? "" : "unfinished "}tasks match “${escapeHtml(taskQuery.trim())}”.${settled && !showDoneTasks ? ` ${settled} completed or deferred ${settled === 1 ? "does" : "do"}.` : ""}`
     : "No unfinished tasks found.";
   // The inspector stays the same element across redraws (a live update, a sort, a filter), so it keeps its scroll;
   // only the list is drawn again.
   const index = `<div class="task-index"><div class="task-index-tools"><label class="code-filter task-filter"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.search}</svg><input type="search" data-task-filter placeholder="Filter  (F)" value="${escapeHtml(taskQuery)}" spellcheck="false" autocomplete="off" aria-label="Filter tasks"></label><span class="code-group-pick"><span class="plan-group-label">Group</span><div class="code-segment">${segment}</div></span><span class="code-group-pick"><span class="plan-group-label">Activity</span><div class="code-segment">${ranges}</div></span>${settled ? showDoneToggle(settled, `data-show-done-tasks${showDoneTasks ? " checked" : ""}`) : ""}</div>${tasks.length ? `<table class="task-table">
-      <thead><tr>${taskSortHeader("status", `${glyph("circle-dot")}<span class="sr-only">Status</span>`)}${taskSortHeader("id", "ID")}${taskSortHeader("title", "Task")}${taskSortHeader("project", "Project")}${taskSortHeader("steps", "Steps")}${taskSortHeader("contents", "Contents")}${taskSortHeader("activity", "Activity", `<span class="task-strip-axis">${escapeHtml(from)} → ${escapeHtml(to)}</span>`)}${taskSortHeader("updated", "Updated")}</tr></thead>
+      <thead><tr>${taskSortHeader("status", `${glyph("circle-dot")}<span class="sr-only">Status</span>`)}${taskSortHeader("id", "ID")}${taskSortHeader("title", "Task")}${taskSortHeader("steps", "Steps")}${taskSortHeader("contents", "Contents")}${taskSortHeader("activity", "Activity", `<span class="task-strip-axis">${escapeHtml(from)} → ${escapeHtml(to)}</span>`)}${taskSortHeader("updated", "Updated")}</tr></thead>
       <tbody>${body}</tbody>
     </table>` : `<p class="task-empty">${empty}</p>`}</div>`;
   const browser = elements.chunks.querySelector(":scope > .task-browser[data-tasks-browser]");
@@ -668,8 +666,8 @@ function taskActivitySection(task) {
   const { span, events } = touches();
   const list = events.get(task.id) || [];
   const [from, to] = windowLabels(span);
-  const rangeWord = taskRange === "day" ? "today" : `in ${TASK_RANGES[taskRange]}`;
-  const strip = `<span class="task-strip is-large">${stripHtml(list, span)}</span><span class="task-detail-axis"><span>${escapeHtml(from)}</span><span>${escapeHtml(to)}</span></span>`;
+  const rangeWord = rangeWords(taskRange);
+  const strip = `<span class="task-strip is-large" data-strip-task="${escapeHtml(task.id)}">${stripHtml(list, span)}</span><span class="task-detail-axis"><span>${escapeHtml(from)}</span><span>${escapeHtml(to)}</span></span>`;
   // Chats that name the task, newest first. A Desktop chat is one you asked in and gets a row; subagents, headless runs
   // and automations are agent runs, counted on one line, as the Activity page folds them.
   const named = (taskThreads || []).filter((thread) => (thread.title || "").includes(task.id)).sort((a, b) => new Date(b.updatedAt) - new Date(a.updatedAt));
@@ -681,9 +679,10 @@ function taskActivitySection(task) {
     return detailRow(key ? `data-task-session="${escapeHtml(key)}"` : `data-task-href="${escapeHtml(thread.url || "")}"`, "message-square", cleanChatTitle(thread.title), agoFact(new Date(thread.updatedAt).getTime()), `${thread.provider || "Chat"}${key ? " · opens its token use and tool calls" : ""}`);
   }) + (runs ? `<p class="task-detail-note">+ ${runs} agent run${runs === 1 ? "" : "s"} (subagents, headless and scheduled)</p>` : "");
   const updates = taskExtras?.updates?.[task.id] || [];
-  const updateRows = cappedRows(`${task.id}:updates`, updates, 3, (update) => `<div class="task-detail-update"><time>${escapeHtml(shortDate(update.date))}</time><p data-tip="${escapeHtml([update.title, update.body].filter(Boolean).join(": "))}"><b>${escapeHtml(update.title || "Update")}</b>${update.body ? ` ${escapeHtml(update.body)}` : ""}</p></div>`);
+  const updateRows = cappedRows(`${task.id}:updates`, updates, 6, (update) => `<div class="task-detail-update"><time>${escapeHtml(shortDate(update.date))}</time><p data-tip="${escapeHtml([update.title, update.body].filter(Boolean).join(": "))}"><b>${escapeHtml(update.title || "Update")}</b>${update.body ? ` ${escapeHtml(update.body)}` : ""}</p></div>`);
   const body = `${strip}${named.length ? `<h5>You asked <span>${chats.length}</span></h5>${chatRows}` : ""}${updates.length ? `<h5>Updates <span>${updates.length}</span></h5>${updateRows}` : ""}`;
-  return detailSection("Activity", list.length ? `${list.length} touch${list.length === 1 ? "" : "es"} ${rangeWord}` : `nothing ${rangeWord}`, body, "task-detail-activity");
+  const short = { day: "today", work: "3 working days", week: "7d", month: "30d" }[taskRange];
+  return detailSection("Activity", `<span data-tip="${escapeHtml(`${list.length || "No"} saves, working files and chats ${rangeWord}`)}">${list.length ? `${list.length} touch${list.length === 1 ? "" : "es"} · ${short}` : `none · ${short}`}</span>`, body, "task-detail-activity");
 }
 
 // The task's own documents and diagrams (its folder's top level), newest first. Working files in subfolders and other
@@ -702,7 +701,8 @@ function taskFilesSection(task, taskPath) {
 // Where the task is linked from: the daily plans as one row of dates (newest first), then other tasks, then documents
 // (newest first), each capped.
 function taskReferencesSection(task) {
-  const docs = (task.referencedBy || []).map((path) => state.documents.find((doc) => doc.path === path) || { path, title: path });
+  // The task's own files are listed under Documents already, so only links from elsewhere count here.
+  const docs = (task.referencedBy || []).filter((path) => !path.startsWith(`tasks/${task.id}/`)).map((path) => state.documents.find((doc) => doc.path === path) || { path, title: path });
   if (!docs.length) return detailSection("Referenced in", 0, `<p class="task-detail-empty">Not referenced from any plan or note yet.</p>`);
   const days = docs.filter((doc) => doc.date).sort((a, b) => b.date.localeCompare(a.date) || a.path.localeCompare(b.path));
   const tasks = docs.filter((doc) => doc.task);
@@ -739,9 +739,69 @@ function renderTaskDetail() {
   taskDetailShown = { path: summary.path, html };
 }
 
-// A title or project cut by its column gets the full text on hover; one that fits gets no tip.
+// Hovering a task's activity strip (in the list or the inspector) shows what the ticks under the pointer were: the
+// files saved and the chats, newest first, each with its time. Ticks within 6px of the pointer count, so a thin tick
+// is easy to hit; saves of one file merge into one line with a count.
+let stripCardEl = null;
+const localDayKey = (time) => new Date(time).toDateString();
+function stripCard(strip, clientX) {
+  const id = strip.dataset.stripTask;
+  const { span, events } = touches();
+  const list = events.get(id) || [];
+  const rect = strip.getBoundingClientRect();
+  if (!rect.width) return hideStripCard();
+  const axis = axisOf(span);
+  const reach = 6 / rect.width;
+  const fraction = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
+  const near = list.filter((event) => { const at = axis.at(event.at); return at !== null && Math.abs(at - fraction) <= reach; });
+  const clock = (time) => formatDateTime(time, "en-US", axis.multiDay ? { weekday: "short", hour: "numeric", minute: "2-digit" } : { hour: "numeric", minute: "2-digit" });
+  const folder = `tasks/${id}/`;
+  const nameOf = (event) => {
+    if (event.what !== "save") return cleanChatTitle(event.label);
+    return state.documents.find((doc) => doc.path === event.label)?.title?.replace(/^🚩\s*/u, "") || event.label.replace(folder, "");
+  };
+  const groups = new Map();
+  for (const event of near) {
+    const key = `${event.what}:${event.label}`;
+    const group = groups.get(key) || { event, count: 0, first: event.at, last: event.at };
+    group.count += 1; group.first = Math.min(group.first, event.at); group.last = Math.max(group.last, event.at);
+    if (event.at >= group.event.at) group.event = event;
+    groups.set(key, group);
+  }
+  const rows = [...groups.values()].sort((a, b) => b.last - a.last);
+  const ICON = { asked: "message-square", run: "bot", save: "file-text" };
+  const iconOf = ({ event }) => event.what === "save" ? (event.kind === "doc" ? (event.label.endsWith(".draft") ? "workflow" : "file-text") : "pen-line") : ICON[event.what];
+  // The head gives the stretch the listed touches cover (its day on a multi-day strip); rows then give only the time.
+  const hour = (time) => formatDateTime(time, "en-US", { hour: "numeric", minute: "2-digit" });
+  const times = near.map((event) => event.at);
+  const [from, to] = near.length ? [Math.min(...times), Math.max(...times)] : [axis.timeAt(fraction), axis.timeAt(fraction)];
+  const oneDay = localDayKey(from) === localDayKey(to);
+  const dayWord = axis.multiDay && oneDay ? `${formatDateTime(from, "en-US", { weekday: "short" })} ` : "";
+  const stretch = oneDay ? `${dayWord}${hour(from)}${to - from >= 60_000 ? `–${hour(to)}` : ""}` : `${clock(from)} – ${clock(to)}`;
+  const rowTime = (time) => oneDay ? hour(time) : clock(time);
+  const head = `<div class="strip-card-head"><b>${escapeHtml(stretch)}</b><span>${near.length ? `${near.length} touch${near.length === 1 ? "" : "es"}` : "nothing here"}</span></div>`;
+  const body = rows.slice(0, 8).map((group) => `<div class="strip-card-row is-${group.event.kind}">${glyph(iconOf(group))}<span>${escapeHtml(nameOf(group.event))}</span><em>${group.count > 1 ? `×${group.count} · ` : ""}${escapeHtml(rowTime(group.last))}</em></div>`).join("") + (rows.length > 8 ? `<div class="strip-card-more">+ ${rows.length - 8} more</div>` : "");
+  if (!stripCardEl) { stripCardEl = document.createElement("div"); stripCardEl.className = "strip-card"; stripCardEl.setAttribute("role", "tooltip"); document.body.append(stripCardEl); }
+  stripCardEl.innerHTML = head + body;
+  stripCardEl.hidden = false;
+  const width = stripCardEl.offsetWidth;
+  const height = stripCardEl.offsetHeight;
+  const left = Math.min(window.innerWidth - width - 8, Math.max(8, clientX - width / 2));
+  const top = rect.top - height - 8 >= 8 ? rect.top - height - 8 : rect.bottom + 8;
+  stripCardEl.style.left = `${Math.round(left)}px`;
+  stripCardEl.style.top = `${Math.round(top)}px`;
+}
+function hideStripCard() { if (stripCardEl) stripCardEl.hidden = true; }
+elements.chunks.addEventListener("pointermove", (event) => {
+  const strip = event.target.closest?.(".task-strip[data-strip-task]");
+  if (strip) stripCard(strip, event.clientX); else hideStripCard();
+});
+elements.chunks.addEventListener("pointerleave", hideStripCard);
+window.addEventListener("scroll", hideStripCard, { capture: true, passive: true });
+
+// A title cut by its column gets the full text on hover; one that fits gets no tip.
 function markCutTitles() {
-  for (const cell of elements.chunks.querySelectorAll(".task-table .task-row-select, .task-table .task-col-project > span")) {
+  for (const cell of elements.chunks.querySelectorAll(".task-table .task-row-select")) {
     if (cell.scrollWidth > cell.clientWidth + 1) cell.dataset.tip = cell.textContent;
     else delete cell.dataset.tip;
   }
@@ -757,9 +817,11 @@ function taskDetailSteps(task) {
   const steps = stepsData?.steps.filter((step) => step.task === task.id) || [];
   const open = visibleSteps(steps, { move: "all" }).length;
   const { stack } = stepListHtml(steps, { only: true, cap: 5 });
-  return `<section class="task-detail-section task-detail-steps"><h4>Steps <span>${done} of ${leaves.length} done</span></h4>
-    <p class="task-detail-progress"><span style="--done:${done / leaves.length}"></span><span>${stepCountsHtml(task.id) || "Nothing open"}</span></p>${stack}
-    ${open ? `<button type="button" class="task-detail-more" data-open-step="${escapeHtml(task.id)}">All ${open} open steps →</button>` : ""}</section>`;
+  const shown = (stack.match(/class="step-row[ "]/g) || []).length;
+  // One header line: who holds the open steps, then progress as a short bar and a fraction.
+  const counts = stepCountsHtml(task.id) || "nothing open";
+  return `<section class="task-detail-section task-detail-steps"><h4>Steps <span class="task-detail-steps-head">${counts}<i class="task-detail-bar" style="--done:${done / leaves.length}" data-tip="${done} of ${leaves.length} steps done"></i>${done}/${leaves.length}</span></h4>${stack}
+    ${open > shown ? `<button type="button" class="task-detail-more" data-open-step="${escapeHtml(task.id)}">All ${open} open steps →</button>` : ""}</section>`;
 }
 
 elements.chunks.addEventListener("change", (event) => {
