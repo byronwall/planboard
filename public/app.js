@@ -4595,10 +4595,9 @@ elements.imageViewer.addEventListener("dblclick", (event) => {
 elements.imageViewer.addEventListener("pointerdown", (event) => {
   const stage = event.target.closest(".image-viewer-stage");
   if (!stage || event.button !== 0 || event.target.closest("button:not(.work-node)")) return;
-  stage.setPointerCapture(event.pointerId);
-  stage.classList.add("is-panning");
-  imageViewerState.isFitView = false;
-  imageViewerState.pan = { pointerId: event.pointerId, x: event.clientX, y: event.clientY, startX: event.clientX, startY: event.clientY };
+  // The pointer is captured only once it drags (pointermove): capturing here would retarget the click to the stage, and a
+  // click on a linked node or a drawn object would never reach it.
+  imageViewerState.pan = { pointerId: event.pointerId, stage, x: event.clientX, y: event.clientY, startX: event.clientX, startY: event.clientY };
   imageViewerState.moved = false;
 });
 elements.imageViewer.addEventListener("pointermove", (event) => {
@@ -4608,7 +4607,12 @@ elements.imageViewer.addEventListener("pointermove", (event) => {
   imageViewerState.offset.y += event.clientY - pan.y;
   pan.x = event.clientX;
   pan.y = event.clientY;
-  if (Math.abs(pan.x - pan.startX) + Math.abs(pan.y - pan.startY) > 4) imageViewerState.moved = true;
+  if (!imageViewerState.moved && Math.abs(pan.x - pan.startX) + Math.abs(pan.y - pan.startY) > 4) {
+    imageViewerState.moved = true;
+    imageViewerState.isFitView = false;
+    pan.stage.setPointerCapture(pan.pointerId);
+    pan.stage.classList.add("is-panning");
+  }
   updateImageViewerTransform();
 });
 elements.imageViewer.addEventListener("pointerup", (event) => {
