@@ -1018,12 +1018,18 @@ export function withPanels(source: string, panels: string) {
   return `${source.replace(/\n?$/, "\n")}compare direction=${panels}\n`;
 }
 
-async function withDiagramFile<T>(absolute: string, panels: string, run: (file: string) => Promise<T>) {
+// The copy lives outside the workspace, so draftably can't start its relative links there: they stay as written, and
+// the viewer resolves them (openDiagramLink). A layout that changes nothing (any diagram that isn't a diff) draws the
+// file itself, so its links come out as paths from its folder.
+export async function withDiagramFile<T>(absolute: string, panels: string, run: (file: string) => Promise<T>) {
   if (!PANELS.has(panels)) return run(absolute);
+  const source = await readFile(absolute, "utf8");
+  const drawn = withPanels(source, panels);
+  if (drawn === source) return run(absolute);
   const folder = await mkdtemp(join(tmpdir(), "plan-viewer-diagram-"));
   try {
     const file = join(folder, basename(absolute));
-    await writeFile(file, withPanels(await readFile(absolute, "utf8"), panels));
+    await writeFile(file, drawn);
     return await run(file);
   } finally {
     await rm(folder, { recursive: true, force: true });
@@ -1036,6 +1042,9 @@ async function withDiagramFile<T>(absolute: string, panels: string, run: (file: 
 // edit or an upgrade draws it again; writing one removes the older drawings of the same file. Failures are drawn but
 // never kept on disk. Requests for a drawing already being drawn share that run.
 const DIAGRAM_CACHE = "diagram-cache";
+// Raised when the server draws differently from the same source, so drawings kept from before are made again. 2: a
+// diagram that isn't a diff is drawn in place under any layout, with links from its folder (withDiagramFile).
+const DRAWING = 2;
 const drawing = new Map<string, Promise<string>>();
 let diagramVersion: { command: string; at: number; version: Promise<string> } | null = null;
 function drawerVersion(command: string, args: string[]) {
@@ -1056,7 +1065,7 @@ export async function renderDiagram(requested: string, panels = "") {
   const [command, ...args] = config().diagrams.command;
   const version = await drawerVersion(command, args);
   const key = PANELS.has(panels) ? `${asset.relative}|${panels}` : asset.relative;
-  const stamp = `${mtime}|${version}|${[command, ...args].join(" ")}`;
+  const stamp = `${mtime}|${version}|${[command, ...args].join(" ")}|${DRAWING}`;
   const cached = diagramCache.get(key);
   if (cached?.stamp === stamp) return cached.svg;
   const run = `${key}|${stamp}`;

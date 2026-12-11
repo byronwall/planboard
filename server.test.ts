@@ -11,7 +11,7 @@ import { config, setConfig } from "./public/config.js";
 import { comparePanels, isDiffDiagram, sourceHtml, statementId } from "./public/diagram.js";
 import { taskFileCounts } from "./public/task-activity.js";
 import { parseUpdates, renderUpdates } from "./public/markdown.js";
-import { ROOT, buildCodexPrompt, describeChange, saveHandoffImages, planFocus, buildDocumentCodexPrompt, buildGlobalCodexPrompt, isViewableDocumentPath, listDocuments, watchMarkdownSources, loadDocument, markdownHeadingId, outline, parseChunks, parseTaskDocument, buildDiagramPrompt, buildItemPrompt, chatItem, listDiagrams, listTaskFiles, renderDiagram, diagramReportLink, forgetDiagramDrawings, safeAssetPath, withPanels, setTaskStatus, slackDeepLink, summarize, waitingSignals, watchedReferences } from "./server.ts";
+import { ROOT, buildCodexPrompt, describeChange, saveHandoffImages, planFocus, buildDocumentCodexPrompt, buildGlobalCodexPrompt, isViewableDocumentPath, listDocuments, watchMarkdownSources, loadDocument, markdownHeadingId, outline, parseChunks, parseTaskDocument, buildDiagramPrompt, buildItemPrompt, chatItem, listDiagrams, listTaskFiles, renderDiagram, diagramReportLink, forgetDiagramDrawings, safeAssetPath, withDiagramFile, withPanels, setTaskStatus, slackDeepLink, summarize, waitingSignals, watchedReferences } from "./server.ts";
 
 test("Slack refresh updates renamed channels, adds linked channels, and preserves other Markdown", async (t) => {
   const previous = process.env.SLACK_TOKEN;
@@ -1055,6 +1055,21 @@ test("draws a diff diagram's panels side by side or stacked on request, and leav
   const plain = 'node a "A"\nedge e a -> a "x-y"\n';
   assert.equal(isDiffDiagram(plain), false);
   assert.equal(withPanels(plain, "right"), plain);
+});
+
+// draftably starts a relative link at the diagram's git root and writes it as a path from its folder; a copy in a
+// temporary folder can't do either, so only a layout that changes the source draws from a copy.
+test("a layout that changes nothing draws the diagram file itself, so its links stay right", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "diagram-file-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const plain = join(root, "plain.draft");
+  const diff = join(root, "diff.draft");
+  await writeFile(plain, 'node a "A" href="tasks/TASK-0001/notes.md"\n');
+  await writeFile(diff, 'node a "A"\n+node b "B"\n');
+  for (const panels of ["", "inline", "right", "down"]) assert.equal(await withDiagramFile(plain, panels, async (file) => file), plain, panels);
+  const copy = await withDiagramFile(diff, "right", async (file) => ({ file, source: await readFile(file, "utf8") }));
+  assert.notEqual(copy.file, diff);
+  assert.match(copy.source, /compare direction=right/);
 });
 
 test("asset and diagram URLs carry the file's modification time so re-renders never reuse a stale picture", () => {

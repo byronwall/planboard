@@ -4544,10 +4544,18 @@ function openDiagramLink(href) {
     else window.open(href, "_blank", "noreferrer");
     return;
   }
+  // draftably writes a file link as a path from the diagram's folder. A drawing made from a temporary copy (a diff
+  // diagram redrawn as panels) can't find the workspace, so it keeps the link as written: a path from the workspace
+  // root, where draftably starts a relative link. The folder is tried first, then the root.
   const from = currentDiagram()?.diagram || "";
-  const url = new URL(href, `https://workspace/${from.split("/").slice(0, -1).map(encodeURIComponent).join("/")}/`);
-  const path = decodeURIComponent(url.pathname.slice(1)).replace(/:\d+(?::\d+)?$/, "");
-  const anchor = decodeURIComponent(url.hash.slice(1));
+  const resolve = (base) => {
+    const url = new URL(href, `https://workspace/${base}`);
+    return { path: decodeURIComponent(url.pathname.slice(1)).replace(/:\d+(?::\d+)?$/, ""), anchor: decodeURIComponent(url.hash.slice(1)) };
+  };
+  const folder = from.split("/").slice(0, -1).map(encodeURIComponent).join("/");
+  const known = ({ path }) => state.documents.some((doc) => doc.path === path) || !!state.diagrams?.some((diagram) => diagram.path === path);
+  const tries = [resolve(folder ? `${folder}/` : ""), resolve("")];
+  const { path, anchor } = tries.find(known) || tries[0];
   if (path.endsWith(".draft")) {
     const index = imageViewerState.items.findIndex((item) => item.diagram === path);
     if (index >= 0) return selectImageViewerItem(index);

@@ -23,3 +23,10 @@ test("the pointer is captured once a drag starts", () => {
 test("a click that wasn't a drag follows a link in the drawing", () => {
   assert.match(handler("click"), /!imageViewerState\.moved[\s\S]*\[data-href\][\s\S]*openDiagramLink/);
 });
+
+test("a diagram link is tried from the diagram's folder, then from the workspace root", () => {
+  const start = app.indexOf("function openDiagramLink(");
+  const body = app.slice(start, app.indexOf("\n}\n", start));
+  assert.match(body, /const tries = \[resolve\(folder \? `\$\{folder\}\/` : ""\), resolve\(""\)\];/);
+  assert.match(body, /tries\.find\(known\) \|\| tries\[0\]/);
+});
