@@ -1,10 +1,13 @@
-import { mkdir, readFile, writeFile } from "node:fs/promises";
+import { mkdir, readdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 
 // Local review notes on a PR, one Markdown file per PR under reference/pr-notes/ (config/viewer.json `code.prNotesDir`). The file stays readable and hand-editable
 // (an agent flips `status: draft` to `status: posted`); anything that doesn't parse as a note is kept verbatim.
 // A note on the whole file has line 0 and a "whole file" heading. `sig` is the viewer's hash of the file's diff when the note was
 // written, so the viewer can tell the file changed since (a quote can't, for a whole-file note).
+// Stack notes sit on a stack's final code (the Stack diff, bottom PR's base to top PR's head) in a file of their own,
+// `<owner>-<repo>-stack-<first bottom PR>.md`, whose `Stack PRs` line lists every PR the stack has held, so the file
+// stays found as PRs merge out of the bottom or land on top. Their notes keep no commit.
 export type Note = { id: string; file: string; side: "old" | "new"; line: number; end: number; commit: string; sig: string; status: string; at: string; quote: string; body: string };
 type Entry = Note | { raw: string };
 
@@ -39,25 +42,38 @@ const format = (preamble: string, entries: Entry[]) => `${preamble.replace(/\s+$
 
 const localStamp = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")} ${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 
+const STACK_LINE = /^Stack PRs[^:\n]*:(.*)$/m;
+export const stackPrs = (preamble: string) => [...(STACK_LINE.exec(preamble)?.[1] || "").matchAll(/#(\d+)/g)].map((match) => Number(match[1]));
+const stackLine = (slug: string, numbers: number[]) => `Stack PRs, bottom first: ${numbers.map((number) => `[#${number}](https://github.com/${slug}/pull/${number})`).join(", ")}`;
+
 export function createPrNotes(root: string, dir = "reference/pr-notes") {
   const relative = (slug: string, number: number) => `${dir}/${slug.replace("/", "-")}-${number}.md`;
-  const load = async (slug: string, number: number) => parseNotes(await readFile(join(root, relative(slug, number)), "utf8").catch(() => ""));
+  const loadAt = async (path: string) => parseNotes(await readFile(join(root, path), "utf8").catch(() => ""));
 
-  async function list(slug: string, number: number) {
-    const { entries } = await load(slug, number);
-    return { path: relative(slug, number), notes: entries.filter(isNote) };
+  // The stack's notes file: the one whose Stack PRs line shares the most PRs with `numbers`, else a new one named
+  // after the bottom PR.
+  async function stackFile(slug: string, numbers: number[]) {
+    const prefix = `${slug.replace("/", "-")}-stack-`;
+    const names = (await readdir(join(root, dir)).catch(() => [] as string[])).filter((name) => name.startsWith(prefix) && name.endsWith(".md")).sort();
+    let best = { path: `${dir}/${prefix}${numbers[0]}.md`, shared: 0 };
+    for (const name of names) {
+      const path = `${dir}/${name}`;
+      const shared = stackPrs((await loadAt(path)).preamble).filter((number) => numbers.includes(number)).length;
+      if (shared > best.shared) best = { path, shared };
+    }
+    return best.path;
   }
 
   // `delete` with `ids` removes several notes at once (Clear stale); ids already gone are skipped.
   type Change = { op: "add" | "update" | "delete"; id?: string; ids?: string[]; title?: string; note?: Partial<Note> };
-  async function change(slug: string, number: number, { op, id, ids, title, note = {} }: Change) {
-    let { preamble, entries } = await load(slug, number);
+  async function changeAt(path: string, header: (preamble: string) => string, { op, id, ids, note = {} }: Change) {
+    let { preamble, entries } = await loadAt(path);
     if (op === "add") {
       const file = String(note.file || "");
       const line = Number(note.line);
       if (!file || file.includes("`") || !Number.isInteger(line) || line < 0) throw new Error("A note needs a file and a line (0 for the whole file).");
       if (!String(note.body || "").trim()) throw new Error("A note needs some text.");
-      if (!preamble.trim()) preamble = `# Review notes for ${slug}#${number}\n\n[${title || `Pull request ${number}`}](https://github.com/${slug}/pull/${number}). Local notes from the Code view: drafts stay here until an agent posts them as a GitHub review.\n`;
+      preamble = header(preamble);
       entries.push({
         id: Math.random().toString(36).slice(2, 8), file, side: note.side === "old" ? "old" : "new", line, end: Math.max(line, Number(note.end) || line),
         commit: /^[0-9a-f]{7,40}$/.test(String(note.commit || "")) ? String(note.commit) : "", sig: /^[0-9a-z]{1,16}$/.test(String(note.sig || "")) ? String(note.sig) : "", status: "draft",
@@ -72,17 +88,36 @@ export function createPrNotes(root: string, dir = "reference/pr-notes") {
       if (op === "delete") entries = entries.filter((entry) => entry !== target);
       else if (String(note.body || "").trim()) target.body = String(note.body).replace(/\r/g, "").trim();
     }
-    const path = join(root, relative(slug, number));
-    await mkdir(dirname(path), { recursive: true });
-    await writeFile(path, format(preamble, entries));
+    await mkdir(dirname(join(root, path)), { recursive: true });
+    await writeFile(join(root, path), format(preamble, entries));
+  }
+
+  const listAt = async (path: string) => ({ path, notes: (await loadAt(path)).entries.filter(isNote) });
+  // The draft notes as Markdown, for an agent prompt; the absolute path lets the agent mark them posted.
+  const draftsAt = async (path: string) => ({ path: join(root, path), text: (await listAt(path)).notes.filter((note) => note.status === "draft").map(formatNote).join("").trim() });
+
+  const list = (slug: string, number: number) => listAt(relative(slug, number));
+  async function change(slug: string, number: number, change: Change) {
+    const header = (preamble: string) => preamble.trim() ? preamble : `# Review notes for ${slug}#${number}\n\n[${change.title || `Pull request ${number}`}](https://github.com/${slug}/pull/${number}). Local notes from the Code view: drafts stay here until an agent posts them as a GitHub review.\n`;
+    await changeAt(relative(slug, number), header, change);
     return list(slug, number);
   }
+  const drafts = (slug: string, number: number) => draftsAt(relative(slug, number));
 
-  // The draft notes as Markdown, for an agent prompt; the absolute path lets the agent mark them posted.
-  async function drafts(slug: string, number: number) {
-    const { notes } = await list(slug, number);
-    return { path: join(root, relative(slug, number)), text: notes.filter((note) => note.status === "draft").map(formatNote).join("").trim() };
+  // Stack notes, by the stack's PR numbers bottom first. A write adds PRs the file hasn't seen to its Stack PRs line.
+  const stackList = async (slug: string, numbers: number[]) => listAt(await stackFile(slug, numbers));
+  async function stackChange(slug: string, numbers: number[], change: Change) {
+    const path = await stackFile(slug, numbers);
+    const header = (preamble: string) => {
+      if (!preamble.trim()) return `# Review notes for a ${slug} stack\n\n${stackLine(slug, numbers)}\n\nLocal notes on the stack's final code, from the Code view's Stack diff: drafts stay here until an agent posts each one on the PR that brought in its code.\n`;
+      const known = stackPrs(preamble);
+      const all = [...known, ...numbers.filter((number) => !known.includes(number))];
+      return STACK_LINE.test(preamble) ? preamble.replace(STACK_LINE, stackLine(slug, all)) : preamble;
+    };
+    await changeAt(path, header, change);
+    return listAt(path);
   }
+  const stackDrafts = async (slug: string, numbers: number[]) => draftsAt(await stackFile(slug, numbers));
 
-  return { list, change, drafts };
+  return { list, change, drafts, stackList, stackChange, stackDrafts };
 }

@@ -1386,11 +1386,11 @@ function ensureDiffDialog() {
       else if ("noteNew" in dataset) { const target = selectedLines(); if (target) openComposer(target); }
       else if ("noteSave" in dataset) saveComposer();
       else if ("noteCancel" in dataset) closeComposer();
-      else if (dataset.noteEdit) openComposer(null, prNotes().find((note) => note.id === dataset.noteEdit));
-      else if (dataset.noteDelete) changeNote({ op: "delete", id: dataset.noteDelete });
+      else if (dataset.noteEdit) openComposer(null, allNotes().find((note) => note.id === dataset.noteEdit));
+      else if (dataset.noteDelete) changeNote({ op: "delete", id: dataset.noteDelete }, allNotes().find((note) => note.id === dataset.noteDelete)?.stack);
       else if (dataset.noteJump) jumpToNote(dataset.noteJump);
-      else if (dataset.noteFilter) { notesFilter = dataset.noteFilter; renderDiff(); }
-      else if ("noteClear" in dataset) clearStaleNotes(noteButton);
+      else if (dataset.noteFilter) { notesFilter[noteButton.closest("[data-note-kind]")?.dataset.noteKind || "pr"] = dataset.noteFilter; renderDiff(); }
+      else if ("noteClear" in dataset) clearStaleNotes(noteButton, dataset.noteClear || "pr");
       return;
     }
     if (event.target.closest("[data-code-skill], [data-code-open], [data-code-checkout], [data-code-session], [data-code-preview], [data-code-run], [data-code-stop-run]")) return handleClick(event);
@@ -2093,8 +2093,16 @@ function prColumn() {
   return prFacts(pr, tree, wtPath, true)
     + prPlanning(slug, number, pr)
     + notesSection(pr, tree?.path || pr.repo || "")
+    + (stack.length > 1 ? stackNotesSection(stack) : "")
     + `<section>${sideHead("Commits", commits ? String(commits.length) : "")}${!commits ? `<p class="code-muted">${ui.detailErrors.has(`pr:${key}`) ? "Couldn't load commits." : "Loading…"}</p>` : scopeCommits(commits, { base: detail.base || pr.base || "", head: detail.branch || pr.branch || "" })}</section>`
     + (stack.length > 1 ? `<section>${sideHead("Stack", `${stack.indexOf(current) + 1} of ${stack.length} · on ${escapeHtml(stack[0].base)}`)}<ol class="code-stack-list code-diff-stack">${stack.map((item, index) => `<li class="${item === current ? "is-current" : ""}"><button type="button" class="code-diff-stack-row" data-diff-pr="${escapeHtml(prKey(item.slug, item.number))}" ${item === current ? 'aria-current="true"' : ""}><b class="code-stack-n">${index + 1}</b><span class="code-diff-stack-item">${ciBadge(item)}#${item.number}</span><span>${escapeHtml(item.title)}</span></button></li>`).join("")}</ol></section>` : "");
+}
+
+// The stack's notes go to the top PR's worktree when it has one: its branch holds the stack's final code.
+function stackNotesSection(stack) {
+  loadStackNotes(stack);
+  const top = stack[stack.length - 1];
+  return notesSection(top, (ui.data && worktreeFor(top)?.path) || top.repo || "", stack);
 }
 
 async function loadFileText(file) {
@@ -2163,13 +2171,21 @@ function highlightFile(file) {
 // ---------- local review notes ----------
 
 // Select code in a PR diff and press C (or the Comment button) to keep a note in reference/pr-notes/; the PR column lists
-// them and drafts an agent prompt that posts them as a pending GitHub review or works through them.
-const noteScope = () => (diff.pr && diff.scope !== "all" && diff.scope !== "description" ? diff.scope : "");
+// them and drafts an agent prompt that posts them as a pending GitHub review or works through them. In the Stack view
+// a note is a stack note, on the stack's final code, kept in the stack's own file and listed under Stack notes.
+// A note lives in one view: "all" (Changes, and the Description beside it), a commit's SHA, or "stack".
+const viewScope = () => (diff.scope === "description" ? "all" : diff.scope);
+const noteHome = (note) => (note.stack ? "stack" : note.commit || "all");
 const prNotes = () => (diff.pr && diff.notes?.key === diff.pr.key ? diff.notes.list : []);
+// Stack notes stay loaded while [ and ] move through the same stack.
+const stackNotes = () => (diff.pr && diff.stackNotes?.slug === diff.pr.slug && diff.stackNotes.numbers.includes(diff.pr.number) ? diff.stackNotes.list : []);
+const allNotes = () => [...prNotes(), ...stackNotes()];
+const stackNumbers = (stack) => stack.map((item) => item.number);
 const noteRange = (note) => (!note.line ? "whole file" : `${note.side} ${note.end > note.line ? `${note.line}–${note.end}` : note.line}`);
 
 async function loadNotes() {
   const pr = diff.pr;
+  if (diff.stackNotes) diff.stackNotes.key = ""; // re-read with the PR (R, or a move along the stack); prColumn asks
   const response = await fetch(`/api/code/notes?${new URLSearchParams({ slug: pr.slug, number: pr.number })}`).catch(() => null);
   const body = response?.ok ? await response.json() : null;
   if (!body || diff.pr !== pr) return;
@@ -2178,7 +2194,23 @@ async function loadNotes() {
   renderDiff();
 }
 
-async function changeNote(change) {
+// The open PR's stack notes, read when the stack (or its makeup) is first seen; prColumn asks on every render.
+let stackNotesLoading = "";
+async function loadStackNotes(stack) {
+  const slug = stack[0].slug, numbers = stackNumbers(stack), key = `${slug}#${numbers.join(",")}`;
+  if (diff.stackNotes?.key === key || stackNotesLoading === key) return;
+  stackNotesLoading = key;
+  const response = await fetch(`/api/code/stack-notes?${new URLSearchParams({ slug, numbers: numbers.join(",") })}`).catch(() => null);
+  const body = response?.ok ? await response.json() : null;
+  if (stackNotesLoading === key) stackNotesLoading = "";
+  if (!body || diff.pr?.slug !== slug) return;
+  diff.stackNotes = { key, slug, numbers, path: body.path, list: body.notes.map((note) => ({ ...note, stack: true })) };
+  refreshAllFiles();
+  renderDiff();
+}
+
+async function changeNote(change, stack = false) {
+  if (stack) return changeStackNote(change);
   const { slug, number, key } = diff.pr;
   try {
     const body = await post("notes", { slug, number, title: prInfo(slug, number).title || "", ...change });
@@ -2193,15 +2225,31 @@ async function changeNote(change) {
   }
 }
 
+async function changeStackNote(change) {
+  const notes = diff.stackNotes;
+  if (!notes) return false;
+  try {
+    const body = await post("stack-notes", { slug: notes.slug, numbers: notes.numbers, ...change });
+    if (diff.stackNotes?.key === notes.key) Object.assign(diff.stackNotes, { path: body.path, list: body.notes.map((note) => ({ ...note, stack: true })) });
+    refreshAllFiles();
+    renderDiff();
+    return true;
+  } catch (error) {
+    notify(error.message, true);
+    return false;
+  }
+}
+
 // Where each note sits in the diff on screen (note-anchor.js), cached on the file's parsed diff. Notes from another
 // scope, or before the diff loads, stay where they were written.
 function noteAt(note) {
-  const file = note.commit === noteScope() && diff.files?.find((candidate) => candidate.path === note.file);
-  if (!file) return { state: diff.files && !diff.error && note.commit === noteScope() ? "outdated" : "current", line: note.line, end: note.end };
+  const here = noteHome(note) === viewScope();
+  const file = here && diff.files?.find((candidate) => candidate.path === note.file);
+  if (!file) return { state: diff.files && !diff.error && here ? "outdated" : "current", line: note.line, end: note.end };
   const cache = (file.anchors ||= new Map());
   if (!cache.has(note.id)) {
     let at = anchorNote(note, file.lines, fileSig(file));
-    if (!note.line && !note.sig) {
+    if (!note.line && !note.sig && !note.stack) {
       const touched = touchedSince(note);
       if (touched === null) return at; // commits still loading; asked again on the next render
       if (touched) at = { ...at, state: "changed" };
@@ -2243,9 +2291,9 @@ const noteState = (at) => NOTE_STATES[at.state] ? `<span class="code-note-state 
 // outdated note has no line left, so it joins the whole-file notes at the top.
 function noteRow(file, side, line, before, after) {
   if (line === undefined || line === null) return "";
-  const scope = noteScope();
-  const notes = prNotes().filter((note) => {
-    if (note.file !== file.path || note.commit !== scope) return false;
+  const scope = viewScope();
+  const notes = allNotes().filter((note) => {
+    if (note.file !== file.path || noteHome(note) !== scope) return false;
     const at = noteAt(note);
     return at.state === "outdated" ? side === "new" && line === 0 : note.side === side && at.end === line;
   });
@@ -2293,12 +2341,15 @@ function showNoteButton() {
 
 // One composer for new notes and edits; it holds typed text, so only Cancel or an empty Escape dismisses it.
 function openComposer(target, note = null) {
-  if (diff.scope === "stack" && !note) return notify("Notes belong to one PR. Open All changes or a commit to add one.");
   const composer = diffDialog.querySelector(".code-note-composer");
   const file = diff.files?.find((candidate) => candidate.path === target?.file);
-  composer.note = note ? { id: note.id } : { ...target, rect: undefined, commit: noteScope(), sig: file ? fileSig(file) : "" };
+  const home = note ? noteHome(note) : viewScope(), stack = home === "stack";
+  composer.note = note ? { id: note.id, stack: note.stack } : { ...target, rect: undefined, commit: stack || home === "all" ? "" : home, stack, sig: file ? fileSig(file) : "" };
   const where = note || target;
-  composer.querySelector("[data-composer-where]").textContent = `${where.file.split("/").pop()} · ${noteRange(where)}${noteScope() ? ` · commit ${noteScope().slice(0, 7)}` : ""}`;
+  composer.querySelector("[data-composer-where]").textContent = `${where.file.split("/").pop()} · ${noteRange(where)}${stack ? " · whole stack" : home !== "all" ? ` · commit ${home.slice(0, 7)}` : ""}`;
+  const path = stack ? diff.stackNotes?.path : diff.notes?.path;
+  composer.querySelector(".code-note-where .code-muted").textContent = path ? `saved to ${path.replace(/\/[^/]*$/, "")}` : "";
+  composer.querySelector("textarea").placeholder = stack ? "Note on the stack's final code" : "Note for this PR";
   const quote = composer.querySelector("blockquote");
   quote.textContent = where.quote || "";
   quote.hidden = !where.quote;
@@ -2369,7 +2420,7 @@ async function saveComposer() {
   const composer = diffDialog.querySelector(".code-note-composer");
   const body = composer.querySelector("textarea").value;
   if (!body.trim()) return;
-  const saved = await changeNote(composer.note.id ? { op: "update", id: composer.note.id, note: { body } } : { op: "add", note: { ...composer.note, body } });
+  const saved = await changeNote(composer.note.id ? { op: "update", id: composer.note.id, note: { body } } : { op: "add", note: { ...composer.note, body } }, composer.note.stack);
   if (saved) { closeComposer(); getSelection().removeAllRanges(); }
 }
 
@@ -2381,10 +2432,11 @@ function noteOnFile(index) {
 }
 
 function jumpToNote(id) {
-  const note = prNotes().find((candidate) => candidate.id === id);
+  const note = allNotes().find((candidate) => candidate.id === id);
   const index = diff.files?.findIndex((file) => file.path === note?.file) ?? -1;
   if (!note) return;
-  if ((note.commit || "all") !== diff.scope) selectScope(note.commit || "all");
+  const home = noteHome(note), switching = home !== diff.scope;
+  if (switching) selectScope(home);
   const reveal = () => {
     const at = diff.files?.findIndex((file) => file.path === note.file) ?? -1;
     if (at < 0) return;
@@ -2394,16 +2446,17 @@ function jumpToNote(id) {
     // "All files" renders sections as they near the viewport, so look for the card after a couple of frames.
     setTimeout(() => diffDialog.querySelector(`[data-note="${id}"]`)?.scrollIntoView({ block: "center" }), 120);
   };
-  if (index >= 0 && (note.commit || "all") === diff.scope) reveal(); else setTimeout(reveal, 600);
+  if (index >= 0 && !switching) reveal(); else setTimeout(reveal, 600);
 }
 
 // Stale notes point at code that changed since (edited, outdated, or a whole file whose diff changed); a moved note's
 // code is intact. Clear stale deletes them all for a fresh round of review; the Stale filter reads them first.
 const STALE_NOTES = new Set(["edited", "outdated", "changed"]);
 const isStaleNote = (note) => STALE_NOTES.has(noteAt(note).state);
-let notesFilter = "all";
-function clearStaleNotes(button) {
-  const ids = prNotes().filter(isStaleNote).map((note) => note.id);
+const notesFilter = { pr: "all", stack: "all" };
+function clearStaleNotes(button, kind) {
+  const stack = kind === "stack";
+  const ids = (stack ? stackNotes() : prNotes()).filter(isStaleNote).map((note) => note.id);
   if (!ids.length) return;
   // Two clicks: the first arms the button for a few seconds, so a stray click never deletes.
   if (!button.classList.contains("is-armed")) {
@@ -2412,24 +2465,29 @@ function clearStaleNotes(button) {
     setTimeout(() => { if (button.isConnected) { button.classList.remove("is-armed"); button.textContent = `Clear ${ids.length} stale`; } }, 3000);
     return;
   }
-  notesFilter = "all";
-  changeNote({ op: "delete", ids }).then((done) => done && notify(`Deleted ${ids.length} stale note${ids.length === 1 ? "" : "s"}.`));
+  notesFilter[kind] = "all";
+  changeNote({ op: "delete", ids }, stack).then((done) => done && notify(`Deleted ${ids.length} stale note${ids.length === 1 ? "" : "s"}.`));
 }
 
-function notesSection(pr, workspace) {
-  const all = prNotes();
+// The PR's notes, or (kind "stack", with the stack bottom first) the stack's notes on its final code.
+function notesSection(pr, workspace, stackPrs = null) {
+  const kind = stackPrs ? "stack" : "pr";
+  const all = stackPrs ? stackNotes() : prNotes();
   const drafts = all.filter((note) => note.status === "draft").length;
   const stale = all.filter(isStaleNote).length;
-  const filter = stale ? notesFilter : "all"; // kept while the diff reloads and nothing reads as stale yet
+  const filter = stale ? notesFilter[kind] : "all"; // kept while the diff reloads and nothing reads as stale yet
   const notes = filter === "stale" ? all.filter(isStaleNote) : all;
   const remove = `<svg class="code-icon" viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.x}</svg>`;
   const list = notes.map((note) => `<li><button type="button" class="code-diff-scope" data-note-jump="${note.id}"><b>${note.status === "draft" ? "" : "✓"}</b><span><code>${escapeHtml(note.file.split("/").pop())}${note.line ? `:${note.line}` : ""}</code>${noteState(noteAt(note))} ${escapeHtml(note.body)}</span></button><button type="button" class="code-notes-x" data-note-delete="${note.id}" data-tip="Delete this note" aria-label="Delete this note">${remove}</button></li>`).join("");
-  const bar = stale ? `<div class="code-notes-bar">${diffSegment("data-note-filter", filter, { all: `All ${all.length}`, stale: `Stale ${stale}` })}<button type="button" class="code-notes-clear" data-note-clear data-tip="Delete every edited, outdated and file-changed note">Clear ${stale} stale</button></div>` : "";
-  const file = diff.notes?.path && notes.length ? `<a class="code-icon-button" href="${escapeHtml(documentHref(diff.notes.path, ""))}" data-planning-path="${escapeHtml(diff.notes.path)}" data-tip="Open the notes file" aria-label="Open the notes file">${icon("external")}</a>` : "";
-  const target = `data-url="${escapeHtml(pr.url || "")}" data-path="${escapeHtml(workspace)}"`;
-  const actions = drafts && pr.url ? iconButton("comment", `Post ${drafts} draft${drafts === 1 ? "" : "s"} as a pending GitHub review: save a note, or open ${appName()} · ${altKey}-click copies the prompt`, `data-code-skill="notes-post" ${target}`) + iconButton("discuss", `Work through the drafts: save a note, or open ${appName()} · ${altKey}-click copies the prompt`, `data-code-skill="notes-work" ${target}`) : "";
-  const meta = all.length ? `${drafts} draft${drafts === 1 ? "" : "s"}${all.length > drafts ? `, ${all.length - drafts} posted` : ""}` : "select code, press <kbd>C</kbd>";
-  return `<section>${sideHead("Notes", meta, `<span class="code-side-tools">${actions}${file}</span>`)}${bar}${list ? `<ol class="code-diff-scopes code-notes-list">${list}</ol>` : ""}</section>`;
+  const bar = stale ? `<div class="code-notes-bar" data-note-kind="${kind}">${diffSegment("data-note-filter", filter, { all: `All ${all.length}`, stale: `Stale ${stale}` })}<button type="button" class="code-notes-clear" data-note-clear="${kind}" data-tip="Delete every edited, outdated and file-changed note">Clear ${stale} stale</button></div>` : "";
+  const path = stackPrs ? diff.stackNotes?.path : diff.notes?.path;
+  const file = path && notes.length ? `<a class="code-icon-button" href="${escapeHtml(documentHref(path, ""))}" data-planning-path="${escapeHtml(path)}" data-tip="Open the notes file" aria-label="Open the notes file">${icon("external")}</a>` : "";
+  const target = `data-url="${escapeHtml(pr.url || "")}" data-path="${escapeHtml(workspace)}"${stackPrs ? ` data-stack="${stackNumbers(stackPrs).join(",")}"` : ""}`;
+  const what = stackPrs ? "on the PRs that brought in their code" : "as a pending GitHub review";
+  const actions = drafts && pr.url ? iconButton("comment", `Post ${drafts} draft${drafts === 1 ? "" : "s"} ${what}: save a note, or open ${appName()} · ${altKey}-click copies the prompt`, `data-code-skill="${stackPrs ? "stack-" : ""}notes-post" ${target}`) + iconButton("discuss", `Work through the drafts: save a note, or open ${appName()} · ${altKey}-click copies the prompt`, `data-code-skill="${stackPrs ? "stack-" : ""}notes-work" ${target}`) : "";
+  const meta = all.length ? `${drafts} draft${drafts === 1 ? "" : "s"}${all.length > drafts ? `, ${all.length - drafts} posted` : ""}` : stackPrs ? "on the final code · in Stack, press <kbd>C</kbd>" : "select code, press <kbd>C</kbd>";
+  const title = stackPrs ? `<span data-tip="${escapeHtml(`Notes on the whole stack's final code, #${stackPrs[0].number}–#${stackPrs[stackPrs.length - 1].number} against ${stackPrs[0].base}, kept apart from any one PR`)}">Stack notes</span>` : "Notes";
+  return `<section>${sideHead(title, meta, `<span class="code-side-tools">${actions}${file}</span>`)}${bar}${list ? `<ol class="code-diff-scopes code-notes-list">${list}</ol>` : ""}</section>`;
 }
 
 const lineHtml = (line) => {
@@ -3556,8 +3614,8 @@ async function handleClick(event) {
     if (dataset.codePreview) { notify(`Opening the PR #${dataset.codePreview} deployment…`); await post("preview", { repo: dataset.repo, number: dataset.codePreview }); return; }
     if (dataset.codeOpen) { await post("open", { kind: dataset.codeOpen, path: dataset.path }); return; }
     if ("codeSession" in dataset) return sessionNote(anchor, dataset.path);
-    if (dataset.codeSkill && (event.altKey || "copyPrompt" in dataset)) return copyPrompt(post("agent", { app: agentApp(), skill: dataset.codeSkill, url: dataset.url, path: dataset.path, comment: dataset.comment || "", copy: true }), anchor);
-    if (dataset.codeSkill) return skillNote(anchor, dataset.codeSkill, dataset.url, dataset.path, dataset.comment || "");
+    if (dataset.codeSkill && (event.altKey || "copyPrompt" in dataset)) return copyPrompt(post("agent", { app: agentApp(), skill: dataset.codeSkill, url: dataset.url, path: dataset.path, comment: dataset.comment || "", copy: true, ...(dataset.stack ? { stack: dataset.stack.split(",").map(Number) } : {}) }), anchor);
+    if (dataset.codeSkill) return skillNote(anchor, dataset.codeSkill, dataset.url, dataset.path, dataset.comment || "", dataset.stack ? dataset.stack.split(",").map(Number) : []);
     if (dataset.codeRemoveRepo) {
       if (!confirm(`Stop tracking ${dataset.codeRemoveRepo}? Nothing on disk changes.`)) return;
       await post("remove-repo", { path: dataset.codeRemoveRepo });
@@ -3581,13 +3639,13 @@ async function handleClick(event) {
 // Launch buttons (a PR's skills, New session, Agent review) open the note popover: Enter saves the prompt they would
 // have sent as an Up next note; the launch itself is the popover's quiet button, and ⌥-click still copies the prompt.
 // The comment typed in the popover reaches the prompt as `note` either way.
-const SKILL_LABELS = { "notes-post": "Post review notes", "notes-work": "Work through review notes", "discuss-comment": "Discuss comment" };
-function skillNote(anchor, skillId, url, path, commentId = "") {
+const SKILL_LABELS = { "notes-post": "Post review notes", "notes-work": "Work through review notes", "stack-notes-post": "Post stack notes", "stack-notes-work": "Work through stack notes", "discuss-comment": "Discuss comment" };
+function skillNote(anchor, skillId, url, path, commentId = "", stack = []) {
   const label = (meta().skills || []).find((candidate) => candidate.id === skillId)?.label || SKILL_LABELS[skillId] || skillId;
   const pr = [...(ui.data?.prs || []), ...(ui.data?.donePrs || [])].find((candidate) => candidate.url === url);
-  const body = { app: agentApp(), skill: skillId, url, path, comment: commentId };
+  const body = { app: agentApp(), skill: skillId, url, path, comment: commentId, ...(stack.length ? { stack } : {}) };
   openNotePopover(anchor, {
-    heading: `${label} #${pr?.number || url.split("/").pop()}${pr ? ` ${pr.title}` : ""}`, detail: shortPath(path), notify,
+    heading: stack.length ? `${label} #${stack[0]}–#${stack[stack.length - 1]}` : `${label} #${pr?.number || url.split("/").pop()}${pr ? ` ${pr.title}` : ""}`, detail: shortPath(path), notify,
     prompt: async (note) => (await post("agent", { ...body, note, copy: true })).prompt,
     send: { label: `${label} in ${appName()}`, run: async (note) => { await post("agent", { ...body, note }); notify(`Drafted ${label} in ${appName()}. Review it and press Enter to send.`); } },
   });

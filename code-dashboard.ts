@@ -36,6 +36,9 @@ const runCommand = (command: string[], values: Record<string, string>) =>
 const postSkill = () => config().code.postNotesSkill ? ` Read and follow ${config().code.postNotesSkill}.` : "";
 const notePrompt = (id: string) => (planning: string, url: string, where: string, path: string) => fillPrompt(planning, id, { url, where, "post-skill": postSkill(), path });
 const NOTE_PROMPTS = { "notes-post": notePrompt("pr-notes-post"), "notes-work": notePrompt("pr-notes-work") };
+// Stack notes sit on the stack's final code; `{prs}` lists the stack bottom first, so the agent can find the PR that
+// brought in each note's code.
+const STACK_NOTE_PROMPTS = { "stack-notes-post": "stack-notes-post", "stack-notes-work": "stack-notes-work" };
 
 // The user's own review of a PR, as the planning workspace holds it: every `outbound: pr-comment` draft whose `target`
 // names the PR (`owner/repo#123`), newest first. `send:` gives the verdict (`--review approve`, `--review request-changes`,
@@ -737,9 +740,9 @@ export function createCodeDashboard(root: string) {
 
   // Both desktop apps take a prefilled draft and wait for Enter, so the user can edit before sending.
   // `copy` returns the prompt instead of opening the app (⌥-click), for pasting into a chat already open.
-  async function launchAgent(app: string, skill: string, prUrl: string, workspace: string, commentId = "", copy = false, note = "") {
+  async function launchAgent(app: string, skill: string, prUrl: string, workspace: string, commentId = "", copy = false, note = "", stack: number[] = []) {
     await knownWorktree(workspace);
-    if (!prSkills().some((candidate) => candidate.id === skill) && !Object.hasOwn(NOTE_PROMPTS, skill) && skill !== "discuss-comment") throw new Error("Unknown skill.");
+    if (!prSkills().some((candidate) => candidate.id === skill) && !Object.hasOwn(NOTE_PROMPTS, skill) && !Object.hasOwn(STACK_NOTE_PROMPTS, skill) && skill !== "discuss-comment") throw new Error("Unknown skill.");
     const pull = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/.exec(prUrl);
     if (!pull) throw new Error("Not a GitHub pull request URL.");
     // Open in the repo root so the app reuses its existing project and permissions; the prompt names the worktree.
@@ -748,7 +751,13 @@ export function createCodeDashboard(root: string) {
     const where = tree ? ` Work in its worktree at ${tree.path} (branch ${tree.branch}).` : "";
     const file = skillFile(root, skill);
     let draft: string;
-    if (Object.hasOwn(NOTE_PROMPTS, skill)) {
+    if (Object.hasOwn(STACK_NOTE_PROMPTS, skill)) {
+      if (stack.length < 2) throw new Error("Not a stack.");
+      const notes = await prNotes.stackDrafts(pull[1], stack);
+      if (!notes.text) throw new Error("No draft notes on this stack.");
+      const prs = stack.map((number) => `https://github.com/${pull[1]}/pull/${number}`).join(", ");
+      draft = `${fillPrompt(planning, STACK_NOTE_PROMPTS[skill as keyof typeof STACK_NOTE_PROMPTS], { prs, where, "post-skill": postSkill(), path: notes.path })}\n\n${notes.text}\n`;
+    } else     if (Object.hasOwn(NOTE_PROMPTS, skill)) {
       const notes = await prNotes.drafts(pull[1], Number(pull[2]));
       if (!notes.text) throw new Error("No draft notes on this PR.");
       draft = `${NOTE_PROMPTS[skill as keyof typeof NOTE_PROMPTS](planning, prUrl, where, notes.path)}\n\n${notes.text}\n`;

@@ -951,6 +951,14 @@ function checkedPr(slug: unknown, number: unknown): [string, number] {
   return [slug, value];
 }
 
+// A stack's PRs, bottom first: two or more PR numbers in one repository.
+function checkedNumbers(numbers: unknown) {
+  const list = Array.isArray(numbers) ? numbers.map(Number) : [];
+  if (list.length < 2 || list.length > 50 || !list.every((number) => Number.isInteger(number) && number > 0)) throw new Error("Bad stack.");
+  return list;
+}
+const checkedStack = (slug: unknown, numbers: unknown): [string, number[]] => { const list = checkedNumbers(numbers); return [checkedPr(slug, list[0])[0], list]; };
+
 function json(response: ServerResponse, status: number, value: unknown) {
   response.writeHead(status, { "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
   response.end(JSON.stringify(value));
@@ -1352,10 +1360,12 @@ export async function handleRequest(request: IncomingMessage, response: ServerRe
     if (request.method === "GET" && url.pathname === "/api/code/runs") return json(response, 200, { runs: codeDashboard.allRuns() });
     if (request.method === "GET" && url.pathname === "/api/code/run") return json(response, 200, codeDashboard.runLog(url.searchParams.get("path") || "") || { state: "stopped", log: [] });
     if (request.method === "GET" && url.pathname === "/api/code/notes") return json(response, 200, await codeDashboard.notes.list(...checkedPr(url.searchParams.get("slug"), url.searchParams.get("number"))));
+    if (request.method === "GET" && url.pathname === "/api/code/stack-notes") return json(response, 200, await codeDashboard.notes.stackList(...checkedStack(url.searchParams.get("slug"), (url.searchParams.get("numbers") || "").split(","))));
     if (request.method === "POST" && url.pathname.startsWith("/api/code/")) {
       const body = await readJson(request);
       const action = url.pathname.slice("/api/code/".length);
       if (action === "notes") return json(response, 200, await codeDashboard.notes.change(...checkedPr(body.slug, body.number), { op: body.op, id: String(body.id || ""), ids: Array.isArray(body.ids) ? body.ids.map(String) : undefined, title: String(body.title || ""), note: body.note || {} }));
+      if (action === "stack-notes") return json(response, 200, await codeDashboard.notes.stackChange(...checkedStack(body.slug, body.numbers), { op: body.op, id: String(body.id || ""), ids: Array.isArray(body.ids) ? body.ids.map(String) : undefined, note: body.note || {} }));
       if (action === "plan-agent") return json(response, 200, await plans.launch(String(body.app || ""), String(body.id || ""), String(body.kind || ""), String(body.doc || ""), String(body.note || "")).then(() => ({ opened: true })));
       if (action === "plan-prompt") return json(response, 200, await plans.prompt(String(body.app || ""), String(body.id || ""), String(body.kind || ""), String(body.doc || ""), String(body.note || "")));
       if (action === "add-repo") return json(response, 200, { repo: await codeDashboard.addRepo(String(body.path || "")) });
@@ -1391,7 +1401,7 @@ export async function handleRequest(request: IncomingMessage, response: ServerRe
         if (process.env.PLAN_VIEWER_DRY_RUN === "1") return json(response, 200, { opened: true, dryRun: true, prompt });
         return json(response, 200, { opened: true, ...(await getCodexApp().openDraft(ROOT, title, prompt, String(body.app || "codex"), [])) });
       }
-      if (action === "agent") return json(response, 200, await codeDashboard.launchAgent(String(body.app || ""), String(body.skill || ""), String(body.url || ""), String(body.path || ""), String(body.comment || ""), body.copy === true, String(body.note || "")).then((copied) => copied || { opened: true }));
+      if (action === "agent") return json(response, 200, await codeDashboard.launchAgent(String(body.app || ""), String(body.skill || ""), String(body.url || ""), String(body.path || ""), String(body.comment || ""), body.copy === true, String(body.note || ""), Array.isArray(body.stack) && body.stack.length ? checkedNumbers(body.stack) : []).then((copied) => copied || { opened: true }));
     }
     if (request.method === "GET" && url.pathname === "/api/issues") return json(response, 200, await issueTracker.load(url.searchParams.has("refresh")));
     if (request.method === "GET" && url.pathname === "/api/issues/issue") return json(response, 200, issueTracker.detail(url.searchParams.get("key") || ""));

@@ -48,3 +48,27 @@ test("a note follows its quoted code, and is outdated once the code is gone", ()
   assert.equal(anchorNote({ ...note, sig: "s3" }, [], "s3").state, "current");
   assert.equal(anchorNote({ side: "new", line: 0, end: 0, quote: "", sig: "s1" }, lines, "s2").state, "changed");
 });
+
+test("stack notes live in one file per stack that follows the stack as PRs merge out and land on top", async () => {
+  const root = await mkdtemp(join(tmpdir(), "pr-notes-"));
+  const notes = createPrNotes(root);
+  let { path, notes: list } = await notes.stackChange("Org/repo", [11, 12, 13], { op: "add", note: { file: "a.ts", side: "new", line: 4, quote: "x", sig: "k1", body: "Final code reads oddly." } });
+  assert.equal(path, "reference/pr-notes/Org-repo-stack-11.md");
+  assert.deepEqual(list.map((note) => [note.file, note.line, note.commit, note.status]), [["a.ts", 4, "", "draft"]]);
+  const text = await readFile(join(root, path), "utf8");
+  assert.match(text, /^# Review notes for a Org\/repo stack\n\nStack PRs, bottom first: \[#11\]\(https:\/\/github\.com\/Org\/repo\/pull\/11\), \[#12\]/);
+  // A PR note on the same repository is a separate file.
+  await notes.change("Org/repo", 12, { op: "add", note: { file: "b.ts", line: 1, body: "PR only" } });
+  // #11 merged and #14 landed on top: the same file, and the next write records #14.
+  ({ path, notes: list } = await notes.stackChange("Org/repo", [12, 13, 14], { op: "add", note: { file: "c.ts", line: 0, body: "Whole file." } }));
+  assert.equal(path, "reference/pr-notes/Org-repo-stack-11.md");
+  assert.equal(list.length, 2);
+  assert.match(await readFile(join(root, path), "utf8"), /\[#13\]\([^)]+\), \[#14\]\(/);
+  assert.equal((await notes.stackList("Org/repo", [14, 15])).notes.length, 2);
+  // An unrelated stack gets its own file; drafts are the prompt's Markdown.
+  assert.equal((await notes.stackList("Org/repo", [20, 21])).path, "reference/pr-notes/Org-repo-stack-20.md");
+  assert.match((await notes.stackDrafts("Org/repo", [12, 13])).text, /Final code reads oddly\.[\s\S]*Whole file\./);
+  await notes.stackChange("Org/repo", [12, 13], { op: "delete", id: list[0].id });
+  assert.equal((await notes.stackList("Org/repo", [12, 13])).notes.length, 1);
+  assert.equal((await notes.list("Org/repo", 12)).notes.length, 1);
+});
