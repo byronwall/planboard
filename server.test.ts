@@ -11,7 +11,7 @@ import { config, setConfig } from "./public/config.js";
 import { comparePanels, isDiffDiagram, sourceHtml, statementId } from "./public/diagram.js";
 import { taskFileCounts } from "./public/task-activity.js";
 import { parseUpdates, renderUpdates } from "./public/markdown.js";
-import { ROOT, buildCodexPrompt, describeChange, saveHandoffImages, planFocus, buildDocumentCodexPrompt, buildGlobalCodexPrompt, isViewableDocumentPath, listDocuments, watchMarkdownSources, loadDocument, markdownHeadingId, outline, parseChunks, parseTaskDocument, buildDiagramPrompt, buildItemPrompt, chatItem, listDiagrams, listTaskFiles, parseOutline, diagramPages, renderDiagram, diagramReportLink, forgetDiagramDrawings, safeAssetPath, withDiagramFile, withPanels, setTaskStatus, slackDeepLink, summarize, waitingSignals, watchedReferences } from "./server.ts";
+import { ROOT, buildCodexPrompt, describeChange, saveHandoffImages, planFocus, buildDocumentCodexPrompt, buildGlobalCodexPrompt, isViewableDocumentPath, listDocuments, watchMarkdownSources, loadDocument, markdownHeadingId, outline, parseChunks, parseTaskDocument, buildDiagramPrompt, buildItemPrompt, chatItem, listDiagrams, listTaskFiles, parseOutline, diagramPages, renderDiagram, copyDiagram, diagramReportLink, forgetDiagramDrawings, safeAssetPath, withDiagramFile, withPanels, setTaskStatus, slackDeepLink, summarize, waitingSignals, watchedReferences } from "./server.ts";
 
 test("Slack refresh updates renamed channels, adds linked channels, and preserves other Markdown", async (t) => {
   const previous = process.env.SLACK_TOKEN;
@@ -395,6 +395,40 @@ test("a deck draws one page at a time, and lists its pages from draftably's outl
     assert.deepEqual(await diagramPages("tasks/TASK-0001/flow.draft"), [], "a diagram without pages has none");
   } finally {
     setConfig(previous);
+  }
+});
+
+test("Copy PNG asks draftably for the PNG and SVG and copies them itself, a deck's page at its own size", async () => {
+  const previous = config();
+  const work = await mkdtemp(join(tmpdir(), "plan-viewer-copy-test-"));
+  const log = join(work, "calls.log");
+  // A fake draftably: logs each call; `--png <out>` writes a 1920×1080 PNG header unless FAKE_NO_PNG is set (draftably
+  // 0.26 printed a deck page's geometry for `--clipboard` and wrote nothing), and `--svg` prints an SVG.
+  const fake = (noPng = false) => ["/bin/sh", "-c", `log=$1; shift; echo "$*" >> "$log"; prev=; for a; do [ "$prev" = --png ] && out=$a; prev=$a; done
+    if [ -n "$out" ]; then ${noPng ? "echo '{\"slide\": \"intro\"}'" : "printf '\\211PNG\\r\\n\\032\\n\\000\\000\\000\\015IHDR\\000\\000\\007\\200\\000\\000\\004\\070' > \"$out\""}; else echo "<svg>$(basename "$2")</svg>"; fi`, "sh", log];
+  const copied: { png: Buffer; svg: string }[] = [];
+  const write = async (png: string, svg: string) => { copied.push({ png: await readFile(png), svg: await readFile(svg, "utf8") }); };
+  try {
+    setConfig({ ...previous, diagrams: { command: fake() } });
+    assert.deepEqual(await copyDiagram("tasks/TASK-0001/deck.draft", "", "intro", write), { width: 1920, height: 1080 });
+    assert.equal(copied[0].png.subarray(1, 4).toString(), "PNG");
+    assert.equal(copied[0].svg.trim(), "<svg>deck.draft#intro</svg>");
+    await copyDiagram("tasks/TASK-0001/deck.draft", "right", "", write);
+    await copyDiagram("tasks/TASK-0001/flow.draft", "", "", write);
+    const calls = (await readFile(log, "utf8")).trim().split("\n").map((line) => line.replace(/\S*\/(?=[^/\s]+\.(draft|png)\b)/g, ""));
+    assert.ok(calls.includes("inspect deck.draft#intro --png deck.png --max-width 3840"), calls.join("\n"));
+    assert.ok(calls.includes("inspect deck.draft --png deck.png --max-width 3840"), "a deck with no page copies its first page");
+    assert.ok(calls.includes("inspect flow.draft --png flow.png --scale 2"), "a plain diagram copies at 2×");
+    assert.ok(calls.includes("inspect deck.draft#intro --svg"));
+    assert.equal(copied.length, 3);
+    setConfig({ ...previous, diagrams: { command: fake(true) } });
+    await assert.rejects(copyDiagram("tasks/TASK-0001/deck.draft", "", "intro", write), /wrote no PNG for deck\.draft#intro/);
+    await assert.rejects(copyDiagram("tasks/TASK-0001/deck.draft", "", "intro; rm", write), /Invalid diagram page/);
+    await assert.rejects(copyDiagram("reference/topic/diagram.dot", "", "", write), /Not a \.draft diagram/);
+    assert.equal(copied.length, 3, "nothing reaches the clipboard after a failure");
+  } finally {
+    setConfig(previous);
+    await rm(work, { recursive: true, force: true });
   }
 });
 

@@ -4402,7 +4402,8 @@ async function copyDiagramPng() {
     now?.classList.remove("is-copied");
     void now?.offsetWidth;
     now?.classList.add("is-copied");
-    showNotice(`Copied “${item.alt}” as a PNG. draftably extract recovers its source.`);
+    const size = result.width ? ` ${result.width}×${result.height}` : "";
+    showNotice(`Copied “${item.alt}” as a${size} PNG. draftably extract recovers its source.`);
   } catch (error) {
     showNotice(error.message, true);
   } finally {

@@ -1181,6 +1181,49 @@ export async function diagramReportLink(requested: string, panels = "") {
   return link;
 }
 
+// Copy PNG: the drawing on the macOS clipboard as draftably's PNG, which carries its source (so `draftably extract`
+// recovers the .draft), plus the SVG with its source as text. A browser clipboard write would re-encode the PNG and drop
+// the source. The viewer asks draftably for both files and copies them itself instead of `inspect --clipboard`, which
+// copies only a plain diagram: on a deck, poster or document (draftably 0.26) it prints the page's geometry, copies
+// nothing and still succeeds. A plain diagram is copied at 2×, as drawn under the viewer's layout; a page at the size
+// draftably exports it (a slide at 1×, a print page at 150 dpi), at most 3840 pixels wide so an A0 poster still pastes.
+export async function copyDiagram(requested: string, panels = "", page = "", write = writeClipboard) {
+  const asset = safeAssetPath(requested);
+  if (extname(asset.relative) !== ".draft") throw Object.assign(new Error("Not a .draft diagram."), { status: 400 });
+  pageTarget(page);
+  const [command, ...args] = config().diagrams.command;
+  const paged = page || deckKind(await readFile(asset.absolute, "utf8"));
+  const folder = await mkdtemp(join(tmpdir(), "plan-viewer-copy-"));
+  try {
+    const png = join(folder, `${basename(asset.relative, ".draft")}.png`), svg = join(folder, "copy.svg");
+    const draw = (file: string) => Promise.all([
+      promisify(execFile)(command, [...args, "inspect", file, "--png", png, ...(paged ? ["--max-width", "3840"] : ["--scale", "2"])], { cwd: dirname(asset.absolute), timeout: 60_000 }),
+      promisify(execFile)(command, [...args, "inspect", file, "--svg"], { cwd: dirname(asset.absolute), maxBuffer: 64 * 1024 * 1024, timeout: 60_000 }),
+    ]);
+    let drawn;
+    try {
+      drawn = await (paged ? draw(page ? `${asset.absolute}#${page}` : asset.absolute) : withDiagramFile(asset.absolute, panels, draw));
+    } catch (error: any) {
+      throw new Error(error.code === "ENOENT" ? `${command} is not installed: npm install -g draftably`
+        : String(error.stderr || error.message || "draftably could not draw the diagram.").trim().split("\n")[0]);
+    }
+    const bytes = await readFile(png).catch(() => Buffer.alloc(0));
+    if (bytes.subarray(1, 4).toString() !== "PNG") throw new Error(`${command} inspect --png wrote no PNG for ${basename(asset.relative)}${page ? `#${page}` : ""}.`);
+    await writeFile(svg, drawn[1].stdout);
+    await write(png, svg);
+    return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
+  } finally {
+    await rm(folder, { recursive: true, force: true });
+  }
+}
+
+// The same clipboard draftably writes: the PNG's bytes as they are, and the SVG as UTF-8 text.
+async function writeClipboard(png: string, svg: string) {
+  if (process.platform !== "darwin") throw new Error("Copy PNG works on macOS only.");
+  const read = (file: string, type: string) => `(read (POSIX file ${JSON.stringify(file)}) as «class ${type}»)`;
+  await promisify(execFile)("osascript", ["-e", `set the clipboard to {«class PNGf»:${read(png, "PNGf")}, «class utf8»:${read(svg, "utf8")}}`], { timeout: 30_000 });
+}
+
 const escapeXml = (value: string) => value.replace(/[&<>"]/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" })[char]!);
 
 // Every open step of every unfinished task, highest priority first (the Steps page, the Today lead and `planboard next`).
@@ -1291,21 +1334,13 @@ export async function handleRequest(request: IncomingMessage, response: ServerRe
         return json(response, error.status || 500, { error: error.message });
       }
     }
-    // Copies the drawing to the macOS clipboard through draftably: a 2× PNG that carries its source (so `draftably
-    // extract` recovers the .draft), plus the SVG as text. A browser clipboard write would re-encode the PNG and drop it.
     if (request.method === "POST" && url.pathname === "/api/diagram/copy") {
       const body = await readJson(request);
-      const asset = safeAssetPath(String(body.path || ""));
-      if (extname(asset.relative) !== ".draft") return json(response, 400, { error: "Not a .draft diagram." });
-      const [command, ...args] = config().diagrams.command;
       try {
-        const page = pageTarget(String(body.page || ""));
-        const copy = (file: string) => promisify(execFile)(command, [...args, "inspect", file, "--clipboard", "--scale", "2"], { timeout: 60_000 });
-        await (page ? copy(`${asset.absolute}#${page}`) : withDiagramFile(asset.absolute, String(body.panels || ""), copy));
+        return json(response, 200, { copied: true, ...await copyDiagram(String(body.path || ""), String(body.panels || ""), String(body.page || "")) });
       } catch (error: any) {
-        return json(response, 500, { error: String(error.stderr || error.message || "draftably could not copy the drawing.").trim().split("\n")[0] });
+        return json(response, error.status || 500, { error: error.message });
       }
-      return json(response, 200, { copied: true });
     }
     if (request.method === "POST" && url.pathname === "/api/diagram/report") {
       const body = await readJson(request);
