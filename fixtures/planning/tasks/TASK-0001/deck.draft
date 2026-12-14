@@ -1,0 +1,12 @@
+page 16:9
+deck "Fixture deck"
+
+slide intro "Why the fixture has slides"
+subtitle "Two slides, one with build steps"
+
+slide steps "Building it up"
+build
+text <<MD
+  - One
+  - Two
+MD

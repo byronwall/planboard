@@ -70,6 +70,24 @@ function addFont(body) {
   return addedFonts.get(key);
 }
 
+// A diagram with pages: "slides" for a deck (`slide` lines), "print" for a poster or document (`panel` lines), else "".
+export const deckKind = (source) => /^[ \t]*slide\s/m.test(source || "") ? "slides" : /^[ \t]*panel\s/m.test(source || "") ? "print" : "";
+
+// What the viewer pages through in a diagram with pages, in reading order: each page once, or each build step of a page
+// that has them (`why@1`, `why@2`). `at` is the page's place in the list.
+export const deckFrames = (pages) => pages.flatMap((page, at) => page.steps
+  ? Array.from({ length: page.steps }, (_, k) => ({ at, target: `${page.id}@${k + 1}`, step: k + 1, steps: page.steps }))
+  : [{ at, target: page.id, step: 0, steps: 0 }]);
+
+// The frame a URL's `page` names: a frame itself, else the first frame of the page it names.
+export function deckFrameOf(frames, pages, target) {
+  if (!target) return 0;
+  const exact = frames.findIndex((frame) => frame.target === target);
+  if (exact >= 0) return exact;
+  const page = pages.findIndex((each) => each.id === target);
+  return Math.max(0, frames.findIndex((frame) => frame.at === page));
+}
+
 // A diff diagram: `draftably compare` output, with `+ - ~` change marks or a `compare` line that draws them as panels.
 export const isDiffDiagram = (source) => /^[ \t]*(compare\b|[+~-][ \t]*(node|group|edge)\b)/m.test(source || "");
 // How the file draws its changes: `inline` (no `compare` line: one drawing with marks), or panels `right` (side by

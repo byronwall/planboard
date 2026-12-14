@@ -30,3 +30,13 @@ test("a diagram link is tried from the diagram's folder, then from the workspace
   assert.match(body, /const tries = \[resolve\(folder \? `\$\{folder\}\/` : ""\), resolve\(""\)\];/);
   assert.match(body, /tries\.find\(known\) \|\| tries\[0\]/);
 });
+
+test("a deck pages through each page, and each build step of a page that has them", async () => {
+  const { deckFrames, deckFrameOf } = await import("./public/diagram.js");
+  const pages = [{ id: "intro", steps: 0 }, { id: "why", steps: 2 }, { id: "why~2", steps: 0 }];
+  const frames = deckFrames(pages);
+  assert.deepEqual(frames.map((frame) => frame.target), ["intro", "why@1", "why@2", "why~2"]);
+  assert.equal(deckFrameOf(frames, pages, "why@2"), 2, "a URL names a frame");
+  assert.equal(deckFrameOf(frames, pages, "why"), 1, "a page with steps opens on its first");
+  assert.equal(deckFrameOf(frames, pages, "gone"), 0, "a page that no longer exists opens the first");
+});

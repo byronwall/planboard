@@ -4671,3 +4671,35 @@ button.strip-card-row:focus-visible, .strip-card-close:focus-visible { outline: 
 .strip-card-label { margin: 4px 0 1px; color: var(--quiet-text); font-size: .66rem; font-weight: 600; }
 .strip-card-head + .strip-card-label { margin-top: 0; }
 .strip-card-row.is-context > span { color: var(--body-ink); }
+
+/* A diagram with pages (a deck, poster or document): the stage over a strip of its pages, the current one marked, and
+   the page count at the strip's left. The strip's height is fixed, so turning a page or its arrival moves nothing. */
+.image-viewer-deck { min-width: 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 84px; }
+.image-viewer-stage.is-turning .image-viewer-main-image { opacity: .55; transition: opacity 120ms ease; }
+.deck-strip { min-width: 0; display: grid; grid-template-columns: 112px minmax(0, 1fr) 112px; align-items: center; border-top: 1px solid var(--line); background: #f8f9fb; }
+.deck-count { display: grid; gap: 1px; padding-left: 14px; color: var(--muted); font-size: .76rem; font-variant-numeric: tabular-nums; line-height: 1.3; white-space: nowrap; }
+.deck-count-pages strong { color: var(--ink); font-size: .9rem; font-weight: 650; }
+.deck-count-step { min-height: 1.3em; }
+.deck-pages { min-width: 0; height: 100%; display: flex; align-items: center; justify-content: safe center; gap: 8px; overflow-x: auto; overflow-y: hidden; padding: 0 6px; scrollbar-width: thin; }
+.deck-page { position: relative; flex: 0 0 auto; height: 58px; aspect-ratio: var(--deck-aspect, 1.7778); max-width: 120px; overflow: hidden; border: 1px solid var(--line); border-radius: 5px; background: var(--paper); padding: 0; cursor: pointer; transition: border-color 140ms ease; }
+.deck-page.is-placeholder { width: 103px; cursor: default; background: #eef0f4; }
+.deck-page img { width: 100%; height: 100%; display: block; object-fit: contain; }
+.deck-page-number { position: absolute; left: 3px; bottom: 3px; min-width: 16px; border-radius: 3px; background: rgba(255, 255, 255, .92); padding: 0 3px; color: var(--muted); font-size: .66rem; font-variant-numeric: tabular-nums; line-height: 15px; text-align: center; }
+@media (hover: hover) { .deck-page:not(.is-placeholder):hover { border-color: #8f9bb2; } }
+.deck-page:not(.is-placeholder):active { border-color: var(--action-deep); }
+.deck-page:focus-visible { outline: 2px solid rgba(49, 87, 213, .5); outline-offset: 2px; }
+.deck-page[aria-current="true"] { border-color: var(--action); box-shadow: inset 0 0 0 1px var(--action); }
+.deck-page[aria-current="true"] .deck-page-number { background: var(--action); color: #fff; }
+@media (max-width: 760px) {
+  .image-viewer-deck { grid-row: 1; grid-template-rows: minmax(0, 1fr) 70px; }
+  .deck-strip { grid-template-columns: 64px minmax(0, 1fr); }
+  .deck-count { padding-left: 8px; }
+  .deck-page { height: 46px; }
+}
+
+/* The stack mark on a diagram with pages: on its Diagrams card and its thumbnail in the viewer's rail. */
+.diagram-thumb-frame, .image-viewer-thumb { position: relative; }
+.deck-badge { position: absolute; top: 6px; right: 6px; display: inline-flex; align-items: center; gap: 3px; border: 1px solid var(--line); border-radius: 5px; background: rgba(255, 255, 255, .94); padding: 1px 5px 1px 4px; color: #4a5568; font-size: .72rem; font-weight: 600; font-variant-numeric: tabular-nums; line-height: 16px; }
+.deck-badge-icon { width: 12px; height: 12px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.image-viewer-thumb .deck-badge { top: 2px; right: 2px; gap: 2px; border: 0; padding: 0 3px; font-size: .62rem; line-height: 13px; }
+.image-viewer-thumb .deck-badge-icon { width: 9px; height: 9px; }

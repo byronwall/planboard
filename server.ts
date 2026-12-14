@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { parseActions, parseWorkBreakdown, REFERENCE_ROLES, stalledTaskReason } from "./public/actions.js";
 import { extractChatLinks, inlineMarkdown, plainInline, pullRequestRefs } from "./public/markdown.js";
-import { isDiffDiagram } from "./public/diagram.js";
+import { deckKind, isDiffDiagram } from "./public/diagram.js";
 import { metadataKey } from "./public/dock.js";
 import { CodexDesktopClient, taskTitle, withImages } from "./codex-desktop.ts";
 import { createLinkMetadataStore, slackChannelNames } from "./link-metadata.ts";
@@ -550,7 +550,10 @@ export async function listDiagrams() {
   const diagrams = await Promise.all(paths.map(async (path) => {
     const [contents, { mtimeMs }] = await Promise.all([readFile(join(ROOT, path), "utf8"), stat(join(ROOT, path))]);
     const quoted = (keyword: string) => contents.match(new RegExp(`^\\s*${keyword}\\s+"((?:[^"\\\\]|\\\\.)*)"`, "m"))?.[1]?.replace(/\\(.)/g, "$1") || "";
-    return { path, title: quoted("diagram") || basename(path, ".draft"), subtitle: quoted("subtitle"), modified: mtimeMs, task: taskOfPath(path), embeddedIn: [] as string[] };
+    // A deck (`slide` lines) counts its slides; a poster or document (`panel` lines) has pages only its layout knows.
+    const deck = deckKind(contents);
+    return { path, title: quoted("diagram") || quoted("deck") || basename(path, ".draft"), subtitle: quoted("subtitle"), modified: mtimeMs, task: taskOfPath(path), embeddedIn: [] as string[],
+      ...deck ? { deck, slides: deck === "slides" ? contents.match(/^[ \t]*slide\s/gm)!.length : 0 } : {} };
   }));
   // Which of its task's documents embed each diagram, so a viewer opened on every diagram can group them by document.
   const byPath = new Map(diagrams.map((diagram) => [diagram.path, diagram]));
@@ -1066,22 +1069,68 @@ function drawerVersion(command: string, args: string[]) {
 export const forgetDiagramDrawings = () => diagramCache.clear();
 const hashOf = (value: string) => createHash("sha1").update(value).digest("hex").slice(0, 16);
 
-export async function renderDiagram(requested: string, panels = "") {
+// One page of a deck, poster or document, as draftably names it after the `#`: a slide (`why`), a continued slide's
+// part (`why~2`), a build step (`why@2`), or a print page (`p2`). A diagram with pages draws its first with none.
+const PAGE = /^[A-Za-z0-9_.-]+(~\d+)?(@\d+)?$/;
+const pageTarget = (page: string) => {
+  if (page && !PAGE.test(page)) throw Object.assign(new Error("Invalid diagram page."), { status: 400 });
+  return page;
+};
+
+export async function renderDiagram(requested: string, panels = "", page = "") {
   const asset = safeAssetPath(requested);
   if (extname(asset.relative) !== ".draft") throw new Error("Invalid diagram path.");
+  pageTarget(page);
   const mtime = (await stat(asset.absolute)).mtimeMs;
   const [command, ...args] = config().diagrams.command;
   const version = await drawerVersion(command, args);
-  const key = PANELS.has(panels) ? `${asset.relative}|${panels}` : asset.relative;
+  // A deck is never a diff, so a page ignores the layout.
+  const key = page ? `${asset.relative}#${page}` : PANELS.has(panels) ? `${asset.relative}|${panels}` : asset.relative;
   const stamp = `${mtime}|${version}|${[command, ...args].join(" ")}|${DRAWING}`;
   const cached = diagramCache.get(key);
   if (cached?.stamp === stamp) return cached.svg;
   const run = `${key}|${stamp}`;
-  if (!drawing.has(run)) drawing.set(run, drawDiagram(asset, panels, key, stamp, command, args, version).finally(() => drawing.delete(run)));
+  if (!drawing.has(run)) drawing.set(run, drawDiagram(asset, panels, page, key, stamp, command, args, version).finally(() => drawing.delete(run)));
   return drawing.get(run)!;
 }
 
-async function drawDiagram(asset: { relative: string; absolute: string }, panels: string, key: string, stamp: string, command: string, args: string[], version: string) {
+// The pages of a deck, poster or document, in order, from `draftably outline`: each slide (a continued slide's parts
+// are pages of their own) with its title and how many build steps it shows, or each print page named by its first
+// panel. A diagram without pages, or one that does not lay out, has none. Kept until the file or draftably changes.
+const pageLists = new Map<string, { stamp: string; pages: Promise<DiagramPage[]> }>();
+export type DiagramPage = { id: string; title: string; steps: number };
+export async function diagramPages(requested: string) {
+  const asset = safeAssetPath(requested);
+  if (extname(asset.relative) !== ".draft") throw Object.assign(new Error("Not a .draft diagram."), { status: 400 });
+  const [source, { mtimeMs }] = await Promise.all([readFile(asset.absolute, "utf8"), stat(asset.absolute)]);
+  if (!deckKind(source)) return [];
+  const [command, ...args] = config().diagrams.command;
+  const stamp = `${mtimeMs}|${await drawerVersion(command, args)}|${[command, ...args].join(" ")}`;
+  const kept = pageLists.get(asset.relative);
+  if (kept?.stamp === stamp) return kept.pages;
+  const pages = promisify(execFile)(command, [...args, "outline", asset.absolute], { maxBuffer: 8 * 1024 * 1024, timeout: 30_000 })
+    .then(({ stdout }) => parseOutline(stdout), () => { pageLists.delete(asset.relative); return []; });
+  pageLists.set(asset.relative, { stamp, pages });
+  return pages;
+}
+
+// `outline` prints ` 1. why: Title  (3 steps)` for a slide and ` 1. page 1` then `    - [col 1 ]panel: Heading` lines
+// for a print page; indented lines (subtitles, say lines) are skipped.
+export function parseOutline(text: string): DiagramPage[] {
+  const pages: DiagramPage[] = [];
+  let print: DiagramPage | null = null;
+  for (const line of text.split("\n")) {
+    const page = line.match(/^ ?\d+\. page (\d+)$/);
+    if (page) { pages.push(print = { id: `p${page[1]}`, title: `Page ${page[1]}`, steps: 0 }); continue; }
+    const panel = print && line.match(/^ {4}- (?:col \d+(?:-\d+)? )?[^\s:]+: (.+)$/);
+    if (panel) { print!.title = `Page ${print!.id.slice(1)} · ${panel[1].replace(/ {2}\(\d+ steps?\)$/, "")}`; print = null; continue; }
+    const slide = line.match(/^ ?\d+\. ([^\s:]+): (.*?)(?: {2}\((\d+) steps?\))?$/);
+    if (slide) { print = null; pages.push({ id: slide[1], title: slide[2], steps: Number(slide[3] || 0) }); }
+  }
+  return pages;
+}
+
+async function drawDiagram(asset: { relative: string; absolute: string }, panels: string, page: string, key: string, stamp: string, command: string, args: string[], version: string) {
   const folder = join(ROOT, "tmp", DIAGRAM_CACHE);
   const prefix = `${hashOf(key)}-`;
   const file = join(folder, `${prefix}${hashOf(stamp)}.svg`);
@@ -1093,7 +1142,8 @@ async function drawDiagram(asset: { relative: string; absolute: string }, panels
   let svg: string;
   let drawn = false;
   try {
-    svg = await withDiagramFile(asset.absolute, panels, async (path) => (await promisify(execFile)(command, [...args, "inspect", path, "--svg"], { maxBuffer: 32 * 1024 * 1024, timeout: 30_000 })).stdout);
+    const inspect = async (path: string) => (await promisify(execFile)(command, [...args, "inspect", path, "--svg"], { maxBuffer: 32 * 1024 * 1024, timeout: 30_000 })).stdout;
+    svg = page ? await inspect(`${asset.absolute}#${page}`) : await withDiagramFile(asset.absolute, panels, inspect);
     drawn = true;
   } catch (error: any) {
     const message = error.code === "ENOENT" ? [`${command} is not installed: npm install -g draftably`]
@@ -1229,10 +1279,17 @@ export async function handleRequest(request: IncomingMessage, response: ServerRe
     if (request.method === "GET" && url.pathname === "/api/task-files") return json(response, 200, await listTaskFiles());
     if (request.method === "GET" && url.pathname === "/api/diagrams") return json(response, 200, { diagrams: await listDiagrams() });
     if (request.method === "GET" && url.pathname === "/api/diagram") {
-      const svg = await renderDiagram(url.searchParams.get("path") || "", url.searchParams.get("panels") || "");
+      const svg = await renderDiagram(url.searchParams.get("path") || "", url.searchParams.get("panels") || "", url.searchParams.get("page") || "");
       response.writeHead(200, { "content-type": "image/svg+xml", "cache-control": "no-cache", "x-content-type-options": "nosniff", "content-security-policy": "sandbox" });
       response.end(svg);
       return;
+    }
+    if (request.method === "GET" && url.pathname === "/api/diagram/pages") {
+      try {
+        return json(response, 200, { pages: await diagramPages(url.searchParams.get("path") || "") });
+      } catch (error: any) {
+        return json(response, error.status || 500, { error: error.message });
+      }
     }
     // Copies the drawing to the macOS clipboard through draftably: a 2× PNG that carries its source (so `draftably
     // extract` recovers the .draft), plus the SVG as text. A browser clipboard write would re-encode the PNG and drop it.
@@ -1242,7 +1299,9 @@ export async function handleRequest(request: IncomingMessage, response: ServerRe
       if (extname(asset.relative) !== ".draft") return json(response, 400, { error: "Not a .draft diagram." });
       const [command, ...args] = config().diagrams.command;
       try {
-        await withDiagramFile(asset.absolute, String(body.panels || ""), (file) => promisify(execFile)(command, [...args, "inspect", file, "--clipboard", "--scale", "2"], { timeout: 60_000 }));
+        const page = pageTarget(String(body.page || ""));
+        const copy = (file: string) => promisify(execFile)(command, [...args, "inspect", file, "--clipboard", "--scale", "2"], { timeout: 60_000 });
+        await (page ? copy(`${asset.absolute}#${page}`) : withDiagramFile(asset.absolute, String(body.panels || ""), copy));
       } catch (error: any) {
         return json(response, 500, { error: String(error.stderr || error.message || "draftably could not copy the drawing.").trim().split("\n")[0] });
       }

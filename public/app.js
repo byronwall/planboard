@@ -23,8 +23,8 @@ import { chatThreadItem, diagramItem, docItem, issueItem, sessionItem, slackItem
 import { announceClosed, createOverlay, setOverlayParams } from "./overlay.js";
 import { installBrief } from "./brief.js";
 import { openNotePopover } from "./note-popover.js";
-import { comparePanels, inlineSvg, isDiffDiagram, sourceHtml } from "./diagram.js";
-import { diagramsPageHtml, filterDiagrams } from "./diagrams-page.js";
+import { comparePanels, deckFrameOf, deckFrames, deckKind, inlineSvg, isDiffDiagram, sourceHtml } from "./diagram.js";
+import { deckBadge, diagramsPageHtml, filterDiagrams } from "./diagrams-page.js";
 import { renderSetupPage } from "./setup-page.js";
 import { bindOutbound, outboundPanel } from "./outbound.js";
 import { MOVE_FILTERS, SORTS, GROUPS, FACETS, facetMenuHtml, presetKinds, attachScorePopover, moveCounts, movePill, promptHtml, showStepLayer, stepActionsHtml, stepBodyHtml, stepInspectorHtml, stepKey, scheduledTasks, stepListHtml, stepRowHtml, stepTitleText, stepsTableHtml, stepsToolbarHtml, stepToggleHtml, taskStepsHtml, visibleSteps } from "./steps-page.js";
@@ -1136,7 +1136,7 @@ async function loadDiagrams() {
   renderDiagramsPage();
   window.scrollTo({ top: y, behavior: "instant" });
   if (typing) elements.chunks.querySelector(".diagram-filter")?.focus();
-  if (pendingDiagram) { openDiagram(pendingDiagram); pendingDiagram = ""; }
+  if (pendingDiagram) { openDiagram(pendingDiagram[0], null, pendingDiagram[1]); pendingDiagram = ""; }
 }
 
 function showDiagrams({ historyMode = "push" } = {}) {
@@ -1619,16 +1619,23 @@ function renderImageViewer() {
   const count = imageViewerState.items.length;
   const source = item.diagram && imageViewerState.showSource;
   if (item.diagram) {
-    setOverlayParams({ diagram: item.diagram });
+    setOverlayParams({ diagram: item.diagram, page: deckTarget(item) });
     if (!item.loaded && !usePrefetchedDiagram(item)) loadDiagram(item);
+    if (hasPages(item)) loadDeckPages(item);
   }
+  const deck = item.diagram && hasPages(item);
+  const paging = count > 1 || deck;
+  const stage = `<div class="image-viewer-stage" tabindex="0" aria-label="Zoomable image. Use arrow keys to browse, plus and minus to zoom, and zero to reset.">
+        ${item.svg ? `<div class="image-viewer-main-image image-viewer-diagram" role="img" aria-label="${escapeHtml(item.alt)}">${item.svg}</div>` : item.html ? `<div class="image-viewer-main-image image-viewer-graph">${item.html}</div>` : `<img class="image-viewer-main-image" src="${escapeHtml(item.src)}" alt="${escapeHtml(item.alt)}" draggable="false">`}
+        ${paging ? `<button class="image-viewer-nav image-viewer-previous" type="button" data-image-action="previous" aria-label="${deck ? "Previous page" : "Previous image"}">←</button><button class="image-viewer-nav image-viewer-next" type="button" data-image-action="next" aria-label="${deck ? "Next page" : "Next image"}">→</button>` : ""}
+      </div>`;
   const dimensions = item.width && item.height ? `${item.width} × ${item.height}` : "Loading dimensions…";
   elements.imageViewer.innerHTML = `<section class="image-viewer-shell">
     <header class="image-viewer-header">
       <div class="image-viewer-heading">
         ${count > 1 ? `<span>${imageViewerState.index + 1} / ${count}</span>` : ""}
         <h2 id="image-viewer-title">${escapeHtml(item.alt)}</h2>
-        <p>${item.diagram ? "Scroll to zoom · Drag to pan · Hover a box to find its line" : `<span data-image-dimensions>${dimensions}</span> · Scroll to zoom · Drag to pan`}</p>
+        <p>${deck ? `← → pages${count > 1 ? " · ↑ ↓ diagrams" : ""} · Scroll to zoom · Drag to pan` : item.diagram ? "Scroll to zoom · Drag to pan · Hover a box to find its line" : `<span data-image-dimensions>${dimensions}</span> · Scroll to zoom · Drag to pan`}</p>
       </div>
       <div class="image-viewer-controls" aria-label="Image controls">
         ${item.diagram && isDiffDiagram(item.source) ? panelsToggle(item) : ""}
@@ -1641,10 +1648,7 @@ function renderImageViewer() {
     </header>
     <div class="image-viewer-body${count === 1 ? " is-single" : ""}${source ? " has-source" : ""}">
       ${count > 1 ? imageViewerRail() : ""}
-      <div class="image-viewer-stage" tabindex="0" aria-label="Zoomable image. Use arrow keys to browse, plus and minus to zoom, and zero to reset.">
-        ${item.svg ? `<div class="image-viewer-main-image image-viewer-diagram" role="img" aria-label="${escapeHtml(item.alt)}">${item.svg}</div>` : item.html ? `<div class="image-viewer-main-image image-viewer-graph">${item.html}</div>` : `<img class="image-viewer-main-image" src="${escapeHtml(item.src)}" alt="${escapeHtml(item.alt)}" draggable="false">`}
-        ${count > 1 ? `<button class="image-viewer-nav image-viewer-previous" type="button" data-image-action="previous" aria-label="Previous image">←</button><button class="image-viewer-nav image-viewer-next" type="button" data-image-action="next" aria-label="Next image">→</button>` : ""}
-      </div>
+      ${deck ? `<div class="image-viewer-deck">${stage}${deckStrip(item)}</div>` : stage}
       ${source ? `<aside class="diagram-source" aria-label="Diagram source">
         <header><span data-tip="${escapeHtml(item.diagram)}">${escapeHtml(item.diagram.split("/").pop())}</span><button type="button" data-image-action="copy-source" data-tip="Copy the source">${glyph("copy")}<span>Copy</span></button></header>
         <pre>${item.source === undefined ? `<span class="draft-loading">Loading…</span>` : item.source === null ? `<span class="draft-loading">Could not load the diagram. <button type="button" data-image-action="retry-diagram">Retry</button></span>` : sourceHtml(item.source)}</pre>
@@ -1699,10 +1703,11 @@ function openImageLink(event, link) {
 }
 
 // A `.draft` named by a link or the URL opens among the document's images, at its embed when it has one.
-function openDiagram(path, trigger = null) {
+function openDiagram(path, trigger = null, page = "") {
   const items = imageViewerItems(trigger || elements.chunks);
   let index = items.findIndex((item) => item.diagram === path);
   if (index < 0) index = items.push({ trigger, diagram: path, src: diagramHref(path), alt: state.diagrams?.find((diagram) => diagram.path === path)?.title || path.split("/").pop().replace(/\.draft$/, "") }) - 1;
+  if (page) items[index].target = page;
   openImageViewerAt(items, index, trigger);
 }
 
@@ -1772,7 +1777,7 @@ function closeImageViewer(returnFocus = true) {
   const trigger = imageViewerState.trigger;
   if (new URLSearchParams(location.search).get("diagram")) {
     announceClosed();
-    setOverlayParams({ diagram: "" });
+    setOverlayParams({ diagram: "", page: "" });
   }
   imageViewerState.pan = null;
   imageViewerResizeObserver?.disconnect();
@@ -1795,7 +1800,7 @@ function imageViewerRail() {
   const rows = items.map((item, index) => {
     const heading = item.group && item.group !== group ? `<div class="image-viewer-rail-group" data-rail-group="${escapeHtml(item.group)}" title="${escapeHtml(item.group)}">${escapeHtml(item.group)}</div>` : "";
     group = item.group;
-    return `${heading}<button class="image-viewer-thumbnail${item.diagram ? " is-diagram" : ""}" type="button" data-image-index="${index}" data-rail-text="${escapeHtml(`${item.alt} ${item.group || ""} ${item.diagram || ""}`.toLowerCase())}" data-rail-of="${escapeHtml(item.group || "")}" aria-current="${index === current}" aria-label="View image ${index + 1}: ${escapeHtml(item.alt)}"><span class="image-viewer-thumb"><img src="${escapeHtml(item.src)}" alt="" loading="lazy" decoding="async"></span><span class="image-viewer-thumb-title">${escapeHtml(item.alt)}</span></button>`;
+    return `${heading}<button class="image-viewer-thumbnail${item.diagram ? " is-diagram" : ""}" type="button" data-image-index="${index}" data-rail-text="${escapeHtml(`${item.alt} ${item.group || ""} ${item.diagram || ""}`.toLowerCase())}" data-rail-of="${escapeHtml(item.group || "")}" aria-current="${index === current}" aria-label="View image ${index + 1}: ${escapeHtml(item.alt)}"><span class="image-viewer-thumb"><img src="${escapeHtml(item.src)}" alt="" loading="lazy" decoding="async">${item.diagram ? deckBadge(knownDiagram(item.diagram)) : ""}</span><span class="image-viewer-thumb-title">${escapeHtml(item.alt)}</span></button>`;
   }).join("");
   const filter = items.length > RAIL_FILTER_AT ? `<input class="image-viewer-rail-filter" type="search" placeholder="Filter ${items.length} ${items.some((item) => item.diagram) ? "diagrams" : "images"}" aria-label="Filter the images" value="${escapeHtml(imageViewerState.railQuery || "")}" spellcheck="false">` : "";
   return `<aside class="image-viewer-rail${filter ? " has-filter" : ""}" aria-label="Images">${filter}<div class="image-viewer-rail-list">${rows}<p class="image-viewer-rail-none" hidden>No match.</p></div></aside>`;
@@ -1820,7 +1825,7 @@ function selectImageViewerItem(index) {
   const count = imageViewerState.items.length;
   if (!count) return;
   imageViewerState.index = ((index % count) + count) % count;
-  if (!imageViewerState.items[imageViewerState.index].diagram) setOverlayParams({ diagram: "" });
+  if (!imageViewerState.items[imageViewerState.index].diagram) setOverlayParams({ diagram: "", page: "" });
   imageViewerState.scale = 1;
   imageViewerState.fitScale = 1;
   imageViewerState.isFitView = true;
@@ -4240,6 +4245,12 @@ elements.imageViewer.addEventListener("click", (event) => {
     closeImageViewer();
     return;
   }
+  const deckPage = event.target.closest("[data-deck-page]");
+  if (deckPage) {
+    const item = currentDiagram();
+    if (item?.frames) showDeckFrame(item, item.frames.findIndex((frame) => frame.at === Number(deckPage.dataset.deckPage)));
+    return;
+  }
   const thumbnail = event.target.closest("[data-image-index]");
   if (thumbnail) {
     selectImageViewerItem(Number(thumbnail.dataset.imageIndex));
@@ -4247,8 +4258,8 @@ elements.imageViewer.addEventListener("click", (event) => {
   }
   const action = event.target.closest("[data-image-action]")?.dataset.imageAction;
   if (action === "close") closeImageViewer();
-  else if (action === "previous") selectImageViewerItem(imageViewerState.index - 1);
-  else if (action === "next") selectImageViewerItem(imageViewerState.index + 1);
+  else if (action === "previous") pageImageViewer(-1);
+  else if (action === "next") pageImageViewer(1);
   else if (action === "zoom-in") zoomImageViewer(1.25);
   else if (action === "zoom-out") zoomImageViewer(.8);
   else if (action === "reset") resetImageViewerTransform();
@@ -4384,7 +4395,7 @@ async function copyDiagramPng() {
   if (!item || button?.getAttribute("aria-busy") === "true") return;
   button?.setAttribute("aria-busy", "true");
   try {
-    const response = await fetch("/api/diagram/copy", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: item.diagram, panels: imageViewerState.panels }) });
+    const response = await fetch("/api/diagram/copy", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: item.diagram, panels: imageViewerState.panels, page: item.frames?.[item.frame]?.target || "" }) });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(result.error || "Could not copy the drawing.");
     const now = elements.imageViewer.querySelector('[data-image-action="copy-png"]');
@@ -4413,14 +4424,14 @@ async function copyDiagramSource(button) {
 // 15 seconds leaves `source` null, which the source pane shows with a Retry.
 const diagramFetches = new Map();
 const PREFETCH_FOR = 30_000;
-function fetchDiagram(path, panels = imageViewerState.panels) {
-  const key = `${path}|${panels}`;
+function fetchDiagram(path, panels = imageViewerState.panels, page = "") {
+  const key = `${path}|${panels}${page ? `#${page}` : ""}`;
   const cached = diagramFetches.get(key);
   if (cached && Date.now() - cached.at < PREFETCH_FOR) return cached.promise;
   const signal = AbortSignal.timeout(15_000);
   const entry = { at: Date.now(), result: null };
   entry.promise = Promise.all([
-    fetch(`${diagramHref(path)}&panels=${panels}&v=${Date.now()}`, { signal }).then((response) => response.text()).catch(() => ""),
+    fetch(`${diagramHref(path)}&panels=${panels}${page ? `&page=${encodeURIComponent(page)}` : ""}&v=${Date.now()}`, { signal }).then((response) => response.text()).catch(() => ""),
     fetch(`/api/asset?${new URLSearchParams({ path })}`, { signal }).then((response) => response.ok ? response.text() : null).catch(() => null),
   ]).then(async ([svg, source]) => {
     const drawn = inlineSvg(svg);
@@ -4447,6 +4458,145 @@ function usePrefetchedDiagram(item) {
   return true;
 }
 
+// A deck (`slide` lines), poster or document (`panel` lines) shows one page at a time, with a strip of its pages under
+// the stage. ← → step through the pages and their build steps, then on to the next diagram; ↑ ↓ change diagram. Each
+// page is drawn on request (`/api/diagram?page=`), kept for the open, and its neighbours are drawn ahead, so a turn
+// that was looked ahead answers at once. The page shown is in the URL (`page=`, absent on the first).
+const knownDiagram = (path) => state.diagrams?.find((diagram) => diagram.path === path);
+
+// Before the page list arrives, the Diagrams list (or the source) says whether a strip is coming, so its room is
+// there from the first paint and the stage never shrinks under the reader.
+function hasPages(item) {
+  if (!item?.diagram) return false;
+  if (item.frames) return item.frames.length > 1;
+  const known = knownDiagram(item.diagram);
+  const kind = deckKind(item.source) || known?.deck || "";
+  return kind === "print" || (kind === "slides" && (known?.slides ?? 2) > 1);
+}
+
+const deckTarget = (item) => item.frames ? (item.frame ? item.frames[item.frame]?.target || "" : "") : item.target || "";
+
+function deckCount(item) {
+  const frame = item.frames?.[item.frame || 0];
+  const total = item.pages?.length || knownDiagram(item.diagram)?.slides || 0;
+  return `<span class="deck-count-pages"><strong>${frame ? frame.at + 1 : "–"}</strong> / ${total || "–"}</span><span class="deck-count-step">${frame?.steps ? `step ${frame.step} of ${frame.steps}` : ""}</span>`;
+}
+
+function deckStrip(item) {
+  const frame = item.frames?.[item.frame || 0];
+  const aspect = item.svg && item.width && item.height ? item.width / item.height : 16 / 9;
+  const href = (page) => `${diagramHref(item.diagram, knownDiagram(item.diagram)?.modified)}&page=${encodeURIComponent(page.id)}`;
+  const pages = item.pages
+    ? item.pages.map((page, at) => `<button class="deck-page" type="button" data-deck-page="${at}" aria-current="${frame?.at === at}" aria-label="Page ${at + 1}: ${escapeHtml(page.title)}" data-tip="${escapeHtml(`${at + 1}. ${page.title}${page.steps ? ` · ${page.steps} steps` : ""}`)}"><img src="${escapeHtml(href(page))}" alt="" loading="lazy" decoding="async"><span class="deck-page-number">${at + 1}</span></button>`).join("")
+    : Array.from({ length: Math.min(knownDiagram(item.diagram)?.slides || 0, 40) }, () => `<span class="deck-page is-placeholder"></span>`).join("");
+  return `<nav class="deck-strip" aria-label="Pages" style="--deck-aspect: ${aspect.toFixed(4)}"><span class="deck-count" aria-live="polite">${deckCount(item)}</span><div class="deck-pages">${pages}</div></nav>`;
+}
+
+function updateDeckStrip(item) {
+  const strip = elements.imageViewer.querySelector(".deck-strip");
+  if (!strip) return;
+  const at = item.frames?.[item.frame]?.at;
+  for (const page of strip.querySelectorAll("[data-deck-page]")) page.setAttribute("aria-current", String(Number(page.dataset.deckPage) === at));
+  strip.querySelector(".deck-count").innerHTML = deckCount(item);
+  const current = strip.querySelector('[data-deck-page][aria-current="true"]');
+  const list = strip.querySelector(".deck-pages");
+  if (current && list) {
+    const left = current.offsetLeft - list.offsetLeft;
+    if (left < list.scrollLeft || left + current.offsetWidth > list.scrollLeft + list.clientWidth) list.scrollTo({ left: left - (list.clientWidth - current.offsetWidth) / 2, behavior: "instant" });
+  }
+}
+
+async function loadDeckPages(item) {
+  if (item.frames || item.pagesLoading) return;
+  const loading = item.pagesLoading = fetch(`/api/diagram/pages?${new URLSearchParams({ path: item.diagram })}`)
+    .then((response) => response.ok ? response.json() : {}).then((body) => body.pages || [], () => []);
+  const pages = await loading;
+  if (item.pagesLoading !== loading) return; // the file changed meanwhile, and a newer list is on its way
+  item.pages = pages;
+  item.frames = deckFrames(pages);
+  item.frame = deckFrameOf(item.frames, pages, item.target);
+  seedDeckDrawing(item);
+  if (!elements.imageViewer.open || currentDiagram() !== item) return;
+  const strip = elements.imageViewer.querySelector(".deck-strip");
+  if (!strip || !hasPages(item)) return renderImageViewer();
+  strip.outerHTML = deckStrip(item);
+  updateDeckStrip(item);
+  if (item.svg && !drawnIsCurrent(item)) return showDeckFrame(item, item.frame);
+  setOverlayParams({ page: deckTarget(item) });
+  drawNeighbours(item);
+}
+
+// The pages either side of the one shown are drawn ahead, so the next turn answers at once.
+function drawNeighbours(item) {
+  for (const near of [item.frame + 1, item.frame - 1]) if (item.frames?.[near]) deckDrawing(item, item.frames[near].target);
+}
+
+// The first drawing (the file with no page, or the page the URL named) is the drawing of one frame; keep it as that.
+function drawnIsCurrent(item) {
+  const frame = item.frames?.[item.frame];
+  if (!frame) return true;
+  return item.drawnAs ? item.drawnAs === frame.target : item.frame === 0 && !frame.steps;
+}
+
+function seedDeckDrawing(item) {
+  if (!item.frames?.length || !item.svg || item.drawnAs === undefined) return;
+  const target = item.drawnAs || (item.frames[0].steps ? "" : item.frames[0].target);
+  item.drawings ||= new Map();
+  if (target && !item.drawings.has(target)) item.drawings.set(target, Promise.resolve({ html: item.svg, width: item.width, height: item.height }));
+}
+
+function deckDrawing(item, target) {
+  item.drawings ||= new Map();
+  if (!item.drawings.has(target)) {
+    item.drawings.set(target, fetch(`${diagramHref(item.diagram)}&page=${encodeURIComponent(target)}&v=${Date.now()}`, { signal: AbortSignal.timeout(30_000) })
+      .then((response) => response.text())
+      .then(async (text) => { const drawn = inlineSvg(text); await drawn?.fonts; return drawn; })
+      .catch(() => null)
+      .then((drawn) => { if (!drawn) item.drawings?.delete(target); return drawn; }));
+  }
+  return item.drawings.get(target);
+}
+
+async function showDeckFrame(item, index) {
+  const frame = item?.frames?.[index];
+  if (!frame) return;
+  item.frame = index;
+  const shown = () => elements.imageViewer.open && currentDiagram() === item;
+  if (shown()) { setOverlayParams({ page: deckTarget(item) }); updateDeckStrip(item); }
+  // A page not drawn yet dims the one on screen until it arrives, so the turn shows at once.
+  const slow = setTimeout(() => { if (shown() && item.frame === index) elements.imageViewer.querySelector(".image-viewer-stage")?.classList.add("is-turning"); }, 90);
+  const drawn = await deckDrawing(item, frame.target);
+  clearTimeout(slow);
+  if (item.frame !== index) return;
+  drawNeighbours(item);
+  if (shown()) elements.imageViewer.querySelector(".image-viewer-stage")?.classList.remove("is-turning");
+  if (!drawn) return;
+  Object.assign(item, { svg: drawn.html, width: drawn.width, height: drawn.height, drawnAs: frame.target });
+  if (!shown()) return;
+  placeDrawing(item);
+  fitImageViewer();
+}
+
+function placeDrawing(item) {
+  const main = elements.imageViewer.querySelector(".image-viewer-main-image");
+  if (!main) return;
+  if (main.classList.contains("image-viewer-diagram")) { main.innerHTML = item.svg; return; }
+  const drawing = document.createElement("div");
+  drawing.className = "image-viewer-main-image image-viewer-diagram";
+  drawing.setAttribute("role", "img");
+  drawing.setAttribute("aria-label", item.alt);
+  drawing.innerHTML = item.svg;
+  main.replaceWith(drawing);
+}
+
+// ← and → turn a deck's pages and build steps, then move on to the neighbouring diagram.
+function pageImageViewer(delta) {
+  const item = currentDiagram();
+  const next = (item?.frame ?? 0) + delta;
+  if (item?.frames?.length > 1 && next >= 0 && next < item.frames.length) return showDeckFrame(item, next);
+  if (imageViewerState.items.length > 1) selectImageViewerItem(imageViewerState.index + delta);
+}
+
 document.addEventListener("pointerover", (event) => {
   const trigger = event.target.closest?.("[data-diagram], a[data-diagram-link], .image-viewer-thumbnail.is-diagram");
   if (!trigger) return;
@@ -4459,27 +4609,27 @@ document.addEventListener("pointerover", (event) => {
 // scroll, focus and a half-typed request stay put. `fresh` skips a prefetched copy (a saved file redraws).
 async function loadDiagram(item, { fresh = false } = {}) {
   item.loaded = true;
-  if (fresh) diagramFetches.delete(`${item.diagram}|${imageViewerState.panels}`);
-  const key = `${item.diagram}|${imageViewerState.panels}`;
-  const result = await fetchDiagram(item.diagram);
+  const page = item.target || "";
+  const key = `${item.diagram}|${imageViewerState.panels}${page ? `#${page}` : ""}`;
+  if (fresh) diagramFetches.delete(key);
+  const result = await fetchDiagram(item.diagram, imageViewerState.panels, page);
+  item.drawnAs = page;
   if (diagramFetches.get(key)?.result === result) diagramFetches.delete(key);
   const wasDiff = isDiffDiagram(item.source);
   const hadSource = typeof item.source === "string";
   applyDiagram(item, result);
   if (!elements.imageViewer.open || imageViewerState.items[imageViewerState.index] !== item) return;
+  if (hasPages(item)) {
+    seedDeckDrawing(item);
+    if (!elements.imageViewer.querySelector(".deck-strip")) return renderImageViewer();
+    loadDeckPages(item);
+    if (!drawnIsCurrent(item)) return showDeckFrame(item, item.frame);
+  }
   const main = elements.imageViewer.querySelector(".image-viewer-main-image");
   const pre = elements.imageViewer.querySelector(".diagram-source pre");
   const sameControls = typeof item.source === "string" && wasDiff === isDiffDiagram(item.source) && (hadSource || !isDiffDiagram(item.source));
   if (main && item.svg && sameControls) {
-    if (main.classList.contains("image-viewer-diagram")) main.innerHTML = item.svg;
-    else {
-      const drawing = document.createElement("div");
-      drawing.className = "image-viewer-main-image image-viewer-diagram";
-      drawing.setAttribute("role", "img");
-      drawing.setAttribute("aria-label", item.alt);
-      drawing.innerHTML = item.svg;
-      main.replaceWith(drawing);
-    }
+    placeDrawing(item);
     if (pre) { const scroll = pre.scrollTop; pre.innerHTML = sourceHtml(item.source); pre.scrollTop = scroll; }
     updateImageViewerTransform();
   } else {
@@ -4579,6 +4729,9 @@ function refreshDiagram(path) {
     if (itemPath !== path) continue;
     item.src = item.diagram ? diagramHref(path) : assetHref(path);
     if (!item.diagram) continue;
+    // A deck lays out again: its page list and every page's drawing are read anew, and it stays on the page it shows.
+    if (item.frames) item.target = item.frames[item.frame]?.target || item.target;
+    Object.assign(item, { pages: undefined, frames: undefined, drawings: undefined, pagesLoading: undefined });
     if (item === currentDiagram() && elements.imageViewer.open) loadDiagram(item, { fresh: true });
     else item.loaded = false;
     for (const key of diagramFetches.keys()) if (key.startsWith(`${path}|`)) diagramFetches.delete(key);
@@ -4669,8 +4822,8 @@ function imageViewerKeydown(event) {
     return;
   }
   const key = event.key.toLowerCase();
-  if (event.key === "ArrowLeft" && imageViewerState.items.length > 1) selectImageViewerItem(imageViewerState.index - 1);
-  else if (event.key === "ArrowRight" && imageViewerState.items.length > 1) selectImageViewerItem(imageViewerState.index + 1);
+  if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && !(event.metaKey || event.ctrlKey || event.altKey)) pageImageViewer(event.key === "ArrowLeft" ? -1 : 1);
+  else if ((event.key === "ArrowUp" || event.key === "ArrowDown") && imageViewerState.items.length > 1 && !(event.metaKey || event.ctrlKey || event.altKey)) selectImageViewerItem(imageViewerState.index + (event.key === "ArrowUp" ? -1 : 1));
   else if (event.key === "+" || event.key === "=") zoomImageViewer(1.25);
   else if (event.key === "-") zoomImageViewer(.8);
   else if (key === "0") resetImageViewerTransform();
@@ -5652,7 +5805,8 @@ const OVERLAYS = [
     closed: (params) => ["Slack thread", slackThreadTitle(params.get("slack"))] },
   { param: "diagram",
     // On the Diagrams page the cards arrive with the list, so the viewer waits for them and opens with all of them.
-    open: (params) => { if (state.view === "diagrams" && !state.diagrams) pendingDiagram = params.get("diagram"); else openDiagram(params.get("diagram")); },
+    extra: ["page"],
+    open: (params) => { if (state.view === "diagrams" && !state.diagrams) pendingDiagram = [params.get("diagram"), params.get("page") || ""]; else openDiagram(params.get("diagram"), null, params.get("page") || ""); },
     result: (params) => ({ icon: "file", title: escapeHtml(params.get("diagram").split("/").pop()), detail: escapeHtml(params.get("diagram")), side: "Diagram" }),
     closed: (params) => ["diagram", params.get("diagram").split("/").pop()] },
   { param: "plan", extra: ["doc"],

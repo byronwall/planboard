@@ -11,7 +11,7 @@ import { config, setConfig } from "./public/config.js";
 import { comparePanels, isDiffDiagram, sourceHtml, statementId } from "./public/diagram.js";
 import { taskFileCounts } from "./public/task-activity.js";
 import { parseUpdates, renderUpdates } from "./public/markdown.js";
-import { ROOT, buildCodexPrompt, describeChange, saveHandoffImages, planFocus, buildDocumentCodexPrompt, buildGlobalCodexPrompt, isViewableDocumentPath, listDocuments, watchMarkdownSources, loadDocument, markdownHeadingId, outline, parseChunks, parseTaskDocument, buildDiagramPrompt, buildItemPrompt, chatItem, listDiagrams, listTaskFiles, renderDiagram, diagramReportLink, forgetDiagramDrawings, safeAssetPath, withDiagramFile, withPanels, setTaskStatus, slackDeepLink, summarize, waitingSignals, watchedReferences } from "./server.ts";
+import { ROOT, buildCodexPrompt, describeChange, saveHandoffImages, planFocus, buildDocumentCodexPrompt, buildGlobalCodexPrompt, isViewableDocumentPath, listDocuments, watchMarkdownSources, loadDocument, markdownHeadingId, outline, parseChunks, parseTaskDocument, buildDiagramPrompt, buildItemPrompt, chatItem, listDiagrams, listTaskFiles, parseOutline, diagramPages, renderDiagram, diagramReportLink, forgetDiagramDrawings, safeAssetPath, withDiagramFile, withPanels, setTaskStatus, slackDeepLink, summarize, waitingSignals, watchedReferences } from "./server.ts";
 
 test("Slack refresh updates renamed channels, adds linked channels, and preserves other Markdown", async (t) => {
   const previous = process.env.SLACK_TOKEN;
@@ -381,8 +381,39 @@ test("embeds .draft diagrams as images drawn by the diagram command, and draws a
   }
 });
 
+test("a deck draws one page at a time, and lists its pages from draftably's outline", async () => {
+  const previous = config();
+  try {
+    setConfig({ ...previous, diagrams: { command: ["/bin/sh", "-c", 'if [ "$1" = outline ]; then printf "Fixture deck · 2 slides, 3 pages\\n\\n 1. intro: Why the fixture has slides\\n    Two slides\\n 2. steps: Building it up  (2 steps)\\n"; else echo "<svg>$1 $(basename "$2") $3</svg>"; fi', "sh"] } });
+    assert.match(await renderDiagram("tasks/TASK-0001/deck.draft", "", "steps@2"), /<svg>inspect deck\.draft#steps@2 --svg<\/svg>/);
+    assert.match(await renderDiagram("tasks/TASK-0001/deck.draft", "right", "intro"), /deck\.draft#intro/, "a page ignores a diff layout");
+    await assert.rejects(renderDiagram("tasks/TASK-0001/deck.draft", "", "intro; rm"), /Invalid diagram page/);
+    assert.deepEqual(await diagramPages("tasks/TASK-0001/deck.draft"), [
+      { id: "intro", title: "Why the fixture has slides", steps: 0 },
+      { id: "steps", title: "Building it up", steps: 2 },
+    ]);
+    assert.deepEqual(await diagramPages("tasks/TASK-0001/flow.draft"), [], "a diagram without pages has none");
+  } finally {
+    setConfig(previous);
+  }
+});
+
+test("outline names a continued slide's parts and a document's pages by their first panel", () => {
+  assert.deepEqual(parseOutline("Deck · 12 slides\n\n 9. why: Why  (3 steps)\n    say: 1. not: a slide\n10. why~2: Why (continued)\n"), [
+    { id: "why", title: "Why", steps: 3 },
+    { id: "why~2", title: "Why (continued)", steps: 0 },
+  ]);
+  assert.deepEqual(parseOutline("Paper · 2 pages, 3 panels\n\n 1. page 1\n    - problem: A failed charge\n    - design: Orders first\n 2. page 2\n    - col 1-2 rollout: Rolling out\n"), [
+    { id: "p1", title: "Page 1 · A failed charge", steps: 0 },
+    { id: "p2", title: "Page 2 · Rolling out", steps: 0 },
+  ]);
+});
+
 test("the Diagrams page lists every .draft with its title and owning task", async () => {
   const diagrams = await listDiagrams();
+  const deck = diagrams.find((diagram) => diagram.path === "tasks/TASK-0001/deck.draft");
+  assert.deepEqual([deck?.title, deck?.deck, deck?.slides], ["Fixture deck", "slides", 2], "a deck counts its slides and takes its deck title");
+  assert.equal(diagrams.find((diagram) => diagram.path === "tasks/TASK-0001/flow.draft")?.deck, undefined);
   const flow = diagrams.find((diagram) => diagram.path === "tasks/TASK-0001/flow.draft");
   assert.equal(flow?.title, "Fixture flow");
   assert.equal(flow?.task, "TASK-0001");

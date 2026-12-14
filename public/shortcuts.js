@@ -140,7 +140,8 @@ export const OVERLAY_SHORTCUTS = {
     { keys: ["/"], label: "Filter all columns", hint: "Esc clears a filter before it closes the table" },
   ] },
   image: { title: "Images and diagrams", dialog: "#image-viewer", keys: [
-    { keys: ["←", "→"], label: "Previous / next image" },
+    { keys: ["←", "→"], label: "Previous / next image", hint: "in a deck, poster or document: its pages and build steps first" },
+    { keys: ["↑", "↓"], label: "Previous / next image, past a deck’s pages", hint: "in the rail’s filter: the next / previous match; Enter shows the first, Esc clears it" },
     { keys: ["+", "−"], label: "Zoom in / out", hint: "or the wheel; drag to pan" },
     { keys: ["0"], label: "Fit to the window", hint: "or double-click" },
     { keys: ["S"], label: "Show or hide the diagram’s source" },
@@ -149,7 +150,6 @@ export const OVERLAY_SHORTCUTS = {
     { keys: ["C"], label: "Copy the diagram as PNG" },
     { keys: ["R"], label: "Report a bad drawing to draftably", hint: "opens its report page with the words hidden" },
     { keys: ["L"], label: "Cycle a before/after diagram’s layout" },
-    { keys: ["↓", "↑"], label: "In the rail’s filter: next / previous match", hint: "Enter shows the first match; Esc clears it" },
   ] },
   step: { title: "Step", dialog: "#work-item-dialog", keys: [
     { keys: ["←", "→"], label: "Previous / next step", hint: "in the breakdown’s order" },

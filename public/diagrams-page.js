@@ -3,6 +3,7 @@
 // diagrams in them, run newest first. A card opens the image viewer's diagram mode, with every diagram in its rail.
 import { diagramHref, documentHref, escapeHtml } from "./markdown.js";
 import { taskFile } from "./layout.js";
+import { glyph } from "./icons.js";
 
 const STATUS = { open: "Open", active: "Active", waiting: "Waiting", deferred: "Deferred", completed: "Completed" };
 export const DIAGRAM_GROUPS = [["", "Day"], ["task", "Task"], ["project", "Project"]];
@@ -53,7 +54,10 @@ function mark(text, query) {
 const taskLink = (doc, inner) => `<a class="diagram-row-link markdown-document-link" href="${escapeHtml(documentHref(doc.path, ""))}" data-document-path="${escapeHtml(doc.path)}" data-document-anchor="">${inner}</a>`;
 const taskName = (task) => `<code>${escapeHtml(task.id)}</code><span>${escapeHtml(task.title)}</span>`;
 const statusText = (task) => `<span class="diagram-group-status" data-status="${escapeHtml(task.status)}">${STATUS[task.status] || escapeHtml(task.status)}</span>`;
-const frame = (diagram) => `<span class="diagram-thumb-frame"><img class="markdown-image" src="${escapeHtml(diagramHref(diagram.path, diagram.modified))}" alt="${escapeHtml(diagram.title)}" loading="lazy" decoding="async"></span>`;
+// A diagram with pages (a deck, poster or document) wears a stack mark on its thumbnail, with its slide count.
+export const deckBadge = (diagram) => !diagram?.deck ? ""
+  : `<span class="deck-badge" data-tip="${diagram.deck === "slides" ? `${diagram.slides} ${diagram.slides === 1 ? "slide" : "slides"}` : "Poster or document"}: ← → turns the pages">${glyph("square-stack", "deck-badge-icon")}${diagram.deck === "slides" ? `<span>${diagram.slides}</span>` : ""}</span>`;
+const frame = (diagram) => `<span class="diagram-thumb-frame"><img class="markdown-image" src="${escapeHtml(diagramHref(diagram.path, diagram.modified))}" alt="${escapeHtml(diagram.title)}" loading="lazy" decoding="async">${deckBadge(diagram)}</span>`;
 const titleHtml = (diagram, query) => `<strong data-title="${escapeHtml(diagram.title)}">${mark(diagram.title, query)}</strong>`;
 
 // Where a diagram came from, one quiet line: the task (unless the group already names it), and when it was saved.
