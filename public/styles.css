@@ -3440,7 +3440,7 @@ li > .diagram-strip { margin: 6px 0 8px; }
 .markdown-image-trigger.diagram-thumb:hover .diagram-thumb-frame { border-color: #aeb8ca; background: #f1f0eb; }
 .markdown-image-trigger.diagram-thumb:hover .markdown-image { transform: scale(1.03); }
 .markdown-image-trigger.diagram-thumb:hover .diagram-thumb-caption { color: var(--ink); }
-.markdown-image-trigger.diagram-thumb:active .markdown-image { transform: scale(.99); }
+.markdown-image-trigger.diagram-thumb:active:not(:where(.nv-page *)) .markdown-image { transform: scale(.99); }
 .markdown-image-trigger.diagram-thumb:focus-visible { outline: 0; }
 .markdown-image-trigger.diagram-thumb:focus-visible .diagram-thumb-frame { outline: 3px solid rgba(49, 87, 213, .3); outline-offset: 2px; }
 @media (prefers-reduced-motion: reduce) { .diagram-thumb .markdown-image { transition: none; } .markdown-image-trigger.diagram-thumb:hover .markdown-image { transform: none; } }
@@ -4744,7 +4744,14 @@ button.strip-card-row:focus-visible, .strip-card-close:focus-visible { outline: 
 .reading-pane:has(.nv-page) { padding: 12px 10px 10px; height: 100dvh; min-width: 0; }
 .reading-pane:has(.nv-page) > .document-header { display: none; }
 .document-body:has(.nv-page), .chunk-stack:has(.nv-page) { display: block; height: 100%; max-width: none; }
-.nv-page { --nv-ask-field: #fdf7ea; --nv-ask-line: #efdcae; --nv-ask-ink: #6b4a06; --nv-sent-field: #eef2fe; --nv-run: #1f9d6b; height: 100%; display: grid; grid-template-rows: auto auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); gap: 10px; }
+.nv-page {
+  --nv-ask-field: #fdf7ea; --nv-ask-line: #efdcae; --nv-ask-ink: #6b4a06; --nv-sent-field: #eef2fe; --nv-run: #1f9d6b;
+  --nv-list-width: clamp(440px, 30vw + 66px, 580px);
+  --nv-gap: 10px;
+  /* Cap the whole page so the toolbar follows the split. Leave room for the 820px strip query and scrollbar. */
+  max-width: calc(var(--nv-list-width) + var(--nv-gap) + 860px);
+  height: 100%; display: grid; grid-template-rows: auto auto minmax(0, 1fr); grid-template-columns: minmax(0, 1fr); gap: var(--nv-gap);
+}
 .nv-head { display: flex; align-items: center; gap: 12px; margin: 0 4px; }
 .nv-head h1 { margin: 0; font-size: 1.45rem; letter-spacing: -.02em; }
 .nv-head .nv-sub { color: var(--muted); font-size: .82rem; }
@@ -4761,11 +4768,11 @@ button.strip-card-row:focus-visible, .strip-card-close:focus-visible { outline: 
 .nv-page .code-filter:focus-within { box-shadow: none; }
 .nv-page .nv-orch { margin-left: auto; flex: 0 1 auto; min-width: 0; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
 .nv-page .nv-orch:empty { display: none; }
-.nv-split { grid-template-rows: minmax(0, 1fr); display: grid; grid-template-columns: min(47%, clamp(440px, 30vw + 66px, 580px)) minmax(0, 1fr); gap: 10px; }
+.nv-split { grid-template-rows: minmax(0, 1fr); display: grid; grid-template-columns: min(47%, var(--nv-list-width)) minmax(0, 1fr); gap: var(--nv-gap); }
 .nv-inbox { position: relative; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-height: 0; padding-top: 36px; }
 .nv-inbox textarea { position: absolute; inset: 0 0 auto; z-index: 3; width: 100%; height: 30px; box-sizing: border-box; padding: 5px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--paper); color: var(--ink); font: inherit; font-size: .8rem; line-height: 18px; resize: none; overflow: hidden; }
-.nv-inbox textarea:focus { height: auto; min-height: 66px; max-height: min(36vh, 100%); overflow: auto; field-sizing: content; }
-.nv-inbox textarea:is(:active, :focus) { border-color: var(--action); }
+.nv-inbox textarea:focus:not(:placeholder-shown) { height: auto; min-height: 30px; max-height: min(36vh, 100%); overflow: auto; field-sizing: content; }
+.nv-inbox textarea:focus { border-color: var(--action); }
 .nv-page .code-list, .nv-pane { overflow: hidden auto; scrollbar-gutter: stable; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; }
 .nv-page .code-list { padding: 0; container: list / inline-size; }
 .nv-page .code-table { table-layout: fixed; width: 100%; }
@@ -4804,6 +4811,9 @@ button.strip-card-row:focus-visible, .strip-card-close:focus-visible { outline: 
 .nv-detail-head .nv-keys { flex-wrap: nowrap; }
 .nv-detail-head .nv-from a { line-height: 24px; }
 .nv-body { padding: 12px 14px 16px; display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; }
+/* Keep prose narrower than the four-part strip, tables and pictures. */
+.nv-page :is(.nv-recap, .nv-raw, .nv-suggestion > span, .outbound-note, .nv-draft > strong, .nv-thumb span, .nv-linkrow, .nv-arts code),
+.nv-page .markdown > :is(p, ul, ol, blockquote, h1, h2, h3, h4, h5, h6) { max-width: 70ch; }
 .nv-strip { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; background: var(--nv-ask-line); }
 .nv-strip > div { padding: 9px 11px; background: var(--nv-ask-field); color: var(--body-ink); font-size: .83rem; line-height: 1.45; }
 .nv-strip .nv-label { margin-bottom: 4px; color: var(--nv-ask-ink); }
@@ -4913,7 +4923,6 @@ button.strip-card-row:focus-visible, .strip-card-close:focus-visible { outline: 
 .nv-btn.is-primary { border: 1px solid var(--action); background: var(--action); color: var(--paper); }
 .nv-btn.is-secondary { border: 1px solid var(--line-strong); background: var(--paper); color: #344057; }
 .nv-btn.is-quiet { border: 1px solid transparent; background: transparent; color: var(--muted); }
-.nv-btn:active:not(:disabled) { scale: .97; }
 .nv-btn:disabled { opacity: .45; cursor: not-allowed; }
 .nv-btn.is-sent, .nv-btn.is-sent:disabled { opacity: 1; cursor: default; border-color: #b9c7f3; background: var(--nv-sent-field); color: var(--action-ink); }
 .nv-btn.is-sent[data-needs-reply] { box-shadow: inset 0 0 0 1px #9fb2ee; }
@@ -4975,12 +4984,22 @@ a.nv-btn .service-icon { margin: 0; width: 13px; height: 13px; }
   .nv-inbox textarea:hover { border-color: var(--line-strong); }
   .nv-page .code-filter:hover { border-color: var(--line-strong); }
 }
-.nv-thumb:active img { scale: .99; }
 .nv-page .nv-thumb:focus-visible { outline: none; }
 .nv-thumb:focus-visible img { border-color: var(--action); }
-.nv-linkrow:active { background: var(--selected); }
 .nv-page :is(button, a):focus-visible { background: var(--selected); color: var(--action-ink); }
-.nv-page .code-row:not([aria-selected=true]):active td, .nv-page a:active, .nv-more:active, button.nv-key:active { background: var(--quiet-field); }
+
+/* Press changes color immediately. The note popover lives under body, outside the page. */
+.nv-page :is(button, a[href], summary, [role="option"]):active:not(:disabled),
+body:has(.nv-page) > .note-pop button:active:enabled {
+  scale: none; transform: none; transition: none; opacity: 1;
+  background-color: var(--selected);
+}
+.nv-page :is(.nv-btn.is-primary, .outbound-primary):active:enabled,
+body:has(.nv-page) > .note-pop .note-pop-save:active:enabled { background-color: color-mix(in srgb, var(--action-deep) 80%, var(--ink)); color: var(--paper); }
+.nv-page .code-row:active td { background: var(--quiet-field); }
+.nv-page .code-row[aria-selected=true]:active td, .nv-page .code-segment button[aria-pressed=true]:active { background: color-mix(in srgb, var(--selected) 90%, var(--action)); }
+.nv-page .markdown-image-trigger:active .markdown-image { border-color: var(--action-deep); background-color: var(--selected); }
+.nv-page .code-filter:active, .nv-page textarea:active { border-color: var(--action-deep); transition: none; }
 @media (max-width: 1240px) {
   .nv-orch { font-size: .7rem; }
   .nv-page .code-segment button { padding-inline: 5px; }
