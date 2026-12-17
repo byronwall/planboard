@@ -2985,9 +2985,21 @@ button.plan-pr { border: 0; font: inherit; font-size: .74rem; font-weight: 650; 
 .plan-overview .code-diff-head > .plan-status .plan-mark { width: 18px; height: 18px; }
 .plan-reader { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; }
 .plan-reader-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: 2px; padding: 8px 24px 2px; }
-.plan-reader-tabs button { border: 0; border-radius: 6px; background: none; padding: 4px 9px; color: var(--muted); font: inherit; font-size: .8rem; transition: background-color 140ms, color 140ms; }
+/* Every tab keeps one weight, so picking one never widens it and slides the ones after it. */
+.plan-reader-tabs button { border: 0; border-radius: 6px; background: none; padding: 4px 9px; color: var(--muted); font: inherit; font-size: .8rem; font-weight: 550; cursor: pointer; outline: none; transition: background-color 140ms, color 140ms; }
 .plan-reader-tabs button:hover { background: var(--hover-field); color: var(--ink); }
-.plan-reader-tabs button[aria-pressed="true"] { background: var(--selected); color: var(--action-ink); font-weight: 650; }
+.plan-reader-tabs button:active { background: var(--selected); }
+.plan-reader-tabs button[aria-pressed="true"] { background: var(--selected); color: var(--action-ink); }
+.plan-reader-state { color: #a46a06; font-size: .72rem; font-style: normal; font-weight: 500; }
+.plan-files-button { display: inline-flex; align-items: baseline; gap: 4px; margin-left: 6px; }
+.plan-files-button .plan-tree-caret { align-self: center; transform: rotate(90deg); border-left-color: currentColor; }
+.plan-files-pop { position: fixed; inset: auto; margin: 0; width: min(340px, calc(100vw - 32px)); max-height: min(60vh, 480px); overflow: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--paper); padding: 6px 10px; box-shadow: 0 10px 28px rgba(24, 33, 47, .16); }
+.plan-head-path { border: 0; border-radius: 4px; background: none; padding: 0 2px; margin: 0 -2px; color: inherit; font: inherit; cursor: pointer; outline: none; transition: background-color 140ms, color 140ms; }
+.plan-head-path:hover { background: var(--hover-field); color: var(--ink); }
+.plan-head-path:active { background: var(--selected); }
+.plan-history-all { border: 0; border-radius: 4px; background: none; padding: 0 3px; color: var(--action-ink); font: inherit; font-weight: 500; cursor: pointer; outline: none; transition: background-color 140ms; }
+.plan-history-all:hover { background: var(--hover-field); }
+.plan-history-all:active { background: var(--selected); }
 .plan-reader-tabs .plan-reader-back { margin-right: 8px; color: var(--action-ink); }
 .plan-reader-body { display: grid; grid-template-columns: minmax(0, 860px) minmax(0, 220px); gap: 28px; align-content: start; overflow: auto; overscroll-behavior: contain; padding: 4px 28px 60px; }
 .plan-reader-text.markdown { margin: 0; min-width: 0; font-size: .9rem; }
@@ -3088,6 +3100,8 @@ button.plan-doc-link:hover { background: var(--hover-field); }
 .plan-ms-link:hover span { color: var(--action-ink); }
 .plan-ms-link:active { background: var(--selected); }
 .plan-ms-link:focus-visible { outline: none; background: var(--hover-field); }
+.plan-ms-link.is-reading { background: var(--selected); }
+.plan-ms-link.is-reading span { color: var(--action-ink); }
 .plan-reader-count { color: var(--quiet-text); font-variant-numeric: tabular-nums; font-weight: 500; }
 .plan-figures-folder { margin: 14px 0 6px; color: var(--muted); font-size: .76rem; font-weight: 600; }
 .plan-figures-folder span { color: var(--quiet-text); font-weight: 500; }
@@ -3107,9 +3121,9 @@ button.plan-doc-link:hover { background: var(--hover-field); }
 
 /* Reader */
 .plan-front-matter { display: flex; flex-wrap: wrap; gap: 2px 14px; margin: 0 0 12px; color: var(--quiet-text); font-size: .76rem; }
-.plan-reader-crumb { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 0 4px; min-width: 0; margin-left: 10px; padding: 4px 9px; border-radius: 6px; background: var(--selected); color: var(--muted); font-size: .78rem; }
+.plan-reader-crumb { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 0 4px; min-width: 0; margin-left: 2px; padding: 4px 6px; color: var(--muted); font-size: .78rem; }
 .plan-reader-crumb i { color: var(--quiet-text); font-style: normal; }
-.plan-reader-crumb b { color: var(--action-ink); font-weight: 650; }
+.plan-reader-crumb b { color: var(--action-ink); font-weight: 600; }
 .plan-outline button.is-active { background: var(--selected); color: var(--action-ink); }
 @container (max-width: 900px) {
   .plan-table .plan-col-progress, .plan-table .plan-col-links { display: none; }
