@@ -55,6 +55,7 @@ The viewer's **Setup** page lists every key below with its value and edits the t
 | `github.repos` | Other repositories written as `Orbit#1234` or `Orbit@abc1234` (case-insensitive). |
 | `trackers` | Issue keys: `prefix` (uppercase), `service`, and a `url` with `{id}`. Keys for `linear` and `jira` also get titles and states, through the Linear API key and `acli`. |
 | `traceUrl` | Trace viewer for 32-character hex trace IDs (OpenTelemetry's form), with `{id}` for the ID, such as an Observe or Jaeger trace URL. Those IDs are never taken for commits; empty leaves them as text. |
+| `streams.days` | Days of stopped Claude sessions to show on Needs you (default `3`). The window rolls from the current time. Running sessions and unanswered wrap-up questions stay visible regardless of age. Desktop history is independent of Chat Threads. |
 | `streams.hideTitles` | Regular expressions matched against full Claude titles on Needs you. Matching sessions appear by name in the hidden note and as the source of streams they started. Default `[]` hides none. |
 | `streams.titlePattern` | Unicode regular expression with named groups `topic` and optionally `emoji`. By default Needs you shows the topic from “emoji stage · key topic” titles with task, issue or PR keys. An empty, invalid or unmatched pattern keeps the original title. |
 | `code.reposFile` | Tracked repositories for the Code page, as `{ "repos": ["/absolute/path/to/checkout"] }`; the gear menu writes it. Each checkout needs a GitHub `origin` and a signed-in `gh` for PRs and CI. |

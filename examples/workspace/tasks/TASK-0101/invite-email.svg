@@ -1,0 +1,13 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 580 360" role="img" aria-label="Atlas invitation email with a two-week deadline">
+  <rect width="580" height="360" fill="#f3f5f9"/>
+  <rect x="28" y="28" width="524" height="304" rx="12" fill="white" stroke="#d5dce8"/>
+  <g font-family="system-ui, sans-serif" fill="#24324a">
+    <path fill="#365ecb" d="M60 84 76 52l16 32h-9l-7-15-7 15z"/>
+    <text x="102" y="79" font-size="22" font-weight="700">Atlas</text>
+    <text x="60" y="134" font-size="24" font-weight="600">Join the Acme workspace</text>
+    <text x="60" y="171" font-size="17">Your team invited you to collaborate in Atlas.</text>
+    <rect x="60" y="202" width="186" height="48" rx="8" fill="#365ecb"/>
+    <text x="153" y="232" text-anchor="middle" font-size="17" font-weight="600" fill="white">Accept invitation</text>
+    <text x="60" y="293" font-size="16" fill="#586883">This invitation expires in two weeks.</text>
+  </g>
+</svg>

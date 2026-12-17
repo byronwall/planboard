@@ -21,7 +21,7 @@ export function queuedReviewButton(pr, className, icon, ago) {
   return `<button type="button" class="${className} code-review-queued" data-code-review="${escapeHtml(note.path)}" data-tip="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}">${icon("pending")}<span><b>Note queued</b><small>${note.created ? `waiting · ${escapeHtml(ago(note.created))}` : "waiting for pickup"}</small></span></button>`;
 }
 export function prReviewPrompt(pr, author, parent, note = "") {
-  const files = pr.changedFiles ? `, ${pr.changedFiles} files` : "";
+  const files = pr.changedFiles ? `, ${pr.changedFiles} ${pr.changedFiles === 1 ? "file" : "files"}` : "";
   const line = `- ${pr.url} — ${pr.title} (+${pr.additions} −${pr.deletions}${files}; author ${author}${parent ? `; stacked on #${parent}` : ""})`;
   return `${reviewAsk()}\n\n${line}${note.trim() ? `\n\nNote: ${note.trim()}` : ""}\n`;
 }

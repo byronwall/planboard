@@ -1,4 +1,5 @@
 {
+  "now": 1792687200000,
   "threads": [
     {
       "id": "local_5e55a0c1-0103-4a11-9c3e-ac0e00000200",
@@ -23,7 +24,7 @@
       "url": "claude://claude.ai/epitaxy/local_5e55a0c1-0103-4a11-9c3e-ac0e00000201",
       "state": "completed",
       "startedAt": 1792686060000,
-      "updatedAt": 1792686082765
+      "updatedAt": 1792686083065
     },
     {
       "id": "local_5e55a0c1-0103-4a11-9c3e-ac0e00000202",
@@ -89,6 +90,7 @@
       "requestedOfMe": true,
       "updatedAt": "2026-10-22T16:02:00.000Z",
       "ci": "SUCCESS",
+      "ciFinishedAt": "2026-10-22T16:34:00.000Z",
       "reviewDecision": "REVIEW_REQUIRED",
       "additions": 78,
       "deletions": 11,

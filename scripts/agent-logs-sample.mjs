@@ -238,11 +238,11 @@ async function streams() {
   const threads = [], cwd = "/Users/dev/acme/atlas";
   const folder = join(root, "claude", "projects", "-Users-dev-acme-atlas");
   await mkdir(folder, { recursive: true });
-  async function session(title, user, minutes, parent, wrap, closing, description) {
+  async function session(title, user, minutes, parent, wrap, closing, description, writes = []) {
     const cliId = `5e55a0c1-0103-4a11-9c3e-ac0e0000020${threads.length}`;
     const id = "local_" + cliId, startedAt = now - minutes * 60000;
     const list = [{ user, gap: 0 }];
-    if (wrap) list.push({ tools: [{ name: "mcp__ccd_turn__wrap_up", input: wrap, result: "ok" }] }, { text: closing });
+    if (wrap) list.push({ tools: [...writes.map(file_path => ({ name: "Write", input: { file_path }, result: "ok", ms: 300 })), { name: "mcp__ccd_turn__wrap_up", input: wrap, result: "ok" }] }, { text: closing });
     if (description) list.push({ tools: [{ name: "Bash", input: { description, command: "npm run test:invites" } }] });
     const { records, end } = claudeLog(cwd, cliId, { start: startedAt, context: 4000, list });
     if (description) records.pop(); // still running
@@ -255,7 +255,7 @@ async function streams() {
     { recap: "Split the rollout by service." }, "The service owners have their checklists.");
   const invites = await session("🙋 decide · TASK-0101 Invite expiry", "Check the expiry policy.", 19, lead,
     { recap: "The mailer and API both use a seven-day window. The copy still promises two weeks.", ask: "Keep the seven-day window and update the email, or extend the expiry to two weeks?", actions: ["Update the email", "Extend expiry"] },
-    "I checked **both expiry checks** in #412. The API rejects links after seven days. The mailer uses the same deadline.\n\nOnly the email template still promises two weeks. See ATL-12 for the original wording.");
+    "I checked **both expiry checks** in #412. The API rejects links after seven days. The mailer uses the same deadline.\n\nOnly the email template still promises two weeks. See ATL-12 for the original wording. Compare the [invite flow](tasks/TASK-0101/invite-flow.draft) with the [preview](http://localhost:3200/invites).", null, ["tasks/TASK-0101/invite-email.svg"]);
   await session("🙋 review · TASK-0102 Webhook retries", "Check duplicate billing events.", 41, lead,
     { recap: "The fixture reproduces two deliveries for a single payment. The second now exits before writing a receipt.", ask: "Should I add a replay test for delayed payments too?", actions: ["Add replay test", "Keep this scope"] },
     "The duplicate delivery test passes. **Delayed payments** take a different path through the queue.");
@@ -264,13 +264,14 @@ async function streams() {
   await session("🛠️ build · TASK-0101 Expiry tests", "Check the expiry boundary.", 6, invites, null, null, "Running the invite acceptance tests");
   await session("🙋 review · #412 Invite mailer", "Review https://github.com/acme/atlas/pull/412", 26, undefined,
     { recap: "The retry path can send a second invite. I left a draft with the reproduction.", ask: "Add a failing test to the review?", actions: ["Add a test", "Keep the draft"] },
-    "I reproduced the duplicate on the second retry in #412. No comments have been posted.");
+    "I reproduced the duplicate on the second retry in [#412](https://github.com/acme/atlas/pull/412). The [review draft](tasks/TASK-0101/retry-review.md) is ready. No comments have been posted.");
   const prs = ["Invite mailer", "OPS-100 Run quarantined specs nightly"].map((title, i) => ({
     slug: "acme/atlas", repo: cwd, number: 412 + i, title, author: "sam", url: `https://github.com/acme/atlas/pull/${412 + i}`,
     state: "OPEN", requestedOfMe: true, updatedAt: stamp(now - 38 * 60000), ci: i ? "PENDING" : "SUCCESS",
+    ciFinishedAt: i ? undefined : stamp(now - 6 * 60000),
     reviewDecision: "REVIEW_REQUIRED", additions: 78, deletions: 11, changedFiles: 4,
   }));
-  await writeFile(join(root, "streams.json"), JSON.stringify({ threads, prs }, null, 2) + "\n");
+  await writeFile(join(root, "streams.json"), JSON.stringify({ now, threads, prs }, null, 2) + "\n");
 }
 
 await rm(root, { recursive: true, force: true });

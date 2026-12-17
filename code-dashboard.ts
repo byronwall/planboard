@@ -23,6 +23,21 @@ const BACKGROUND_MS = 10 * 60_000; // keeps PRs current for ⌘K without the Cod
 const STALE_MS = 14 * 24 * 60 * 60_000;
 const LOGIN_RETRY_MS = 60 * 60_000; // an email GitHub could not name yet; its commits may since have been pushed
 
+// Needs you compares these times to a wrap-up, never to a PR's updatedAt (also bumped by comments).
+// A force-push can move the head to an older commit. Remember when we observed that change.
+export function prTiming(commit: any, previous?: { checkedHead?: string; headAt?: string }) {
+  const contexts = commit?.statusCheckRollup?.contexts;
+  const moved = previous?.checkedHead && commit?.oid && previous.checkedHead !== commit.oid;
+  let headAt = previous?.headAt || commit?.committedDate;
+  if (moved) headAt = commit.committedDate > headAt ? commit.committedDate : new Date().toISOString();
+  // A failed rollup can still have checks in flight. A partial page is insufficient evidence too.
+  const checks = contexts?.nodes || [];
+  const complete = !contexts?.pageInfo?.hasNextPage && checks.every((c: any) =>
+    c?.completedAt || (c?.createdAt && ["SUCCESS", "FAILURE", "ERROR"].includes(c.state)));
+  const ciFinishedAt = complete ? checks.map((c: any) => c.completedAt || c.createdAt).sort().at(-1) : undefined;
+  return { checkedHead: commit?.oid, headAt, ciFinishedAt };
+}
+
 // The review skills run against PRs (config/viewer.json `code.prSkills`), each under the tracked repo's
 // `.claude/skills/<id>/`, then an open "Discuss" prompt about the PR for the user to finish.
 export const prSkills = () => [...config().code.prSkills, { id: "discuss", label: "Discuss" }];
@@ -289,17 +304,19 @@ export function createCodeDashboard(root: string) {
   }
 
   // CI, labels, comments and reviews. `gh pr list --json statusCheckRollup` times out on large repos, so ask GraphQL
-  // for the rollup state alone, 40 PRs a page (~8s total), in the background.
+  // for the rollup and check timestamps, 40 PRs a page in the background.
   async function loadPrExtras(slug: string) {
     const [owner, name] = slug.split("/");
-    const query = `query($owner:String!,$name:String!,$endCursor:String){repository(owner:$owner,name:$name){pullRequests(states:OPEN,first:40,after:$endCursor,orderBy:{field:UPDATED_AT,direction:DESC}){pageInfo{hasNextPage endCursor} nodes{number mergeable labels(first:6){nodes{name color}} comments{totalCount} latestReviews(first:10){nodes{author{login} state submittedAt commit{oid}}} commits(last:1){nodes{commit{statusCheckRollup{state}}}}}}}}`;
+    const query = `query($owner:String!,$name:String!,$endCursor:String){repository(owner:$owner,name:$name){pullRequests(states:OPEN,first:40,after:$endCursor,orderBy:{field:UPDATED_AT,direction:DESC}){pageInfo{hasNextPage endCursor} nodes{number mergeable labels(first:6){nodes{name color}} comments{totalCount} latestReviews(first:10){nodes{author{login} state submittedAt commit{oid}}} commits(last:1){nodes{commit{oid committedDate statusCheckRollup{state contexts(first:100){pageInfo{hasNextPage} nodes{... on CheckRun{completedAt} ... on StatusContext{createdAt state}}}}}}}}}}}`;
     const { stdout } = await exec("gh", ["api", "graphql", "--paginate", "-F", `owner=${owner}`, "-F", `name=${name}`, "-f", `query=${query}`], { maxBuffer: 64 << 20 });
     const byNumber = new Map<number, any>();
     // --paginate concatenates one JSON document per page
     for (const page of stdout.replace(/}\s*{"data"/g, '}\n{"data"').split("\n").filter(Boolean)) {
       for (const pr of JSON.parse(page).data.repository.pullRequests.nodes) {
+        const commit = pr.commits.nodes[0]?.commit;
         byNumber.set(pr.number, {
-          ci: pr.commits.nodes[0]?.commit.statusCheckRollup?.state || "",
+          ...prTiming(commit, prExtras.get(slug)?.byNumber.get(pr.number)),
+          ci: commit?.statusCheckRollup?.state || "",
           mergeable: pr.mergeable,
           labels: pr.labels.nodes,
           comments: pr.comments.totalCount,

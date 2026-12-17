@@ -76,6 +76,17 @@ function note(draft) {
   return "";
 }
 
+// Needs you gets just the display fields, without send commands, forms or approval actions.
+export function outboundPreview(draft) {
+  const { outbound, target, status } = draft.fields;
+  const label = status === "draft" ? "draft · not sent" : STATUS[status]?.[0] || status || "No status";
+  return `<section class="nv-draft"><div class="nv-draft-head">
+    <span>${outboundIcon(outbound)}${escapeHtml(outboundKindLabel(outbound))}</span>
+    <span>${targetHtml(target, draft.path)}</span><span>${escapeHtml(label)}</span></div>
+    <strong>${escapeHtml(draft.title)}</strong><div class="markdown">${renderMarkdown(draft.body, draft.path)}</div>
+    <button class="nv-linkrow" data-task-peek="${escapeHtml(draft.path)}">${escapeHtml(draft.path)}</button></section>`;
+}
+
 // `showBody` adds the exact text that will go (the Steps inspector); the draft page shows it in its own sections.
 export function outboundPanel(draft, { showBody = false, showStep = true } = {}) {
   const f = draft.fields;

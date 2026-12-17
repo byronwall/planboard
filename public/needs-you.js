@@ -1,4 +1,5 @@
-import { escapeHtml as esc, inlineMarkdown, renderMarkdown } from "./markdown.js";
+import { outboundPreview } from "./outbound.js";
+import { assetHref, diagramHref, escapeHtml as esc, inlineMarkdown, renderMarkdown } from "./markdown.js";
 import { brandMark, glyph } from "./icons.js";
 import { agentName, config } from "./config.js";
 import { taskFile } from "./layout.js";
@@ -16,6 +17,47 @@ const md = value => inlineMarkdown(value || "", "", true);
 const time = s => s.number ? Date.parse(s.requestedAt) : s.stoppedAt || s.startedAt;
 const ciStates = { SUCCESS: ["pass", "Passing"], FAILURE: ["fail", "Failing"], ERROR: ["fail", "Error"], PENDING: ["pending", "Running"], EXPECTED: ["pending", "Expected"] };
 const ciDot = ci => ciStates[ci] ? `<i class="nv-ci is-${ciStates[ci][0]}" data-tip="CI ${ciStates[ci][1].toLowerCase()}"></i>` : "";
+
+const plural = (n, noun) => n === 1 ? noun : noun + "s";
+
+function staleMark(s, short = false) {
+  if (!s.stale) return "";
+  const reason = esc(s.stale.reason);
+  return `<span class="nv-stale" data-tip="${reason}">${g("clock")}<span>Stale${short ? "" : " · " + reason}</span>
+    ${short ? "" : `<button class="nv-btn nv-refresh" disabled data-tip="Refresh will be available with delivery.">${g("refresh-cw")}Refresh</button>`}</span>`;
+}
+
+function artifactCount(s) {
+  const n = s.artifacts?.length;
+  return n ? `<span class="nv-count" data-tip="${n} ${plural(n, "artifact")}">${g("layers")}${n}</span>` : "";
+}
+
+function artifact(a) {
+  const path = esc(a.path || "");
+  if (a.kind === "image" || a.kind === "diagram") {
+    const diagram = a.kind === "diagram";
+    const caption = esc(a.path.split("/").pop());
+    return `<button class="markdown-image-trigger nv-thumb" ${diagram ? "data-diagram" : "data-image-path"}="${path}" data-tip="${path}">
+      <img class="markdown-image" loading="lazy" src="${esc((diagram ? diagramHref : assetHref)(a.path))}" alt="${caption}"><span>${caption}</span></button>`;
+  }
+  if (a.kind === "outbound") return outboundPreview(a.draft);
+  if (a.kind === "pr") return `<div class="nv-line">${keys({ keys: [a] })}<span class="nv-by">${esc([a.state, ciStates[a.ci]?.[1]].filter(Boolean).join(" · "))}</span></div>`;
+  if (a.kind === "document") return `<button class="nv-linkrow" data-task-peek="${path}">${g("file-text")}${path}</button>`;
+  if (a.kind === "path") return `<div class="nv-line"><code>${path}</code><button class="code-icon-button" data-nv-copy="${path}" aria-label="Copy path" data-tip="Copy path">${g("copy")}</button></div>`;
+  const server = a.kind === "server";
+  const url = esc(a.url || assetHref(a.path));
+  return `<a class="nv-linkrow" data-external href="${url}" target="_blank" rel="noreferrer">${g(server ? "server" : "external-link")}<span>${path || url}</span>
+    ${server ? `<span class="nv-up${a.running ? " is-up" : ""}">${a.running ? "Running" : "Not running"}</span>` : ""}</a>`;
+}
+
+function artifacts(s) {
+  if (!s.artifacts?.length) return "";
+  const thumb = a => a.kind === "image" || a.kind === "diagram";
+  const thumbs = s.artifacts.filter(thumb);
+  return `<div class="nv-subhead"><h3 class="nv-label">Artifacts</h3></div><div class="nv-arts">
+    ${thumbs.length ? `<div class="nv-thumbs">${thumbs.map(artifact).join("")}</div>` : ""}
+    ${s.artifacts.filter(a => !thumb(a)).map(artifact).join("")}</div>`;
+}
 
 function age(s, detail = false) {
   const at = time(s);
@@ -55,7 +97,7 @@ function facts(pr) {
   const [tone, status] = ciStates[pr.ci] || ["", "No CI data"];
   return `${avatar(pr.author)}<span class="nv-by">${esc(personName(pr.author))}</span><span class="nv-prfacts">
     <span class="nv-repo">${prLink(pr, esc(pr.slug.split("/").pop()) + ` <b>#${pr.number}</b>`)}</span>
-    <span class="nv-size"><i class="is-add">+${pr.additions}</i> <i class="is-del">−${pr.deletions}</i> · ${pr.changedFiles} ${pr.changedFiles === 1 ? "file" : "files"}</span>
+    <span class="nv-size"><i class="is-add">+${pr.additions}</i> <i class="is-del">−${pr.deletions}</i> · ${pr.changedFiles} ${plural(pr.changedFiles, "file")}</span>
     <span class="nv-cistate is-${tone}">${ciDot(pr.ci)}${status}</span></span>`;
 }
 function why(pr) {
@@ -69,16 +111,16 @@ function row(s) {
   return `<tr class="code-row${running ? " is-run" : ""}" data-stream="${esc(s.id)}" tabindex="-1"><td>
     <div class="nv-line"><span class="nv-mark is-${s.state}" data-tip="${esc(s.title)}">${mark}</span><span class="nv-name">${esc(s.name || s.title)}</span>
     ${running && s.doing ? `<span class="nv-doing">· ${esc(s.doing)}</span>` : ""}
-    <span data-nv-part="stale" hidden></span>${age(s)}</div>
+    ${staleMark(s, true)}${running ? artifactCount(s) : ""}${age(s)}</div>
     ${running ? "" : `<div class="nv-summary">${summary}</div>
-    <div class="nv-line nv-meta">${s.number ? facts(s) : lineage(s) + kids(s) + keys(s, true)}</div>`}
+    <div class="nv-line nv-meta">${s.number ? facts(s) : lineage(s) + kids(s) + keys(s, true) + artifactCount(s)}</div>`}
   </td></tr>`;
 }
 
 function header(s, middle, bottom) {
   const title = esc(s.name || s.title);
   return `<header class="nv-detail-head"><div class="nv-line"><h2 data-tip="${title}">${title}</h2>${age(s, true)}</div>
-    <div class="nv-line">${middle}</div><div class="nv-line">${bottom}<span data-nv-part="stale" hidden></span></div></header>`;
+    <div class="nv-line">${middle}</div><div class="nv-line">${bottom}${staleMark(s)}</div></header>`;
 }
 
 function reviewDetail(pr) {
@@ -93,7 +135,7 @@ function reviewDetail(pr) {
     <div class="nv-actions" data-review>${start}<span class="nv-skillset">${skillButtons}</span><span class="nv-gap"></span>
     <a class="nv-btn is-quiet" data-external href="https://github.com/${esc(pr.slug)}/pull/${pr.number}" target="_blank" rel="noreferrer">${brandMark("github")}Open on GitHub</a></div>
     <div class="nv-status">${queued ? g("check") + "Saved as an Up next note" : g("user") + "<span>Requested of <b>you</b></span>"}</div>
-    <div data-nv-part="artifacts" hidden></div></div>`;
+    </div>`;
 }
 
 function question(q) {
@@ -121,7 +163,7 @@ function detail(s) {
     ${running ? "" : `<div class="nv-status">${s.suggested ? `${g("arrow-right")}<span>Suggested next · <b>${esc(s.suggested)}</b> · the session’s pick</span>` : ""}</div>
       <div class="nv-subhead"><h3 class="nv-label">What changed</h3>${s.closing ? '<button class="nv-more" data-report>Full report</button>' : ""}</div>
       <p class="nv-recap">${md(s.recap || s.closing.split("\n")[0] || "No closing message recorded.")}</p>`}
-    <div data-nv-part="artifacts" hidden></div></div>`;
+    ${artifacts(s)}</div>`;
 }
 
 let data, pending, page;
@@ -226,7 +268,7 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, peek }
   }
 
   function matches(s) {
-    const content = [s.name, s.title, s.question?.ask, s.question?.actions, s.recap, s.doing, s.author, s.number && personName(s.author),
+    const content = [s.stale && "stale", s.stale?.reason, s.artifacts?.map(a => a.path || a.url), s.name, s.title, s.question?.ask, s.question?.actions, s.recap, s.doing, s.author, s.number && personName(s.author),
       s.slug, s.number && "#" + s.number, s.from?.name, s.fromPr?.title, s.fromPr && "#" + s.fromPr.number, ...s.keys.flatMap(k => [k.id, k.label])].join(" ").toLowerCase();
     return filter.value.toLowerCase().trim().split(/\s+/).every(word => content.includes(word));
   }
@@ -254,13 +296,16 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, peek }
     items = shown.flatMap(([, , list]) => list);
     view.items = items;
     updateCounts();
-    const count = key => `<b>${section === "all" || key === section ? counts[key] : 0}</b>`;
+    const count = (key, noun) => {
+      const n = section === "all" || key === section ? counts[key] : 0;
+      return `<b>${n}</b>${noun ? " " + plural(n, noun) : ""}`;
+    };
     const cutoff = Math.min(since, ...rows.filter(s => s.state === "new" && s.stoppedAt).map(time));
     const clock = formatDateTime(cutoff, "en-US", { ...(localTodayKey(new Date(cutoff)) !== localTodayKey() && { month: "short", day: "numeric" }), hour: "numeric", minute: "2-digit" });
-    root.querySelector(".nv-sub").innerHTML = `${count("waiting")} waiting · ${count("others")} reviews from others · ${count("new")} new since ${clock} · ${count("running")} running`;
+    root.querySelector(".nv-sub").innerHTML = `${count("waiting")} waiting · ${count("others", "review")} from others · ${count("new")} new since ${clock} · ${count("running")} running`;
     const note = root.querySelector(".nv-orch");
-    const started = data.streams.filter(s => s.from?.hidden).length;
-    note.textContent = data.hidden.length ? `${data.hidden.join(", ")} hidden · showing the ${started} ${started === 1 ? "stream" : "streams"} they started` : "";
+    const started = items.filter(s => s.from?.hidden).length;
+    note.textContent = data.hidden.length ? `${data.hidden.join(", ")} hidden · showing the ${started} ${plural(started, "stream")} they started` : "";
     note.dataset.tip = note.textContent;
     table.innerHTML = shown.map(([, name, list]) =>
       `<tbody><tr class="nv-group"><th scope="rowgroup">${name}<span>${list.length}</span></th></tr>${list.map(row).join("")}</tbody>`
@@ -307,6 +352,10 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, peek }
       report.showModal();
       report.scrollTop = 0;
     }
+    if (attrs.nvCopy) return navigator.clipboard.writeText(attrs.nvCopy).then(() => {
+      el.innerHTML = g("check");
+      setTimeout(() => { el.innerHTML = g("copy"); }, 1200);
+    }).catch(() => notify("Could not copy the path.", true));
     if (attrs.codeReview) return peek(attrs.codeReview);
     if ("needsReview" in attrs) return startReview(el, s, { author: personName(s.author), parent: s.parentNumber, notify, render: () => draw(true) });
     if (attrs.needsSkill) return skillNote(el, attrs.needsSkill, s.url, s.repo);

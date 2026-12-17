@@ -14,8 +14,8 @@ import { metadataKey } from "./public/dock.js";
 import { CodexDesktopClient, taskTitle, withImages } from "./codex-desktop.ts";
 import { createLinkMetadataStore, slackChannelNames } from "./link-metadata.ts";
 import { createCodeDashboard, githubImage } from "./code-dashboard.ts";
-import { buildStreams } from "./streams.ts";
-import { createChatThreads, sampleThreads } from "./chat-threads.ts";
+import { buildStreams, resolveArtifacts } from "./streams.ts";
+import { createChatThreads, createStreamThreads, sampleThreads } from "./chat-threads.ts";
 import { createSessionReader } from "./agent-session.ts";
 import { createSessionNotes } from "./session-notes.ts";
 import { createPeople } from "./people.ts";
@@ -1257,16 +1257,23 @@ async function readSteps() {
 }
 
 const chatThreads = createChatThreads();
+const streamThreads = createStreamThreads();
 async function streamsIndex() {
   const sample = process.env.PLAN_VIEWER_SAMPLE_STREAMS;
   const [documents, metadata] = await Promise.all([listDocuments(), lookupLinkMetadata.cached()]);
+  const context = { root: ROOT, documents, metadata, changes: recentChanges, runs: codeDashboard.allRuns() };
+  let result;
   if (sample) {
-    const { threads, prs } = JSON.parse(await readFile(join(sample, "streams.json"), "utf8"));
+    const { threads, prs, now } = JSON.parse(await readFile(join(sample, "streams.json"), "utf8"));
     const inventory = await sampleThreads(join(sample, "claude"), threads);
-    return buildStreams(inventory, { documents, metadata, prs: await codeDashboard.withReviews(prs) });
+    // Checkout mtimes aren't events in the fictional session timeline.
+    result = buildStreams(inventory, { ...context, now, documents: documents.map(d => ({ ...d, modified: 0 })), prs: await codeDashboard.withReviews(prs) });
+  } else {
+    const [inventory, index] = await Promise.all([streamThreads(), codeDashboard.prIndex({ cachedOnly: true }).catch(() => ({ prs: [] }))]);
+    result = buildStreams(inventory, { ...context, prs: index.prs });
   }
-  const [inventory, index] = await Promise.all([chatThreads(), codeDashboard.prIndex({ cachedOnly: true }).catch(() => ({ prs: [] }))]);
-  return buildStreams(inventory, { documents, metadata, prs: index.prs });
+  await resolveArtifacts(ROOT, result.streams, documents);
+  return result;
 }
 
 const readSession = createSessionReader();

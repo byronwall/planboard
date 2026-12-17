@@ -371,7 +371,7 @@ function claudeState(row: JSONObject): Thread["state"] {
   return /^waiting/.test(string(row.status)) ? "waiting" : "active";
 }
 
-async function claudeThreads(config: string, desktopRoot: string, pids: Set<number>) {
+async function claudeThreads(config: string, desktopRoot: string, pids: Set<number>, streams = false) {
   const [sessions, records] = await Promise.all([
     claudeDesktopThreads(desktopRoot),
     children(join(config, "sessions"), false, /^\d+\.json$/).then(paths => Promise.all(paths.map(readObject))),
@@ -386,9 +386,9 @@ async function claudeThreads(config: string, desktopRoot: string, pids: Set<numb
     const cliId = string(session.cliSessionId);
     known.add(cliId);
     const row = live.get(cliId);
-    if (session.isArchived && !row) continue;
+    if (session.isArchived && (streams || !row)) { live.delete(cliId); continue; }
     const state = row ? claudeState(row) : "completed";
-    if (state === "completed" && !session.completedTurns && !session.lastTurnEdgeAt) continue;
+    if (!streams && state === "completed" && !session.completedTurns && !session.lastTurnEdgeAt) continue;
     const cwd = string(session.cwd || row?.cwd);
     const parent = string(session.spawnedFrom?.sessionId);
     threads.push({ id: session.sessionId, cliId, live: !!row, provider: "Claude", source: "Desktop", cwd, state, model: string(session.model), effort: string(session.effort) || undefined,
@@ -440,11 +440,52 @@ async function readAppended(path: string, entry: { offset: number }, size: numbe
   } finally { await file.close(); }
 }
 
-async function transcriptUsage(path: string, cache: UsageCache) {
+// A cold Needs you scan needs the latest turn (including writes before wrap_up), not lifetime token totals.
+// Walk back in blocks to a real prompt. Tool results and compaction summaries are also "user" records.
+// A small prefix preserves review attribution even when the first prompt is many turns back.
+async function lastTurnOffset(path: string, size: number, report: ReturnType<typeof emptyReport>) {
+  const block = 64 * 1024;
+  if (size <= block) return 0;
+  for (const line of await firstRecord(path)) {
+    try { if (readReportLine(report, object(line))) break; } catch { /* partial last line */ }
+  }
+  if (report.sdk) return size;
+  const file = await open(path, "r");
+  try {
+    const suffix: Buffer[] = [];
+    for (let end = size; end > 0;) {
+      const start = Math.max(0, end - block);
+      const { buffer } = await file.read(Buffer.alloc(end - start), 0, end - start, start);
+      // Large tool results can span many blocks. Join a split line only once.
+      if (!buffer.includes(10)) { suffix.push(buffer); end = start; continue; }
+      const chunk = suffix.length ? Buffer.concat([buffer, ...suffix.reverse()]) : buffer;
+      suffix.length = 0;
+      let right = chunk.lastIndexOf(10);
+      while (right > 0) {
+        const left = chunk.lastIndexOf(10, right - 1);
+        if (left < 0) break;
+        const line = chunk.toString("utf8", left + 1, right);
+        if (line.includes('"user"') && !line.includes('"tool_result"')) {
+          try { if (readReportLine(emptyReport(), object(line))) return start + left + 1; } catch { /* malformed */ }
+        }
+        right = left;
+      }
+      suffix.push(chunk.subarray(0, right + 1));
+      end = start;
+    }
+    return 0;
+  } finally { await file.close(); }
+}
+
+async function transcriptUsage(path: string, cache: UsageCache, streams: boolean) {
   const info = await fileInfo(path);
   if (!info?.isFile()) return null;
   let entry = cache.get(path);
-  if (!entry || info.size < entry.offset) entry = { report: emptyReport(), tokens: 0, input: 0, cached: 0, output: 0, offset: 0, ids: new Set(), tasks: new Map(), aliases: new Map() };
+  if (!entry || info.size < entry.offset) {
+    const report = emptyReport();
+    const offset = streams ? await lastTurnOffset(path, info.size, report) : 0;
+    entry = { report, tokens: 0, input: 0, cached: 0, output: 0, offset, ids: new Set(), tasks: new Map(), aliases: new Map() };
+  }
   cache.set(path, entry);
   const { tasks, aliases, ids } = entry;
   const total = entry;
@@ -455,9 +496,9 @@ async function transcriptUsage(path: string, cache: UsageCache) {
       return;
     }
     try {
-      if (!line.includes('"assistant"') && !line.includes('"user"')) return;
+      if (!line.includes('"assistant"') && !line.includes('"user"') && !(streams && line.includes('"sdk-cli"'))) return;
       const event = object(line);
-      readReportLine(total.report, event);
+      if (streams) readReportLine(total.report, event);
       const message = event.message;
       if (event.type === "user" && Array.isArray(message?.content)) {
         for (const part of message.content) {
@@ -478,7 +519,7 @@ async function transcriptUsage(path: string, cache: UsageCache) {
         }
       }
       const usage = message?.usage;
-      if (!usage || !message.id || ids.has(message.id)) return;
+      if (streams || !usage || !message.id || ids.has(message.id)) return;
       ids.add(message.id);
       const cached = (Number(usage.cache_read_input_tokens) || 0) + (Number(usage.cache_creation_input_tokens) || 0);
       const input = (Number(usage.input_tokens) || 0) + cached;
@@ -538,7 +579,7 @@ export async function codexTasks(path: string, size: number, cache: CodexTaskCac
   }));
 }
 
-async function claudeUsage(threads: Thread[], config: string, cache: UsageCache) {
+async function claudeUsage(threads: Thread[], config: string, cache: UsageCache, streams = false) {
   const projects = join(config, "projects");
   let index: Map<string, string> | null = null;
   for (const thread of threads) {
@@ -555,8 +596,8 @@ async function claudeUsage(threads: Thread[], config: string, cache: UsageCache)
       path = index.get(id) || "";
       if (!path) continue;
     }
-    const usage = await transcriptUsage(path, cache).catch(() => null);
-    if (usage) reports.set(thread, { ...usage.report });
+    const usage = await transcriptUsage(path, cache, streams).catch(() => null);
+    if (streams && usage) reports.set(thread, { ...usage.report, written: new Set(usage.report.written) });
     // Background tasks die with their session, so only a running session can be waiting on them.
     if (live && usage?.tasks.size && thread.state === "completed") {
       thread.state = "background";
@@ -571,8 +612,24 @@ async function claudeUsage(threads: Thread[], config: string, cache: UsageCache)
 
 // The demo supplies fictional thread metadata in place of Desktop and lsof. Use the real transcript reader.
 export async function sampleThreads(claudeConfig: string, threads: Thread[]): Promise<Inventory> {
-  await claudeUsage(threads, claudeConfig, new Map());
+  await claudeUsage(threads, claudeConfig, new Map(), true);
   return { active: threads.filter(t => t.state === "active"), completed: threads.filter(t => t.state !== "active"), issues: [] };
+}
+
+// Independent of Chat Threads' per-provider history window and Codex process/usage scans.
+export function createStreamThreads({
+  home = homedir(), claudeConfig = process.env.CLAUDE_CONFIG_DIR || join(home, ".claude"), readLiveFiles = readOpenFiles,
+} = {}) {
+  const desktop = join(home, "Library", "Application Support", "Claude", "claude-code-sessions");
+  const cache: UsageCache = new Map();
+  let pending: Promise<Inventory> | undefined;
+  async function scan(): Promise<Inventory> {
+    const files = await readLiveFiles().catch(() => null);
+    const threads = await claudeThreads(claudeConfig, desktop, files?.claudePids || new Set(), true);
+    await claudeUsage(threads, claudeConfig, cache, true);
+    return { active: threads.filter(t => t.state !== "completed"), completed: threads.filter(t => t.state === "completed"), issues: [] };
+  }
+  return () => pending ||= scan().finally(() => { pending = undefined; });
 }
 
 export function createChatThreads({

@@ -24,6 +24,7 @@ export const DEFAULT_CONFIG = {
   // Linear and Jira keys also get titles and states through the Linear key and `acli`.
   trackers: [],
   streams: {
+    days: 3,
     hideTitles: [],
     titlePattern: String.raw`^(?<emoji>\p{Extended_Pictographic}\S*)\s+[^·]+·\s*(?:(?:[A-Z][A-Z0-9]*-\d+|(?:[\w.-]+(?:/[\w.-]+)?)?#\d+)\s+)*(?<topic>.+)$`,
   },
