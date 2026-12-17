@@ -518,7 +518,7 @@ export function createCodeDashboard(root: string) {
 
   // `code.run` starts a repo's own local server (e.g. `bun all --ports`) in a worktree; a PR without one is checked out
   // first with `code.run.worktree` (run in the repo, `{branch}` filled), when configured.
-  const runs = createLocalRuns();
+  const runs = createLocalRuns(join(root, "tmp"));
   const runRepo = (path: string) => lastWorktrees.find((tree) => tree.path === path)?.repo || path;
   const hasRun = (repo: string) => Boolean(config().code.run?.requires.every((file: string) => existsSync(join(repo, file))));
   async function startRun(path: string) {

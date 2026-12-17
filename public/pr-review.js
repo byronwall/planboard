@@ -2,8 +2,11 @@ import { agentApp, agentName as appName, config } from "./config.js";
 import { escapeHtml } from "./markdown.js";
 import { openNotePopover, saveUpNextNote } from "./note-popover.js";
 
+// A dropped connection (the browser's bare "Failed to fetch") is almost always `serve` restarting because a file it
+// loads changed; local servers outlive that, so trying again finds the one that was starting.
 export async function post(action, body) {
-  const response = await fetch(`/api/code/${action}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
+  const response = await fetch(`/api/code/${action}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+    .catch(() => { throw new Error("The viewer dropped the request, most likely restarting after a file it loads changed. Try again in a moment."); });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || "Request failed.");
   return result;

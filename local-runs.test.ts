@@ -1,12 +1,21 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createLocalRuns } from "./local-runs.ts";
+
+const stateDir = (t: { after: (fn: () => void) => void }) => {
+  const dir = mkdtempSync(join(tmpdir(), "local-runs-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  return dir;
+};
 
 // Each test stops its child in t.after: a failed assertion before runs.stop() otherwise leaves a setInterval child
 // holding the test process open, which hung the pre-commit hook under load.
 test("a local run reports its first localhost URL, keeps its output, and stops", async (t) => {
-  const runs = createLocalRuns();
+  const runs = createLocalRuns(stateDir(t));
   const path = process.cwd();
   t.after(() => runs.stop(path));
   runs.start(path, [process.execPath, "-e", "console.log('\\x1b[36m  app  http://localhost:5199\\x1b[0m'); console.log('api http://localhost:5200'); setInterval(() => {}, 1000)"]);
@@ -20,7 +29,7 @@ test("a local run reports its first localhost URL, keeps its output, and stops",
 });
 
 test("restart stops the run and starts the same command again", async (t) => {
-  const runs = createLocalRuns();
+  const runs = createLocalRuns(stateDir(t));
   const path = process.cwd();
   t.after(() => runs.stop(path));
   runs.start(path, [process.execPath, "-e", "console.log('http://localhost:5201'); setInterval(() => {}, 1000)"]);
@@ -33,4 +42,40 @@ test("restart stops the run and starts the same command again", async (t) => {
   assert.equal(runs.all().length, 1);
   assert.equal(runs.all()[0].state, "running");
   runs.stop(path);
+});
+
+// `planboard serve` restarts under `node --watch` whenever a file it loads changes; the next server finds the run in
+// the state folder and keeps showing its URL and output instead of losing it.
+test("a run outlives the viewer that started it and is picked up by the next one", async (t) => {
+  const dir = stateDir(t);
+  const path = process.cwd();
+  const first = createLocalRuns(dir);
+  t.after(() => first.stop(path));
+  first.start(path, [process.execPath, "-e", "console.log('http://localhost:5202'); setInterval(() => console.log('tick'), 100)"]);
+  for (let i = 0; i < 200 && !first.list()[path]?.url; i++) await sleep(50);
+  const next = createLocalRuns(dir);
+  t.after(() => next.stop(path));
+  assert.equal(next.list()[path].url, "http://localhost:5202");
+  assert.equal(next.list()[path].state, "running");
+  const ticks = next.log(path)!.log.filter((line) => line === "tick").length;
+  for (let i = 0; i < 200 && next.log(path)!.log.filter((line) => line === "tick").length === ticks; i++) await sleep(50);
+  assert.ok(next.log(path)!.log.filter((line) => line === "tick").length > ticks);
+  next.stop(path);
+  for (let i = 0; i < 200 && createLocalRuns(dir).list()[path]?.state === "running"; i++) await sleep(50);
+  assert.equal(createLocalRuns(dir).list()[path], undefined);
+});
+
+// Several viewers can serve one workspace (and share its tmp/ folder); each keeps to the servers it started.
+test("a viewer leaves another viewer's runs alone", async (t) => {
+  const dir = stateDir(t);
+  const path = process.cwd();
+  const first = createLocalRuns(dir);
+  t.after(() => first.stop(path));
+  first.start(path, [process.execPath, "-e", "console.log('http://localhost:5203'); setInterval(() => {}, 1000)"]);
+  const registry = join(dir, "local-runs.json");
+  const entries = JSON.parse(readFileSync(registry, "utf8"));
+  writeFileSync(registry, JSON.stringify(entries.map((entry: any) => ({ ...entry, owner: process.ppid }))));
+  const other = createLocalRuns(dir);
+  assert.equal(other.list()[path], undefined);
+  assert.equal(JSON.parse(readFileSync(registry, "utf8")).length, 1);
 });
