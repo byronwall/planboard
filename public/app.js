@@ -14,7 +14,7 @@ import { assetHref, delimitedTable, diagramHref, documentHref, refreshAssetImage
 import { GLOBAL_SHORTCUTS, OVERLAY_SHORTCUTS, PAGE_SHORTCUTS, keyName, overlayFor, pageClaim } from "./shortcuts.js";
 import { TABS as CODE_TABS, connectPlanning, setPeople, ago, copyPrompt, cachedPrIndex, commitLinkMatch, diffSize, hideTip, icon, showTip, modKey, installCommitCards, codeChatItem, prChatItem, loadPrIndex, openCommit, openPrOverlay, openWorktreeOverlay, openServers, isSummonKey, prefetchPr, reloadCode, renderCodePage } from "./code.js";
 import { TABS as ISSUE_TABS, cachedIssues, isMyIssue, issueChatItem, loadIssues, openIssue, renderIssuesPage } from "./issues.js";
-import { needsAttention, needsChatItem, renderNeeds, watchNeeds } from "./needs-you.js";
+import { needsAttention, needsChatItem, needsOutboundBody, refreshNeeds, renderNeeds, watchNeeds } from "./needs-you.js";
 import { renderChatThreads } from "./chat-threads.js";
 import { openSession, setSessionNotice } from "./session.js";
 import { activityChatItem, renderActivityPage } from "./activity.js";
@@ -31,7 +31,7 @@ import { bindOutbound, outboundPanel } from "./outbound.js";
 import { MOVE_FILTERS, SORTS, GROUPS, FACETS, facetMenuHtml, presetKinds, attachScorePopover, moveCounts, movePill, promptHtml, showStepLayer, stepActionsHtml, stepBodyHtml, stepInspectorHtml, stepKey, scheduledTasks, stepListHtml, stepRowHtml, stepTitleText, stepsTableHtml, stepsToolbarHtml, stepToggleHtml, taskStepsHtml, visibleSteps } from "./steps-page.js";
 import { TASK_DEFAULT_RANGE as DEFAULT_RANGE, TASK_RANGES, axisOf, blocksHtml, eventBlocks, rangeWindow, rangeWords, stripHtml, taskEvents, taskFileCounts, windowLabels } from "./task-activity.js";
 import { cachedPlans, loadPlans, openPlan, planChatItem, planForLink, planTitle, plansSummary, renderPlansPage, searchPlans, setPlanNotice, setPlanViewer } from "./plans.js";
-import { AGENTS, agentApp, agentName, config, issuesOn, referenceConfig, setConfig, setAgentApp } from "./config.js";
+import { AGENTS, agentApp, agentName, config, issuesOn, referenceConfig, setConfig, setAgentApp, startView } from "./config.js";
 import { addDays, dateKey, localTodayKey, parseDateKey, startOfWeek, formatDateTime, relativeTime } from "./dates.js";
 import { dailyFile, dateOfPath, isTaskAsset, isTaskFile, taskFile, taskOfPath, taskRelative } from "./layout.js";
 
@@ -3385,8 +3385,8 @@ elements.chunks.addEventListener("submit", async (event) => {
 // Approve and send, Send back and Drop on outbound drafts, on a draft's page and in the Steps inspector.
 bindOutbound(elements.chunks, {
   notice: (message, error = false) => showNotice(message, error),
-  refresh: () => state.view === "steps" ? refreshSteps() : state.selectedPath && refreshFromMarkdown(new Set([state.selectedPath])),
-  bodyOf: (path) => state.view === "steps" ? stepsOutboundBody(path) : state.document?.outbound?.path === path ? state.document.outbound.body : "",
+  refresh: () => state.view === "needs" ? refreshNeeds(updateNeedsCount) : state.view === "steps" ? refreshSteps() : state.selectedPath && refreshFromMarkdown(new Set([state.selectedPath])),
+  bodyOf: (path) => state.view === "needs" ? needsOutboundBody(path) : state.view === "steps" ? stepsOutboundBody(path) : state.document?.outbound?.path === path ? state.document.outbound.body : "",
 });
 
 // Bumped each time a document starts opening. Work that awaits (an open, a live refresh) draws only if no newer open
@@ -6153,6 +6153,8 @@ async function boot() {
     state.defaultPath = body.defaultPath;
     updateNavCounts();
     loadWaiting();
+    const landing = startView(location.search, VIEWS);
+    if (landing) history.replaceState(history.state, "", "?view=" + encodeURIComponent(landing) + location.hash);
     const requested = new URLSearchParams(location.search).get("path");
     // The Plans tab moved out of Code into its own page; old links land there.
     if (/[?&]view=code\b/.test(location.search) && new URLSearchParams(location.search).get("tab") === "plans") history.replaceState(null, "", "?view=plans");

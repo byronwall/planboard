@@ -1,5 +1,6 @@
 // Every page the client can show must be routed through the one VIEWS table in public/app.js, so boot, Back/Forward
 // and live refreshes all know it. A page missing from a hand-written chain used to fall through to the daily plan.
+import { setConfig, startView } from "./public/config.js";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -26,4 +27,23 @@ test("boot, Back/Forward and the live refresh route pages only through VIEWS", (
   }
   const refresh = source.slice(source.indexOf("async function refreshFromMarkdown"), source.indexOf("const taskChanged", source.indexOf("async function refreshFromMarkdown")));
   assert.match(refresh, /if \(state\.view !== "document"\) \{[^}]*VIEWS\[state\.view\]/);
+});
+
+test("startPage uses a registered view only on a bare opening", () => {
+  const views = Object.fromEntries([...registered, ...libraryViews, "chat-threads"].map(view => [view, {}]));
+  assert.match(source, /startView\(location.search, VIEWS\)/);
+  setConfig({});
+  assert.equal(startView("", views), "");
+  for (const startPage of ["needs", "tasks", "chat-threads", ...libraryViews]) {
+    setConfig({ startPage });
+    assert.equal(startView("", views), startPage);
+    for (const query of ["?view=activity", "?path=reference/team.md", "?pr=acme/atlas%2312", "?q=invite"]) {
+      assert.equal(startView(query, views), "");
+    }
+  }
+  for (const startPage of ["missing", "toString", ["needs"]]) {
+    setConfig({ startPage });
+    assert.equal(startView("", views), "");
+  }
+  setConfig({});
 });

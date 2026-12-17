@@ -463,7 +463,7 @@ export async function saveLaunchNote(root: string, body: Record<string, unknown>
   const title = String(body.title || "").slice(0, 200), comment = String(body.comment || "").slice(0, 12_000);
   const prompt = withNote(String(body.prompt || "").slice(0, 60_000), comment, user);
   if (!prompt.trim()) throw new Error("Nothing to save.");
-  return saveNote(root, { commentary: title || comment || "Note", prompt, delivery }, now);
+  return saveNote(root, { commentary: title || comment || "Note", prompt, delivery, newWork: !delivery && body.newWork === true }, now);
 }
 
 // A note's text, as one string copied from `source`, or as pieces each copied from its own document (`from`; "" for
@@ -473,12 +473,12 @@ export type NoteText = string | { text: string; from: string }[];
 
 // `step` (`TASK-0101 W2.1`) ties the note to a step: a decision voiced over, or direction for one step. While the note
 // is open it stands in for that step, so the step leaves its mover's list.
-export async function saveNote(root: string, { commentary, prompt: text, source = "", task = "", step = "", images = [] as string[], delivery }: { commentary: string; prompt: NoteText; delivery?: Delivery; source?: string; task?: string; step?: string; images?: string[] }, now = new Date()) {
+export async function saveNote(root: string, { commentary, prompt: text, source = "", task = "", step = "", images = [] as string[], delivery, newWork }: { commentary: string; prompt: NoteText; delivery?: Delivery; newWork?: boolean; source?: string; task?: string; step?: string; images?: string[] }, now = new Date()) {
   // The heading keeps link labels only: a link cut off at 90 characters would leave half a target behind.
   const title = commentary.trim().split("\n")[0].replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\s+/g, " ").slice(0, 90) || "Note";
   const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "note";
   const folder = notesFolder(task);
-  const stem = `${stamp(now)}-${slug}` + (delivery ? "-" + randomUUID().slice(0, 8) : "");
+  const stem = `${stamp(now)}-${slug}` + (delivery || newWork ? "-" + randomUUID().slice(0, 8) : "");
   if (!delivery?.dryRun) await mkdir(join(root, folder), { recursive: true });
   // Pasted images move beside the note, so they last as long as it does (they arrive in the ignored tmp/).
   const kept: string[] = [];
@@ -489,7 +489,7 @@ export async function saveNote(root: string, { commentary, prompt: text, source 
   }
   const path = `${folder}/${stem}.md`;
   const front = [`note: open`, `created: ${now.toLocaleString("sv-SE").slice(0, 16)}`, source && `source: ${source}`, task && `task: ${task}`, step && `step: ${step}`,
-    delivery && `to: ${delivery.to}\ndeliver: verbatim\nkind: ${delivery.kind}`].filter(Boolean).join("\n");
+    newWork && "new-work: true", delivery && `to: ${delivery.to}\ndeliver: verbatim\nkind: ${delivery.kind}`].filter(Boolean).join("\n");
   const prompt = (typeof text === "string" ? [{ text, from: source }] : text).map((piece) => relinkFrom(piece.text, piece.from, path)).join("\n");
   const body = kept.length ? `${prompt}\n\nAttached images (pasted with the note; open each file to view it):\n${kept.map((file) => `- ${file}`).join("\n")}` : prompt;
   const content = `---\n${front}\n---\n\n# ${title}\n\n${body}\n`;

@@ -45,6 +45,7 @@ The viewer's **Setup** page lists every key below with its value and edits the t
 | Key | Meaning |
 | --- | --- |
 | `title` | Browser tab title, startup banner, and the name agent handoffs give the viewer. |
+| `startPage` | Page to open when the URL has no query, for example `"needs"` or `"tasks"`. Use a registered `view` name. The default `""` and unknown names keep the usual landing page (today’s plan, or Setup for a new workspace). Explicit links take precedence. |
 | `user` | Name used in agent prompts ("Alex's commentary"). |
 | `port` | Default port. |
 | `exclude` | Folders under the four content roots that the library, watcher, and lint skip, such as a generated issue export. |
@@ -55,8 +56,8 @@ The viewer's **Setup** page lists every key below with its value and edits the t
 | `github.repos` | Other repositories written as `Orbit#1234` or `Orbit@abc1234` (case-insensitive). |
 | `trackers` | Issue keys: `prefix` (uppercase), `service`, and a `url` with `{id}`. Keys for `linear` and `jira` also get titles and states, through the Linear API key and `acli`. |
 | `traceUrl` | Trace viewer for 32-character hex trace IDs (OpenTelemetry's form), with `{id}` for the ID, such as an Observe or Jaeger trace URL. Those IDs are never taken for commits; empty leaves them as text. |
-| `streams.days` | Days of stopped Claude sessions to show on Needs you (default `3`). The window rolls from the current time. Running sessions and unanswered wrap-up questions stay visible regardless of age. Desktop history is independent of Chat Threads. |
-| `streams.deliver` | Defaults to `""` (replies disabled). Set to `"note"` to queue Needs you replies in `reference/notes/`. Each open note has `to:` with the session ID, `deliver: verbatim` and `kind:` (`button`, `comment`, `explain` or `refresh`). A separate watcher must forward the note body to the session. Explain more and Refresh use the `explain-more` and `refresh-question` prompt templates with the `{question}` slot. |
+| `streams.days` | Days of stopped Claude sessions to show on Needs you (default `3`). The window rolls from the current time. Running sessions, unanswered wrap-up questions and open suggestions stay visible regardless of age. Named sessions share the newest session’s window. Desktop history is independent of Chat Threads. |
+| `streams.deliver` | Defaults to `""` (replies and Start on suggested notes disabled). New work always saves an Up next note. Set to `"note"` to queue Needs you replies in `reference/notes/`. Each open note has `to:` with the session ID, `deliver: verbatim` and `kind:` (`button`, `comment`, `explain` or `refresh`). A separate watcher must forward the note body to the session. Explain more and Refresh use the `explain-more` and `refresh-question` prompt templates with the `{question}` slot. |
 | `streams.hideTitles` | Regular expressions matched against full Claude titles on Needs you. Matching sessions appear by name in the hidden note and as the source of streams they started. Default `[]` hides none. |
 | `streams.titlePattern` | Unicode regular expression with named groups `topic` and optionally `emoji`. By default Needs you shows the topic from “emoji stage · key topic” titles with task, issue or PR keys. An empty, invalid or unmatched pattern keeps the original title. |
 | `code.reposFile` | Tracked repositories for the Code page, as `{ "repos": ["/absolute/path/to/checkout"] }`; the gear menu writes it. Each checkout needs a GitHub `origin` and a signed-in `gh` for PRs and CI. |

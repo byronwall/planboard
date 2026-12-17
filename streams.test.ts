@@ -3,7 +3,7 @@ import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { appendFile, mkdir, mkdtemp, readFile, readdir, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import test from "node:test";
-import { buildStreams, emptyReport, readReportLine, reports, resolveArtifacts, streamSlugs } from "./streams.ts";
+import { buildStreams, emptyReport, readReportLine, reports, resolveArtifacts, standaloneDrafts, streamFiles, streamNames, streamSlugs } from "./streams.ts";
 import { createStreamThreads, openAgentFiles, sampleThreads, type Thread } from "./chat-threads.ts";
 import { prTiming } from "./code-dashboard.ts";
 import { outboundPreview } from "./public/outbound.js";
@@ -59,6 +59,14 @@ test("the sample logs join titles, lineage, task, PR and issue status without se
   assert.equal(parent.from?.name, hidden[0]);
   assert.equal(parent.from?.hidden, true);
   assert.equal(parent.emoji, "🙋");
+  assert.equal(parent.earlier.length, 1);
+  assert.match(parent.earlier[0].title, /Audit expiry checks/);
+  assert.match(streamDetail(parent), /Suggested next: <b>Update the email/);
+  assert.match(streamDetail(parent), /Earlier sessions[\s\S]*Stopped [\s\S]*claude:[^"]+00000206"[\s\S]*Open thread/);
+  const joined = streams.find(s => s.name === "Webhook retries")!;
+  assert.equal(joined.earlier.length, 2);
+  assert.match(streamDetail(joined), /rejoins Event replay and Receipts/);
+  assert.equal(joined.suggested, "Keep this scope");
   assert.equal(parent.state, "waiting");
   assert.match(parent.stale?.reason || "", /CI finished green/);
   await resolveArtifacts(resolve("examples/workspace"), streams, [{ path: "tasks/TASK-0101/retry-review.md" }]);
@@ -79,6 +87,8 @@ test("the sample logs join titles, lineage, task, PR and issue status without se
   assert.ok(streams.find(s => s.state === "stopped")?.stoppedAt);
   assert.deepEqual(reviews.map(r => r.number), [413]);
   assert.equal(reviews[0].requestedAt, prs[1].updatedAt);
+  assert.match(streamRow({ ...reviews[0], draft: true }), /Your review was requested · Draft/);
+  assert.match(streamDetail({ ...reviews[0], draft: true }), /Start review/);
   assert.equal(streams.find(s => s.fromPr)?.fromPr?.number, 412);
   assert.deepEqual(buildStreams({ active: [], completed: [], issues: [] }, { prs }).reviews.map(r => r.number), [412, 413]);
 });
@@ -118,7 +128,7 @@ test("Needs you reads Desktop beyond 50, drops archived and SDK runs, and keeps 
     }));
     const file = join(folder, cliSessionId + ".jsonl");
     if (!n) waiting = file;
-    const prefix = n ? "" : line(message("Review https://github.com/acme/atlas/pull/105", "user")) +
+    const prefix = n ? "" : line(message("Review https://github.com/acme/atlas/pull/105\n" + "x".repeat(140000) + "\nstream: Invite audit", "user")) +
       line(message([say("x".repeat(160000))])) + line(message("Check again", "user"));
     await writeFile(file, prefix + line({ ...message([n === 1 || n >= 4 ? say("Done") : wrap("Ready?")]),
       timestamp: new Date(lastActivityAt).toISOString(), entrypoint: n === 3 ? "sdk-cli" : "claude-desktop" }));
@@ -127,7 +137,7 @@ test("Needs you reads Desktop beyond 50, drops archived and SDK runs, and keeps 
   setConfig({});
   const result = buildStreams(await scan(), { now });
   assert.equal(result.streams.length, 55);
-  assert.equal(result.streams.find(s => s.name === "Session 0")?.fromPr?.number, 105);
+  assert.equal(result.streams.find(s => s.name === "Invite audit")?.fromPr?.number, 105);
   assert.ok(result.streams.every(s => !["Session 1", "Session 2", "Session 3"].includes(s.name)));
   setConfig({ streams: { days: 7 } });
   assert.equal(buildStreams(await scan(), { now }).streams.length, 56);
@@ -343,8 +353,9 @@ test("stream replies write addressed Up next notes verbatim, with a no-write dry
   process.env.PLANNING_ROOT = root;
   const { handleRequest, ROOT } = await import("./server.ts");
   assert.equal(ROOT, root);
-  async function post(kind: string, text: string, host = "localhost") {
-    const request = { url: "/api/streams/local_acme-123/reply", method: "POST", headers: { host }, async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify({ text, kind })); } };
+  async function post(kind: string, text: string, host = "localhost", newWork = false) {
+    const payload = newWork ? { newWork, title: "Check invites", prompt: text, to: "ignored" } : { text, kind };
+    const request = { url: newWork ? "/api/notes" : "/api/streams/local_acme-123/reply", method: "POST", headers: { host }, async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify(payload)); } };
     let status = 0, body;
     const response = { once() {}, writeHead(code: number) { status = code; }, end(content: string) { body = JSON.parse(content); } };
     await handleRequest(request as any, response as any);
@@ -375,5 +386,81 @@ test("stream replies write addressed Up next notes verbatim, with a no-write dry
   assert.notEqual(saved.note, choice.note);
   const content = await readFile(join(root, saved.note), "utf8");
   assert.equal(content.split("\nto:")[1], preview.note.split("\nto:")[1]);
+  setConfig({});
+  const work = await post("", comment, "localhost", true);
+  assert.equal(work.status, 200);
+  const note = await readFile(join(root, work.note), "utf8");
+  assert.match(note, /note: open\ncreated: .*\nnew-work: true\n---/);
+  assert.doesNotMatch(note, /^to:|^deliver:/m);
+  assert.ok(note.endsWith(comment + "\n"));
   assert.match(await readFile(join(root, choice.note), "utf8"), /kind: button[\s\S]*\n\nExtend expiry\n$/);
+});
+
+test("only the first prompt joins sessions, including after a rotation and a two-line rejoin", async t => {
+  const root = await mkdtemp(join(tmpdir(), "acme-names-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  setConfig({});
+  function session(id: string, start: number, prompt: string, parent?: string) {
+    const { thread, report } = waitingThread();
+    Object.assign(thread, { id, startedAt: start, parent, title: id });
+    readReportLine(report, message([say(prompt)], "user"));
+    readReportLine(report, message("stream: unrelated", "user"));
+    readReportLine(report, message([wrap(id + "?")]));
+    return thread;
+  }
+  const child = session("child", 5, "Check the rollout", "old");
+  const old = session("old", 1, "Check invites.\nstream: Mail");
+  const next = session("next", 2, "stream: Mail", "old");
+  const inventory = { active: [], completed: [next, child, old], issues: [] };
+  const rows = buildStreams(inventory).streams;
+  assert.equal(rows.length, 2);
+  const head = rows.find(row => row.id === "next")!;
+  assert.equal(head.name, "Mail");
+  assert.equal(head.question?.ask, "next?");
+  assert.equal(head.from, undefined);
+  assert.equal(head.children[0].id, "child");
+  assert.equal(rows.find(row => row.id === "child")?.from?.id, head.id);
+  inventory.completed.push(session("joined", 4, "stream: Mail\nstream: Links"), session("links", 3, "stream: Links"));
+  await streamNames(root, inventory);
+  const cache = await readFile(join(root, "tmp/streams.json"), "utf8");
+  assert.deepEqual(JSON.parse(cache).joined, ["Mail", "Links"]);
+  assert.doesNotMatch(cache, /Check invites|unrelated|child/);
+  reports.delete(old);
+  const cachedNames = await streamNames(root, inventory);
+  const result = buildStreams(inventory, { cachedNames });
+  assert.equal(result.streams.length, 2);
+  const joined = result.streams.find(row => row.id === "joined")!;
+  assert.deepEqual(joined.earlier.map(s => s.id), ["links", "next", "old"]);
+  assert.match(streamDetail(joined), /rejoins Mail and Links/);
+});
+
+test("open suggestions follow the current session and standalone drafts use the approval panel once", async () => {
+  setConfig({ streams: { hideTitles: ["^🔀"] } });
+  const root = resolve("examples/workspace");
+  const { threads, prs, now } = JSON.parse(await readFile("examples/agent-logs/streams.json", "utf8"));
+  const inventory = await sampleThreads("examples/agent-logs/claude", threads);
+  const files = await Promise.all(["reference/notes/2026-10-22-163500-invite-preview.md", "tasks/TASK-0101/retry-review.md", "tasks/TASK-0101/rollout-email.md"]
+    .map(async path => ({ path, modified: now, contents: await readFile(join(root, path), "utf8") })));
+  files.push({ ...files[0], path: "tasks/TASK-0101/notes/done.md", contents: files[0].contents.replace("note: open", "note: done") });
+  files.push({ ...files[2], path: "tasks/TASK-0101/sent.md", contents: files[2].contents.replace("status: ready", "status: sent") });
+  const context = streamFiles(files);
+  const { streams } = buildStreams(inventory, { ...context, now, prs, root });
+  const invites = streams.find(s => s.name === "Invite expiry")!;
+  assert.equal(invites.suggestions.length, 1);
+  assert.match(streamDetail(invites), /Preview the reminder email[^<]*<\/b>[\s\S]*data-needs-reply="button"[^>]*disabled[^>]*>[\s\S]*>Start</);
+  setConfig({ streams: { deliver: "note" } });
+  const start = streamDetail(invites).split('class="nv-line nv-suggestion"')[1];
+  assert.ok(start.includes(`data-reply-text="${invites.suggestions[0]}"`));
+  assert.doesNotMatch(start, /disabled/);
+  const sent = { ...invites, sent: { kind: "button", label: invites.suggestions[0] } };
+  assert.match(streamDetail(sent), /is-sent" data-needs-reply="button"[^>]*data-reply-text=[^>]*disabled/);
+  await resolveArtifacts(root, streams, files);
+  const drafts = standaloneDrafts(context.drafts, streams);
+  assert.equal(drafts.length, 1);
+  assert.equal(drafts[0].state, "waiting");
+  assert.match(streamRow(drafts[0]), /support@acme.test[\s\S]*pilot group/);
+  assert.doesNotMatch(streamRow(drafts[0]), /expired invitation/);
+  assert.match(streamDetail(drafts[0]), /outbound-panel[\s\S]*data-outbound-action="copy"[\s\S]*expired invitation/);
+  assert.doesNotMatch(streamDetail(drafts[0]), /data-needs-reply/);
+  setConfig({});
 });

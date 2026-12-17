@@ -253,11 +253,11 @@ async function streams() {
   }
   const lead = await session("🔀 plan · Atlas coordination", "Coordinate the rollout.", 120, undefined,
     { recap: "Split the rollout by service." }, "The service owners have their checklists.");
-  const invites = await session("🙋 decide · TASK-0101 Invite expiry", "Check the expiry policy.", 19, lead,
+  const invites = await session("🙋 decide · TASK-0101 Invite expiry", "stream: Invite expiry\nCheck the expiry policy.", 19, lead,
     { recap: "The mailer and API both use a seven-day window. The copy still promises two weeks.", ask: "Keep the seven-day window and update the email, or extend the expiry to two weeks?", actions: ["Update the email", "Extend expiry"] },
     "**Context:** Both expiry checks in #412 enforce seven days, but the email promises two weeks.\n**Choice:** Update the email or give invitees two weeks to accept?\n**Implication:** Extending the deadline keeps unused links valid for an extra week.\n**Recommend:** Update the email to match the current policy.\n\nSee ATL-12 for the original wording. Compare the [invite flow](tasks/TASK-0101/invite-flow.draft) with the [preview](http://localhost:3200/invites).", null, ["tasks/TASK-0101/invite-email.svg"]);
-  await session("🙋 review · TASK-0102 Webhook retries", "Check duplicate billing events.", 41, lead,
-    { recap: "The fixture reproduces two deliveries for a single payment. The second now exits before writing a receipt.", ask: "Should I add a replay test for delayed payments too?", actions: ["Add replay test", "Keep this scope"] },
+  await session("🙋 review · TASK-0102 Webhook retries", "stream: Event replay + Receipts\nCheck duplicate billing events.", 41, lead,
+    { recap: "The fixture reproduces two deliveries for a single payment. The second now exits before writing a receipt.", ask: "Should I add a replay test for delayed payments too?", actions: ["Add replay test", { label: "Keep this scope", recommended: true }] },
     "The duplicate delivery test passes. **Delayed payments** take a different path through the queue.");
   await session("✅ done · TASK-0103 Dashboard cold start", "Measure cold start.", 11, lead,
     { recap: "The dashboard opens in 1.74 seconds after deferring the chart library." }, "Five runs on the production bundle gave a median of **1.74 s**, down from 4.82 s.");
@@ -265,6 +265,12 @@ async function streams() {
   await session("🙋 review · #412 Invite mailer", "Review https://github.com/acme/atlas/pull/412", 26, undefined,
     { recap: "The retry path can send a second invite. I left a draft with the reproduction.", ask: "Add a failing test to the review?", actions: ["Add a test", "Keep the draft"] },
     "I reproduced the duplicate on the second retry in [#412](https://github.com/acme/atlas/pull/412). The [review draft](tasks/TASK-0101/retry-review.md) is ready. No comments have been posted.");
+  await session("✅ done · TASK-0101 Audit expiry checks", "stream: Invite expiry\nFind every expiry check.", 95, lead,
+    { recap: "Found the two checks." }, "Both the API and the mailer check the invite age.");
+  await session("✅ done · TASK-0102 Replay queue", "stream: Event replay\nReplay a payment event twice.", 90, lead,
+    { recap: "Replayed the same payment twice." }, "The worker processed both deliveries.");
+  await session("✅ done · TASK-0102 Receipt count", "stream: Receipts\nCount receipts for replayed events.", 72, lead,
+    { recap: "Found duplicate receipts." }, "The second event wrote an extra receipt.");
   const prs = ["Invite mailer", "OPS-100 Run quarantined specs nightly"].map((title, i) => ({
     slug: "acme/atlas", repo: cwd, number: 412 + i, title, author: "sam", url: `https://github.com/acme/atlas/pull/${412 + i}`,
     state: "OPEN", requestedOfMe: true, updatedAt: stamp(now - 38 * 60000), ci: i ? "PENDING" : "SUCCESS",

@@ -14,7 +14,7 @@ import { metadataKey } from "./public/dock.js";
 import { CodexDesktopClient, taskTitle, withImages } from "./codex-desktop.ts";
 import { createLinkMetadataStore, slackChannelNames } from "./link-metadata.ts";
 import { createCodeDashboard, githubImage } from "./code-dashboard.ts";
-import { buildStreams, resolveArtifacts, streamSlugs } from "./streams.ts";
+import { buildStreams, resolveArtifacts, standaloneDrafts, streamFiles, streamNames, streamSlugs } from "./streams.ts";
 import { createChatThreads, createStreamThreads, sampleThreads } from "./chat-threads.ts";
 import { createSessionReader } from "./agent-session.ts";
 import { createSessionNotes } from "./session-notes.ts";
@@ -586,7 +586,8 @@ export async function listTaskFiles() {
   return { tasks };
 }
 
-export const listDocuments = memo(readDocuments, () => todayPath());
+const documentIndex = memo(readDocuments, () => todayPath());
+export const listDocuments = async () => (await documentIndex()).documents;
 // The Activity page's working files, save counts and updates for its range, reused until the workspace changes.
 let activitySince = 0;
 const activityMemo = memo(() => activityExtras(ROOT, activitySince), () => String(activitySince));
@@ -640,7 +641,7 @@ async function readDocuments() {
     doc.backlinks = sources;
     if (doc.task) doc.task.referencedBy = sources;
   }
-  return docs.sort((a, b) => {
+  docs.sort((a, b) => {
     if (a.isToday !== b.isToday) return a.isToday ? -1 : 1;
     if ((a.group === "Today" || a.group === "Daily") && (b.group === "Today" || b.group === "Daily")) {
       const kindOrder = { Plan: 0 };
@@ -651,6 +652,7 @@ async function readDocuments() {
     if (a.group === "Tasks" && b.group === "Tasks") return (b.task?.updated || "").localeCompare(a.task?.updated || "") || a.title.localeCompare(b.title);
     return a.path.localeCompare(b.path);
   });
+  return { documents: docs, ...streamFiles(files) };
 }
 
 export function parseChunks(markdown: string): Chunk[] {
@@ -1260,8 +1262,8 @@ const chatThreads = createChatThreads();
 const streamThreads = createStreamThreads();
 async function streamsIndex() {
   const sample = process.env.PLAN_VIEWER_SAMPLE_STREAMS;
-  const [documents, metadata] = await Promise.all([listDocuments(), lookupLinkMetadata.cached()]);
-  const context = { root: ROOT, documents, metadata, changes: recentChanges, runs: codeDashboard.allRuns() };
+  const [{ documents, suggestions, drafts }, metadata] = await Promise.all([documentIndex(), lookupLinkMetadata.cached()]);
+  const context = { root: ROOT, documents, suggestions, drafts, metadata, changes: recentChanges, runs: codeDashboard.allRuns() };
   let result;
   if (sample) {
     const { threads, prs, now } = JSON.parse(await readFile(join(sample, "streams.json"), "utf8"));
@@ -1270,11 +1272,11 @@ async function streamsIndex() {
     result = buildStreams(inventory, { ...context, now, documents: documents.map(d => ({ ...d, modified: 0 })), prs: await codeDashboard.withReviews(prs) });
   } else {
     const [inventory, index] = await Promise.all([streamThreads(), codeDashboard.prIndex({ cachedOnly: true }).catch(() => ({ prs: [] }))]);
-    const slugs = await streamSlugs(inventory, codeDashboard.githubSlug);
-    result = buildStreams(inventory, { ...context, prs: index.prs, slugs });
+    const [slugs, cachedNames] = await Promise.all([streamSlugs(inventory, codeDashboard.githubSlug), streamNames(ROOT, inventory)]);
+    result = buildStreams(inventory, { ...context, prs: index.prs, slugs, cachedNames });
   }
   await resolveArtifacts(ROOT, result.streams, documents);
-  return result;
+  return { ...result, drafts: standaloneDrafts(drafts, result.streams) };
 }
 
 const readSession = createSessionReader();

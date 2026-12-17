@@ -3,6 +3,7 @@
 export const DEFAULT_CONFIG = {
   // Browser tab and startup banner.
   title: "Planboard",
+  startPage: "",
   // Name used in agent prompts ("<user>'s commentary").
   user: "User",
   port: 4173,
@@ -197,3 +198,9 @@ export function setAgentApp(app) {
 
 // PRs beyond the Needs you header also appear in Artifacts.
 export const STREAM_HEADER_KEYS = 9;
+
+// Only a bare opening uses the workspace preference. Preserve deep links and explicit filters.
+export function startView(search, views) {
+  const page = config().startPage;
+  return !search && typeof page === "string" && Object.hasOwn(views, page) ? page : "";
+}

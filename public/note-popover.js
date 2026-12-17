@@ -48,8 +48,8 @@ export function closeNotePopover() {
 }
 
 // Saves a prompt as an Up next note (`/api/notes`); the server puts the comment on top.
-export async function saveUpNextNote({ title, prompt, comment = "" }) {
-  const response = await fetch("/api/notes", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title, prompt, comment }) });
+export async function saveUpNextNote({ title, prompt, comment = "", newWork }) {
+  const response = await fetch("/api/notes", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ title, prompt, comment, newWork }) });
   const body = await response.json();
   if (!response.ok) throw new Error(body.error || "Couldn't save the note.");
   return body;

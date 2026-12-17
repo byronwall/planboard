@@ -76,6 +76,45 @@
       "state": "completed",
       "startedAt": 1792685640000,
       "updatedAt": 1792685655939
+    },
+    {
+      "id": "local_5e55a0c1-0103-4a11-9c3e-ac0e00000206",
+      "cliId": "5e55a0c1-0103-4a11-9c3e-ac0e00000206",
+      "title": "✅ done · TASK-0101 Audit expiry checks",
+      "cwd": "/Users/dev/acme/atlas",
+      "parent": "local_5e55a0c1-0103-4a11-9c3e-ac0e00000200",
+      "provider": "Claude",
+      "source": "Desktop",
+      "url": "claude://claude.ai/epitaxy/local_5e55a0c1-0103-4a11-9c3e-ac0e00000206",
+      "state": "completed",
+      "startedAt": 1792681500000,
+      "updatedAt": 1792681515886
+    },
+    {
+      "id": "local_5e55a0c1-0103-4a11-9c3e-ac0e00000207",
+      "cliId": "5e55a0c1-0103-4a11-9c3e-ac0e00000207",
+      "title": "✅ done · TASK-0102 Replay queue",
+      "cwd": "/Users/dev/acme/atlas",
+      "parent": "local_5e55a0c1-0103-4a11-9c3e-ac0e00000200",
+      "provider": "Claude",
+      "source": "Desktop",
+      "url": "claude://claude.ai/epitaxy/local_5e55a0c1-0103-4a11-9c3e-ac0e00000207",
+      "state": "completed",
+      "startedAt": 1792681800000,
+      "updatedAt": 1792681814779
+    },
+    {
+      "id": "local_5e55a0c1-0103-4a11-9c3e-ac0e00000208",
+      "cliId": "5e55a0c1-0103-4a11-9c3e-ac0e00000208",
+      "title": "✅ done · TASK-0102 Receipt count",
+      "cwd": "/Users/dev/acme/atlas",
+      "parent": "local_5e55a0c1-0103-4a11-9c3e-ac0e00000200",
+      "provider": "Claude",
+      "source": "Desktop",
+      "url": "claude://claude.ai/epitaxy/local_5e55a0c1-0103-4a11-9c3e-ac0e00000208",
+      "state": "completed",
+      "startedAt": 1792682880000,
+      "updatedAt": 1792682898047
     }
   ],
   "prs": [

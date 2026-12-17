@@ -442,16 +442,19 @@ async function readAppended(path: string, entry: { offset: number }, size: numbe
 
 // A cold Needs you scan needs the latest turn (including writes before wrap_up), not lifetime token totals.
 // Walk back in blocks to a real prompt. Tool results and compaction summaries are also "user" records.
-// A small prefix preserves review attribution even when the first prompt is many turns back.
+// Read through the first real prompt for stream names and review attribution, even if the brief spans blocks.
 async function lastTurnOffset(path: string, size: number, report: ReturnType<typeof emptyReport>) {
   const block = 64 * 1024;
   if (size <= block) return 0;
-  for (const line of await firstRecord(path)) {
-    try { if (readReportLine(report, object(line))) break; } catch { /* partial last line */ }
-  }
-  if (report.sdk) return size;
   const file = await open(path, "r");
   try {
+    for await (const line of file.readLines({ autoClose: false })) {
+      try {
+        if (readReportLine(report, object(line))) break;
+        if (report.sdk) return size;
+      } catch { /* malformed */ }
+    }
+    if (report.sdk) return size;
     const suffix: Buffer[] = [];
     for (let end = size; end > 0;) {
       const start = Math.max(0, end - block);

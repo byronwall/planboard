@@ -1,16 +1,17 @@
 import type { Thread, Inventory } from "./chat-threads.ts";
 import type { LinkMetadata } from "./link-metadata.ts";
 import { config, referenceConfig, STREAM_HEADER_KEYS } from "./public/config.js";
-import { readFile, realpath, stat } from "node:fs/promises";
+import { mkdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
+import { randomUUID } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { isAbsolute, relative, resolve, sep } from "node:path";
-import { draftFromText, type OutboundDraft } from "./outbound.ts";
-import { isTaskAsset, taskFile, taskOfPath } from "./public/layout.js";
+import { draftFromText, outboundFields, type OutboundDraft } from "./outbound.ts";
+import { isTaskAsset, notesFolder, taskFile, taskOfPath } from "./public/layout.js";
 import { pullRequestRefs, resolveMarkdownAttachment } from "./public/markdown.js";
 
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 export const emptyReport = () => ({
-  firstPr: null as string | null, recap: "", ask: "", actions: [] as string[], suggested: "",
+  names: [] as string[], firstPr: null as string | null, recap: "", ask: "", actions: [] as string[], suggested: "",
   closing: "", doing: "", stoppedAt: 0, askedAt: 0, wrapped: false, sdk: false, written: new Set<string>(),
 });
 type Report = ReturnType<typeof emptyReport>;
@@ -26,9 +27,12 @@ export function readReportLine(report: Report, event: any) {
     if (Array.isArray(content) && content.some(p => p?.type === "tool_result")) return;
     const prompt = Array.isArray(content) ? content.filter(p => p?.type === "text").map(p => p.text).join("\n") : text(content);
     if (!prompt || prompt.startsWith("<")) return; // tool results and harness notifications
-    // Remember only the PR reference, never the original prompt. A new turn supersedes the previous question.
+    // Only the first real prompt can name a stream or start a review. Never keep the prompt itself.
+    const names = report.firstPr !== null ? report.names : [...new Set(
+      [...prompt.matchAll(/^[ \t]*stream:[ \t]*(.+)$/gim)].flatMap(m => m[1].split("+").map(text).filter(Boolean))
+    )].slice(0, 2);
     const firstPr = report.firstPr ?? (/https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)\b/i.exec(prompt)?.slice(1).join("#") || "");
-    Object.assign(report, emptyReport(), { firstPr, sdk: report.sdk });
+    Object.assign(report, emptyReport(), { names, firstPr, sdk: report.sdk });
     return true; // a real user turn, also the boundary for the initial tail read
   }
   if (event.type !== "assistant" || !Array.isArray(content)) return;
@@ -43,8 +47,9 @@ export function readReportLine(report: Report, event: any) {
         report.recap = text(input.recap);
         report.ask = text(input.ask);
         const actions = Array.isArray(input.actions) ? input.actions : [];
-        report.actions = actions.map((action: any) => text(action?.label ?? action?.title ?? action)).filter(Boolean);
-        report.suggested = text(input.suggested) || text(actions.find((a: any) => a?.recommended)?.label);
+        const label = (action: any) => text(action?.label ?? action?.title ?? action);
+        report.actions = actions.map(label).filter(Boolean);
+        report.suggested = label(actions.find((a: any) => a?.recommended)) || report.actions[0] || text(input.suggested);
         report.askedAt = report.stoppedAt = Date.parse(event.timestamp) || 0;
       } else if (!report.wrapped) report.closing = "";
     } else if (part?.type === "text" && text(part.text)) {
@@ -52,6 +57,58 @@ export function readReportLine(report: Report, event: any) {
       report.stoppedAt = Date.parse(event.timestamp) || report.stoppedAt;
     }
   }
+}
+
+// A rotated transcript may start with a later prompt. The original names win for that session ID.
+export async function streamNames(root: string, inventory: Inventory) {
+  const dir = resolve(root, "tmp"), path = resolve(dir, "streams.json");
+  const names = new Map<string, string[]>();
+  try {
+    for (const [id, value] of Object.entries(JSON.parse(await readFile(path, "utf8")))) {
+      if (Array.isArray(value) && value.length && value.length <= 2 && value.every(v => text(v))) names.set(id, value);
+    }
+  } catch { /* first scan or invalid cache */ }
+  const before = names.size;
+  for (const t of [...inventory.active, ...inventory.completed]) {
+    const report = reports.get(t);
+    if (report?.names.length && !report.sdk && !names.has(t.id)) names.set(t.id, report.names);
+  }
+  if (before !== names.size) {
+    try {
+      await mkdir(dir, { recursive: true });
+      const temp = path + "." + randomUUID();
+      await writeFile(temp, JSON.stringify(Object.fromEntries(names)) + "\n");
+      await rename(temp, path);
+    } catch (error) { console.warn("Could not cache stream names", error); }
+  }
+  return names;
+}
+
+// Use the same snapshot as the document index, without exposing notes or drafts in /api/documents.
+export function streamFiles(files: { path: string; contents: string; modified: number }[]) {
+  const suggestions = new Map<string, string[]>(), drafts: OutboundDraft[] = [];
+  for (const { path, contents, modified } of files) {
+    if (!path.endsWith(".md") || !contents.startsWith("---")) continue;
+    if (path.startsWith(notesFolder(taskOfPath(path)) + "/")) {
+      const { note, to, suggest, kind } = outboundFields(contents);
+      if (note !== "open" || kind === "agent-flag" || !to?.trim() || !suggest?.trim()) continue;
+      if (!suggestions.has(to.trim())) suggestions.set(to.trim(), []);
+      suggestions.get(to.trim())!.push(suggest.trim());
+    } else if (isTaskAsset(path)) {
+      const draft = draftFromText(path, contents, modified);
+      if (draft && ["draft", "ready", "failed"].includes(draft.fields.status)) drafts.push(draft);
+    }
+  }
+  return { suggestions, drafts };
+}
+
+export function standaloneDrafts(drafts: OutboundDraft[], streams: { artifacts: Artifact[] }[]) {
+  const named = new Set(streams.flatMap(s => s.artifacts.flatMap(a => a.kind === "outbound" ? [a.path] : [])));
+  return drafts.filter(d => !named.has(d.path)).map(draft => ({
+    id: "outbound:" + draft.path, state: "waiting", name: draft.fields.target || draft.title, title: draft.title,
+    recap: draft.body.split("\n")[0] || draft.title, stoppedAt: draft.modified, outbound: draft,
+    keys: [{ kind: "task", id: taskOfPath(draft.path) }],
+  }));
 }
 
 function pattern(source: string) {
@@ -187,6 +244,9 @@ type Pr = {
   fromDefault?: boolean; isCrossRepository?: boolean;
 };
 type Data = {
+  cachedNames?: Map<string, string[]>;
+  suggestions?: Map<string, string[]>;
+  drafts?: OutboundDraft[];
   now?: number;
   root?: string;
   changes?: { path: string; at: number }[];
@@ -222,7 +282,29 @@ export async function streamSlugs(inventory: Inventory, lookup: (cwd: string) =>
   return new Map(await Promise.all([...dirs].map(async cwd => [cwd, await lookup(cwd)] as const)));
 }
 
-export function buildStreams(inventory: Inventory, { documents = [], prs = [], slugs = new Map(), metadata = {}, now = Date.now(), changes = [], runs = [], root = process.cwd() }: Data = {}) {
+const sessionStart = (t: Thread) => t.startedAt || t.updatedAt;
+
+function sessionGroups(threads: Thread[], labels: (t: Thread) => string[]) {
+  // Join before applying the history window. An old unanswered question must never outrank its successor.
+  const groups = new Set<Thread[]>();
+  const byName = new Map<string, Thread[]>();
+  for (const t of threads.sort((a, b) => sessionStart(a) - sessionStart(b) || a.updatedAt - b.updatedAt)) {
+    const [first, second] = labels(t);
+    const group = byName.get(first) || byName.get(second) || [];
+    const other = byName.get(second);
+    if (other && other !== group) {
+      groups.delete(other);
+      group.push(...other);
+      for (const member of other) for (const name of labels(member)) byName.set(name, group);
+    }
+    group.push(t);
+    groups.add(group);
+    for (const name of labels(t)) byName.set(name, group);
+  }
+  return [...groups];
+}
+
+export function buildStreams(inventory: Inventory, { cachedNames = new Map(), suggestions = new Map(), drafts = [], documents = [], prs = [], slugs = new Map(), metadata = {}, now = Date.now(), changes = [], runs = [], root = process.cwd() }: Data = {}) {
   const settings = config().streams;
   const cutoff = streamCutoff(now);
   const modified = new Map(documents.map(doc => [doc.path, doc.modified || 0]));
@@ -277,31 +359,57 @@ export function buildStreams(inventory: Inventory, { documents = [], prs = [], s
     const groups = titlePattern?.exec(t.title)?.groups;
     return [t.id, { id: t.id, name: groups?.topic || t.title, emoji: groups?.emoji, hidden: hide.some(re => re?.test(t.title)) }];
   }));
-  const listed = new Set(threads.filter(t => visible(t, cutoff)).map(t => t.id));
-  const hidden = [...names.values()].filter(t => listed.has(t.id) && t.hidden).map(t => t.name);
+  const hidden = threads.filter(t => visible(t, cutoff) && names.get(t.id)!.hidden).map(t => names.get(t.id)!.name);
+  const labels = (t: Thread): string[] => cachedNames.get(t.id) || reports.get(t)?.names || [];
+  const groups = sessionGroups(threads.filter(t => !names.get(t.id)!.hidden), labels);
+  const current = new Map<string, string>();
+  const listed = new Set<string>();
+  for (const group of groups) {
+    const head = group.at(-1)!;
+    if (labels(head).length === 1) names.get(head.id)!.name = labels(head)[0];
+    for (const t of group) current.set(t.id, head.id);
+    if (visible(head, cutoff) || group.some(t => suggestions.has(t.id))) listed.add(head.id);
+  }
   const folded = new Set<string>();
-  const rows = threads.filter(t => listed.has(t.id) && !names.get(t.id)!.hidden).map(t => {
+  const draftPaths = new Set(drafts.map(d => d.path));
+  const rows = groups.filter(group => listed.has(group.at(-1)!.id)).map(group => {
+    const t = group.at(-1)!;
     const { id, name, emoji } = names.get(t.id)!;
     const report = reports.get(t) || emptyReport();
+    const earlier = group.slice(0, -1).sort((a, b) => sessionStart(b) - sessionStart(a));
+    const suggestedNotes = [t, ...earlier].flatMap(member => suggestions.get(member.id) || []);
     const running = t.state === "active" || t.state === "background";
-    const source = running ? "" : [report.recap, report.closing].join("\n");
-    const parent = names.get(t.parent || "");
-    const key = report.firstPr?.toLowerCase();
+    const source = running ? "" : [report.recap, report.closing, report.ask].join("\n");
+    const parentId = t.parent && (current.get(t.parent) || t.parent);
+    const parent = parentId && parentId !== id ? names.get(parentId) : undefined;
+    const key = (report.firstPr || earlier.map(member => reports.get(member)?.firstPr).find(Boolean))?.toLowerCase();
     const pr = key && pulls.get(key);
     const [slug, number] = (key || "").split("#");
     if (key) folded.add(key);
-    const state = running ? "running" : report.ask ? "waiting" : "stopped";
-    const chips = keys([t.title, source, running ? "" : report.ask].join("\n"), sessionSlug(t.cwd));
+    const state = running ? "running" : report.ask || suggestedNotes.length ? "waiting" : "stopped";
+    const chips = keys([t.title, source].join("\n"), sessionSlug(t.cwd));
     const artifacts = references(source, report, root, t.cwd, ports);
+    // Carry forward named drafts, but keep the report and other artifacts specific to the latest session.
+    if (draftPaths.size) for (const member of earlier) {
+      const old = reports.get(member);
+      if (!old) continue;
+      for (const ref of references([old.recap, old.closing, old.ask].join("\n"), old, root, member.cwd, ports)) {
+        if (ref.kind === "path" && draftPaths.has(relative(root, resolve(root, ref.path)))) artifacts.push(ref);
+      }
+    }
     for (const chip of chips.slice(STREAM_HEADER_KEYS)) if (chip.kind === "pr" && chip.slug && prKey(chip) !== key) artifacts.push(chip);
     return {
       id, name, emoji, title: t.title, url: t.url, state,
-      startedAt: t.startedAt || t.updatedAt, stoppedAt: running ? null : report.stoppedAt || t.updatedAt,
+      startedAt: sessionStart(t), stoppedAt: running ? null : report.stoppedAt || t.updatedAt,
       from: parent && !listed.has(parent.id) ? { ...parent, hidden: true } : parent, askedAt: report.askedAt,
-      artifacts,
+      artifacts, suggestions: suggestedNotes, rejoins: [t, ...earlier].map(labels).find(pair => pair.length === 2),
+      earlier: earlier.map(member => ({
+        id: member.id, title: member.title, url: member.url,
+        stoppedAt: member.state === "active" || member.state === "background" ? null : reports.get(member)?.stoppedAt || member.updatedAt,
+      })),
       fromPr: pr ? prRef(pr) : key ? { slug, number: Number(number), title: "" } : undefined,
       doing: running ? report.doing || t.tasks?.[0]?.label : undefined,
-      question: state === "waiting" ? { ask: report.ask, actions: report.actions, parts: questionParts(report.closing) } : undefined,
+      question: !running && report.ask ? { ask: report.ask, actions: report.actions, parts: questionParts(report.closing) } : undefined,
       suggested: running ? "" : report.suggested, recap: running ? "" : report.recap,
       closing: running ? "" : report.closing, keys: chips,
     };
@@ -316,8 +424,10 @@ export function buildStreams(inventory: Inventory, { documents = [], prs = [], s
   const stops = new Map<string, number[]>();
   for (const t of threads) {
     if (!t.parent || t.state === "active" || t.state === "background") continue;
-    if (!stops.has(t.parent)) stops.set(t.parent, []);
-    stops.get(t.parent)!.push(reports.get(t)?.stoppedAt || t.updatedAt);
+    const parent = current.get(t.parent) || t.parent;
+    if (parent === current.get(t.id)) continue;
+    if (!stops.has(parent)) stops.set(parent, []);
+    stops.get(parent)!.push(reports.get(t)?.stoppedAt || t.updatedAt);
   }
   function stale(row: typeof rows[number]) {
     if (!row.question) return;
