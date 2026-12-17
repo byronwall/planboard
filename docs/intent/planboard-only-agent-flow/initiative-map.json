@@ -545,6 +545,10 @@
     {
       "date": "2026-12-17",
       "event": "Added From others cards (review requests first) to intent, shape and milestone 1; other outside sources below the cut line."
+    },
+    {
+      "date": "2026-12-17",
+      "event": "Folded mockup round 1 plan impacts (TASK-0296, daily-planning d2c69795) into milestone 1: reuse the Code view review launch; re-request detection needs last-review and commit dates."
     }
   ],
   "closure": null
