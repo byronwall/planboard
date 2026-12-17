@@ -88,12 +88,12 @@
               <div id="task-document-path" class="task-document-path" hidden>
                 <button id="copy-task-path" class="copy-task-path" type="button" title="Click to copy path" aria-label="Copy document path" aria-describedby="task-path-value">
                   <code id="task-path-value"></code>
-                  <svg aria-hidden="true" viewBox="0 0 20 20"><g class="path-copy-icon"><rect x="7" y="7" width="9" height="10" rx="1.5"/><path d="M12 7V3H3v10h4"/></g><path class="path-copied-icon" d="m4 10 4 4 8-8"/></svg>
+                  <span data-glyph="copy" class="path-copy-icon"></span><span data-glyph="check" class="path-copied-icon"></span>
                 </button>
                 <span id="task-path-status" class="sr-only" role="status"></span>
               </div>
             </div>
-            <button id="favorite-star" class="code-icon-button favorite-star" type="button" aria-pressed="false" aria-label="Favorite (⌘D)" aria-keyshortcuts="Meta+D Control+D"><svg viewBox="0 0 24 24" aria-hidden="true"></svg></button>
+            <button id="favorite-star" class="code-icon-button favorite-star" type="button" aria-pressed="false" aria-label="Favorite (⌘D)" aria-keyshortcuts="Meta+D Control+D"><span data-glyph="star"></span></button>
             <div id="chunk-count" class="chunk-count" aria-label="Chunk count"></div>
           </div>
         </header>
@@ -106,7 +106,7 @@
     <div id="handoff-popover" class="handoff-popover" popover="manual" role="dialog" aria-label="Open an agent draft"></div>
     <ol id="toaster" class="toaster" aria-label="Notifications"></ol>
     <button id="viewer-update" class="viewer-update" type="button" hidden></button>
-    <button id="open-history" class="history-button" type="button" aria-controls="history-menu" aria-expanded="false" aria-label="Recently viewed (H)" aria-keyshortcuts="h"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/></svg><kbd class="history-button-key" aria-hidden="true">H</kbd></button>
+    <button id="open-history" class="history-button" type="button" aria-controls="history-menu" aria-expanded="false" aria-label="Recently viewed (H)" aria-keyshortcuts="h"><span data-glyph="history"></span><kbd class="history-button-key" aria-hidden="true">H</kbd></button>
     <div id="history-menu" class="history-menu" popover role="menu" aria-label="Recently viewed"></div>
     <div id="status-menu" class="status-menu" popover role="menu" aria-label="Change task status"></div>
     <dialog id="image-viewer" class="image-viewer" aria-labelledby="image-viewer-title"></dialog>
@@ -115,7 +115,7 @@
     <dialog id="search-dialog" class="viewer-dialog search-dialog" aria-labelledby="search-title">
       <h2 id="search-title" class="sr-only">Search documents</h2>
       <div class="search-field">
-        <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg>
+        <span data-glyph="search"></span>
         <label class="sr-only" for="document-search">Search titles, paths, and task details</label>
         <input id="document-search" type="search" placeholder="Search plans, tasks, reference…" autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="true" aria-controls="search-results">
         <button type="button" data-dialog-close aria-label="Close search"><kbd>Esc</kbd></button>
@@ -124,7 +124,7 @@
       <footer class="viewer-dialog-footer search-footer"><span><kbd>↑</kbd><kbd>↓</kbd> select <kbd>↵</kbd> open <kbd>⌘↵</kbd> open PR on GitHub</span><span id="search-status" role="status"></span></footer>
     </dialog>
     <dialog id="shortcuts-dialog" class="viewer-dialog shortcuts-dialog" aria-labelledby="shortcuts-title">
-      <header class="viewer-dialog-heading"><h2 id="shortcuts-title">Keyboard shortcuts</h2><label class="shortcut-filter"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></svg><span class="sr-only">Find a key or action</span><input type="search" data-shortcut-filter placeholder="Find a key or action" autocomplete="off" spellcheck="false"></label><button type="button" data-dialog-close aria-label="Close keyboard shortcuts">×</button></header>
+      <header class="viewer-dialog-heading"><h2 id="shortcuts-title">Keyboard shortcuts</h2><label class="shortcut-filter"><span data-glyph="search"></span><span class="sr-only">Find a key or action</span><input type="search" data-shortcut-filter placeholder="Find a key or action" autocomplete="off" spellcheck="false"></label><button type="button" data-dialog-close aria-label="Close keyboard shortcuts"><span data-glyph="x" class="control-glyph"></span></button></header>
       <div id="shortcut-list" class="shortcut-guide"></div>
       <footer class="viewer-dialog-footer"><kbd>↑</kbd> <kbd>↓</kbd> switch the list on the left. Letter keys pause while you type; over an overview its own keys apply, and H, ⌘K, ⌘D and ? still work.</footer>
     </dialog>

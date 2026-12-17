@@ -1,6 +1,6 @@
 import { escapeHtml, plainInline, renderMarkdown } from "./markdown.js";
 import { showTip, hideTip } from "./code.js";
-import { GLYPHS, brandMark } from "./icons.js";
+import { glyph as drawGlyph, brandMark } from "./icons.js";
 import { modelInfo } from "./chat-threads.js";
 import { announceClosed, createOverlay, setOverlayParams } from "./overlay.js";
 import { formatDateTime } from "./dates.js";
@@ -17,7 +17,7 @@ import { commandNames, shellHtml, shellLines } from "./shell.js";
 
 export { toolFiles };
 const TABS = { findings: "Findings", timeline: "Timeline", tools: "Tools", files: "Files", agents: "Agents", notes: "Notes" };
-const glyph = (name, className = "code-icon") => `<svg class="${className}" viewBox="0 0 24 24" aria-hidden="true">${GLYPHS[name]}</svg>`;
+const glyph = (name, className = "code-icon") => drawGlyph(name, className);
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 const num = (value) => value ? compact.format(value) : "0";
 const exact = (value) => Math.round(value).toLocaleString();
@@ -248,10 +248,10 @@ function render() {
   dialog.querySelector('[data-s="main"]').innerHTML = `<div class="session-top" data-s="top" data-chart="${chartMode()}">
       <div class="session-stats">${title}<span class="session-stat-list" data-s="stats"></span></div>
       <div class="session-chart-panel"><div class="session-chart-bar">${actions}<span class="session-bar-rule"></span>
-        <button type="button" class="session-chart-button is-show" data-s-chart="compact" data-tip="Show the chart">${glyph("chart-gantt")}Show chart</button>
+        <button type="button" class="session-chart-button is-show" data-s-chart="compact" data-tip="Show the chart">${glyph("chart-column")}Show chart</button>
         <button type="button" class="session-chart-button is-size" data-s-chart="wide" data-tip="Widen the chart" aria-label="Widen the chart">${glyph("maximize")}</button>
         <button type="button" class="session-chart-button is-size" data-s-chart="compact" data-tip="Put the chart beside the totals" aria-label="Put the chart beside the totals">${glyph("minimize")}</button>
-        <button type="button" class="session-chart-button is-size" data-s-chart="hidden" data-tip="Hide the chart" aria-label="Hide the chart">${glyph("eye")}</button>
+        <button type="button" class="session-chart-button is-size" data-s-chart="hidden" data-tip="Hide the chart" aria-label="Hide the chart">${glyph("eye-off")}</button>
         <span class="session-focus" data-s="focus"></span>${legend}<span class="code-spacer"></span>${closeButton()}</div>
       <div class="session-chart" data-s="chart"></div></div></div>
     <div class="session-toolbar"><div class="code-segment" role="tablist" aria-label="View">${Object.entries(TABS).filter(([key]) => key !== "agents" || data.agents.length > 1).map(([key, label]) => `<button type="button" role="tab" data-s-tab="${key}" aria-pressed="${ui.tab === key}">${label}<span class="code-count" data-s-count="${key}"></span></button>`).join("")}</div>

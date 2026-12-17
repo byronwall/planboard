@@ -1,5 +1,5 @@
 import { documentHref, escapeHtml, plainInline, renderMarkdown, renderMarkdownInRepo, SERVICE_ICONS } from "./markdown.js";
-import { GLYPHS } from "./icons.js";
+import { brandMark, glyph, GLYPHS } from "./icons.js";
 import { commitItem, prItem, worktreeItem } from "./chat-item.js";
 import { dateOfPath, isTaskFile, taskFile, taskOfPath } from "./layout.js";
 import { agentApp, agentName as appName, config, escapeRegExp, withNote } from "./config.js";
@@ -42,52 +42,53 @@ export const codeTab = (value) => (value in TABS ? value : "prs");
 
 // Names here are the viewer's own (skills in config/viewer.json pick one by `icon`); glyphs come from icons.js.
 const ICONS = {
-  doc: GLYPHS["file-text"],
-  calendar: GLYPHS["calendar"],
-  search: GLYPHS.search,
-  vscode: GLYPHS["code"],
-  terminal: GLYPHS["terminal"],
-  folder: GLYPHS["folder"],
-  copy: GLYPHS["copy"],
-  check: GLYPHS["check"],
-  download: GLYPHS["download"],
-  expand: GLYPHS["maximize"],
-  shrink: GLYPHS["minimize"],
-  external: GLYPHS["external-link"],
-  session: GLYPHS["sparkles"],
-  shakedown: GLYPHS["zap"],
-  "adversarial-pr-review": GLYPHS["crosshair"],
-  discuss: GLYPHS["messages-square"],
-  "ruthless-simplify": GLYPHS["scissors"],
-  refresh: GLYPHS["refresh-cw"],
-  trash: GLYPHS["trash-2"],
-  comment: GLYPHS["message-square"],
-  link: GLYPHS["link"],
-  conflict: GLYPHS["triangle-alert"],
-  review: GLYPHS["eye"],
-  pass: GLYPHS["check"],
-  approved: GLYPHS["circle-check"],
-  fail: GLYPHS["x"],
-  pending: GLYPHS["clock"],
-  settings: GLYPHS["settings"],
-  local: GLYPHS["folder-git-2"],
-  merge: GLYPHS["git-merge"],
-  unknown: GLYPHS["circle-help"],
-  progress: GLYPHS["circle-dot-dashed"],
-  todo: GLYPHS["circle"],
-  draft: GLYPHS["pen-line"],
-  preview: GLYPHS["globe"],
-  diff: GLYPHS["file-diff"],
-  play: GLYPHS["play"],
-  stop: GLYPHS["square"],
-  person: GLYPHS["user"],
-  branch: GLYPHS["git-branch"],
-  minimize: GLYPHS["minimize"],
-  keyboard: GLYPHS["keyboard"],
-  more: GLYPHS["ellipsis"],
-  plus: GLYPHS["plus"],
+  doc: "file-text",
+  calendar: "calendar",
+  search: "search",
+  vscode: "code",
+  terminal: "terminal",
+  folder: "folder",
+  copy: "copy",
+  check: "check",
+  download: "download",
+  expand: "maximize",
+  shrink: "minimize",
+  external: "external-link",
+  session: "sparkles",
+  tokens: "chart-column",
+  shakedown: "zap",
+  "adversarial-pr-review": "crosshair",
+  discuss: "messages-square",
+  "ruthless-simplify": "scissors",
+  refresh: "refresh-cw",
+  trash: "trash-2",
+  comment: "message-square",
+  link: "link",
+  conflict: "triangle-alert",
+  review: "eye",
+  pass: "check",
+  approved: "circle-check",
+  fail: "x",
+  pending: "clock",
+  settings: "settings",
+  local: "folder-git-2",
+  merge: "git-merge",
+  unknown: "circle-help",
+  progress: "circle-dot-dashed",
+  todo: "circle",
+  draft: "pen-line",
+  preview: "globe",
+  diff: "file-diff",
+  play: "play",
+  stop: "square",
+  person: "user",
+  branch: "git-branch",
+  minimize: "minimize",
+  keyboard: "keyboard",
+  more: "ellipsis",
+  plus: "plus",
 };
-const icon = (name) => `<svg class="code-icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name] || ICONS.unknown}</svg>`;
+const icon = (name) => glyph(ICONS[name] || ICONS.unknown, "code-icon");
 const iconButton = (name, tip, attrs) => `<button type="button" class="code-icon-button" data-tip="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}" ${attrs}>${icon(name)}</button>`;
 const copyButton = (value, tip) => iconButton("copy", tip, `data-code-copy="${escapeHtml(value)}"`);
 // One-line, width-capped branch name; click copies the full name.
@@ -192,7 +193,7 @@ function treeActions(tree, keys = true, pr = null) { // keys: the Code page shor
     + iconButton("terminal", `Open in ${config().code.terminal.label}${keys ? " (X)" : ""}`, `data-code-open="terminal" data-path="${escapeHtml(tree.path)}"`)
     + iconButton("folder", "Reveal in Finder", `data-code-open="finder" data-path="${escapeHtml(tree.path)}"`)
     + iconButton("session", `Work here: save a note, or open ${appName()}${keys ? " (S)" : ""}`, `data-code-session data-path="${escapeHtml(tree.path)}"`)
-    + (url ? `<a class="code-icon-button" href="${escapeHtml(url)}" target="_blank" rel="noreferrer" aria-label="Branch on GitHub">${icon("external")}</a>` : `<span class="code-icon-button is-blank"></span>`);
+    + (url ? `<a class="code-icon-button" href="${escapeHtml(url)}" target="_blank" rel="noreferrer" aria-label="Branch on GitHub">${brandMark("github", "code-icon")}</a>` : `<span class="code-icon-button is-blank"></span>`);
 }
 
 // A PR row keeps one launch in sight, Discuss (an open chat about the PR), and puts the rest (the other review skills,
@@ -557,7 +558,6 @@ const MOVES = {
 // yourself; without one it asks for a plain review. Other people's review sections keep Nudge.
 const moveVerb = (move, column) => move === "review" && column === myLogin() ? reviewMove().label || "Review all" : MOVES[move].verb;
 
-const glyph = (name) => `<svg class="code-icon" viewBox="0 0 24 24" aria-hidden="true">${GLYPHS[name]}</svg>`;
 function placeOf(stack) {
   const pr = stack[0];
   if (stack.every((item) => Date.now() - Date.parse(prWhen(item)) > IDLE)) return ["", "idle"];
@@ -595,7 +595,7 @@ function facesHtml(pr, column) {
   // The ring only means something beside another face: alone, the author is plainly whose PR it is.
   const actor = column === "" || !reviewers.length ? null : actorOf(pr, column);
   const face = (login, role) => `<span class="code-face${login === actor ? " is-actor" : ""}" data-tip="${escapeHtml(`${role}: ${personName(login)}${login === actor ? " · moves next" : ""}`)}">${avatar(login)}</span>`;
-  return face(pr.author, "Author") + (reviewers.length ? `<svg class="code-chain-arrow" viewBox="0 0 24 24" aria-hidden="true">${GLYPHS["arrow-right"]}</svg><span class="code-chain-reviewers">${reviewers.map((login) => face(login, "Reviewer")).join("")}</span>` : "");
+  return face(pr.author, "Author") + (reviewers.length ? `${glyph("arrow-right", "code-chain-arrow")}<span class="code-chain-reviewers">${reviewers.map((login) => face(login, "Reviewer")).join("")}</span>` : "");
 }
 
 function stackRow(pr, position, column, stack = [pr]) {
@@ -625,7 +625,7 @@ const chainHtml = (stack, column) => stack.length > 1
 const moveHead = (move, stacks, column) => {
   const count = stacks.reduce((sum, stack) => sum + stack.length, 0);
   const label = move === "review" ? (column === myLogin() ? "Your review" : "Their review") : MOVES[move].label;
-  return `<h4>${glyph(MOVES[move].glyph)}<span class="code-lane-label">${label}</span><span class="code-lane-count">${count}</span><button type="button" class="code-lane-move" data-board-move="${move}" data-board-column="${escapeHtml(column)}">${escapeHtml(moveVerb(move, column))}</button></h4>`;
+  return `<h4>${glyph(MOVES[move].glyph, "code-icon")}<span class="code-lane-label">${label}</span><span class="code-lane-count">${count}</span><button type="button" class="code-lane-move" data-board-move="${move}" data-board-column="${escapeHtml(column)}">${escapeHtml(moveVerb(move, column))}</button></h4>`;
 };
 
 // Stacks grouped by column and move; the move filter and "stacked only" narrow it, the sort orders stacks inside sections.
@@ -713,7 +713,7 @@ function openMovePop(button) {
   pop.ontoggle = (event) => { if (event.newState === "closed") head.classList.remove("is-open"); };
   pop.dataset.move = move;
   pop.dataset.column = column;
-  pop.innerHTML = `<header>${glyph(MOVES[move].glyph)}<b>${escapeHtml(moveVerb(move, column))}</b><span>${prs.length} PR${prs.length === 1 ? "" : "s"}</span></header>
+  pop.innerHTML = `<header>${glyph(MOVES[move].glyph, "code-icon")}<b>${escapeHtml(moveVerb(move, column))}</b><span>${prs.length} PR${prs.length === 1 ? "" : "s"}</span></header>
     <p class="code-move-ask">${escapeHtml(MOVES[move].ask(column))}</p>
     <p class="code-move-prs">${prs.map((pr) => `#${pr.number}`).join(" ")}</p>
     <textarea data-move-note rows="2" placeholder="Add a comment for the agent (optional)" spellcheck="true"></textarea>
@@ -773,14 +773,11 @@ function branchHue(branch) {
 }
 
 // Shape × hue gives ~80 distinguishable marks, enough that two of 70 branches rarely look alike.
-const BRANCH_SHAPES = [
-  '<circle cx="5" cy="5" r="4"/>', '<rect x="1.2" y="1.2" width="7.6" height="7.6" rx="1"/>', '<path d="M5 .8 9.4 9H.6z"/>', '<path d="M5 .5 9.5 5 5 9.5.5 5z"/>',
-  '<path d="M5 .6 9.2 3.7 7.6 8.9H2.4L.8 3.7z"/>', '<path d="M5 .5l1.3 3h3.2L7 5.6l1 3.6L5 7.1 2 9.2l1-3.6L.5 3.5h3.2z"/>', '<path d="M3.4 .8h3.2v2.6h2.6v3.2H6.6v2.6H3.4V6.6H.8V3.4h2.6z"/>', '<path d="M5 .8 9.2 5 5 9.2.8 5z" fill="none" stroke-width="1.6"/>',
-];
+const BRANCH_SHAPES = ["circle", "square", "triangle", "diamond", "pentagon", "star", "cross", "diamond"];
 const branchGlyph = (branch) => {
   const hue = branchHue(branch);
-  const shape = BRANCH_SHAPES[(hue * 7 + branch.length) % BRANCH_SHAPES.length];
-  return `<svg class="code-branch-glyph" viewBox="0 0 10 10" style="--hue:${hue}" aria-hidden="true">${shape}</svg>`;
+  const index = (hue * 7 + branch.length) % BRANCH_SHAPES.length;
+  return `<i class="code-branch-glyph" style="--hue:${hue}">${glyph(BRANCH_SHAPES[index], index === 7 ? "is-outline" : "is-solid")}</i>`;
 };
 // Long names keep a short head and their distinctive tail in whole words: "concurrency-05-build-reuse" → "concu…05-build-reuse".
 function middleTrim(text, max = 24) {
@@ -1027,7 +1024,7 @@ function commitControls() {
   for (const commit of list) { const prefix = prefixOf(commit.branch); if (prefix) prefixes.set(prefix, (prefixes.get(prefix) || 0) + 1); }
   const facets = [...prefixes].sort((a, b) => b[1] - a[1]).slice(0, 6).map(([prefix, count]) => `<button type="button" class="code-facet" data-code-prefix="${escapeHtml(prefix)}" aria-pressed="${ui.prefixes.has(prefix)}" data-tip="Every ${escapeHtml(prefix)}… branch">${escapeHtml(prefix)}<span class="code-count">${count}</span></button>`).join("");
   // A few picked branches show as removable chips; more than that, the trigger's "N branches" stands in for them.
-  const picked = ui.branches.size > 3 ? "" : [...ui.branches].map((branch) => `<span class="code-picked"><button type="button" data-code-branch-filter="${escapeHtml(branch)}" data-tip="Remove ${escapeHtml(branch)}">${escapeHtml(branch)}<b aria-hidden="true">×</b></button></span>`).join("");
+  const picked = ui.branches.size > 3 ? "" : [...ui.branches].map((branch) => `<span class="code-picked"><button type="button" data-code-branch-filter="${escapeHtml(branch)}" data-tip="Remove ${escapeHtml(branch)}">${escapeHtml(branch)}${glyph("x", "inline-glyph")}</button></span>`).join("");
   const label = ui.branches.size === 1 ? [...ui.branches][0] : ui.branches.size ? `${ui.branches.size} branches` : "Branches";
   const any = ui.branches.size || ui.prefixes.size;
   return `<div class="code-segment">${Object.entries(COMMIT_SCOPES).map(([id, label]) => `<button type="button" data-code-commit-scope="${id}" aria-pressed="${ui.commitScope === id}">${label}</button>`).join("")}</div>
@@ -1079,7 +1076,7 @@ function commitPrSection(commit) {
   if (pr) {
     return `<section><h4>Pull request</h4><div class="code-commit-pr"><a class="code-pr-link" href="${escapeHtml(pr.url)}" target="_blank" rel="noreferrer">${ciBadge(pr)}#${pr.number}</a><span class="code-commit-pr-title">${escapeHtml(pr.title)}</span></div>
       <div class="code-detail-meta">${reviewTag(pr)}${pr.draft ? '<span class="code-tag code-tag-draft">draft</span>' : ""}${pr.mergeable === "CONFLICTING" ? '<span class="code-tag code-tag-dirty">conflicts</span>' : ""}<span class="code-muted">updated ${ago(pr.updatedAt)} ago</span><span class="code-spacer"></span>
-      <button type="button" class="code-bar-button" data-code-goto-pr="${escapeHtml(`pr:${pr.slug}#${pr.number}`)}">Inspect PR</button>${previewButton(pr)}${copyButton(pr.url, "Copy PR link")}<a class="code-icon-button" href="${escapeHtml(pr.url)}" target="_blank" rel="noreferrer" aria-label="Open PR on GitHub">${icon("external")}</a></div></section>`;
+      <button type="button" class="code-bar-button" data-code-goto-pr="${escapeHtml(`pr:${pr.slug}#${pr.number}`)}">Inspect PR</button>${previewButton(pr)}${copyButton(pr.url, "Copy PR link")}<a class="code-icon-button" href="${escapeHtml(pr.url)}" target="_blank" rel="noreferrer" aria-label="Open PR on GitHub">${brandMark("github", "code-icon")}</a></div></section>`;
   }
   const tree = ui.data.worktrees.find((candidate) => candidate.repo === commit.repo && candidate.branch === commit.branch);
   const slug = ui.data.slugs?.[commit.repo];
@@ -1218,7 +1215,7 @@ function syncViewUrl() {
 function ensureDiffDialog() {
   if (diffDialog) return;
   diffDialog = createOverlay("", { keepOpen: () => composerDirty() });
-  diffDialog.innerHTML = `<header class="code-diff-head" data-d="head"></header><div class="code-diff-split"><aside class="code-diff-pr" data-d="pr"></aside><div class="code-diff-pr-resize" data-pr-resize title="Drag to resize · double-click to reset"></div><div class="code-diff-files"><div class="code-diff-filter-row"><label class="code-filter code-diff-filter"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.search}</svg><input type="search" data-diff-filter placeholder="Filter files  /" spellcheck="false" autocomplete="off"></label><button type="button" class="code-diff-hide" data-diff-hide></button><span data-d="listmode"></span></div><div data-d="files"></div><div class="code-diff-resize" data-diff-resize title="Drag to resize · double-click to reset"></div></div><div class="code-diff-main"><div data-d="filehead"></div><div class="code-diff-body" data-d="body"></div></div></div><button type="button" class="code-note-add" data-note-new hidden>${icon("comment")}Comment <kbd>C</kbd></button><div class="code-note-composer" hidden><div class="code-note-where"><b data-composer-where></b><span class="code-muted">saved to plans/pr-notes</span></div><blockquote></blockquote><textarea rows="2" placeholder="Note for this PR" spellcheck="true"></textarea><div class="code-note-buttons"><button type="button" class="code-bar-button" data-note-cancel>Cancel</button><button type="button" class="code-bar-button is-primary" data-note-save>Save <kbd>↵</kbd></button></div></div>`;
+  diffDialog.innerHTML = `<header class="code-diff-head" data-d="head"></header><div class="code-diff-split"><aside class="code-diff-pr" data-d="pr"></aside><div class="code-diff-pr-resize" data-pr-resize title="Drag to resize · double-click to reset"></div><div class="code-diff-files"><div class="code-diff-filter-row"><label class="code-filter code-diff-filter">${glyph("search")}<input type="search" data-diff-filter placeholder="Filter files  /" spellcheck="false" autocomplete="off"></label><button type="button" class="code-diff-hide" data-diff-hide></button><span data-d="listmode"></span></div><div data-d="files"></div><div class="code-diff-resize" data-diff-resize title="Drag to resize · double-click to reset"></div></div><div class="code-diff-main"><div data-d="filehead"></div><div class="code-diff-body" data-d="body"></div></div></div><button type="button" class="code-note-add" data-note-new hidden>${icon("comment")}Comment <kbd>C</kbd></button><div class="code-note-composer" hidden><div class="code-note-where"><b data-composer-where></b><span class="code-muted">saved to plans/pr-notes</span></div><blockquote></blockquote><textarea rows="2" placeholder="Note for this PR" spellcheck="true"></textarea><div class="code-note-buttons"><button type="button" class="code-bar-button" data-note-cancel>Cancel</button><button type="button" class="code-bar-button is-primary" data-note-save>Save <kbd>↵</kbd></button></div></div>`;
   const body = diffDialog.querySelector('[data-d="body"]');
   // While selecting, the other side of a split diff can't be selected, so a drag down one column stays in it.
   body.addEventListener("mousedown", (event) => {
@@ -1599,7 +1596,6 @@ const LINKED_SHOWN = 8;
 const linkedOpen = new Set();
 const mentionGroups = new Map(); // row key → what its hover card lists
 let mentionSeq = 0;
-const docIcon = (name) => `<svg class="code-icon" viewBox="0 0 24 24" aria-hidden="true">${ICONS[name]}</svg>`;
 
 // `find` matches a mention in raw Markdown, `mark` the same mention in the plain text a snippet shows.
 export function mentionPatterns({ slug = "", number = 0, keys = [] }) {
@@ -1633,7 +1629,7 @@ export function planningSection(title, docs, { id = title, find = null, mark = n
     mentionGroups.set(key, { entry, find, mark });
     const { head, task, file } = entry;
     const label = task ? `<code>${escapeHtml(task)}</code> ${escapeHtml(file?.task.title || head.title)}` : escapeHtml(head.title);
-    const glyph = task ? SERVICE_ICONS.task : docIcon(dateOfPath(head.path) ? "calendar" : "doc");
+    const glyph = task ? SERVICE_ICONS.task : icon(dateOfPath(head.path) ? "calendar" : "doc");
     const others = task ? entry.docs.filter((doc) => doc !== file).length : 0;
     const meta = [others && `${others} ${others === 1 ? "document" : "documents"}`, entry.modified && `edited ${ago(entry.modified)} ago`].filter(Boolean).join(" · ");
     return `<li${index >= LINKED_SHOWN && !open ? " hidden" : ""}><a class="planning-link" href="${escapeHtml(documentHref(head.path, ""))}" data-planning-path="${escapeHtml(head.path)}" data-mentions="${key}">${glyph}<span class="planning-link-title"><span>${label}</span>${meta ? `<small>${meta}</small>` : ""}</span>${file?.task.status ? `<span class="planning-link-side">${escapeHtml(file.task.status)}</span>` : ""}</a></li>`;
@@ -1916,7 +1912,7 @@ function localFilesBody() {
       : text.error ? `<p class="work-warning code-diff-error">${escapeHtml(text.error)}</p>`
       : isMarkdown(path) ? `<div class="markdown code-diff-markdown">${renderMarkdown(text)}</div>`
       : `<pre class="code-local-text">${escapeHtml(text)}</pre>`;
-    return `<div class="code-diff-file-head"><button type="button" class="code-more" data-diff-local="">← Local files</button><b>${escapeHtml(path)}</b>${copyButton(path, "Copy path")}<span class="code-spacer"></span><span class="code-muted">ignored · not in git</span></div>${content}`;
+    return `<div class="code-diff-file-head"><button type="button" class="code-more" data-diff-local="">${glyph("arrow-left", "inline-glyph")} Local files</button><b>${escapeHtml(path)}</b>${copyButton(path, "Copy path")}<span class="code-spacer"></span><span class="code-muted">ignored · not in git</span></div>${content}`;
   }
   const rows = [...detail.untracked.map((item) => ({ ...item, kind: "untracked" })), ...detail.ignored.map((item) => ({ ...item, kind: "ignored" }))];
   if (!rows.length) return `<p class="code-muted code-local-empty">Nothing local-only. Every file here is tracked by git, or is a dependency or build cache.</p>`;
@@ -1926,7 +1922,7 @@ function localFilesBody() {
   const row = (item) => {
     if (!item.path.endsWith("/")) return fileRow(item, item.kind);
     const open = diff.dirs.get(item.path);
-    const head = `<tr><td>${fileType(item.path)}<button type="button" class="code-local-link code-local-dir" data-diff-local-dir="${escapeHtml(item.path)}" aria-expanded="${Boolean(open)}">${escapeHtml(item.path)}</button></td><td>${status(item.kind)}</td><td>${item.files.toLocaleString()}</td><td>${item.truncated ? "≥ " : ""}${bytes(item.bytes)}</td><td>${item.newest ? `${when(item.newest)} ago` : ""}</td></tr>`;
+    const head = `<tr><td>${fileType(item.path)}<button type="button" class="code-local-link code-local-dir" data-diff-local-dir="${escapeHtml(item.path)}" aria-expanded="${Boolean(open)}">${glyph("chevron-right", "inline-glyph")}${escapeHtml(item.path)}</button></td><td>${status(item.kind)}</td><td>${item.files.toLocaleString()}</td><td>${item.truncated ? "≥ " : ""}${bytes(item.bytes)}</td><td>${item.newest ? `${when(item.newest)} ago` : ""}</td></tr>`;
     if (!open) return head;
     if (open === "loading" || open.error) return `${head}<tr class="is-nested"><td colspan="5" class="code-muted">${open.error ? escapeHtml(open.error) : "Loading…"}</td></tr>`;
     const capped = open.total > open.files.length ? `<tr class="is-nested"><td colspan="5" class="code-muted">Newest ${open.files.length} of ${open.total.toLocaleString()} files.</td></tr>` : "";
@@ -2024,7 +2020,7 @@ function prFacts(pr, tree, wtPath, overlay = false) {
     ["You", reviewFacts(pr)],
     [appName(), open ? sideSkills(pr, tree?.path || pr.repo, tree) : ""],
     ["Copy", open ? sideSkills(pr, tree?.path || pr.repo, tree, true) : ""],
-    ["Open", overlay && pr.url ? `<span class="code-side-tools">${meta().previews?.includes(pr.repo) ? previewButton(pr, "") : ""}${iconButton("copy", "Copy PR link (Y)", `data-code-copy="${escapeHtml(pr.url)}" data-copy-pr-link`)}<a class="code-icon-button" href="${escapeHtml(pr.url)}" target="_blank" rel="noreferrer" data-tip="Open PR on GitHub" aria-label="Open PR on GitHub">${icon("external")}</a></span>` : ""],
+    ["Open", overlay && pr.url ? `<span class="code-side-tools">${meta().previews?.includes(pr.repo) ? previewButton(pr, "") : ""}${iconButton("copy", "Copy PR link (Y)", `data-code-copy="${escapeHtml(pr.url)}" data-copy-pr-link`)}<a class="code-icon-button" href="${escapeHtml(pr.url)}" target="_blank" rel="noreferrer" data-tip="Open PR on GitHub" aria-label="Open PR on GitHub">${brandMark("github", "code-icon")}</a></span>` : ""],
     ["Local", pr.isCrossRepository ? "Branch is in a fork" : wtPath ? `<span class="code-side-tools">${iconButton("branch", `Worktree overview${overlay ? " (W)" : ""}`, `data-diff-wt="${escapeHtml(wtPath)}"`)}${tree ? treeActions(tree, !overlay, pr) : ""}</span>` : open && pr.branch ? `<span class="code-side-tools">${checkoutButton(pr.repo, pr.branch)}${prEditorButton(pr, null, !overlay)}${runButton(pr.repo, null, pr.branch, pr)}</span><span class="code-muted">Not checked out</span>` : ""],
   ]);
 }
@@ -2424,11 +2420,11 @@ function notesSection(pr, workspace, stackPrs = null) {
   const stale = all.filter(isStaleNote).length;
   const filter = stale ? notesFilter[kind] : "all"; // kept while the diff reloads and nothing reads as stale yet
   const notes = filter === "stale" ? all.filter(isStaleNote) : all;
-  const remove = `<svg class="code-icon" viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.x}</svg>`;
-  const list = notes.map((note) => `<li><button type="button" class="code-diff-scope" data-note-jump="${note.id}"><b>${note.status === "draft" ? "" : "✓"}</b><span><code>${escapeHtml(note.file.split("/").pop())}${note.line ? `:${note.line}` : ""}</code>${noteState(noteAt(note))} ${escapeHtml(note.body)}</span></button><button type="button" class="code-notes-x" data-note-delete="${note.id}" data-tip="Delete this note" aria-label="Delete this note">${remove}</button></li>`).join("");
+  const remove = glyph("x", "code-icon");
+  const list = notes.map((note) => `<li><button type="button" class="code-diff-scope" data-note-jump="${note.id}"><b>${note.status === "draft" ? "" : glyph("check", "inline-glyph")}</b><span><code>${escapeHtml(note.file.split("/").pop())}${note.line ? `:${note.line}` : ""}</code>${noteState(noteAt(note))} ${escapeHtml(note.body)}</span></button><button type="button" class="code-notes-x" data-note-delete="${note.id}" data-tip="Delete this note" aria-label="Delete this note">${remove}</button></li>`).join("");
   const bar = stale ? `<div class="code-notes-bar" data-note-kind="${kind}">${diffSegment("data-note-filter", filter, { all: `All ${all.length}`, stale: `Stale ${stale}` })}<button type="button" class="code-notes-clear" data-note-clear="${kind}" data-tip="Delete every edited, outdated and file-changed note">Clear ${stale} stale</button></div>` : "";
   const path = stackPrs ? diff.stackNotes?.path : diff.notes?.path;
-  const file = path && notes.length ? `<a class="code-icon-button" href="${escapeHtml(documentHref(path, ""))}" data-planning-path="${escapeHtml(path)}" data-tip="Open the notes file" aria-label="Open the notes file">${icon("external")}</a>` : "";
+  const file = path && notes.length ? `<a class="code-icon-button" href="${escapeHtml(documentHref(path, ""))}" data-planning-path="${escapeHtml(path)}" data-tip="Open the notes file" aria-label="Open the notes file">${icon("doc")}</a>` : "";
   const target = `data-url="${escapeHtml(pr.url || "")}" data-path="${escapeHtml(workspace)}"${stackPrs ? ` data-stack="${stackNumbers(stackPrs).join(",")}"` : ""}`;
   const what = stackPrs ? "on the PRs that brought in their code" : "as a pending GitHub review";
   const actions = drafts && pr.url ? iconButton("comment", `Post ${drafts} draft${drafts === 1 ? "" : "s"} ${what}: save a note, or open ${appName()} · ${altKey}-click copies the prompt`, `data-code-skill="${stackPrs ? "stack-" : ""}notes-post" ${target}`) + iconButton("discuss", `Work through the drafts: save a note, or open ${appName()} · ${altKey}-click copies the prompt`, `data-code-skill="${stackPrs ? "stack-" : ""}notes-work" ${target}`) : "";
@@ -2798,7 +2794,7 @@ function renderDiff() {
     : !files ? `<p class="code-muted">Loading diff…</p>`
     : diff.error ? `<p class="work-warning code-diff-error">Couldn't load this diff: ${escapeHtml(diff.error)}</p>`
     : !files.length ? `<p class="code-muted">No changes.</p>`
-    : all ? `<div class="code-diff-all" data-layout="${diffLayout}">${files.map((item, index) => `<section class="code-diff-section" data-diff-section="${index}"><header class="code-diff-file-head"><button type="button" class="code-diff-chevron" data-diff-collapse="${index}" aria-label="Collapse or expand ${escapeHtml(item.path)}"></button>${fileHeadInner(item)}${subject() ? `<label class="code-diff-viewed"><input type="checkbox" data-diff-viewed="${index}"> Viewed</label>` : ""}</header><div data-diff-lazy="${index}" style="height:${Math.max(36, item.lines.length * ROW_PX)}px"></div></section>`).join("")}</div>`
+    : all ? `<div class="code-diff-all" data-layout="${diffLayout}">${files.map((item, index) => `<section class="code-diff-section" data-diff-section="${index}"><header class="code-diff-file-head"><button type="button" class="code-diff-chevron" data-diff-collapse="${index}" aria-label="Collapse or expand ${escapeHtml(item.path)}">${glyph("chevron-down", "control-glyph")}</button>${fileHeadInner(item)}${subject() ? `<label class="code-diff-viewed"><input type="checkbox" data-diff-viewed="${index}"> Viewed</label>` : ""}</header><div data-diff-lazy="${index}" style="height:${Math.max(36, item.lines.length * ROW_PX)}px"></div></section>`).join("")}</div>`
     : rendered ? (text === null || text === undefined ? `<p class="code-muted">Loading…</p>` : text.error ? `<p class="work-warning">${escapeHtml(text.error)}</p>${diffTable(file)}` : `<div class="markdown code-diff-markdown">${renderMarkdown(text)}</div>`)
     : diffTable(file);
   const scroller = diffDialog.querySelector('[data-d="body"]');
@@ -3007,7 +3003,7 @@ function fileTree(files, attrs, current = null, viewed = null) {
     const delta = file.additions === undefined ? "" : `<span class="code-ftree-delta"><b class="code-file-add">+${file.additions}</b><b class="code-file-del">−${file.deletions}</b></span>`;
     const seen = viewed?.(file);
     const changed = viewed && !seen && changedSinceViewed(file);
-    const check = viewed ? `<span class="code-ftree-viewed${changed ? " is-changed" : ""}" aria-label="${seen ? "Viewed" : changed ? "Changed since viewed" : ""}"${changed ? ` data-tip="${viewedTip(file)}"` : ""}>${seen ? "✓" : changed ? "●" : ""}</span>` : "";
+    const check = viewed ? `<span class="code-ftree-viewed${changed ? " is-changed" : ""}" aria-label="${seen ? "Viewed" : changed ? "Changed since viewed" : ""}"${changed ? ` data-tip="${viewedTip(file)}"` : ""}>${seen ? glyph("check", "inline-glyph") : changed ? "●" : ""}</span>` : "";
     return `<li class="is-link${seen ? " is-viewed" : ""}" ${attrs(file)} aria-current="${file === current}" title="${escapeHtml(file.path)}">${guides}${status}${file.symlink ? '<span class="code-ftype" style="--ft:#0f8a8a">link</span>' : fileType(file.path)}<span class="code-ftree-name">${escapeHtml(row.name)}</span>${delta}${check}</li>`;
   });
   return `<ul class="code-ftree">${rows.join("")}</ul>`;
@@ -3117,7 +3113,7 @@ function toolbar() {
   if (ui.tab === "cleanup") controls = cleanupControls();
   controls = repoTrigger() + controls;
   // Tabs and the filter on top, this tab's controls below; scanning shows as the spinning refresh icon, so nothing shifts.
-  return `<div class="code-toolbar"><div class="code-toolbar-row">${tabs}<label class="code-filter"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.search}</svg><input type="search" data-code-filter placeholder="Filter  (F)" value="${escapeHtml(ui.filter)}" spellcheck="false"></label><span class="code-spacer"></span>${iconButton("refresh", ui.data.scanning ? "Scanning worktrees, CI, and PR history…" : "Refresh everything  (R)", `data-code-refresh class="code-icon-button${ui.data.scanning ? " is-spinning" : ""}"`)}${iconButton("settings", `Tracked repositories (${ui.data.repos.length})`, 'popovertarget="code-settings" data-code-settings')}</div><div class="code-controls">${controls}</div></div>`;
+  return `<div class="code-toolbar"><div class="code-toolbar-row">${tabs}<label class="code-filter">${glyph("search")}<input type="search" data-code-filter placeholder="Filter  (F)" value="${escapeHtml(ui.filter)}" spellcheck="false"></label><span class="code-spacer"></span>${iconButton("refresh", ui.data.scanning ? "Scanning worktrees, CI, and PR history…" : "Refresh everything  (R)", `data-code-refresh class="code-icon-button${ui.data.scanning ? " is-spinning" : ""}"`)}${iconButton("settings", `Tracked repositories (${ui.data.repos.length})`, 'popovertarget="code-settings" data-code-settings')}</div><div class="code-controls">${controls}</div></div>`;
 }
 
 // The board's own filter: one move at a time (counts are before the filter), and stacks of two or more only.
@@ -3125,7 +3121,7 @@ function boardControls() {
   const { moves } = boardGroups(visiblePrs());
   const total = Object.values(moves).reduce((sum, count) => sum + count, 0);
   const options = [["all", "All moves", total], ...Object.entries(MOVES).map(([move, { label }]) => [move, move === "idle" ? "Idle" : label, moves[move]])];
-  return `<div class="code-segment code-move-filter">${options.map(([id, label, count]) => `<button type="button" data-board-filter="${id}" data-move="${id}" aria-pressed="${ui.boardMove === id}" data-tip="${escapeHtml(id === "all" ? "Every move" : `Only ${label}`)}" aria-label="${escapeHtml(label)}" ${count || id === "all" ? "" : "disabled"}>${id === "all" ? "All " : glyph(MOVES[id].glyph)}<span class="code-count">${count}</span></button>`).join("")}</div><label class="code-check"><input type="checkbox" data-board-stacked ${ui.stackedOnly ? "checked" : ""}> Stacked only</label>`;
+  return `<div class="code-segment code-move-filter">${options.map(([id, label, count]) => `<button type="button" data-board-filter="${id}" data-move="${id}" aria-pressed="${ui.boardMove === id}" data-tip="${escapeHtml(id === "all" ? "Every move" : `Only ${label}`)}" aria-label="${escapeHtml(label)}" ${count || id === "all" ? "" : "disabled"}>${id === "all" ? "All " : glyph(MOVES[id].glyph, "code-icon")}<span class="code-count">${count}</span></button>`).join("")}</div><label class="code-check"><input type="checkbox" data-board-stacked ${ui.stackedOnly ? "checked" : ""}> Stacked only</label>`;
 }
 
 // Tracked repositories live in a settings popover opened from the toolbar gear.
@@ -3157,7 +3153,7 @@ function patch(region, html) {
 function render({ animate = false } = {}) {
   if (!host || !ui.data || !host.querySelector(".code-surface, .code-loading")) return;
   if (!host.querySelector(".code-surface")) {
-    host.innerHTML = `<section class="code-surface" aria-label="Code dashboard"><div data-region="toolbar"></div><div data-region="errors"></div><div class="code-split"><div class="code-list" data-region="list"></div><aside class="code-detail" data-region="detail" aria-live="polite"></aside></div><div id="code-row-menu" class="code-row-menu" popover role="menu" aria-label="Row actions"></div><div id="code-settings" class="code-settings" popover data-region="repos" aria-label="Code dashboard settings"></div><div id="code-move" class="code-settings code-move-pop" popover="manual" aria-label="Draft a section's next move"></div><div id="code-branches" class="code-settings code-branch-pop" popover aria-label="Filter by branch"><label class="code-filter"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.search}</svg><input type="search" data-branch-query placeholder="Find a branch" spellcheck="false" autocomplete="off"></label><ul class="code-branch-list" data-branch-list></ul><div class="code-branch-actions" data-branch-actions></div><p class="code-muted"><kbd>↑</kbd><kbd>↓</kbd> move · <kbd>Enter</kbd> toggle · <kbd>Shift</kbd>+<kbd>Enter</kbd> only this · <kbd>Esc</kbd> close</p></div><div id="code-authors" class="code-settings code-branch-pop code-author-pop" popover aria-label="Filter by author"><label class="code-filter"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.search}</svg><input type="search" data-author-query placeholder="Find an author" spellcheck="false" autocomplete="off"></label><ul class="code-branch-list code-author-list" data-author-list></ul><div class="code-branch-actions" data-author-actions></div><p class="code-muted"><kbd>↑</kbd><kbd>↓</kbd> · <kbd>Enter</kbd> toggle · <kbd>Shift</kbd>+<kbd>Enter</kbd> only · <kbd>Esc</kbd> close</p></div><div id="code-repos" class="code-settings code-branch-pop code-repo-pop" popover tabindex="-1" aria-label="Filter by repository"><ul class="code-branch-list code-repo-list-pick" data-repo-list></ul><div class="code-branch-actions" data-repo-actions></div><p class="code-muted"><kbd>↑</kbd><kbd>↓</kbd> · <kbd>Enter</kbd> toggle · <kbd>Shift</kbd>+<kbd>Enter</kbd> only · <kbd>Esc</kbd> close</p></div></section>`;
+    host.innerHTML = `<section class="code-surface" aria-label="Code dashboard"><div data-region="toolbar"></div><div data-region="errors"></div><div class="code-split"><div class="code-list" data-region="list"></div><aside class="code-detail" data-region="detail" aria-live="polite"></aside></div><div id="code-row-menu" class="code-row-menu" popover role="menu" aria-label="Row actions"></div><div id="code-settings" class="code-settings" popover data-region="repos" aria-label="Code dashboard settings"></div><div id="code-move" class="code-settings code-move-pop" popover="manual" aria-label="Draft a section's next move"></div><div id="code-branches" class="code-settings code-branch-pop" popover aria-label="Filter by branch"><label class="code-filter">${glyph("search")}<input type="search" data-branch-query placeholder="Find a branch" spellcheck="false" autocomplete="off"></label><ul class="code-branch-list" data-branch-list></ul><div class="code-branch-actions" data-branch-actions></div><p class="code-muted"><kbd>↑</kbd><kbd>↓</kbd> move · <kbd>Enter</kbd> toggle · <kbd>Shift</kbd>+<kbd>Enter</kbd> only this · <kbd>Esc</kbd> close</p></div><div id="code-authors" class="code-settings code-branch-pop code-author-pop" popover aria-label="Filter by author"><label class="code-filter">${glyph("search")}<input type="search" data-author-query placeholder="Find an author" spellcheck="false" autocomplete="off"></label><ul class="code-branch-list code-author-list" data-author-list></ul><div class="code-branch-actions" data-author-actions></div><p class="code-muted"><kbd>↑</kbd><kbd>↓</kbd> · <kbd>Enter</kbd> toggle · <kbd>Shift</kbd>+<kbd>Enter</kbd> only · <kbd>Esc</kbd> close</p></div><div id="code-repos" class="code-settings code-branch-pop code-repo-pop" popover tabindex="-1" aria-label="Filter by repository"><ul class="code-branch-list code-repo-list-pick" data-repo-list></ul><div class="code-branch-actions" data-repo-actions></div><p class="code-muted"><kbd>↑</kbd><kbd>↓</kbd> · <kbd>Enter</kbd> toggle · <kbd>Shift</kbd>+<kbd>Enter</kbd> only · <kbd>Esc</kbd> close</p></div></section>`;
     animate = true;
     // The toolbar stays stuck at the top; table headers and the inspector stick just below its live height.
     new ResizeObserver(([entry]) => host.style.setProperty("--code-bar-h", `${Math.ceil(entry.borderBoxSize[0].blockSize)}px`)).observe(host.querySelector('[data-region="toolbar"]'));
@@ -3284,7 +3280,7 @@ function ensureServersDialog() {
   if (serversDialog) return;
   serversDialog = Object.assign(document.body.appendChild(document.createElement("dialog")), { className: "viewer-dialog servers-dialog", tabIndex: -1 });
   serversDialog.setAttribute("aria-label", "Local servers");
-  serversDialog.innerHTML = `<header class="viewer-dialog-heading"><h2>Local servers <span data-s="count"></span></h2><button type="button" data-dialog-close aria-label="Close local servers">×</button></header>
+  serversDialog.innerHTML = `<header class="viewer-dialog-heading"><h2>Local servers <span data-s="count"></span></h2><button type="button" data-dialog-close aria-label="Close local servers">${glyph("x", "control-glyph")}</button></header>
     <div class="servers-split"><ul class="servers-list" data-s="list" role="listbox" aria-label="Local servers"></ul><section class="servers-detail" data-s="detail" aria-live="polite"></section></div>
     <footer class="viewer-dialog-footer"><kbd>↑</kbd><kbd>↓</kbd> select · <kbd>↵</kbd> open in browser · <kbd>R</kbd> restart · <kbd>S</kbd> stop · <kbd>W</kbd> worktree overview · <kbd>Esc</kbd> close</footer>`;
   serversDialog.addEventListener("close", () => { window.clearTimeout(servers.timer); servers.shown = ""; });
@@ -3432,7 +3428,7 @@ function copied(button) {
   button.classList.add("is-copied");
   const svg = button.querySelector(".code-icon");
   const original = svg?.innerHTML;
-  if (svg) svg.innerHTML = ICONS.check;
+  if (svg) svg.innerHTML = GLYPHS.check;
   window.setTimeout(() => { button.classList.remove("is-copied"); if (svg) svg.innerHTML = original; }, 1100);
 }
 
@@ -3873,7 +3869,7 @@ function openRowMenu(button) {
     meta().previews?.includes(pr.repo) && menuItem("preview", "Open signed-in deployment", `data-code-preview="${pr.number}" data-repo="${escapeHtml(pr.repo)}"`, "D"),
     pr.branch && !pr.isCrossRepository && menuItem("vscode", tree ? "Open in VS Code" : "Check out and open in VS Code", `data-code-checkout="vscode" ${checkoutAttrs(pr.repo, pr.branch)}`, "E"),
     menuItem("copy", "Copy PR link", `data-code-copy="${escapeHtml(pr.url)}"`, "Y"),
-    `<a role="menuitem" class="code-row-menu-item" href="${escapeHtml(pr.url)}" target="_blank" rel="noreferrer">${icon("external")}<span>Open on GitHub</span></a>`,
+    `<a role="menuitem" class="code-row-menu-item" href="${escapeHtml(pr.url)}" target="_blank" rel="noreferrer">${brandMark("github", "code-icon")}<span>Open on GitHub</span></a>`,
   ].filter(Boolean);
   menu.innerHTML = `<p class="code-row-menu-head">Send to ${escapeHtml(appName())}</p>${skills.join("")}<p class="code-row-menu-head">Open</p>${open.join("")}`;
   rowMenuAnchor?.setAttribute("aria-expanded", "false");

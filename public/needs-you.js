@@ -90,8 +90,8 @@ const prLink = (pr, label) => `<a href="https://github.com/${esc(pr.slug)}/pull/
 function keys(s, short = false) {
   if (!s.keys.length) return "";
   return `<span class="nv-keys">${s.keys.slice(0, short ? 3 : STREAM_HEADER_KEYS).map(k => {
-    const symbol = k.kind === "task" ? g("file-text") : k.kind === "pr" ? g("git-pull-request") :
-      ["linear", "jira"].includes(k.service) ? brandMark(k.service) : g("circle-help");
+    const symbol = k.kind === "task" ? g("square-check") : k.kind === "pr" ? g("git-pull-request") :
+      ["linear", "jira", "github"].includes(k.service) ? brandMark(k.service) : g("circle-help");
     const attrs = k.kind === "task" ? `data-task-peek="${taskFile(k.id)}"` : k.kind === "issue" ? `data-needs-issue="${k.service === "linear" ? "linear:" : ""}${esc(k.id)}"` :
       k.slug?.includes("/") ? `data-pull="${esc(k.slug)}" data-number="${k.number}"` : "";
     const tip = [k.id, k.label, k.state, k.ci && "CI " + k.ci].filter(Boolean).join(" · ");
@@ -176,7 +176,7 @@ function earlierSessions(s) {
   return `<div class="nv-subhead"><h3 class="nv-label">Earlier sessions</h3></div>` + s.earlier.map(session =>
     `<div class="nv-line nv-earlier"><span>${esc(session.title)}</span>
       <span class="nv-by">${session.stoppedAt ? "Stopped " + esc(formatDateTime(session.stoppedAt, "en-US", { dateStyle: "medium", timeStyle: "short" })) : "Running"}</span>
-      ${session.url ? `<a class="nv-btn is-quiet" data-external href="${esc(session.url)}">${g("arrow-up-right")}Open thread</a>` : ""}</div>`).join("");
+      ${session.url ? `<a class="nv-btn is-quiet" data-external href="${esc(session.url)}">${g("external-link")}Open thread</a>` : ""}</div>`).join("");
 }
 
 export function streamDetail(s) {
@@ -194,7 +194,7 @@ export function streamDetail(s) {
     <div class="nv-actions">${replies}
       ${s.question ? replyButton(s, "explain", "Explain more", s.question.parts ? "is-quiet" : "is-primary", "message-square", "E") : ""}
       ${replyButton(s, "comment", "Comment", "is-quiet", "pen-line", "R")}<span class="nv-gap"></span>
-      ${s.url ? `<a class="nv-btn is-quiet" data-external data-thread-open href="${esc(s.url)}">${g("arrow-up-right")}Open thread<kbd>O</kbd></a>` :
+      ${s.url ? `<a class="nv-btn is-quiet" data-external data-thread-open href="${esc(s.url)}">${g("external-link")}Open thread<kbd>O</kbd></a>` :
         '<button class="nv-btn is-quiet" disabled data-tip="Opens in Claude Desktop after the terminal session exits">Open thread<kbd>O</kbd></button>'}</div>
     <div class="nv-status${s.sent ? " is-sent" : ""}">${status}</div>
     ${(s.suggestions || []).map(text => `<div class="nv-line nv-suggestion">

@@ -1,7 +1,7 @@
 // The Steps page (`?view=steps`): every open step of every unfinished task, grouped by who makes the next move, with an
 // inspector for the selected step. The Outbox is the same page filtered to outbound kinds (`&kind=outbound`).
 import { isSettled, renderWorkGraph, settledWork, showDoneToggle, workStatusIcon } from "./actions.js";
-import { GLYPHS } from "./icons.js";
+import { glyph } from "./icons.js";
 import { escapeHtml, inlineMarkdown, plainInline, renderMarkdown } from "./markdown.js";
 
 // A step title for a list row, where the row is the button and links can't be real: the text before " — ", a Markdown
@@ -196,16 +196,16 @@ export function facetMenuHtml(name, steps, filters, { find = "", active = 0 } = 
     if (name !== "task" || !v) return highlightHtml(escapeHtml(text), needle);
     return `<code>${highlightHtml(escapeHtml(v), needle)}</code> ${highlightHtml(escapeHtml(text.slice(v.length + 1)), needle)}`;
   };
-  const rows = values.map((v, i) => `<li role="option" data-facet-value="${escapeHtml(v || "none")}" aria-selected="${picked.includes(v)}"${i === index ? ' class="is-active"' : ""}${counts.get(v) ? "" : ' data-empty="true"'}><span class="step-facet-tick" aria-hidden="true"></span><span class="step-facet-text">${label(v)}</span><span class="step-facet-count">${counts.get(v)}</span></li>`).join("");
+  const rows = values.map((v, i) => `<li role="option" data-facet-value="${escapeHtml(v || "none")}" aria-selected="${picked.includes(v)}"${i === index ? ' class="is-active"' : ""}${counts.get(v) ? "" : ' data-empty="true"'}>${glyph("check", "step-facet-tick")}<span class="step-facet-text">${label(v)}</span><span class="step-facet-count">${counts.get(v)}</span></li>`).join("");
   const presets = name === "kinds" && filters.kind !== "outbound" ? `<div class="step-facet-presets">${["decision", "agent", "byron"].map((key) => `<button type="button" data-facet-preset="${key}">${escapeHtml(KIND_FILTERS[key][0])}</button>`).join("")}</div>` : "";
-  const findBox = facet.search || counts.size > 12 ? `<label class="code-filter"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.search}</svg><input type="search" data-facet-find placeholder="Find a ${facet.label.toLowerCase()}" value="${escapeHtml(find)}" spellcheck="false" autocomplete="off"></label>` : "";
+  const findBox = facet.search || counts.size > 12 ? `<label class="code-filter">${glyph("search")}<input type="search" data-facet-find placeholder="Find a ${facet.label.toLowerCase()}" value="${escapeHtml(find)}" spellcheck="false" autocomplete="off"></label>` : "";
   const clear = picked.length ? `<button type="button" class="step-facet-clear" data-facet-clear>Clear ${escapeHtml(facet.label.toLowerCase())}</button>` : "";
   return `${findBox}${presets}<ul class="step-facet-list" role="listbox" aria-multiselectable="true" aria-label="${escapeHtml(facet.label)}">${rows || `<li class="step-facet-none">No ${escapeHtml(facet.label.toLowerCase())} matches.</li>`}</ul>
     <footer><span><kbd>↑</kbd><kbd>↓</kbd> · <kbd>Enter</kbd> tick · <kbd>⇧</kbd><kbd>Enter</kbd> only · <kbd>Esc</kbd></span>${clear}</footer>`;
 }
 
 // A facet's toolbar button names what it holds: `Task`, `Task: TASK-0136`, `Kind · 3`.
-const CHEVRON = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>`;
+const CHEVRON = glyph("chevron-down");
 function facetButtonHtml(name, filters) {
   const facet = FACETS[name], picked = filters[name] || [];
   const text = picked.length === 1 ? `${facet.label}: ${(facet.short || facet.text)(picked[0])}` : picked.length ? `${facet.label} · ${picked.length}` : facet.label;
@@ -297,7 +297,7 @@ export function stepsToolbarHtml(steps, filters, slots, runs = 0) {
   const scopeTotal = visibleSteps(steps, { kind: filters.kind, move: filters.move, hidden: filters.hidden }).length;
   return `<div class="task-index-tools step-tools">
     <span class="step-segs" role="group" aria-label="Next move">${seg("next", "Up next")}${seg("you", "Next move: You")}${seg("agent", "Agent")}${seg("others", "Others")}${seg("flags", "Agent flags")}${seg("all", "All")}</span>
-    <label class="code-filter step-filter"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.search}</svg><input type="search" data-step-query placeholder="Filter steps" value="${escapeHtml(filters.q || "")}" spellcheck="false" autocomplete="off" aria-label="Filter steps: words to match, -word to leave out"><kbd aria-hidden="true">/</kbd></label>
+    <label class="code-filter step-filter">${glyph("search")}<input type="search" data-step-query placeholder="Filter steps" value="${escapeHtml(filters.q || "")}" spellcheck="false" autocomplete="off" aria-label="Filter steps: words to match, -word to leave out"><kbd aria-hidden="true">/</kbd></label>
     <span class="step-facets" role="group" aria-label="Filters">${facetNames(filters).map((name) => facetButtonHtml(name, filters)).join("")}</span>
     <span class="step-shown${narrowed ? " is-narrowed" : ""}">${narrowed ? `<span>${shown} of ${scopeTotal}</span><button type="button" class="step-clear" data-step-clear title="Clear the filter box and every menu">Clear</button>` : ""}</span>
     <span class="step-arrange"><select class="step-kind" data-step-group aria-label="Group">${Object.entries(GROUPS).map(([key, [label]]) => `<option value="${key}"${(filters.group || "none") === key ? " selected" : ""}>${key === "none" ? "Group: none" : `Group: ${label.toLowerCase()}`}</option>`).join("")}</select>
@@ -387,7 +387,7 @@ export function taskStepsHtml({ taskId = "", work, steps = [], actions = [], not
     const waiting = n.deps.filter((dep) => byId.get(dep)?.status !== "completed");
     const state = step?.running ? "running" : isSettled(n.status) || n.status === "waiting" ? n.status : waiting.length ? `after ${waiting.join(", ")}` : n.status === "active" ? "active" : n.ready ? "ready" : n.status;
     const notes = noteCount(n.id);
-    return `${notes ? `<span class="step-row-notes" title="${notes} ${notes === 1 ? "update" : "updates"}"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS["message-square"]}</svg>${notes}</span>` : ""}${escapeHtml(state)}`;
+    return `${notes ? `<span class="step-row-notes" title="${notes} ${notes === 1 ? "update" : "updates"}">${glyph("message-square")}${notes}</span>` : ""}${escapeHtml(state)}`;
   };
   const row = (n) => {
     const step = stepOf(n.id);
@@ -400,7 +400,7 @@ export function taskStepsHtml({ taskId = "", work, steps = [], actions = [], not
     const done = under.filter((n) => settled.has(n.id)).length;
     const open = under.length - done;
     const progress = `<span class="step-group-bar" style="--done: ${under.length ? Math.round((done / under.length) * 100) : 0}%" aria-hidden="true"></span>${[open && `${open} open`, done && `${done} done`].filter(Boolean).join(" · ")}`;
-    return `<button type="button" class="step-group-head${settled.has(top.id) ? " is-settled" : ""}" data-open-step="${escapeHtml(key(top))}" aria-label="${escapeHtml(`${top.id} group: ${open} open, ${done} done`)}"><span class="step-row-lead"><code class="step-row-id">${escapeHtml(top.id)}</code><span class="work-status-icon is-group"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS["list-tree"]}</svg></span></span><span class="step-group-title">${stepTitleHtml(top.title)}</span><span class="step-row-meta">${progress}</span></button>`;
+    return `<button type="button" class="step-group-head${settled.has(top.id) ? " is-settled" : ""}" data-open-step="${escapeHtml(key(top))}" aria-label="${escapeHtml(`${top.id} group: ${open} open, ${done} done`)}"><span class="step-row-lead"><code class="step-row-id">${escapeHtml(top.id)}</code><span class="work-status-icon is-group">${glyph("list-tree")}</span></span><span class="step-group-title">${stepTitleHtml(top.title)}</span><span class="step-row-meta">${progress}</span></button>`;
   };
   const layer = (name) => {
     const html = nodes.filter((n) => !n.parent).map((top) => {
@@ -414,7 +414,7 @@ export function taskStepsHtml({ taskId = "", work, steps = [], actions = [], not
   const counts = { you: count("you"), agent: count("agent"), others: count("others") };
   const settledRows = rows.filter((n) => settled.has(n.id)).length;
   const graph = tools ? `<button type="button" class="code-bar-button" popovertarget="task-steps-graph" style="anchor-name: --task-steps-graph" aria-expanded="false">Graph</button>
-    <div class="step-graph" id="task-steps-graph" popover style="position-anchor: --task-steps-graph" role="dialog" aria-label="Dependency graph"><header><strong>Dependency graph</strong><span>Prerequisite → dependent</span><button type="button" class="work-graph-expand" data-graph-expand aria-label="Expand dependency graph" title="Expand"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9"/></svg></button></header>${renderWorkGraph(work, actions, "steps", noteCount)}</div>` : "";
+    <div class="step-graph" id="task-steps-graph" popover style="position-anchor: --task-steps-graph" role="dialog" aria-label="Dependency graph"><header><strong>Dependency graph</strong><span>Prerequisite → dependent</span><button type="button" class="work-graph-expand" data-graph-expand aria-label="Expand dependency graph" title="Expand">${glyph("maximize-2")}</button></header>${renderWorkGraph(work, actions, "steps", noteCount)}</div>` : "";
   return `<div class="task-steps step-panel"${tools ? ' data-move-default="all"' : ""}>
     <div class="task-steps-tools">${stepToggleHtml(move, counts)}<span class="task-steps-spacer"></span>${graph}</div>
     ${stepStackHtml(move, Object.fromEntries(Object.keys(MOVE_FILTERS).map((name) => [name, layer(name)])))}
@@ -496,7 +496,7 @@ export const priorityHtml = (step) => noteLike(step) ? "" : `<div class="step-pr
 export function stepInspectorHtml(step, extra = "", context = {}) {
   if (!step) return `<p class="task-detail-empty">Select a step to see its draft, prompt or options.</p>`;
   const head = `<header class="task-detail-head"><div class="task-detail-badges"><button class="task-list-id" type="button" data-task-path="${escapeHtml(step.path)}">${escapeHtml(step.task)}</button><span class="step-id">${escapeHtml(step.id)}</span>${pill(step)}</div>
-      <span class="task-detail-buttons"><button class="task-detail-open" type="button" data-task-path="${escapeHtml(step.path)}">Workstream <span aria-hidden="true">→</span></button></span></header>
+      <span class="task-detail-buttons"><button class="task-detail-open" type="button" data-task-path="${escapeHtml(step.path)}">Workstream ${glyph("arrow-right", "inline-glyph")}</button></span></header>
     <h3>${inlineMarkdown(step.title.split(" — ")[0], step.path)}</h3>
     <p class="task-detail-meta"><span>${escapeHtml(kindLabel(step.kind))}</span><span>${step.size ? `Size ${escapeHtml(step.size)}` : "No size yet"}</span><span>${escapeHtml(step.status)}</span><span>${escapeHtml(step.taskTitle)}</span></p>
     ${priorityHtml(step)}`;

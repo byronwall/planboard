@@ -1,5 +1,5 @@
 import { escapeHtml, renderMarkdown } from "./markdown.js";
-import { GLYPHS } from "./icons.js";
+import { brandMark, glyph } from "./icons.js";
 import { agentApp, agentName as appName, config, escapeRegExp } from "./config.js";
 import { ago, altKey, avatar, planning, planningSection, ciBadge, copied, copyPrompt, fadeIn, heat, hideTip, icon, iconButton, isSummonKey, mentionPatterns, openPrOverlay, openWorktreeOverlay, showTip, sideFacts, sideHead, sideStatus, when } from "./code.js";
 import { announceClosed, createOverlay, setOverlayParams } from "./overlay.js";
@@ -28,28 +28,31 @@ let notify = () => {};
 // ---------- marks ----------
 
 const TYPE_ICONS = {
-  Initiative: [GLYPHS.layers, "initiative"],
-  Epic: [GLYPHS.zap, "epic"],
-  Story: [GLYPHS.bookmark, "story"],
-  Bug: [GLYPHS.bug, "bug"],
-  "Sub-task": [GLYPHS["square-stack"], "task"],
-  Task: [GLYPHS["square-check"], "task"],
+  Initiative: ["layers", "initiative"],
+  Epic: ["zap", "epic"],
+  Story: ["bookmark", "story"],
+  Bug: ["bug", "bug"],
+  "Sub-task": ["square-stack", "task"],
+  Task: ["square-check", "task"],
   // Linear: issues are one type, drawn as Linear draws them; projects read as epics
-  Issue: [GLYPHS.circle, "linear"],
-  "Sub-issue": [GLYPHS["circle-dot"], "linear"],
-  Project: [GLYPHS["layout-panel-left"], "project"],
+  Issue: ["circle", "linear"],
+  "Sub-issue": ["circle-dot", "linear"],
+  Project: ["layout-panel-left", "project"],
 };
 // GitHub issues draw as GitHub does: an open circle, a checked one once closed.
-const GITHUB_ICONS = { new: [GLYPHS["circle-dot"], "github"], done: [GLYPHS["circle-check"], "github-done"] };
+const GITHUB_ICONS = { new: ["circle-dot", "github"], done: ["circle-check", "github-done"] };
 const typeIcon = (issue) => {
-  const [path, tone] = issue.source === "github" ? GITHUB_ICONS[issue.category] || GITHUB_ICONS.new : TYPE_ICONS[issue.type] || TYPE_ICONS.Task;
-  return `<span class="issue-type issue-type-${tone}" data-tip="${escapeHtml(issue.type || "Issue")}" role="img" aria-label="${escapeHtml(issue.type)}"><svg class="code-icon" viewBox="0 0 24 24" aria-hidden="true">${path}</svg></span>`;
+  const [name, tone] = issue.source === "github" ? GITHUB_ICONS[issue.category] || GITHUB_ICONS.new : TYPE_ICONS[issue.type] || TYPE_ICONS.Task;
+  return `<span class="issue-type issue-type-${tone}" data-tip="${escapeHtml(issue.type || "Issue")}" role="img" aria-label="${escapeHtml(issue.type)}">${glyph(name, "code-icon")}</span>`;
 };
 const PRIORITY_LEGEND = "Priority: ⇈ urgent · ↑ high · = medium · ↓ low · blank when unset";
-const PRIORITY = { Highest: ["urgent", "M6 15l6-6 6 6M6 10l6-6 6 6"], Urgent: ["urgent", "M6 15l6-6 6 6M6 10l6-6 6 6"], High: ["high", "M6 15l6-6 6 6"], Medium: ["medium", "M6 10h12M6 14h12"], Low: ["low", "M6 9l6 6 6-6"], Lowest: ["low", "M6 9l6 6 6-6M6 4l6 6 6-6"] };
+const PRIORITY = {
+  Highest: ["urgent", "chevrons-up"], Urgent: ["urgent", "chevrons-up"], High: ["high", "chevron-up"],
+  Medium: ["medium", "equal"], Low: ["low", "chevron-down"], Lowest: ["low", "chevrons-down"],
+};
 const priorityIcon = (issue) => {
-  const [tone, path] = PRIORITY[issue.priority] || [];
-  return tone ? `<span class="issue-priority issue-priority-${tone}" data-tip="${escapeHtml(issue.priority)} priority" role="img" aria-label="${escapeHtml(issue.priority)} priority"><svg class="code-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${path}"/></svg></span>` : '<span class="issue-priority" aria-hidden="true"></span>';
+  const [tone, name] = PRIORITY[issue.priority] || [];
+  return tone ? `<span class="issue-priority issue-priority-${tone}" data-tip="${escapeHtml(issue.priority)} priority" role="img" aria-label="${escapeHtml(issue.priority)} priority">${glyph(name, "code-icon")}</span>` : '<span class="issue-priority" aria-hidden="true"></span>';
 };
 const isTriage = (issue) => issue.category === "new" && (issue.triage || ui.data.triage.statuses.includes(issue.status) || issue.labels.some((label) => ui.data.triage.labels.some((prefix) => label.startsWith(prefix))));
 const statusTag = (issue) => `<span class="code-tag issue-status issue-status-${isTriage(issue) && ui.data.triage.statuses.includes(issue.status) ? "triage" : issue.category}">${escapeHtml(issue.status)}</span>`;
@@ -57,7 +60,7 @@ const firstName = (person) => (person?.name || "").split(" ")[0];
 const personMark = (person, full = false, tip = person?.name) => person ? `<span class="code-side-person" data-tip="${escapeHtml(tip)}">${avatar(person.login || "", person.name, person.email)}<span class="issue-person-name">${escapeHtml(full ? person.name : firstName(person))}</span></span>` : '<span class="code-muted issue-person-name">Unassigned</span>';
 // List rows show who raised an issue beside who has it: the reporter's picture, an arrow, then the assignee. The
 // reporter slot keeps its width when empty so assignees line up down the column.
-const peopleMark = (issue) => `<span class="issue-people">${issue.reporter ? `<span class="issue-reporter" data-tip="Reported by ${escapeHtml(issue.reporter.name)}" role="img" aria-label="Reported by ${escapeHtml(issue.reporter.name)}">${avatar(issue.reporter.login || "", issue.reporter.name, issue.reporter.email)}</span>` : '<span class="issue-reporter"></span>'}<span class="issue-people-arrow" aria-hidden="true">${issue.reporter ? "→" : ""}</span>${personMark(issue.assignee, false, issue.assignee && `Assigned to ${issue.assignee.name}`)}</span>`;
+const peopleMark = (issue) => `<span class="issue-people">${issue.reporter ? `<span class="issue-reporter" data-tip="Reported by ${escapeHtml(issue.reporter.name)}" role="img" aria-label="Reported by ${escapeHtml(issue.reporter.name)}">${avatar(issue.reporter.login || "", issue.reporter.name, issue.reporter.email)}</span>` : '<span class="issue-reporter"></span>'}<span class="issue-people-arrow" aria-hidden="true">${issue.reporter ? glyph("arrow-right", "inline-glyph") : ""}</span>${personMark(issue.assignee, false, issue.assignee && `Assigned to ${issue.assignee.name}`)}</span>`;
 const isMine = (issue) => issue.source === "github" ? Boolean(ui.data.githubMe) && [issue.assignee?.login, issue.reporter?.login].includes(ui.data.githubMe) : Boolean(ui.data.me) && [issue.assignee?.email, issue.reporter?.email].includes(ui.data.me);
 // Linear keys are namespaced (`linear:MOD-12`) since a Jira project can share the prefix; the label is what shows.
 const label = (issue) => issue.label || issue.key;
@@ -169,7 +172,7 @@ function grouped(issues, row, columns) {
   }).join("");
   return `<table class="code-table issue-table">${tableHead(columns)}${sections}</table>`;
 }
-const PRIORITY_HEAD = `<span class="issue-priority-head" aria-label="Priority"><svg class="code-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="${PRIORITY.Urgent[1]}"/></svg></span>`;
+const PRIORITY_HEAD = `<span class="issue-priority-head" aria-label="Priority">${glyph(PRIORITY.Urgent[1], "code-icon")}</span>`;
 const COLUMNS = [["issue-col-priority", PRIORITY_HEAD], ["issue-col-key", "Issue"], ["code-col-main", "Title"], ["issue-col-status", "Status"], ["issue-col-person", "Assignee"], ["issue-col-code", "Code"], ["code-col-when", "Updated"]];
 // A column that would be blank, or the same, on every row stays out: GitHub issues carry no priority, a solo
 // repository has no assignees, and an all-open list needs no status.
@@ -205,7 +208,7 @@ function byProject(issues, columns) {
     const home = sorted[0].source === "github" ? sorted[0].url.replace(/\/issues\/\d+$/, "/issues") : "";
     const picked = sorted.filter((issue) => ui.selected.has(issue.key)).length;
     const pick = `<th class="issue-col-check"><input type="checkbox" data-issue-select-group="${escapeHtml(project)}" aria-label="Select every ${escapeHtml(project)} issue shown" ${picked === sorted.length ? "checked" : ""}${picked && picked < sorted.length ? " data-indeterminate" : ""}></th>`;
-    const head = `<tr class="code-group-row issue-project-row">${pick}<th colspan="${columns.length - 3}"><button type="button" class="issue-project-toggle" data-issue-collapse="${escapeHtml(project)}" aria-expanded="${!collapsed}"><svg class="code-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg><span class="issue-project-name">${escapeHtml(project)}</span><span class="issue-project-count">${[sorted.length - closed && `${sorted.length - closed} open`, closed && `${closed} closed`].filter(Boolean).join(" · ")}</span></button>${home ? `<a class="issue-project-link" href="${escapeHtml(home)}" target="_blank" rel="noreferrer" data-tip="${escapeHtml(project)} issues on GitHub">${icon("external")}</a>` : ""}</th><th class="code-col-when code-heat-${heat(latest)}" data-tip="Latest update in ${escapeHtml(project)}">${when(latest)}</th><th class="code-col-skills">${skillTrigger(sorted.map((issue) => issue.key), project)}</th></tr>`;
+    const head = `<tr class="code-group-row issue-project-row">${pick}<th colspan="${columns.length - 3}"><button type="button" class="issue-project-toggle" data-issue-collapse="${escapeHtml(project)}" aria-expanded="${!collapsed}">${glyph("chevron-right", "code-icon")}<span class="issue-project-name">${escapeHtml(project)}</span><span class="issue-project-count">${[sorted.length - closed && `${sorted.length - closed} open`, closed && `${closed} closed`].filter(Boolean).join(" · ")}</span></button>${home ? `<a class="issue-project-link" href="${escapeHtml(home)}" target="_blank" rel="noreferrer" data-tip="${escapeHtml(project)} issues on GitHub">${brandMark("github", "code-icon")}</a>` : ""}</th><th class="code-col-when code-heat-${heat(latest)}" data-tip="Latest update in ${escapeHtml(project)}">${when(latest)}</th><th class="code-col-skills">${skillTrigger(sorted.map((issue) => issue.key), project)}</th></tr>`;
     return { latest, html: `<tbody>${head}${collapsed ? "" : sorted.map((issue) => issueRow(issue, { columns, inGroup: true })).join("")}</tbody>` };
   }).sort((a, b) => b.latest.localeCompare(a.latest));
   return `<table class="code-table issue-table">${tableHead(columns)}${sections.map((section) => section.html).join("")}${quietRepos(issues, columns)}</table>`;
@@ -253,7 +256,7 @@ function epicRow(epic) {
   const expanded = ui.expanded.has(epic.key);
   const shown = children.filter(open).sort((a, b) => ({ indeterminate: 0, new: 1, done: 2 }[a.category] - { indeterminate: 0, new: 1, done: 2 }[b.category]) || byUpdated(a, b));
   const row = `<tr class="code-row issue-row issue-epic-row${epic.inScope ? "" : " is-context"}" data-issue-row="${escapeHtml(epic.key)}" aria-selected="${ui.sel === epic.key}">
-    <td class="issue-col-key"><span class="issue-key-cell"><button type="button" class="issue-chevron" data-issue-expand="${escapeHtml(epic.key)}" aria-expanded="${expanded}" aria-label="${expanded ? "Collapse" : "Expand"} ${escapeHtml(label(epic))}" ${children.length ? "" : "disabled"}><svg class="code-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="m9 6 6 6-6 6"/></svg></button>${typeIcon(epic)}${keyMark(epic)}</span></td>
+    <td class="issue-col-key"><span class="issue-key-cell"><button type="button" class="issue-chevron" data-issue-expand="${escapeHtml(epic.key)}" aria-expanded="${expanded}" aria-label="${expanded ? "Collapse" : "Expand"} ${escapeHtml(label(epic))}" ${children.length ? "" : "disabled"}>${glyph("chevron-right", "code-icon")}</button>${typeIcon(epic)}${keyMark(epic)}</span></td>
     <td class="code-col-main"><div class="code-pr-title">${escapeHtml(epic.summary)}</div></td>
     <td class="issue-col-progress">${progress(children)}</td>
     <td class="issue-col-confidence">${confidenceMark(epic)}</td>
@@ -380,7 +383,7 @@ function issueFacts(issue, overlay = false) {
     ["Labels", issue.labels.filter((label) => !aliases.includes(label.toUpperCase())).map((label) => `<span class="code-tag">${escapeHtml(label)}</span>`).join("")],
     ["Was", aliases.map((alias) => `<code>${escapeHtml(alias)}</code>`).join(" ")],
     [appName(), ui.data.skills?.length ? skillList(keys) : ""],
-    [trackerName(issue), `<span class="code-side-tools"><a class="code-icon-button" href="${escapeHtml(issueUrl(issue.key))}" target="_blank" rel="noreferrer" data-tip="Open in ${trackerName(issue)} (O)" aria-label="Open in ${trackerName(issue)}">${icon("external")}</a>${iconButton("copy", "Copy link (Y)", `data-issue-copy="${escapeHtml(issueUrl(issue.key))}"`)}${overlay ? "" : iconButton("expand", "Open overview (Enter)", `data-issue-open="${escapeHtml(issue.key)}"`)}</span>`],
+    [trackerName(issue), `<span class="code-side-tools"><a class="code-icon-button" href="${escapeHtml(issueUrl(issue.key))}" target="_blank" rel="noreferrer" data-tip="Open in ${trackerName(issue)} (O)" aria-label="Open in ${trackerName(issue)}">${brandMark(issue.source || "jira", "code-icon")}</a>${iconButton("copy", "Copy link (Y)", `data-issue-copy="${escapeHtml(issueUrl(issue.key))}"`)}${overlay ? "" : iconButton("expand", "Open overview (Enter)", `data-issue-open="${escapeHtml(issue.key)}"`)}</span>`],
   ]);
 }
 
@@ -719,7 +722,7 @@ function peoplePopover() {
   for (const issue of base().filter(open)) counts.set(personKey(issue), (counts.get(personKey(issue)) || 0) + 1);
   const query = ui.peopleQuery.toLowerCase();
   const rows = [...counts].filter(([name]) => (name || "unassigned").toLowerCase().includes(query)).sort((a, b) => b[1] - a[1]);
-  return `<label class="code-filter"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.search}</svg><input type="search" data-people-query placeholder="Find a person" value="${escapeHtml(ui.peopleQuery)}" spellcheck="false" autocomplete="off"></label><ul class="code-branch-list">${rows.map(([name, count]) => `<li><button type="button" class="issue-person-row" data-issue-person="${escapeHtml(name)}" aria-pressed="${ui.people.has(name)}">${name ? avatar("", name) : icon("person")}<span>${escapeHtml(name || "Unassigned")}</span><span class="code-count">${count}</span></button></li>`).join("")}</ul>${ui.people.size ? '<div class="code-branch-actions"><button type="button" class="code-bar-button" data-issue-people-clear>Everyone</button></div>' : ""}`;
+  return `<label class="code-filter">${glyph("search")}<input type="search" data-people-query placeholder="Find a person" value="${escapeHtml(ui.peopleQuery)}" spellcheck="false" autocomplete="off"></label><ul class="code-branch-list">${rows.map(([name, count]) => `<li><button type="button" class="issue-person-row" data-issue-person="${escapeHtml(name)}" aria-pressed="${ui.people.has(name)}">${name ? avatar("", name) : icon("person")}<span>${escapeHtml(name || "Unassigned")}</span><span class="code-count">${count}</span></button></li>`).join("")}</ul>${ui.people.size ? '<div class="code-branch-actions"><button type="button" class="code-bar-button" data-issue-people-clear>Everyone</button></div>' : ""}`;
 }
 
 function toolbar() {
@@ -750,7 +753,7 @@ function toolbar() {
   const repos = ui.data.githubRepos || [];
   const reach = repos.length && ui.tab === "all" ? `${new Set(scoped.filter(open).filter((issue) => issue.source === "github").map((issue) => issue.project)).size} of ${repos.length} tracked repos · ` : "";
   const synced = ui.data.syncing ? escapeHtml(ui.data.progress || "Syncing issues…") : `${reach}${ui.data.syncedAt ? `synced ${ago(ui.data.syncedAt)} ago` : "never synced"}`;
-  return `<div class="code-toolbar"><div class="code-toolbar-rows"><div class="code-toolbar-row">${tabs}<label class="code-filter"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.search}</svg><input type="search" data-issue-filter placeholder="Filter  (F)" value="${escapeHtml(ui.filter)}" spellcheck="false"></label><span class="code-spacer"></span><span class="code-muted issue-synced">${synced}</span>${iconButton("refresh", ui.data.syncing ? "Syncing issues…" : "Re-read every issue  (R)", `data-issue-refresh class="code-icon-button${ui.data.syncing ? " is-spinning" : ""}"`)}</div><div class="code-controls">${controls}${shared}${selection ? `<span class="code-spacer"></span>${selection}` : ""}</div></div></div>`;
+  return `<div class="code-toolbar"><div class="code-toolbar-rows"><div class="code-toolbar-row">${tabs}<label class="code-filter">${glyph("search")}<input type="search" data-issue-filter placeholder="Filter  (F)" value="${escapeHtml(ui.filter)}" spellcheck="false"></label><span class="code-spacer"></span><span class="code-muted issue-synced">${synced}</span>${iconButton("refresh", ui.data.syncing ? "Syncing issues…" : "Re-read every issue  (R)", `data-issue-refresh class="code-icon-button${ui.data.syncing ? " is-spinning" : ""}"`)}</div><div class="code-controls">${controls}${shared}${selection ? `<span class="code-spacer"></span>${selection}` : ""}</div></div></div>`;
 }
 
 const lastHtml = new WeakMap();

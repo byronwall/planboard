@@ -108,7 +108,7 @@ export function sessionKey(href) {
 // The small button beside a Codex or Claude chat link that opens its session analysis in Planboard.
 export function sessionButton(href) {
   const key = sessionKey(href);
-  return key ? `<button type="button" class="session-open" data-session-key="${escapeHtml(key)}" data-tip="Token use and tool calls" aria-label="Open token use and tool calls"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 16v-3M11 16V9M15 16v-5M19 16V6"/></svg></button>` : "";
+  return key ? `<button type="button" class="session-open" data-session-key="${escapeHtml(key)}" data-tip="Token use and tool calls" aria-label="Open token use and tool calls">${glyph("chart-column")}</button>` : "";
 }
 
 export function extractChatLinks(markdown = "") {
@@ -127,7 +127,7 @@ export function renderChatLinks(links = []) {
   if (!valid.length) return "";
   return `<span class="chat-links" aria-label="Related chats">${valid.map(link => {
     const provider = chatLink(link.href).provider;
-    return `<a class="chat-link" href="${escapeHtml(link.href)}" ${provider === "ChatGPT" ? 'target="_blank" rel="noreferrer"' : ""} title="${escapeHtml(link.label)}">${SERVICE_ICONS[{ Codex: "codex", "Claude Code": "claude", ChatGPT: "openai" }[provider]]}${escapeHtml(provider)} · ${escapeHtml(link.label)}&nbsp;<span aria-hidden="true">↗</span></a>${sessionButton(link.href)}`;
+    return `<a class="chat-link" href="${escapeHtml(link.href)}" ${provider === "ChatGPT" ? 'target="_blank" rel="noreferrer"' : ""} title="${escapeHtml(link.label)}">${SERVICE_ICONS[{ Codex: "codex", "Claude Code": "claude", ChatGPT: "openai" }[provider]]}${escapeHtml(provider)} · ${escapeHtml(link.label)}&nbsp;${glyph("external-link", "external-mark")}</a>${sessionButton(link.href)}`;
   }).join("")}</span>`;
 }
 
@@ -224,7 +224,7 @@ function clipLabel(label) {
 
 function externalLink(href, label) {
   const [shown, tip] = clipLabel(label);
-  return `<a class="markdown-external-link${isSlackLink(href) ? " slack-link" : ""}" href="${escapeHtml(href)}" target="_blank" rel="noreferrer"${tip}>${withIcon(serviceIcon(href), shown)}&#8288;<span class="external-mark" aria-hidden="true">↗</span><span class="sr-only"> (opens in a new tab)</span></a>&#8288;`;
+  return `<a class="markdown-external-link${isSlackLink(href) ? " slack-link" : ""}" href="${escapeHtml(href)}" target="_blank" rel="noreferrer"${tip}>${withIcon(serviceIcon(href), shown)}&#8288;${glyph("external-link", "external-mark")}<span class="sr-only"> (opens in a new tab)</span></a>&#8288;`;
 }
 
 function documentLink(link, label, className = "") {
@@ -485,14 +485,14 @@ export function inlineMarkdown(value, currentPath = "", bare = true) {
     if (link.kind === "document") {
       push(documentLink(link, label));
     } else if (link.kind === "app") {
-      push(`<a class="markdown-external-link" href="${escapeHtml(link.href)}">${label}&#8288;<span class="external-mark" aria-hidden="true">↗</span><span class="sr-only"> (opens in ${link.href.startsWith("claude:") ? "Claude" : "Codex"})</span></a>${sessionButton(link.href)}`);
+      push(`<a class="markdown-external-link" href="${escapeHtml(link.href)}">${label}&#8288;${glyph("external-link", "external-mark")}<span class="sr-only"> (opens in ${link.href.startsWith("claude:") ? "Claude" : "Codex"})</span></a>${sessionButton(link.href)}`);
     } else if (link.kind === "external") {
       push(externalLink(link.href, label));
     } else if (attachment?.kind === "asset") {
       push(attachment.path.endsWith(".draft")
         ? `<a class="markdown-asset-link" href="${escapeHtml(diagramHref(attachment.path))}" data-diagram-link="${escapeHtml(attachment.path)}">${label}</a>`
         : linkedImage(target, currentPath) ? `<a class="markdown-asset-link" href="${escapeHtml(assetHref(attachment.path))}" data-image-link="${escapeHtml(attachment.path)}" target="_blank" rel="noreferrer">${label}</a>`
-        : `<a class="markdown-asset-link" href="${escapeHtml(assetHref(attachment.path))}" target="_blank" rel="noreferrer">${label}&#8288;<span class="external-mark" aria-hidden="true">↗</span><span class="sr-only"> (opens in a new tab)</span></a>`);
+        : `<a class="markdown-asset-link" href="${escapeHtml(assetHref(attachment.path))}" target="_blank" rel="noreferrer">${label}&#8288;${glyph("external-link", "external-mark")}<span class="sr-only"> (opens in a new tab)</span></a>`);
     } else {
       push(`<span class="markdown-unavailable-link" title="This target is not available in Planboard">${label}</span>`);
     }

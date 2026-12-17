@@ -67,7 +67,7 @@ The server is TypeScript run by `node --experimental-strip-types`. There is no `
 | Keyboard shortcuts: every app-wide key and each page's own keys in one registry; the app-wide handler steps aside for a key the open page claims, the ? guide lists the open page's keys first, and `shortcuts.test.js` fails on a page key that takes an app-wide one without a `shadows` reason. Add or change a key here first | `public/shortcuts.js` (registry), `SHORTCUT_RUNS` and the keydown dispatcher in `public/app.js` |
 | Live updates keep the reader's place: `patchDocumentParts` in `app.js` redraws only the document sections (and dock) whose HTML changed and holds a changed section that has the selection; other pages' live redraws and polls wait for a selection to clear through `whenNotSelecting` | `public/selection-hold.js`, `patchDocumentParts` and `renderDocumentDock` in `public/app.js` |
 | Search and date helpers | `public/search.js`, `public/dates.js` |
-| Icons: Lucide glyphs and Simple Icons brand marks, vendored as path strings | `public/icons.js` |
+| Icons: Lucide glyphs, Simple Icons brand marks and OpenAI’s Codex mark | Add names to `scripts/icons.json` and run `npm run icons` (Node and tar). `scripts/icons.mjs` verifies pinned npm archives and `scripts/codex.svg`, regenerates `public/icons.js` and updates the manifest hash for offline tests |
 | Styles | `public/styles.css` |
 
 ## Commands

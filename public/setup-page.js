@@ -7,7 +7,7 @@
 import { escapeHtml, inlineMarkdown, renderMarkdown } from "./markdown.js";
 import { agentApp, agentName } from "./config.js";
 import { openNotePopover } from "./note-popover.js";
-import { GLYPHS, glyph } from "./icons.js";
+import { glyph } from "./icons.js";
 import { formatDateTime } from "./dates.js";
 
 let data = null;
@@ -315,9 +315,9 @@ function draw() {
     <div data-region="start">${startHtml()}</div>
     <div data-region="toolbar"><div class="code-toolbar"><div class="code-toolbar-row">
       <div class="code-segment code-tabs" data-region="tabs">${tabsHtml()}</div>
-      <label class="code-filter"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.search}</svg><input type="search" data-setup-filter placeholder="Filter every tab  (F)" aria-label="Filter every tab" value="${escapeHtml(ui.query)}" spellcheck="false" autocomplete="off"></label>
+      <label class="code-filter">${glyph("search")}<input type="search" data-setup-filter placeholder="Filter every tab  (F)" aria-label="Filter every tab" value="${escapeHtml(ui.query)}" spellcheck="false" autocomplete="off"></label>
       <span class="code-spacer"></span>
-      <button type="button" class="code-icon-button setup-recheck${loading ? " is-spinning" : ""}" data-setup-recheck data-tip="Run the integration checks again" aria-label="Recheck integrations"><svg class="code-icon" viewBox="0 0 24 24" aria-hidden="true">${GLYPHS["refresh-cw"]}</svg></button>
+      <button type="button" class="code-icon-button setup-recheck${loading ? " is-spinning" : ""}" data-setup-recheck data-tip="Run the integration checks again" aria-label="Recheck integrations">${glyph("refresh-cw", "code-icon")}</button>
     </div><div class="code-controls" data-region="controls">${controlsHtml()}</div></div></div>
     <div class="code-split setup-split"><div class="code-list setup-list" role="listbox" aria-label="${TABS[ui.tab]}" data-region="list"></div><aside class="code-detail setup-detail" data-region="detail" aria-live="polite"></aside></div>
   </section>`;
@@ -405,7 +405,7 @@ function openViewer() {
   let dialog = document.querySelector("dialog.setup-viewer");
   if (!dialog) {
     dialog = Object.assign(document.createElement("dialog"), { className: "setup-viewer" });
-    dialog.innerHTML = `<header><button type="button" class="code-icon-button" data-setup-close aria-label="Close" data-tip="Close  (Esc)"><svg class="code-icon" viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.x}</svg></button></header><div class="setup-viewer-body code-detail"></div>`;
+    dialog.innerHTML = `<header><button type="button" class="code-icon-button" data-setup-close aria-label="Close" data-tip="Close  (Esc)">${glyph("x", "code-icon")}</button></header><div class="setup-viewer-body code-detail"></div>`;
     dialog.addEventListener("click", (event) => { if (event.target === dialog || event.target.closest("[data-setup-close]")) dialog.close(); });
     document.body.append(dialog);
   }

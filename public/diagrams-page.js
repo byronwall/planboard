@@ -93,7 +93,7 @@ function listRow(diagram, group, query, ago, documents) {
 function groupHead(group, ago) {
   const { doc } = group;
   const task = doc?.task;
-  const folded = `<button class="diagram-fold" type="button" data-diagram-fold aria-label="Collapse or expand ${escapeHtml(group.label || group.key)}"></button>`;
+  const folded = `<button class="diagram-fold" type="button" data-diagram-fold aria-label="Collapse or expand ${escapeHtml(group.label || group.key)}">${glyph("chevron-down", "control-glyph")}</button>`;
   const name = group.by === "task" && task ? `${doc ? taskLink(doc, `<code>${escapeHtml(task.id)}</code>`) : `<code>${escapeHtml(task.id)}</code>`}<strong>${escapeHtml(task.title)}</strong>`
     : `<strong>${escapeHtml(group.by === "task" ? doc?.title || group.key : group.label)}</strong>`;
   const title = `<span class="diagram-group-title">${name}</span>`;

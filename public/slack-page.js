@@ -1,7 +1,7 @@
 import { escapeHtml, renderMarkdown, SERVICE_ICONS } from "./markdown.js";
 import { avatar, fadeIn, hideTip, icon, iconButton, planning, showTip, when } from "./code.js";
 import { emojify } from "./emoji.js";
-import { GLYPHS } from "./icons.js";
+import { glyph } from "./icons.js";
 import { slackItem } from "./chat-item.js";
 import { openSlackThread, rememberSlackTitle, slackLastRead, slackMarkdown } from "./slack.js";
 
@@ -58,7 +58,7 @@ function row(entry, inChannel) {
   const facts = [inChannel ? "" : `<span class="slack-row-channel">${escapeHtml(channelLabel(entry))}</span>`, fresh(entry) ? '<b class="slack-row-new">New replies</b>' : "", summary ? `${summary.replies ? `${summary.replies} ${summary.replies === 1 ? "reply" : "replies"}` : "no replies"}` : "not synced yet", summary?.people.length > 1 ? `${summary.people.length} people` : ""].filter(Boolean).join(" · ");
   const title = summary ? `<b>${escapeHtml(summary.author)}</b> ${escapeHtml(opener(entry))}` : `<span class="code-muted">Thread from ${new Date(Number(entry.thread) * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</span>`;
   return `<tr class="code-row slack-row${summary ? "" : " is-unsynced"}${fresh(entry) ? " is-new" : ""}" data-slack-row="${escapeHtml(entry.key)}" data-href="${escapeHtml(href)}" aria-selected="${ui.sel === entry.key}">
-    <td class="slack-col-star"><button type="button" class="code-icon-button slack-star${on ? " is-on" : ""}" data-slack-star aria-pressed="${on}" data-tip="${on ? "Remove from favorites" : "Add to favorites"} (S)"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.star}</svg></button></td>
+    <td class="slack-col-star"><button type="button" class="code-icon-button slack-star${on ? " is-on" : ""}" data-slack-star aria-pressed="${on}" data-tip="${on ? "Remove from favorites" : "Add to favorites"} (S)">${glyph("star")}</button></td>
     <td class="code-col-main"><div class="slack-row-title">${summary ? avatar("", summary.author, summary.email) : ""}<span>${title}</span></div><div class="code-sub slack-row-sub"><span class="code-muted">${facts}</span>${docs.length ? `<span class="slack-row-docs">${docs.slice(0, 4).map(docChip).join("")}${docs.length > 4 ? `<span class="code-muted">+${docs.length - 4}</span>` : ""}</span>` : ""}</div></td>
     <td class="code-col-when">${when(lastActive(entry))}</td></tr>`;
 }
@@ -71,7 +71,7 @@ function listBody() {
   const keys = favoriteKeys();
   const favorites = threads.filter((entry) => keys.has(entry.key) || starred(entry));
   const rest = threads.filter((entry) => !favorites.includes(entry));
-  const top = favorites.length ? section(`<svg class="slack-group-star" viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.star}</svg>Favorites`, favorites, false, ' class="slack-favorites"') : "";
+  const top = favorites.length ? section(`${glyph("star", "slack-group-star")}Favorites`, favorites, false, ' class="slack-favorites"') : "";
   if (ui.group === "channel") {
     const channels = new Map();
     for (const entry of rest) channels.set(channelLabel(entry), [...(channels.get(channelLabel(entry)) || []), entry]);
@@ -108,7 +108,7 @@ function toolbar() {
   const sync = ui.data.syncing;
   const status = sync ? `Syncing ${sync.done} of ${sync.total}…` : unread ? `${unread} not synced` : "All synced";
   const segment = `<div class="code-segment">${[["recent", "By activity"], ["channel", "By channel"]].map(([id, label]) => `<button type="button" data-slack-group="${id}" aria-pressed="${ui.group === id}">${label}</button>`).join("")}</div>`;
-  return `<div class="code-toolbar"><div class="code-toolbar-rows"><div class="code-toolbar-row"><label class="code-filter"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.search}</svg><input type="search" data-slack-filter placeholder="Filter  (F)" value="${escapeHtml(ui.filter)}" spellcheck="false"></label>${segment}<span class="code-spacer"></span><span class="code-muted slack-sync-status">${total} threads · ${status}</span>${iconButton("refresh", sync ? "Syncing…" : unread ? `Sync the ${unread} unread threads (R)` : "Sync every thread again (R)", `data-slack-sync class="code-icon-button${sync ? " is-spinning" : ""}"`)}</div></div></div>`;
+  return `<div class="code-toolbar"><div class="code-toolbar-rows"><div class="code-toolbar-row"><label class="code-filter">${glyph("search")}<input type="search" data-slack-filter placeholder="Filter  (F)" value="${escapeHtml(ui.filter)}" spellcheck="false"></label>${segment}<span class="code-spacer"></span><span class="code-muted slack-sync-status">${total} threads · ${status}</span>${iconButton("refresh", sync ? "Syncing…" : unread ? `Sync the ${unread} unread threads (R)` : "Sync every thread again (R)", `data-slack-sync class="code-icon-button${sync ? " is-spinning" : ""}"`)}</div></div></div>`;
 }
 
 function patch(region, html) {

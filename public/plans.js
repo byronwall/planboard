@@ -4,7 +4,7 @@ import { deckBadge } from "./diagrams-page.js";
 import { agentApp, agentName as appName } from "./config.js";
 import { termMatch } from "./search.js";
 import { ago, copied, fadeIn, hideTip, iconButton, isSummonKey, openPrOverlay, repoBadge, showTip, sideFacts, when, heat } from "./code.js";
-import { GLYPHS } from "./icons.js";
+import { glyph } from "./icons.js";
 import { planItem } from "./chat-item.js";
 import { announceClosed, createOverlay, setOverlayParams } from "./overlay.js";
 import { openNotePopover } from "./note-popover.js";
@@ -160,16 +160,12 @@ function progress(item) {
 // ---------- pieces ----------
 
 const STATUS_MARKS = {
-  planned: '<circle cx="8" cy="8" r="5"/>',
-  active: '<circle cx="8" cy="8" r="5" class="is-fill"/>',
-  paused: '<circle cx="8" cy="8" r="5"/><path d="M6.6 6v4M9.4 6v4"/>',
-  completed: '<circle cx="8" cy="8" r="5.5" class="is-fill"/><path class="is-knock" d="m5.6 8.2 1.7 1.7 3.2-3.5"/>',
-  cancelled: '<circle cx="8" cy="8" r="5"/><path d="m6.2 6.2 3.6 3.6M9.8 6.2l-3.6 3.6"/>',
-  invalid: '<path d="M8 2.5 14 13H2z"/><path d="M8 6.5v3M8 11.2v.3"/>',
+  planned: "circle", active: "circle-dot", paused: "circle-pause",
+  completed: "circle-check", cancelled: "circle-x", invalid: "triangle-alert",
 };
 function statusMark(item, withLabel = false) {
   const tip = item.error ? `Invalid map: ${item.error}` : `${item.status}${item.inferred ? ` (inferred: ${item.evidence})` : ""}`;
-  const mark = `<svg class="plan-mark plan-mark-${item.status}${item.inferred ? " is-inferred" : ""}" viewBox="0 0 16 16" aria-hidden="true">${STATUS_MARKS[item.status] || STATUS_MARKS.planned}</svg>`;
+  const mark = glyph(STATUS_MARKS[item.status] || STATUS_MARKS.planned, `plan-mark plan-mark-${item.status}${item.inferred ? " is-inferred" : ""}`);
   return withLabel
     ? `<span class="plan-status plan-status-${item.status}${item.inferred ? " is-inferred" : ""}" data-tip="${escapeHtml(tip)}">${mark}${escapeHtml(item.error ? "Invalid map" : item.status)}</span>`
     : `<span class="plan-status" data-tip="${escapeHtml(tip)}" role="img" aria-label="${escapeHtml(tip)}">${mark}</span>`;
@@ -714,7 +710,7 @@ function renderTabs(item) {
   const open = !tabs.some(([path]) => path === reader.doc) ? item.docs.find((doc) => doc.path === reader.doc)?.name || "" : "";
   const crumb = open ? `<span class="plan-reader-crumb" aria-current="page">${open.split("/").map((part, index, parts) => index === parts.length - 1 ? `<b>${escapeHtml(part.replace(/\.md$/i, ""))}</b>` : `<span>${escapeHtml(part)}</span>`).join("<i>/</i>")}</span>` : "";
   const files = others.length ? `<button type="button" class="plan-files-button" data-plan-files-menu aria-pressed="${Boolean(open)}" aria-haspopup="true" data-tip="Every other file in the folder">Files <span class="plan-reader-count">${others.length}</span><i class="plan-tree-caret" aria-hidden="true"></i></button>` : "";
-  box().querySelector('[data-o="tabs"]').innerHTML = `${reader.back.length ? `<button type="button" class="plan-reader-back" data-plan-back data-tip="Back (B)">← Back</button>` : ""}${tabs.map(([path, name, tip, count, state]) => `<button type="button" data-reader-doc="${escapeHtml(path)}" aria-pressed="${reader.doc === path}" data-tip="${escapeHtml(tip)}">${escapeHtml(name)}${count ? ` <span class="plan-reader-count">${count}</span>` : ""}${state ? ` <em class="plan-reader-state">${escapeHtml(state)}</em>` : ""}</button>`).join("")}${files}${crumb}`;
+  box().querySelector('[data-o="tabs"]').innerHTML = `${reader.back.length ? `<button type="button" class="plan-reader-back" data-plan-back data-tip="Back (B)">${glyph("arrow-left", "inline-glyph")} Back</button>` : ""}${tabs.map(([path, name, tip, count, state]) => `<button type="button" data-reader-doc="${escapeHtml(path)}" aria-pressed="${reader.doc === path}" data-tip="${escapeHtml(tip)}">${escapeHtml(name)}${count ? ` <span class="plan-reader-count">${count}</span>` : ""}${state ? ` <em class="plan-reader-state">${escapeHtml(state)}</em>` : ""}</button>`).join("")}${files}${crumb}`;
   const menu = box().querySelector('[data-o="files"]');
   menu.innerHTML = others.length ? `<ul class="plan-tree">${fileTree(item, reader.doc)}</ul>` : "";
   if (!others.length) menu.hidePopover?.();
@@ -908,7 +904,7 @@ function toolbarHtml() {
   const matching = all().filter(matchesQuery);
   const scopes = Object.fromEntries(Object.entries(SCOPES).map(([id, [label, test]]) => [id, `${label}${count(ps.data ? matching.filter(test).length : "…")}`]));
   const scanning = ps.loading || ps.data?.scanning;
-  return `<div class="code-toolbar"><div class="code-toolbar-row"><label class="code-filter"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.search}</svg><input type="search" data-plans-filter placeholder="Filter  (F)" value="${escapeHtml(page.query)}" spellcheck="false" autocomplete="off" aria-label="Filter initiatives"></label>${segment("data-plans-status", page.status, scopes)}<span class="code-group-pick"><span class="plan-group-label">Group</span>${segment("data-plans-group", page.group, GROUPS)}</span><span class="code-group-pick"><span class="plan-group-label">Sort</span>${segment("data-plans-sort", page.sort, SORTS)}</span>${iconButton("refresh", scanning ? "Reading initiatives and open PRs…" : "Rescan every repository  (R)", `data-plans-refresh class="code-icon-button${scanning ? " is-spinning" : ""}"`)}</div></div>`;
+  return `<div class="code-toolbar"><div class="code-toolbar-row"><label class="code-filter">${glyph("search")}<input type="search" data-plans-filter placeholder="Filter  (F)" value="${escapeHtml(page.query)}" spellcheck="false" autocomplete="off" aria-label="Filter initiatives"></label>${segment("data-plans-status", page.status, scopes)}<span class="code-group-pick"><span class="plan-group-label">Group</span>${segment("data-plans-group", page.group, GROUPS)}</span><span class="code-group-pick"><span class="plan-group-label">Sort</span>${segment("data-plans-sort", page.sort, SORTS)}</span>${iconButton("refresh", scanning ? "Reading initiatives and open PRs…" : "Rescan every repository  (R)", `data-plans-refresh class="code-icon-button${scanning ? " is-spinning" : ""}"`)}</div></div>`;
 }
 
 function rowHtml(item) {

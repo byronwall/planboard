@@ -2,7 +2,7 @@ import { waitsOnMyReview } from "./review-scope.js";
 import { contextScore, fuzzyChunks, searchDocuments, searchPrs, termMatch, textScore } from "./search.js";
 import { isSettled, renderActions, renderWorkGraph, workDiagnostics, workStatusIcon, workStatusLabel } from "./actions.js";
 import { applyLinkMetadata, collectLinks, documentFolder, metadataKey, mountReferenceRow, openDocumentFolder, renderDock, selectDocumentSort, selectDockSource, taskDocumentSequence, toggleDocumentNested, updateDocumentBrowser } from "./dock.js";
-import { GLYPHS } from "./icons.js";
+import { brandMark, glyph } from "./icons.js";
 import { enhanceTable } from "./table-viewer.js";
 import { savedTableFill, savedTableSize, sizeTableViewer, validTableSize } from "./table-size.js";
 import "./table-fit.js";
@@ -34,6 +34,12 @@ import { cachedPlans, loadPlans, openPlan, planChatItem, planForLink, planTitle,
 import { AGENTS, agentApp, agentName, config, issuesOn, referenceConfig, setConfig, setAgentApp, startView } from "./config.js";
 import { addDays, dateKey, localTodayKey, parseDateKey, startOfWeek, formatDateTime, relativeTime } from "./dates.js";
 import { dailyFile, dateOfPath, isTaskAsset, isTaskFile, taskFile, taskOfPath, taskRelative } from "./layout.js";
+
+// Static shell controls use the same SVGs as the pages they open.
+for (const slot of document.querySelectorAll("[data-glyph]")) slot.outerHTML = glyph(slot.dataset.glyph, slot.className || "glyph");
+for (const name of ["x", "arrow-right"]) {
+  document.documentElement.style.setProperty(`--mask-${name}`, `url("data:image/svg+xml,${encodeURIComponent(glyph(name))}")`);
+}
 
 const state = { documents: [], defaultPath: "", selectedPath: "", document: null, activeChunkId: "", openComposer: null, view: "document" };
 // The document a URL without `path` shows: today's plan, or the first document while today has none.
@@ -105,13 +111,13 @@ const imageViewerState = { showSource: defaultShowSource(), panels: storedPanels
 
 // Sonner-style toasts: stacked bottom-right above the history button, newest in front. Hovering fans the stack out
 // and pauses every timer; a fourth toast pushes the oldest out.
-const TOAST_GLYPHS = { success: GLYPHS["circle-check"], error: GLYPHS["circle-alert"], info: GLYPHS.info };
+const TOAST_GLYPHS = { success: "circle-check", error: "circle-alert", info: "info" };
 const toasts = [];
 function showNotice(message, error = false, { description = "", action = null, kind = error ? "error" : "success" } = {}) {
   const element = document.createElement("li");
   element.className = `toast toast-${kind}`;
   element.setAttribute("role", error ? "alert" : "status");
-  element.innerHTML = `<svg class="toast-icon" viewBox="0 0 24 24" aria-hidden="true">${TOAST_GLYPHS[kind]}</svg><div class="toast-text"><p class="toast-title"></p>${description ? '<p class="toast-description"></p>' : ""}</div>${action ? '<button type="button" class="toast-action"></button>' : ""}<button type="button" class="toast-close" aria-label="Dismiss"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.x}</svg></button>`;
+  element.innerHTML = `${glyph(TOAST_GLYPHS[kind], "toast-icon")}<div class="toast-text"><p class="toast-title"></p>${description ? '<p class="toast-description"></p>' : ""}</div>${action ? '<button type="button" class="toast-action"></button>' : ""}<button type="button" class="toast-close" aria-label="Dismiss">${glyph("x")}</button>`;
   element.querySelector(".toast-title").textContent = message;
   if (description) element.querySelector(".toast-description").textContent = description;
   const entry = { element, remaining: error ? 9000 : 6000, timer: 0, started: 0, height: 0 };
@@ -436,7 +442,7 @@ const CONTENT_KINDS = [["document", "file-text", "document"], ["diagram", "workf
 const contentCell = (doc) => {
   const parts = CONTENT_KINDS.map(([kind, glyph, noun]) => [contentCount(doc, kind), glyph, noun]);
   const label = parts.filter(([count]) => count).map(([count, , noun]) => `${count} ${noun}${count === 1 ? "" : "s"}`).join(", ") || "Nothing in its folder";
-  return `<span class="task-contents" aria-label="${label}" title="${label}">${parts.map(([count, glyph]) => `<span${count ? "" : ' class="is-none"'}><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS[glyph]}</svg>${count || ""}</span>`).join("")}</span>`;
+  return `<span class="task-contents" aria-label="${label}" title="${label}">${parts.map(([count, name]) => `<span${count ? "" : ' class="is-none"'}>${glyph(name)}${count || ""}</span>`).join("")}</span>`;
 };
 async function loadContentCounts() {
   contentCountsAsked = true;
@@ -595,7 +601,7 @@ function referenceLabel(path) {
 // The arrow keeps its slot when the column is not sorted, so sorting never shifts a header.
 function taskSortHeader(key, label, extra = "") {
   const active = taskSort.key === key;
-  return `<th scope="col" aria-sort="${active ? (taskSort.dir > 0 ? "ascending" : "descending") : "none"}" class="task-col-${key}"><button type="button" data-task-sort="${key}">${label}<span class="task-sort-arrow" aria-hidden="true">${active ? (taskSort.dir > 0 ? "↑" : "↓") : ""}</span></button>${extra}</th>`;
+  return `<th scope="col" aria-sort="${active ? (taskSort.dir > 0 ? "ascending" : "descending") : "none"}" class="task-col-${key}"><button type="button" data-task-sort="${key}">${label}<span class="task-sort-arrow" aria-hidden="true">${active ? glyph(taskSort.dir > 0 ? "arrow-up" : "arrow-down", "inline-glyph") : ""}</span></button>${extra}</th>`;
 }
 
 // One task's Activity cell: its strip across the range and how many touches that is; Updated, its last touch.
@@ -654,7 +660,7 @@ function renderTasksPage() {
     : "No unfinished tasks found.";
   // The inspector stays the same element across redraws (a live update, a sort, a filter), so it keeps its scroll;
   // only the list is drawn again.
-  const index = `<div class="task-index"><div class="task-index-tools"><label class="code-filter task-filter"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.search}</svg><input type="search" data-task-filter placeholder="Filter  (F)" value="${escapeHtml(taskQuery)}" spellcheck="false" autocomplete="off" aria-label="Filter tasks"></label><span class="code-group-pick"><span class="plan-group-label">Group</span><div class="code-segment">${segment}</div></span><span class="code-group-pick"><span class="plan-group-label">Activity</span><div class="code-segment">${ranges}</div></span><div class="code-segment" aria-label="Strip view">${views}</div>${touchedToggle}${settled ? `<label class="show-done" data-tip="Completed and deferred tasks, below the open ones"><input type="checkbox" data-show-done-tasks${showDoneTasks ? " checked" : ""}> Show ${settled} done</label>` : ""}</div>${tasks.length ? `<table class="task-table">
+  const index = `<div class="task-index"><div class="task-index-tools"><label class="code-filter task-filter">${glyph("search")}<input type="search" data-task-filter placeholder="Filter  (F)" value="${escapeHtml(taskQuery)}" spellcheck="false" autocomplete="off" aria-label="Filter tasks"></label><span class="code-group-pick"><span class="plan-group-label">Group</span><div class="code-segment">${segment}</div></span><span class="code-group-pick"><span class="plan-group-label">Activity</span><div class="code-segment">${ranges}</div></span><div class="code-segment" aria-label="Strip view">${views}</div>${touchedToggle}${settled ? `<label class="show-done" data-tip="Completed and deferred tasks, below the open ones"><input type="checkbox" data-show-done-tasks${showDoneTasks ? " checked" : ""}> Show ${settled} done</label>` : ""}</div>${tasks.length ? `<table class="task-table">
       <thead><tr>${taskSortHeader("status", `${glyph("circle-dot")}<span class="sr-only">Status</span>`)}${taskSortHeader("id", "ID")}${taskSortHeader("title", "Task")}${taskSortHeader("steps", "Steps")}${taskSortHeader("contents", "Contents")}${taskSortHeader("activity", "Activity", `<span class="task-strip-axis">${escapeHtml(from)} → ${escapeHtml(to)}</span>`)}${taskSortHeader("updated", "Updated")}</tr></thead>
       <tbody>${body}</tbody>
     </table>` : `<p class="task-empty">${empty}</p>`}</div>`;
@@ -754,13 +760,13 @@ function renderTaskDetail() {
   const meta = [task.project && `<span>${escapeHtml(task.project)}</span>`, `<span>Updated ${updatedCell(summary)}</span>`, task.tags.length && `<span class="task-detail-tags">${task.tags.map((tag) => `#${escapeHtml(tag)}`).join(" ")}</span>`].filter(Boolean).join("");
   const head = `<div class="task-detail-top"><header class="task-detail-head">
       <div class="task-detail-badges"><span class="task-list-id">${escapeHtml(task.id)}</span>${statusPill(task, summary.path)}</div>
-      <span class="task-detail-buttons"><button class="task-detail-open" type="button" data-task-path="${escapeHtml(summary.path)}">Open <span aria-hidden="true">→</span></button></span>
+      <span class="task-detail-buttons"><button class="task-detail-open" type="button" data-task-path="${escapeHtml(summary.path)}">Open ${glyph("arrow-right", "inline-glyph")}</button></span>
     </header>
     <h3>${escapeHtml(task.title)}</h3></div>
     ${task.summary ? `<p class="task-detail-summary">${escapeHtml(task.summary)}</p>` : ""}
     <p class="task-detail-meta">${meta}</p>`;
   // Chat links written in the task file are the lowest-value links here, so they wait behind a disclosure at the end.
-  const chats = task.chatLinks?.length ? `<details class="task-detail-chats"><summary>Chat links in the task file <span>${task.chatLinks.length}</span></summary>${renderChatLinks(task.chatLinks)}</details>` : "";
+  const chats = task.chatLinks?.length ? `<details class="task-detail-chats"><summary>${glyph("chevron-right", "inline-glyph")}Chat links in the task file <span>${task.chatLinks.length}</span></summary>${renderChatLinks(task.chatLinks)}</details>` : "";
   const html = `${head}${waitingSection(task, summary.path)}${taskDetailSteps(task)}${taskActivitySection(task)}${taskFilesSection(task, summary.path)}${taskReferencesSection(task)}${chats}`;
   if (taskDetailShown.path === summary.path && taskDetailShown.html === html && pane.firstChild) return;
   const same = taskDetailShown.path === summary.path;
@@ -988,7 +994,7 @@ function taskDetailSteps(task) {
   // One header line: who holds the open steps, then progress as a short bar and a fraction.
   const counts = stepCountsHtml(task.id) || "nothing open";
   return `<section class="task-detail-section task-detail-steps"><h4>Steps <span class="task-detail-steps-head">${counts}<i class="task-detail-bar" style="--done:${done / leaves.length}" data-tip="${done} of ${leaves.length} steps done"></i>${done}/${leaves.length}</span></h4>${stack}
-    ${open > shown ? `<button type="button" class="task-detail-more" data-open-step="${escapeHtml(task.id)}">All ${open} open steps →</button>` : ""}</section>`;
+    ${open > shown ? `<button type="button" class="task-detail-more" data-open-step="${escapeHtml(task.id)}">All ${open} open steps ${glyph("arrow-right", "inline-glyph")}</button>` : ""}</section>`;
 }
 
 elements.chunks.addEventListener("change", (event) => {
@@ -1413,8 +1419,8 @@ const COMPOSER_HINT = "<kbd>Enter</kbd> save note · <kbd>⌘</kbd><kbd>Enter</k
 function composerTemplate(target) {
   const hint = `<p class="composer-hint">${COMPOSER_HINT}</p>`;
   // Save note is the default (Enter): notes batch up under Up next. Opening a draft now is ⌘Enter.
-  const actions = (open) => `<footer class="composer-actions">${hint}<button class="cancel-button" type="button">Cancel</button><button class="copy-prompt-button" type="button" title="Copy the prompt" aria-label="Copy the prompt"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.copy}</svg></button><button class="send-button" type="submit" title="Open it in ${agentName()} now (⌘Enter)">${open}</button><button class="note-button" type="button" title="Save it for an agent thread: it waits under Up next (Enter)">Save note</button></footer>`;
-  const close = `<button class="popover-close" type="button" aria-label="Close dialog">×</button>`;
+  const actions = (open) => `<footer class="composer-actions">${hint}<button class="cancel-button" type="button">Cancel</button><button class="copy-prompt-button" type="button" title="Copy the prompt" aria-label="Copy the prompt">${glyph("copy")}</button><button class="send-button" type="submit" title="Open it in ${agentName()} now (⌘Enter)">${open}</button><button class="note-button" type="button" title="Save it for an agent thread: it waits under Up next (Enter)">Save note</button></footer>`;
+  const close = `<button class="popover-close" type="button" aria-label="Close dialog">${glyph("x", "control-glyph")}</button>`;
   const heading = (meta) => `<header class="composer-heading"><div><h3>${escapeHtml(target.title)}</h3>${meta ? `<p class="composer-meta">${meta}</p>` : ""}</div>${close}</header>`;
   if (target.scope === "work") {
     const { node, nodes, action, mode } = target;
@@ -1494,7 +1500,7 @@ async function attachComposerImages(files) {
   if (!strip || !images.length) return false;
   for (const file of images) {
     const url = await new Promise((resolve) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.readAsDataURL(file); });
-    strip.insertAdjacentHTML("beforeend", `<figure><img src="${url}" alt="Attached image"><button type="button" class="composer-image-remove" aria-label="Remove image" title="Remove image">×</button></figure>`);
+    strip.insertAdjacentHTML("beforeend", `<figure><img src="${url}" alt="Attached image"><button type="button" class="composer-image-remove" aria-label="Remove image" title="Remove image">${glyph("x", "control-glyph")}</button></figure>`);
   }
   strip.hidden = false;
   syncComposerDraftState();
@@ -1661,7 +1667,7 @@ function renderImageViewer() {
   const paging = count > 1 || deck;
   const stage = `<div class="image-viewer-stage" tabindex="0" aria-label="Zoomable image. Use arrow keys to browse, plus and minus to zoom, and zero to reset.">
         ${item.svg ? `<div class="image-viewer-main-image image-viewer-diagram" role="img" aria-label="${escapeHtml(item.alt)}">${item.svg}</div>` : item.html ? `<div class="image-viewer-main-image image-viewer-graph">${item.html}</div>` : `<img class="image-viewer-main-image" src="${escapeHtml(item.src)}" alt="${escapeHtml(item.alt)}" draggable="false">`}
-        ${paging ? `<button class="image-viewer-nav image-viewer-previous" type="button" data-image-action="previous" aria-label="${deck ? "Previous page" : "Previous image"}">←</button><button class="image-viewer-nav image-viewer-next" type="button" data-image-action="next" aria-label="${deck ? "Next page" : "Next image"}">→</button>` : ""}
+        ${paging ? `<button class="image-viewer-nav image-viewer-previous" type="button" data-image-action="previous" aria-label="${deck ? "Previous page" : "Previous image"}">${glyph("arrow-left", "control-glyph")}</button><button class="image-viewer-nav image-viewer-next" type="button" data-image-action="next" aria-label="${deck ? "Next page" : "Next image"}">${glyph("arrow-right", "control-glyph")}</button>` : ""}
       </div>`;
   const dimensions = item.width && item.height ? `${item.width} × ${item.height}` : "Loading dimensions…";
   elements.imageViewer.innerHTML = `<section class="image-viewer-shell">
@@ -1674,10 +1680,10 @@ function renderImageViewer() {
       <div class="image-viewer-controls" aria-label="Image controls">
         ${item.diagram && isDiffDiagram(item.source) ? panelsToggle(item) : ""}
         ${item.diagram ? `<button class="image-viewer-text" type="button" data-image-action="toggle-source" aria-pressed="${imageViewerState.showSource}" data-tip="Show the .draft source beside the drawing (S)">Source</button><button class="image-viewer-text" type="button" data-image-action="copy-png" data-tip="Copy the drawing as a PNG that carries its source (C)">Copy PNG</button><button class="image-viewer-text" type="button" data-image-action="report-diagram" data-tip="Report a bad drawing to draftably: opens its report page with this diagram, words hidden, to mark what is wrong (R)">Report</button>${isReadOnlyDiagram(item.diagram) ? "" : `<button class="image-viewer-text image-viewer-edit" type="button" data-image-action="edit-diagram" data-tip="Open ${escapeHtml(item.diagram.split("/").pop())} in the draftably editor; saves redraw here (E)">Edit</button>`}` : ""}
-        <button type="button" data-image-action="zoom-out" aria-label="Zoom out">−</button>
+        <button type="button" data-image-action="zoom-out" aria-label="Zoom out">${glyph("minus", "control-glyph")}</button>
         <button class="image-viewer-reset" type="button" data-image-action="reset" aria-label="Reset image to fit"><span data-image-zoom>Fit</span><span>Reset</span></button>
-        <button type="button" data-image-action="zoom-in" aria-label="Zoom in">+</button>
-        <button class="image-viewer-close" type="button" data-image-action="close" aria-label="Close image viewer">×</button>
+        <button type="button" data-image-action="zoom-in" aria-label="Zoom in">${glyph("plus", "control-glyph")}</button>
+        <button class="image-viewer-close" type="button" data-image-action="close" aria-label="Close image viewer">${glyph("x", "control-glyph")}</button>
       </div>
     </header>
     <div class="image-viewer-body${count === 1 ? " is-single" : ""}${source ? " has-source" : ""}">
@@ -1947,7 +1953,7 @@ function renderChunkNavigation() {
     <a class="chunk-jump" href="#${chunk.id}" data-chunk-id="${chunk.id}" ${chunk.id === activeChunk.id ? 'aria-current="location"' : ""} aria-label="Jump to ${escapeHtml(chunkTitle(doc, chunk))}">
       <span class="chunk-jump-index">${String(index + 1).padStart(2, "0")}</span>
       <strong>${escapeHtml(chunkTitle(doc, chunk))}</strong>
-      ${chunkOutlines.get(chunk.id)?.roots.length ? '<span class="chunk-jump-more" aria-hidden="true">›</span>' : ""}
+      ${chunkOutlines.get(chunk.id)?.roots.length ? glyph("chevron-right", "inline-glyph chunk-jump-more") : ""}
     </a>`).join("");
   const columns = [navigationColumn(doc.kind === "Plan" ? "Milestones" : "Contents", "", chunkLinks, "chunk-nav-root")];
 
@@ -1959,7 +1965,7 @@ function renderChunkNavigation() {
     const links = nodes.map((node) => `
       <a class="outline-jump" href="#${escapeHtml(node.anchor)}" data-outline-key="${node.key}" data-selected="${selectedKeys.has(node.key)}" aria-label="Jump to ${escapeHtml(node.title)}">
         <strong>${escapeHtml(node.title)}</strong>
-        ${canRevealChildren && node.children.length ? '<span aria-hidden="true">›</span>' : ""}
+        ${canRevealChildren && node.children.length ? glyph("chevron-right", "inline-glyph") : ""}
       </a>`).join("");
     columns.push(navigationColumn(parentTitle, "", links, `chunk-nav-depth-${depth}`));
     const selected = nodes.find((node) => selectedKeys.has(node.key));
@@ -2045,7 +2051,6 @@ function workUpdates(doc) {
 const workItemDialog = document.querySelector("#work-item-dialog");
 // "item" reads one item; "graph" shows the whole work stream with the item outlined. Sticky across opens; `&graph=1`.
 let workItemView = new URLSearchParams(location.search).get("graph") === "1" ? "graph" : "item";
-const glyph = (name) => `<svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS[name]}</svg>`;
 
 // A dated update reads as a titled note; its nested bullets become the note's own list.
 function workItemNote(entry, path = state.selectedPath) {
@@ -2296,9 +2301,9 @@ const workGraphActions = {
 };
 const workGraphKeys = { "-": "zoom-out", "_": "zoom-out", "=": "zoom-in", "+": "zoom-in", "0": "actual", f: "fit", c: "item" };
 const workGraphTools = `<div class="work-graph-tools" role="toolbar" aria-label="Graph zoom">
-  <button type="button" data-graph-action="zoom-out" title="Zoom out (−)" aria-label="Zoom out">−</button>
+  <button type="button" data-graph-action="zoom-out" title="Zoom out (−)" aria-label="Zoom out">${glyph("minus", "control-glyph")}</button>
   <button type="button" class="work-graph-zoom" data-graph-action="actual" title="Reset to 100% (0)" aria-label="Reset zoom to 100%"><span data-graph-zoom>100%</span></button>
-  <button type="button" data-graph-action="zoom-in" title="Zoom in (+)" aria-label="Zoom in">+</button>
+  <button type="button" data-graph-action="zoom-in" title="Zoom in (+)" aria-label="Zoom in">${glyph("plus", "control-glyph")}</button>
   <button type="button" data-graph-action="fit" title="Fit the whole graph (F)">Fit</button>
   <button type="button" data-graph-action="item" title="Center the open item (C)">Item</button>
 </div>`;
@@ -2670,11 +2675,11 @@ function documentStepper(doc) {
   const sequence = taskDocumentSequence(doc.path, state.documents);
   const index = sequence.findIndex((candidate) => candidate.path === doc.path);
   if (sequence.length < 2 || index < 0) return "";
-  const step = (direction, glyph, label, key) => {
+  const step = (direction, name, label, key) => {
     const target = sequence.at((index + direction) % sequence.length);
-    return `<button class="crumb doc-step" type="button" data-doc-step="${direction}" aria-label="${label} (${key}): ${escapeHtml(target.title)}">${glyph}</button>`;
+    return `<button class="crumb doc-step" type="button" data-doc-step="${direction}" aria-label="${label} (${key}): ${escapeHtml(target.title)}">${glyph(name, "inline-glyph")}</button>`;
   };
-  return `<span class="doc-stepper">${step(-1, "‹", "Previous document", "P")}<span>${index + 1} of ${sequence.length}</span>${step(1, "›", "Next document", "N")}</span>`;
+  return `<span class="doc-stepper">${step(-1, "chevron-left", "Previous document", "P")}<span>${index + 1} of ${sequence.length}</span>${step(1, "chevron-right", "Next document", "N")}</span>`;
 }
 function stepTaskDocument(direction) {
   const path = state.view === "document" && state.selectedPath;
@@ -3081,7 +3086,7 @@ function todayLeadHtml() {
     return "";
   }
   const { toggle, stack } = stepListHtml(stepsData.steps, { move: leadMove(), cap: LEAD_ROWS, withTask: true,
-    more: (move, count) => `<a class="today-lead-more" href="?view=steps${move === "you" ? "" : `&move=${move}`}" data-steps-page="${move}">All ${count} on Steps →</a>` });
+    more: (move, count) => `<a class="today-lead-more" href="?view=steps${move === "you" ? "" : `&move=${move}`}" data-steps-page="${move}">All ${count} on Steps ${glyph("arrow-right", "inline-glyph")}</a>` });
   return `<section class="today-lead step-panel" aria-label="Steps" data-move-default="you"><header class="today-lead-head"><h2>Steps</h2>${toggle}</header>${stack}</section>`;
 }
 
@@ -3142,7 +3147,7 @@ function renderStepsPage() {
 const stepsRoomForBoth = () => elements.chunks.clientWidth >= 1600;
 let stepsDetailClosed = false; // × or Esc on a wide screen keeps the inspector shut until a row is picked
 
-const stepDetailHtml = (step) => step ? `<button type="button" class="step-detail-close" data-step-close aria-label="Close the inspector" title="Close (Esc)">×</button>${stepInspectorHtml(step, "", stepContext())}` : "";
+const stepDetailHtml = (step) => step ? `<button type="button" class="step-detail-close" data-step-close aria-label="Close the inspector" title="Close (Esc)">${glyph("x", "control-glyph")}</button>${stepInspectorHtml(step, "", stepContext())}` : "";
 function selectStepRow(key) {
   selectedStep = key;
   stepsDetailClosed = !key;
@@ -3529,7 +3534,7 @@ async function checkViewerVersion() {
     : pageHead !== version.running ? ["Reload viewer", "This page loaded an older version than the server runs"] : [];
   updateButton.hidden = !label;
   if (!label) return;
-  updateButton.innerHTML = `<svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS["refresh-cw"]}</svg><span></span>`;
+  updateButton.innerHTML = `${glyph("refresh-cw")}<span></span>`;
   updateButton.querySelector("span").textContent = label;
   updateButton.title = title;
   updateButton.dataset.action = version.behind || version.running !== version.head ? "update" : "reload";
@@ -5140,24 +5145,29 @@ elements.shortcutsDialog.addEventListener("keydown", (event) => {
 let searchMatches = [];
 let searchIndex = 0;
 const SEARCH_ICONS = {
-  pr: GLYPHS["git-pull-request"],
-  task: GLYPHS["square-check"],
-  plan: GLYPHS["calendar"],
-  topic: GLYPHS["folder"],
-  reference: GLYPHS["book"],
-  file: GLYPHS["file-text"],
-  branch: GLYPHS["git-branch"],
-  code: GLYPHS["code"],
-  list: GLYPHS["list"],
-  issue: GLYPHS["circle-dot"],
-  initiative: GLYPHS["flag"],
-  server: GLYPHS["server"],
-  slack: GLYPHS["messages-square"],
-  chats: GLYPHS["bot-message-square"],
-  settings: GLYPHS.settings,
-  activity: GLYPHS.activity,
-  diagram: GLYPHS.workflow,
+  pr: "git-pull-request",
+  task: "square-check",
+  plan: "calendar",
+  topic: "folder",
+  reference: "book",
+  file: "file-text",
+  list: "list",
+  issue: "circle-dot",
+  initiative: "flag",
+  server: "server",
+  chats: "bot-message-square",
+  needs: "bell",
+  shortcuts: "keyboard",
+  commits: "git-commit-horizontal",
+  worktrees: "folder-git-2",
+  cleanup: "trash-2",
+  session: "chart-column",
+  settings: "settings",
+  activity: "activity",
+  diagram: "workflow",
 };
+
+const searchIcon = (key) => key === "slack" ? brandMark("slack", "search-brand") : glyph(SEARCH_ICONS[key]);
 
 function searchIconKey(doc) {
   if (doc.kind === "Task") return "task";
@@ -5178,7 +5188,7 @@ function highlightTerms(text, terms) {
 // One row for a document, PR, or page wherever the viewer lists them (⌘K, Recently viewed): icon tile, title,
 // a muted detail line, and a right-hand column. `attrs` carries the list's own role and data attributes.
 const resultRow = ({ attrs = "", icon, tone = icon, title, detail, side, tag = "div", className = "", marker }) =>
-  `<${tag} class="search-result ${className}" ${attrs}>${marker === undefined ? "" : `<span class="result-marker" aria-hidden="true">${marker}</span>`}<span class="search-icon is-${tone}"><svg viewBox="0 0 24 24" aria-hidden="true">${SEARCH_ICONS[icon]}</svg></span><strong>${title}</strong><small>${detail}</small><span class="search-kind">${side}</span></${tag}>`;
+  `<${tag} class="search-result ${className}" ${attrs}>${marker === undefined ? "" : `<span class="result-marker" aria-hidden="true">${marker}</span>`}<span class="search-icon is-${tone}">${searchIcon(icon)}</span><strong>${title}</strong><small>${detail}</small><span class="search-kind">${side}</span></${tag}>`;
 
 function docResult(doc, terms) {
   const icon = searchIconKey(doc);
@@ -5239,6 +5249,7 @@ function searchIssues(query, terms) {
 }
 
 // Every top-level page and Code tab, so ⌘K jumps straight to e.g. Pull requests.
+const codePageIcon = (tab) => !Object.hasOwn(CODE_TABS, tab) || tab === "prs" ? "pr" : tab;
 const PAGES = [
   { title: "Today", detail: "Today’s plan", icon: "plan", run: goToToday },
   { title: "Tasks", detail: "All tasks", icon: "task", run: () => showTasks() },
@@ -5246,12 +5257,12 @@ const PAGES = [
   ...Object.entries(LIBRARY_VIEWS).map(([view, { title, intro }]) => ({ title, detail: intro, icon: "reference", run: () => showLibrary(view) })),
   { title: "Diagrams", detail: "Every diagram in the workspace", icon: "diagram", run: () => showDiagrams() },
   { title: "Plans", detail: "Initiatives in tracked repositories", icon: "initiative", run: () => showPlans() },
-  { title: "Needs you", detail: "Agent decisions and review requests", icon: "chats", run: () => showNeeds() },
+  { title: "Needs you", detail: "Agent decisions and review requests", icon: "needs", run: () => showNeeds() },
   { title: "Chat Threads", detail: "Active and completed Codex and Claude threads", icon: "chats", run: showChatThreads },
   { title: "Setup", detail: "Integrations, settings and their setup helpers", icon: "settings", run: showSetup },
-  { title: "Keyboard shortcuts", detail: "Every key, for each page and overview (?)", icon: "list", run: () => openShortcutGuide() },
+  { title: "Keyboard shortcuts", detail: "Every key, for each page and overview (?)", icon: "shortcuts", run: () => openShortcutGuide() },
   { title: "Local servers", detail: "Dev servers the viewer started: URLs, output, restart, stop", icon: "server", run: () => openServers(showNotice) },
-  ...Object.entries(CODE_TABS).map(([tab, title]) => ({ title, detail: `Code · ${title}`, icon: tab === "prs" ? "pr" : tab === "commits" ? "branch" : "code", run: () => showCode({ tab: tab === "prs" ? "" : tab }) })),
+  ...Object.entries(CODE_TABS).map(([tab, title]) => ({ title, detail: `Code · ${title}`, icon: codePageIcon(tab), run: () => showCode({ tab: tab === "prs" ? "" : tab }) })),
   ...Object.entries(ISSUE_TABS).map(([tab, title]) => ({ title: tab === "all" ? "Issues" : `${title} issues`, detail: `Issues · ${title}`, icon: "issue", issues: true, run: () => showIssues({ tab: tab === "all" ? "" : tab }) })),
   { title: "Slack", detail: "Slack threads the planning documents link", icon: "slack", slack: true, run: () => showSlack() },
 ];
@@ -5501,7 +5512,7 @@ function showTableViewer(wrapper, size = "", fill = null) {
   copy.removeAttribute("class");
   dialog.dataset.tableSource = wrapper.dataset.tableSource;
   dialog.dataset.tableName = tableName(wrapper);
-  dialog.innerHTML = `<header class="viewer-dialog-heading"><h2 id="table-viewer-title">${escapeHtml(tableTitle(wrapper))} <span>${table.tBodies[0].rows.length} rows × ${table.tHead.rows[0].cells.length} columns</span></h2>${tools.outerHTML}<button type="button" data-dialog-close aria-label="Close table">×</button></header><div class="table-viewer-body markdown" tabindex="0">${copy.outerHTML}</div>`;
+  dialog.innerHTML = `<header class="viewer-dialog-heading"><h2 id="table-viewer-title">${escapeHtml(tableTitle(wrapper))} <span>${table.tBodies[0].rows.length} rows × ${table.tHead.rows[0].cells.length} columns</span></h2>${tools.outerHTML}<button type="button" data-dialog-close aria-label="Close table">${glyph("x", "control-glyph")}</button></header><div class="table-viewer-body markdown" tabindex="0">${copy.outerHTML}</div>`;
   if (!openViewerDialog(dialog, { stack: true })) return;
   const columns = enhanceTable(dialog, tableCellText);
   const mode = validTableSize(size) ? size : savedTableSize();
@@ -5772,7 +5783,7 @@ const statusMenu = document.querySelector("#status-menu");
 function openStatusMenu(path, status, x, y) {
   // Waiting picks when to look again; on a waiting task the same buttons push the check-in out.
   const checkIns = `<div class="status-menu-checkins" role="group" aria-label="Check in after">${[[3, "3d"], [7, "1w"], [14, "2w"], [28, "4w"]].map(([days, label]) => `<button type="button" role="menuitem" data-set-status="waiting" data-days="${days}" data-path="${escapeHtml(path)}" title="Waiting, check in ${escapeHtml(formatDate(dateKey(addDays(parseDateKey(localTodayKey()), days))))}">${label}</button>`).join("")}</div>`;
-  statusMenu.innerHTML = Object.entries(TASK_STATUS_LABELS).map(([value, label]) => `<button type="button" role="menuitemradio" aria-checked="${value === status}" data-set-status="${value}" data-path="${escapeHtml(path)}"><span class="task-status task-status-${value}">${label}</span></button>${value === "waiting" ? checkIns : ""}`).join("");
+  statusMenu.innerHTML = Object.entries(TASK_STATUS_LABELS).map(([value, label]) => `<button type="button" role="menuitemradio" aria-checked="${value === status}" data-set-status="${value}" data-path="${escapeHtml(path)}"><span class="task-status task-status-${value}">${label}</span>${value === status ? glyph("check", "inline-glyph") : ""}</button>${value === "waiting" ? checkIns : ""}`).join("");
   statusMenu.showPopover();
   statusMenu.style.left = `${Math.min(x, innerWidth - statusMenu.offsetWidth - 8)}px`;
   statusMenu.style.top = `${Math.min(y, innerHeight - statusMenu.offsetHeight - 8)}px`;
@@ -5844,7 +5855,7 @@ const OVERLAYS = [
   { param: "wt", extra: ["file", "scope"],
     chat: (path) => worktreeItem({ path, branch: document.querySelector(".code-diff[open] .code-diff-title h3")?.textContent.trim() || "" }),
     open: (params) => openWorktreeOverlay(params.get("wt"), params.get("file") || "", params.get("scope") || ""),
-    result: (params) => ({ icon: "branch", title: escapeHtml(params.get("wt").split("/").pop()), detail: escapeHtml(params.get("wt").replace(/^\/Users\/[^/]+/, "~")), side: "Worktree" }),
+    result: (params) => ({ icon: "worktrees", title: escapeHtml(params.get("wt").split("/").pop()), detail: escapeHtml(params.get("wt").replace(/^\/Users\/[^/]+/, "~")), side: "Worktree" }),
     closed: (params) => ["worktree overview", params.get("wt").split("/").pop()] },
   { param: "issue",
     chat: (key) => issueChatItem(key) || issueItem(cachedIssues()?.issues?.find((candidate) => candidate.key === key)) || { kind: "issue", title: key.replace(/^linear:/, ""), ref: key.replace(/^linear:/, "") },
@@ -5860,7 +5871,7 @@ const OVERLAYS = [
     // On the Diagrams page the cards arrive with the list, so the viewer waits for them and opens with all of them.
     extra: ["page"],
     open: (params) => { if (state.view === "diagrams" && !state.diagrams) pendingDiagram = [params.get("diagram"), params.get("page") || ""]; else openDiagram(params.get("diagram"), null, params.get("page") || ""); },
-    result: (params) => ({ icon: "file", title: escapeHtml(params.get("diagram").split("/").pop()), detail: escapeHtml(params.get("diagram")), side: "Diagram" }),
+    result: (params) => ({ icon: "diagram", title: escapeHtml(params.get("diagram").split("/").pop()), detail: escapeHtml(params.get("diagram")), side: "Diagram" }),
     closed: (params) => ["diagram", params.get("diagram").split("/").pop()] },
   { param: "plan", extra: ["doc"],
     chat: (plan) => planChatItem(plan) || { kind: "initiative", title: planTitle(plan) || plan.split("/").pop(), ref: plan },
@@ -5871,7 +5882,7 @@ const OVERLAYS = [
 OVERLAYS.push({ param: "session", extra: ["session-tab", "session-agent", "session-pick"],
   chat: (id) => sessionItem(id, document.querySelector(".session-overview[open] h3")?.textContent.trim().replace(/^Loading.*/, "") || ""),
   open: (params) => openSession(params.get("session"), { tab: params.get("session-tab") || "", agent: params.get("session-agent") || "", pick: params.get("session-pick") || "" }),
-  result: (params) => ({ icon: "chats", title: escapeHtml(document.querySelector(".session-overview[open] h3")?.textContent || params.get("session")), detail: "Session analysis", side: "Session" }),
+  result: (params) => ({ icon: "session", title: escapeHtml(document.querySelector(".session-overview[open] h3")?.textContent || params.get("session")), detail: "Session analysis", side: "Session" }),
   closed: (params) => ["session analysis", document.querySelector(".session-overview h3")?.textContent || params.get("session")] });
 // A chart button beside a Codex or Claude chat (a link in a document, a Chat Threads row) opens its session analysis.
 document.addEventListener("click", (event) => {
@@ -5949,14 +5960,13 @@ function renderFavorites() {
   favoritesNav.hidden = !favorites.length;
   favoritesNav.innerHTML = `<h2 class="group-label">Favorites</h2>${favorites.map((favorite) => {
     const { icon, tone, title } = visitResult(favorite.href);
-    return `<a class="document-link favorite-link" href="${escapeHtml(favorite.href)}" data-visit-href="${escapeHtml(favorite.href)}" aria-current="false"><span class="search-icon is-${tone || icon}"><svg viewBox="0 0 24 24" aria-hidden="true">${SEARCH_ICONS[icon]}</svg></span><strong>${title}</strong></a>`;
+    return `<a class="document-link favorite-link" href="${escapeHtml(favorite.href)}" data-visit-href="${escapeHtml(favorite.href)}" aria-current="false"><span class="search-icon is-${tone || icon}">${searchIcon(icon)}</span><strong>${title}</strong></a>`;
   }).join("")}`;
   for (const link of favoritesNav.querySelectorAll("strong")) link.parentElement.title = link.textContent;
   syncRailCurrent();
   const on = favorites.some((favorite) => favorite.key === current);
   favoriteStar.setAttribute("aria-pressed", String(on));
   favoriteStar.setAttribute("aria-label", `${on ? "Remove from favorites" : "Favorite"} (${modKey}D)`);
-  favoriteStar.querySelector("svg").innerHTML = GLYPHS.star;
   refreshSlackPage();
   refreshSlackStars();
 }
@@ -5990,11 +6000,11 @@ function visitResult(href) {
   const view = params.get("view");
   const doc = (path) => state.documents.find((candidate) => candidate.path === path);
   const page = (icon, title, detail) => ({ icon, title: escapeHtml(title), detail: escapeHtml(detail), side: "Page" });
-  if (view === "tasks") return doc(taskFile(params.get("task"))) ? docResult(doc(taskFile(params.get("task"))), []) : page("list", "Tasks", "Every task by status");
-  if (view === "code") return page("code", "Code", CODE_TABS[params.get("tab") || "prs"] || "Pull requests");
+  if (view === "tasks") return doc(taskFile(params.get("task"))) ? docResult(doc(taskFile(params.get("task"))), []) : page("task", "Tasks", "Every task by status");
+  if (view === "code") return page(codePageIcon(params.get("tab")), "Code", CODE_TABS[params.get("tab") || "prs"] || "Pull requests");
   if (view === "plans") return page("initiative", "Plans", "Initiatives by repo and status");
   if (view === "issues") return page("issue", "Issues", ISSUE_TABS[params.get("tab") || "all"] || "All");
-  if (view === "needs") return page("chats", "Needs you", "Agent decisions and review requests");
+  if (view === "needs") return page("needs", "Needs you", "Agent decisions and review requests");
   if (view === "chat-threads") return page("chats", "Chat Threads", "Codex and Claude");
   if (view === "setup") return page("settings", "Setup", "Integrations and settings");
   if (view === "slack") return page("slack", "Slack", "Linked threads");
@@ -6071,7 +6081,7 @@ historyMenu.addEventListener("beforetoggle", (event) => {
   historyMenu.style.height = "";
   const empty = (title, text) => `<div class="search-empty"><strong>${title}</strong><span>${text}</span></div>`;
   const tabs = [["viewed", "Recently viewed"], ["changed", "Recently changed"]].map(([tab, label]) => `<button type="button" role="tab" tabindex="-1" data-history-tab="${tab}" aria-selected="${tab === "viewed"}">${label}<span class="history-tab-count"></span></button>`).join("");
-  historyMenu.innerHTML = `<label class="search-field history-filter"><svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS.search}</svg><span class="sr-only">Filter recent places</span><input type="search" placeholder="Type to filter…" autocomplete="off" spellcheck="false"><kbd aria-hidden="true">Esc</kbd></label><section class="history-here-wrap" aria-label="You are here"><div class="search-section">You are here</div>${here}</section><div class="history-switch" data-history-switch><span role="tablist" aria-label="Recent places">${tabs}</span><span class="history-switch-key"><kbd>Tab</kbd> switch</span></div><div class="search-results" role="listbox" aria-label="Recently viewed" data-history-list="viewed">${rows.join("") || empty("Nothing yet", "Pages, PRs and worktrees you open will appear here.")}</div><div class="search-results" role="listbox" aria-label="Recently changed" data-history-list="changed" hidden>${changeRows.join("") || empty("No changes yet", "Documents edited outside the viewer will appear here.")}</div><footer class="viewer-dialog-footer search-footer"><span><kbd>↑</kbd><kbd>↓</kbd> select <kbd>↵</kbd> open <kbd>1</kbd>–<kbd>9</kbd> jump <kbd>Esc</kbd> close</span></footer>`;
+  historyMenu.innerHTML = `<label class="search-field history-filter">${glyph("search")}<span class="sr-only">Filter recent places</span><input type="search" placeholder="Type to filter…" autocomplete="off" spellcheck="false"><kbd aria-hidden="true">Esc</kbd></label><section class="history-here-wrap" aria-label="You are here"><div class="search-section">You are here</div>${here}</section><div class="history-switch" data-history-switch><span role="tablist" aria-label="Recent places">${tabs}</span><span class="history-switch-key"><kbd>Tab</kbd> switch</span></div><div class="search-results" role="listbox" aria-label="Recently viewed" data-history-list="viewed">${rows.join("") || empty("Nothing yet", "Pages, PRs and worktrees you open will appear here.")}</div><div class="search-results" role="listbox" aria-label="Recently changed" data-history-list="changed" hidden>${changeRows.join("") || empty("No changes yet", "Documents edited outside the viewer will appear here.")}</div><footer class="viewer-dialog-footer search-footer"><span><kbd>↑</kbd><kbd>↓</kbd> select <kbd>↵</kbd> open <kbd>1</kbd>–<kbd>9</kbd> jump <kbd>Esc</kbd> close</span></footer>`;
 });
 // Every word must appear in the row's title or detail; the 1–9 markers renumber over what's left. The filter covers
 // both tabs, so each tab's count says whether the other one has matches.

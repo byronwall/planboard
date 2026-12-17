@@ -207,10 +207,10 @@ export function applyLinkMetadata(root, metadata) {
   for (const link of root.querySelectorAll("a.markdown-external-link")) {
     const meta = metadata[metadataKey(link.href)];
     if (!meta) continue;
-    // The hover card in app.js reads these; the visible label minus the ↗ mark is its first line.
+    // The hover card in app.js reads these; the visible label is its first line.
     link.dataset.meta = JSON.stringify(meta);
     link.dataset.tone = meta.tone || ""; // colors merged/closed/draft references so state reads without opening them
-    link.dataset.tip ||= link.textContent.replace(/\u2060/g, "").replace(/\s*↗[\s\S]*$/, "").trim();
+    link.dataset.tip ||= link.textContent.replace(/\u2060/g, "").replace(/\s*\(opens in [^)]*\)$/, "").trim();
   }
 }
 
@@ -277,8 +277,8 @@ export function collectLinks(root, documents, selfPath = "", selector = ".chunk-
 const shownPath = (path) => escapeHtml(path).replaceAll("-", "\u2011").replaceAll("/", "/<wbr>");
 function linkRow(item, icon = "") {
   const body = `<span class="dock-link-label">${icon ? `<span class="dock-link-icon">${icon}</span>` : ""}${escapeHtml(item.label || "")}</span><span class="dock-link-detail${item.placeholder ? " is-placeholder" : ""}">${escapeHtml(item.detail || "")}${item.where ? `<span class="dock-link-path">${shownPath(item.where)}</span>` : ""}</span><span class="dock-link-state">${escapeHtml(item.state || "")}</span>`;
-  if (item.path) return `<a class="markdown-document-link dock-link${item.status ? ` task-status-ink-${item.status}` : ""}"${item.current ? ' aria-current="page"' : ""} href="?${new URLSearchParams({ path: item.path })}" data-document-path="${escapeHtml(item.path)}" data-document-anchor="">${body}<span class="dock-link-out" aria-hidden="true">→</span></a>`;
-  return `<a class="dock-link${item.slack ? " slack-link" : ""}" href="${escapeHtml(item.href)}"${item.external ? ' target="_blank" rel="noreferrer"' : ""}${item.metaKey ? ` data-meta-key="${escapeHtml(item.metaKey)}"` : ""} title="${escapeHtml(item.href)}">${body}<span class="dock-link-out" aria-hidden="true">↗</span></a>`;
+  if (item.path) return `<a class="markdown-document-link dock-link${item.status ? ` task-status-ink-${item.status}` : ""}"${item.current ? ' aria-current="page"' : ""} href="?${new URLSearchParams({ path: item.path })}" data-document-path="${escapeHtml(item.path)}" data-document-anchor="">${body}${glyph("arrow-right", "dock-link-out")}</a>`;
+  return `<a class="dock-link${item.slack ? " slack-link" : ""}" href="${escapeHtml(item.href)}"${item.external ? ' target="_blank" rel="noreferrer"' : ""}${item.metaKey ? ` data-meta-key="${escapeHtml(item.metaKey)}"` : ""} title="${escapeHtml(item.href)}">${body}${glyph("external-link", "dock-link-out")}</a>`;
 }
 
 // A list without any label or icon drops the label column instead of indenting every title by an empty one.
@@ -383,7 +383,7 @@ function documentRow(sub, currentPath, sort, { folder = "", showPath = false, te
     + `<span class="dock-link-icon">${ICONS.doc}</span>`
     + `<span class="dock-link-detail">${where ? `<span class="dock-doc-path">${marked(`${where}/`, terms)}</span>` : ""}${marked(sub.title, terms).replace(/`([^`]+)`/g, "<code>$1</code>")}${sections.length ? `<span class="dock-doc-sections">${sections.map(escapeHtml).join('<span aria-hidden="true"> · </span>')}</span>` : ""}</span>`
     + `<span class="dock-doc-facts${sections.length ? "" : " is-inline"}"><span>${size}</span>${time ? `<time datetime="${new Date(time).toISOString()}">${label}</time>` : ""}</span>`
-    + `<span class="dock-link-out" aria-hidden="true">→</span></a>`;
+    + `${glyph("arrow-right", "dock-link-out")}</a>`;
 }
 
 function folderRow(entry) {
@@ -391,7 +391,7 @@ function folderRow(entry) {
     + `<span class="dock-link-icon">${ICONS.folder}</span>`
     + `<span class="dock-link-detail"><span class="dock-folder-name">${escapeHtml(entry.name)}/</span><span class="dock-folder-count">${plural(entry.count, "file")}${entry.folders ? ` · ${plural(entry.folders, "folder")}` : ""}</span></span>`
     + `<span class="dock-doc-facts">${entry.latest ? `<time datetime="${new Date(entry.latest).toISOString()}">${whenLabel(entry.latest)}</time>` : ""}</span>`
-    + `<span class="dock-link-out" aria-hidden="true">›</span></button>`;
+    + `${glyph("chevron-right", "dock-link-out")}</button>`;
 }
 
 const ORDER = {
@@ -593,7 +593,7 @@ export function renderDock({ doc, documents, links, body, steps = "", diagrams =
     // With a work breakdown the panel is the task's Steps list; without one, its next actions.
     const content = hasWork && steps ? steps : actions ? body(actions) : '<p class="dock-empty">No next actions recorded.</p>';
     add("work", label, hasWork ? progressRing(doneLeaves, leaves.length) : ICONS.actions, hasWork ? `${doneLeaves}/${leaves.length}` : `${readyActions || listed.length}`, hasWork ? "Steps" : actions.title, meta, content, hasWork ? work.id : actions.id);
-    if (hasWork) items.at(-1).tools = `<button type="button" class="doc-dock-jump" data-work-item="${escapeHtml(start.id)}" title="Open the work items at ${escapeHtml(start.id)}">Work items <span aria-hidden="true">→</span></button>`;
+    if (hasWork) items.at(-1).tools = `<button type="button" class="doc-dock-jump" data-work-item="${escapeHtml(start.id)}" title="Open the work items at ${escapeHtml(start.id)}">Work items ${glyph("arrow-right", "inline-glyph")}</button>`;
   }
   const entries = updates && parseUpdates(updates.markdown).entries;
   const latest = entries?.[0]?.date;
@@ -616,7 +616,7 @@ export function renderDock({ doc, documents, links, body, steps = "", diagrams =
     <span class="doc-dock-title" aria-hidden="true">${escapeHtml(doc.task ? `${doc.task.id} · ${doc.title}` : doc.title)}</span>
     <div class="doc-dock-buttons" role="toolbar" aria-label="Document overview"><button type="button" class="doc-dock-button doc-dock-draft" data-dock-draft aria-haspopup="dialog" aria-controls="handoff-popover" aria-expanded="false" title="Open an agent draft for ${escapeHtml(doc.path)}"><span class="doc-dock-icon">${ICONS.draft}</span><span class="doc-dock-label">Draft</span></button><span class="doc-dock-divider" aria-hidden="true"></span>${items.map((item) => `<button type="button" class="doc-dock-button" ${item.workItem ? `data-work-item="${escapeHtml(item.workItem)}" aria-haspopup="dialog" aria-controls="work-item-dialog"` : `popovertarget="dock-${item.key}" aria-expanded="false" style="anchor-name: --dock-${item.key}"`} title="${escapeHtml(item.meta)}"><span class="doc-dock-icon">${item.icon}</span><span class="doc-dock-label">${escapeHtml(item.label)}</span>${item.badge && item.badge !== "0" ? `<span class="doc-dock-badge">${escapeHtml(item.badge)}</span>` : ""}</button>`).join("")}</div>${refs}
   </div>${items.filter((item) => !item.workItem).map((item) => `<div class="doc-dock-panel doc-dock-panel-${item.key}" id="dock-${item.key}" popover style="position-anchor: --dock-${item.key}" role="dialog" aria-label="${escapeHtml(item.title)}">
-    ${item.bare ? "" : `<header class="doc-dock-panel-header"><span class="doc-dock-icon">${item.icon}</span><div class="doc-dock-panel-title"><h2>${escapeHtml(item.title)}</h2><p>${escapeHtml(item.meta)}</p></div>${item.tools || ""}${item.jump ? `<button type="button" class="doc-dock-jump" data-dock-jump="${escapeHtml(item.jump)}">Go to section <span aria-hidden="true">↓</span></button>` : ""}</header>`}
+    ${item.bare ? "" : `<header class="doc-dock-panel-header"><span class="doc-dock-icon">${item.icon}</span><div class="doc-dock-panel-title"><h2>${escapeHtml(item.title)}</h2><p>${escapeHtml(item.meta)}</p></div>${item.tools || ""}${item.jump ? `<button type="button" class="doc-dock-jump" data-dock-jump="${escapeHtml(item.jump)}">Go to section ${glyph("arrow-down", "inline-glyph")}</button>` : ""}</header>`}
     ${LAZY_PANELS.has(item.key) ? `<div class="doc-dock-panel-body" data-lazy>${lazyPanels.set(`dock-${item.key}`, item.content) && ""}</div>` : `<div class="doc-dock-panel-body">${item.content}</div>`}
   </div>`).join("")}${refs ? `<div class="doc-dock-panel doc-dock-panel-refs" id="dock-refs" popover style="position-anchor: --dock-refs" role="dialog" aria-label="Canonical references"><div class="doc-dock-panel-body">${referencePanel(doc.task.refs)}</div></div>` : ""}</div>`;
 }

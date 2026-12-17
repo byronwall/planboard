@@ -1,5 +1,5 @@
 import { escapeHtml, markdownHeadingId } from './markdown.js';
-import { GLYPHS } from './icons.js';
+import { glyph as icon } from './icons.js';
 
 // This small Markdown contract is shared by the server and the browser.
 export function parseActions(markdown, sourcePath) {
@@ -122,8 +122,6 @@ function actionPreview(action) {
   const text = action.prompt.replace(/[`*_#>]/g, '').replace(/\s+/g, ' ').trim();
   return text.startsWith(action.title.replace(/\s+/g, ' ').trim()) ? '' : text;
 }
-
-const icon = glyph => `<svg viewBox="0 0 24 24" aria-hidden="true">${GLYPHS[glyph]}</svg>`;
 
 // Every action opens its draft, including waiting ones: the lock and "After …" only advise.
 function actionRow(action, index, key) {

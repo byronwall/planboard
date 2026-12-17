@@ -1,6 +1,6 @@
 import { escapeHtml } from "./markdown.js";
 import { ago, icon, showTip, hideTip } from "./code.js";
-import { GLYPHS, brandMark } from "./icons.js";
+import { glyph as drawGlyph, brandMark } from "./icons.js";
 import { setOverlayParams } from "./overlay.js";
 import { whenNotSelecting } from "./selection-hold.js";
 
@@ -16,9 +16,8 @@ const STATES = {
   completed: { label: "Completed", glyph: "circle-check" },
 };
 const live = (thread) => thread.state === "active" || thread.state === "waiting" || thread.state === "background";
-const glyph = (name, className = "code-icon") => `<svg class="${className}" viewBox="0 0 24 24" aria-hidden="true">${GLYPHS[name]}</svg>`;
+const glyph = (name, className = "code-icon") => drawGlyph(name, className);
 
-// App marks: the real Claude spark (Simple Icons) and Codex blossom (lobe-icons), from icons.js.
 const CLAUDE_MARK = brandMark("claude", "chat-app-mark is-claude");
 const CODEX_MARK = brandMark("codex", "chat-app-mark is-codex");
 const appMark = (provider) => (provider === "Claude" ? CLAUDE_MARK : CODEX_MARK);
