@@ -33,7 +33,7 @@ Needs you page (opens by default, in place of today's plan)
 │   │   └── Open thread: that session in Claude Code, for doer mode
 │   ├── From others: things outside Byron's agents that now need him
 │   │   ├── A PR requesting his review, new or re-requested after new commits
-│   │   ├── Shows author, size, CI and when it was requested; no session behind it yet
+│   │   ├── Author, size, CI, when requested; no session yet
 │   │   └── Start review uses the PR's existing review launch; the review becomes a stream "from" that PR
 │   ├── Sections: Waiting on you · New since you looked · Running (one line each)
 │   └── New work: one box; the router sends it to a stream or starts one
