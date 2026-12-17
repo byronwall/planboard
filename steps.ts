@@ -9,7 +9,7 @@ import { promisify } from "node:util";
 import { parseActions, parseWorkBreakdown, STEP_FLAGS, STEP_SIZES } from "./public/actions.js";
 import { config, withNote } from "./public/config.js";
 import { plainInline } from "./public/markdown.js";
-import { draftFromText, outboundFields, type OutboundDraft } from "./outbound.ts";
+import { afterSending, draftFromText, outboundFields, type OutboundDraft } from "./outbound.ts";
 import { isTaskAsset, isTaskFile, notesFolder, taskFile as taskPathOf } from "./public/layout.js";
 import { taskFolderFiles } from "./task-files.ts";
 
@@ -551,8 +551,6 @@ export async function closeNote(root: string, path: string, user: string, today:
 // does only that click. The ripple (the next action that named the step, steps waiting on it, a tracker to move, a
 // thread to resolve) needs an agent, so with `steps.followUp` each such click leaves an open note tied to the step,
 // and the step's draft or machinery can list what it already knows under `## After it's sent` (or `## After it's done`).
-const AFTER = /^## (?:After it's (?:sent|done)|Follow-through)\s*$([\s\S]*?)(?=^## |(?![\s\S]))/mi;
-
 // `by` says where the user acted: the viewer (a click here) or chat (a go-ahead to an agent, sent through the same command).
 export async function followUpNote(root: string, { step, did, source = "", result = "", by = "viewer" }: { step: string; did: string; source?: string; result?: string; by?: "viewer" | "chat" }, now = new Date()) {
   if (!config().steps.followUp) return null;
@@ -562,7 +560,7 @@ export async function followUpNote(root: string, { step, did, source = "", resul
   const markdown = await readFile(join(root, taskPath), "utf8").catch(() => "");
   const node = parseWorkBreakdown(section(markdown, "Work breakdown")).nodes.find((n: { id: string }) => n.id === id);
   const machinery = source && source !== taskPath ? await readFile(join(root, source), "utf8").catch(() => "") : "";
-  const known = machinery.match(AFTER)?.[1].trim() || "";
+  const known = afterSending(machinery);
   const lines: (string | { text: string; from: string })[] = [
     `${config().user} ${did} ${by === "chat" ? "in chat" : "in the viewer"}, which completed ${id}. ${by === "chat" ? "The send" : "The click"} did only that; reconcile what else should change now that it's done.`,
     "",

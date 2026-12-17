@@ -544,5 +544,30 @@ export function createPlans(root: string, deps: { repos: () => Promise<string[]>
     return { relative: key, absolute, origin: join(where.repo, path), readOnly: true };
   }
 
-  return { load, doc, map, prompt, launch, file };
+  // Use the local base commit on a cold cache. Never wait on a GitHub fetch
+  // or scan worktrees here. Include proposals discovered by Plans.
+  async function streamPlans() {
+    const items = [];
+    for (const repo of await deps.repos()) {
+      const scan = cache.repos[repo] || await scanRepo(repo).catch(() => null);
+      if (!scan) continue;
+      const slug = await deps.slug(repo);
+      const folders = scan.initiatives.map(item => item.folder);
+      const own = scan.initiatives.map(({ id, title, folder }) => ({ id, title, folder, repo, pulls: [] as string[] }));
+      for (const pr of cache.prs[slug]?.prs || []) {
+        const { touched, added } = prTouches(pr, folders);
+        const key = slug.toLowerCase() + "#" + pr.number;
+        for (const item of own) if (touched.has(item.folder)) item.pulls.push(key);
+        for (const path of added) {
+          const folder = folderOf(path);
+          const item = initiativeFrom(repo, path, cache.proposed[pr.head + ":" + path], pr.head, pr.files.map((f: any) => f.path), [folder]);
+          items.push({ id: item.id + "#" + pr.number, title: item.title, folder, repo, pulls: [key] });
+        }
+      }
+      items.push(...own);
+    }
+    return items;
+  }
+
+  return { load, doc, map, prompt, launch, file, streamPlans };
 }

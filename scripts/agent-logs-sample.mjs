@@ -243,7 +243,7 @@ async function streams() {
     const id = "local_" + cliId, startedAt = now - minutes * 60000;
     const list = [{ user, gap: 0 }];
     if (wrap) list.push({ tools: [...writes.map(file_path => ({ name: "Write", input: { file_path }, result: "ok", ms: 300 })), { name: "mcp__ccd_turn__wrap_up", input: wrap, result: "ok" }] }, { text: closing });
-    if (description) list.push({ tools: [{ name: "Bash", input: { description, command: "npm run test:invites" } }] });
+    if (description) list.push({ text: description }, { tools: [{ name: "Bash", input: { description, command: "npm run test:invites" } }] });
     const { records, end } = claudeLog(cwd, cliId, { start: startedAt, context: 4000, list });
     if (description) records.pop(); // still running
     await writeFile(join(folder, cliId + ".jsonl"), records.map(r => JSON.stringify(r)).join("\n") + "\n");
@@ -271,13 +271,16 @@ async function streams() {
     { recap: "Replayed the same payment twice." }, "The worker processed both deliveries.");
   await session("✅ done · TASK-0102 Receipt count", "stream: Receipts\nCount receipts for replayed events.", 72, lead,
     { recap: "Found duplicate receipts." }, "The second event wrote an extra receipt.");
+  await session("🛠️ review · #413 Nightly checks", "Review https://github.com/acme/atlas/pull/413", 4, undefined, null, null,
+    "Checking the quarantine list against reference/invites/README.md before the nightly run.");
   const prs = ["Invite mailer", "OPS-100 Run quarantined specs nightly"].map((title, i) => ({
-    slug: "acme/atlas", repo: cwd, number: 412 + i, title, author: "sam", url: `https://github.com/acme/atlas/pull/${412 + i}`,
+    slug: "acme/atlas", repo: cwd, number: 412 + i, title, author: "sam", reviewers: ["alex", "jordan"], url: `https://github.com/acme/atlas/pull/${412 + i}`,
     state: "OPEN", requestedOfMe: true, updatedAt: stamp(now - 38 * 60000), ci: i ? "PENDING" : "SUCCESS",
     ciFinishedAt: i ? undefined : stamp(now - 6 * 60000),
     reviewDecision: "REVIEW_REQUIRED", additions: 78, deletions: 11, changedFiles: 4,
   }));
-  await writeFile(join(root, "streams.json"), JSON.stringify({ now, threads, prs }, null, 2) + "\n");
+  const plans = [{ id: "invites", title: "Workspace invites", document: "reference/invites/README.md", repo: cwd, folder: "docs/intent/invites", pulls: ["acme/atlas#412"] }];
+  await writeFile(join(root, "streams.json"), JSON.stringify({ now, threads, prs, plans, me: "alex" }, null, 2) + "\n");
 }
 
 await rm(root, { recursive: true, force: true });

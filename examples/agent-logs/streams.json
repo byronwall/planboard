@@ -63,7 +63,7 @@
       "url": "claude://claude.ai/epitaxy/local_5e55a0c1-0103-4a11-9c3e-ac0e00000204",
       "state": "active",
       "startedAt": 1792686840000,
-      "updatedAt": 1792686846740
+      "updatedAt": 1792686853493
     },
     {
       "id": "local_5e55a0c1-0103-4a11-9c3e-ac0e00000205",
@@ -75,7 +75,7 @@
       "url": "claude://claude.ai/epitaxy/local_5e55a0c1-0103-4a11-9c3e-ac0e00000205",
       "state": "completed",
       "startedAt": 1792685640000,
-      "updatedAt": 1792685655939
+      "updatedAt": 1792685655466
     },
     {
       "id": "local_5e55a0c1-0103-4a11-9c3e-ac0e00000206",
@@ -88,7 +88,7 @@
       "url": "claude://claude.ai/epitaxy/local_5e55a0c1-0103-4a11-9c3e-ac0e00000206",
       "state": "completed",
       "startedAt": 1792681500000,
-      "updatedAt": 1792681515886
+      "updatedAt": 1792681513744
     },
     {
       "id": "local_5e55a0c1-0103-4a11-9c3e-ac0e00000207",
@@ -101,7 +101,7 @@
       "url": "claude://claude.ai/epitaxy/local_5e55a0c1-0103-4a11-9c3e-ac0e00000207",
       "state": "completed",
       "startedAt": 1792681800000,
-      "updatedAt": 1792681814779
+      "updatedAt": 1792681828443
     },
     {
       "id": "local_5e55a0c1-0103-4a11-9c3e-ac0e00000208",
@@ -114,7 +114,19 @@
       "url": "claude://claude.ai/epitaxy/local_5e55a0c1-0103-4a11-9c3e-ac0e00000208",
       "state": "completed",
       "startedAt": 1792682880000,
-      "updatedAt": 1792682898047
+      "updatedAt": 1792682898208
+    },
+    {
+      "id": "local_5e55a0c1-0103-4a11-9c3e-ac0e00000209",
+      "cliId": "5e55a0c1-0103-4a11-9c3e-ac0e00000209",
+      "title": "🛠️ review · #413 Nightly checks",
+      "cwd": "/Users/dev/acme/atlas",
+      "provider": "Claude",
+      "source": "Desktop",
+      "url": "claude://claude.ai/epitaxy/local_5e55a0c1-0103-4a11-9c3e-ac0e00000209",
+      "state": "active",
+      "startedAt": 1792686960000,
+      "updatedAt": 1792686981290
     }
   ],
   "prs": [
@@ -124,6 +136,10 @@
       "number": 412,
       "title": "Invite mailer",
       "author": "sam",
+      "reviewers": [
+        "alex",
+        "jordan"
+      ],
       "url": "https://github.com/acme/atlas/pull/412",
       "state": "OPEN",
       "requestedOfMe": true,
@@ -141,6 +157,10 @@
       "number": 413,
       "title": "OPS-100 Run quarantined specs nightly",
       "author": "sam",
+      "reviewers": [
+        "alex",
+        "jordan"
+      ],
       "url": "https://github.com/acme/atlas/pull/413",
       "state": "OPEN",
       "requestedOfMe": true,
@@ -151,5 +171,18 @@
       "deletions": 11,
       "changedFiles": 4
     }
-  ]
+  ],
+  "plans": [
+    {
+      "id": "invites",
+      "title": "Workspace invites",
+      "document": "reference/invites/README.md",
+      "repo": "/Users/dev/acme/atlas",
+      "folder": "docs/intent/invites",
+      "pulls": [
+        "acme/atlas#412"
+      ]
+    }
+  ],
+  "me": "alex"
 }

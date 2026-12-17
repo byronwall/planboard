@@ -14,12 +14,12 @@ const fits = new WeakMap();
 
 const capHeight = () => Math.max(360, Math.min(innerHeight * 0.7, 900));
 
-const resize = new ResizeObserver((entries) => {
+const resize = new ResizeObserver((entries) => requestAnimationFrame(() => {
   for (const { target } of entries) {
     if (!target.isConnected) resize.unobserve(target);
     else if (target.clientWidth) fit(target);
   }
-});
+}));
 
 new MutationObserver((records) => {
   for (const record of records) for (const node of record.addedNodes) {

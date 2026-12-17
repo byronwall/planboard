@@ -1194,7 +1194,7 @@ const isCollapsed = (file) => diff.collapsed.get(file.path) ?? (isViewed(file) |
 
 function diffRegion(name, html) {
   const element = diffDialog.querySelector(`[data-d="${name}"]`);
-  if (lastHtml.get(element) === html) return null;
+  if (!element || lastHtml.get(element) === html) return null;
   lastHtml.set(element, html);
   element.innerHTML = html;
   return element;
@@ -1286,7 +1286,7 @@ function ensureDiffDialog() {
   const prHandle = diffDialog.querySelector("[data-pr-resize]");
   const prWidth = storage.get("code-diff-pr-w", "");
   if (prWidth) split.style.setProperty("--pr-w", `${prWidth}px`);
-  new ResizeObserver(() => { prHandle.style.left = `${prColumn.offsetWidth - 3}px`; }).observe(prColumn);
+  new ResizeObserver(() => requestAnimationFrame(() => { prHandle.style.left = `${prColumn.offsetWidth - 3}px`; })).observe(prColumn);
   prHandle.addEventListener("pointerdown", (event) => {
     event.preventDefault();
     prHandle.setPointerCapture(event.pointerId);
@@ -3144,16 +3144,16 @@ function fadeIn(element, duration = 180) {
 const lastHtml = new WeakMap();
 function patch(region, html) {
   const element = host.querySelector(`[data-region="${region}"]`);
-  if (lastHtml.get(element) === html) return null;
+  if (!element || lastHtml.get(element) === html) return null;
   lastHtml.set(element, html);
   element.innerHTML = html;
   return element;
 }
 
 function render({ animate = false } = {}) {
-  if (!host || !ui.data || !host.querySelector(".code-surface, .code-loading")) return;
-  if (!host.querySelector(".code-surface")) {
-    host.innerHTML = `<section class="code-surface" aria-label="Code dashboard"><div data-region="toolbar"></div><div data-region="errors"></div><div class="code-split"><div class="code-list" data-region="list"></div><aside class="code-detail" data-region="detail" aria-live="polite"></aside></div><div id="code-row-menu" class="code-row-menu" popover role="menu" aria-label="Row actions"></div><div id="code-settings" class="code-settings" popover data-region="repos" aria-label="Code dashboard settings"></div><div id="code-move" class="code-settings code-move-pop" popover="manual" aria-label="Draft a section's next move"></div><div id="code-branches" class="code-settings code-branch-pop" popover aria-label="Filter by branch"><label class="code-filter">${glyph("search")}<input type="search" data-branch-query placeholder="Find a branch" spellcheck="false" autocomplete="off"></label><ul class="code-branch-list" data-branch-list></ul><div class="code-branch-actions" data-branch-actions></div><p class="code-muted"><kbd>↑</kbd><kbd>↓</kbd> move · <kbd>Enter</kbd> toggle · <kbd>Shift</kbd>+<kbd>Enter</kbd> only this · <kbd>Esc</kbd> close</p></div><div id="code-authors" class="code-settings code-branch-pop code-author-pop" popover aria-label="Filter by author"><label class="code-filter">${glyph("search")}<input type="search" data-author-query placeholder="Find an author" spellcheck="false" autocomplete="off"></label><ul class="code-branch-list code-author-list" data-author-list></ul><div class="code-branch-actions" data-author-actions></div><p class="code-muted"><kbd>↑</kbd><kbd>↓</kbd> · <kbd>Enter</kbd> toggle · <kbd>Shift</kbd>+<kbd>Enter</kbd> only · <kbd>Esc</kbd> close</p></div><div id="code-repos" class="code-settings code-branch-pop code-repo-pop" popover tabindex="-1" aria-label="Filter by repository"><ul class="code-branch-list code-repo-list-pick" data-repo-list></ul><div class="code-branch-actions" data-repo-actions></div><p class="code-muted"><kbd>↑</kbd><kbd>↓</kbd> · <kbd>Enter</kbd> toggle · <kbd>Shift</kbd>+<kbd>Enter</kbd> only · <kbd>Esc</kbd> close</p></div></section>`;
+  if (!host || !ui.data || !host.querySelector("[data-code-dashboard], .code-loading")) return;
+  if (!host.querySelector("[data-code-dashboard]")) {
+    host.innerHTML = `<section class="code-surface" data-code-dashboard aria-label="Code dashboard"><div data-region="toolbar"></div><div data-region="errors"></div><div class="code-split"><div class="code-list" data-region="list"></div><aside class="code-detail" data-region="detail" aria-live="polite"></aside></div><div id="code-row-menu" class="code-row-menu" popover role="menu" aria-label="Row actions"></div><div id="code-settings" class="code-settings" popover data-region="repos" aria-label="Code dashboard settings"></div><div id="code-move" class="code-settings code-move-pop" popover="manual" aria-label="Draft a section's next move"></div><div id="code-branches" class="code-settings code-branch-pop" popover aria-label="Filter by branch"><label class="code-filter">${glyph("search")}<input type="search" data-branch-query placeholder="Find a branch" spellcheck="false" autocomplete="off"></label><ul class="code-branch-list" data-branch-list></ul><div class="code-branch-actions" data-branch-actions></div><p class="code-muted"><kbd>↑</kbd><kbd>↓</kbd> move · <kbd>Enter</kbd> toggle · <kbd>Shift</kbd>+<kbd>Enter</kbd> only this · <kbd>Esc</kbd> close</p></div><div id="code-authors" class="code-settings code-branch-pop code-author-pop" popover aria-label="Filter by author"><label class="code-filter">${glyph("search")}<input type="search" data-author-query placeholder="Find an author" spellcheck="false" autocomplete="off"></label><ul class="code-branch-list code-author-list" data-author-list></ul><div class="code-branch-actions" data-author-actions></div><p class="code-muted"><kbd>↑</kbd><kbd>↓</kbd> · <kbd>Enter</kbd> toggle · <kbd>Shift</kbd>+<kbd>Enter</kbd> only · <kbd>Esc</kbd> close</p></div><div id="code-repos" class="code-settings code-branch-pop code-repo-pop" popover tabindex="-1" aria-label="Filter by repository"><ul class="code-branch-list code-repo-list-pick" data-repo-list></ul><div class="code-branch-actions" data-repo-actions></div><p class="code-muted"><kbd>↑</kbd><kbd>↓</kbd> · <kbd>Enter</kbd> toggle · <kbd>Shift</kbd>+<kbd>Enter</kbd> only · <kbd>Esc</kbd> close</p></div></section>`;
     animate = true;
     // The toolbar stays stuck at the top; table headers and the inspector stick just below its live height.
     new ResizeObserver(([entry]) => host.style.setProperty("--code-bar-h", `${Math.ceil(entry.borderBoxSize[0].blockSize)}px`)).observe(host.querySelector('[data-region="toolbar"]'));
@@ -3166,7 +3166,7 @@ function render({ animate = false } = {}) {
   hideTip();
   patch("toolbar", toolbar());
   patch("errors", ui.data.errors.map((error) => `<p class="work-warning">${escapeHtml(error)}</p>`).join(""));
-  host.querySelector(".code-surface").classList.toggle("is-board", ui.tab === "prs" && ui.prState !== "done" && ui.prLayout === "stacks");
+  host.querySelector("[data-code-dashboard]").classList.toggle("is-board", ui.tab === "prs" && ui.prState !== "done" && ui.prLayout === "stacks");
   const list = patch("list", body);
   if (list && animate) fadeIn(list);
   patch("repos", repoBar());
@@ -3193,8 +3193,8 @@ async function load(refresh = false) {
     render();
     if (diffDialog?.open) renderDiff(); // an overview opened from the URL learns its worktree here
     // Agents wait on [data-code-state="ready"] instead of polling the table.
-    if (host) host.dataset.codeState = data.scanning ? "scanning" : "ready";
-    if (data.scanning && host?.isConnected) ui.poll = window.setTimeout(load, 2500);
+    if (host?.querySelector("[data-code-dashboard]")) host.dataset.codeState = data.scanning ? "scanning" : "ready";
+    if (data.scanning && host?.isConnected && host.querySelector("[data-code-dashboard]")) ui.poll = window.setTimeout(() => { if (host?.querySelector("[data-code-dashboard]")) load(); }, 2500);
     pollRuns();
   } catch (error) {
     notify(error.message, true);
@@ -3615,7 +3615,7 @@ function move(step) {
 
 // Page keys run before the global shortcuts (which skip prevented events), so J/K move rows here instead of sections.
 function handleKey(event) {
-  if (!host?.querySelector(".code-surface") || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
+  if (!host?.querySelector("[data-code-dashboard]") || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
   if (document.querySelector("dialog[open], :popover-open:not(.code-tip):not(.tab-brief)")) return;
   const filter = event.target.matches?.("[data-code-filter]");
   if (event.target.closest?.("input, textarea, select, [contenteditable]")) {
@@ -3890,7 +3890,7 @@ function closeRowMenu() {
 }
 
 // Re-reads the Code page's lists when something outside it changed what they show (a review draft sent from a peek).
-export const reloadCode = () => { if (host?.isConnected && ui.data) load().catch(noop); };
+export const reloadCode = () => { if (host?.isConnected && host.querySelector("[data-code-dashboard]") && ui.data) load().catch(noop); };
 
 export function renderCodePage(container, { tab, showNotice }) {
   notify = showNotice;
@@ -3934,7 +3934,7 @@ export function renderCodePage(container, { tab, showNotice }) {
       const pop = container.querySelector("#code-move:popover-open");
       if (pop && !event.target.closest("#code-move, [data-board-move]") && !pop.querySelector("[data-move-note]").value.trim()) pop.hidePopover();
     });
-    container.addEventListener("click", (event) => { if (container.querySelector(".code-surface")) handleClick(event); });
+    container.addEventListener("click", (event) => { if (container.querySelector("[data-code-dashboard]")) handleClick(event); });
     // Double-click a row to open what Enter opens: the PR or worktree overview, or a commit's diff.
     container.addEventListener("dblclick", (event) => {
       const row = event.target.closest("[data-code-row]");
@@ -4004,7 +4004,7 @@ export function renderCodePage(container, { tab, showNotice }) {
     }, true);
     container.addEventListener("pointerover", (event) => {
       const target = event.target.closest("[data-tip]");
-      if (!container.querySelector(".code-surface")) return;
+      if (!container.querySelector("[data-code-dashboard]")) return;
       if (target && !target.closest("a[href]")) showTip(target); else hideTip();
     });
     container.addEventListener("pointerleave", hideTip);

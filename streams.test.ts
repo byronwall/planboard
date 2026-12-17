@@ -3,7 +3,8 @@ import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { appendFile, mkdir, mkdtemp, readFile, readdir, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import test from "node:test";
-import { buildStreams, emptyReport, readReportLine, reports, resolveArtifacts, standaloneDrafts, streamFiles, streamNames, streamSlugs } from "./streams.ts";
+import { conversationLine } from "./agent-session.ts";
+import { draftContext, buildStreams, emptyReport, readReportLine, reports, resolveArtifacts, standaloneDrafts, streamFiles, streamNames } from "./streams.ts";
 import { createStreamThreads, openAgentFiles, sampleThreads, type Thread } from "./chat-threads.ts";
 import { prTiming } from "./code-dashboard.ts";
 import { outboundPreview } from "./public/outbound.js";
@@ -54,14 +55,15 @@ test("the sample logs join titles, lineage, task, PR and issue status without se
     metadata: { "linear:ATL-12": { title: "Fix email", state: "Open", tone: "open", fetchedAt: 1 } },
   });
   assert.deepEqual(hidden, ["Atlas coordination"]);
-  assert.equal(streams.length, 5);
+  assert.equal(streams.length, 6);
   const parent = streams.find(s => s.name === "Invite expiry")!;
   assert.equal(parent.from?.name, hidden[0]);
   assert.equal(parent.from?.hidden, true);
   assert.equal(parent.emoji, "🙋");
   assert.equal(parent.earlier.length, 1);
   assert.match(parent.earlier[0].title, /Audit expiry checks/);
-  assert.match(streamDetail(parent), /Suggested next: <b>Update the email/);
+  assert.match(streamDetail(parent), /is-pick[^>]*><span>Update the email/);
+  assert.doesNotMatch(streamDetail(parent), /session’s pick/);
   assert.match(streamDetail(parent), /Earlier sessions[\s\S]*Stopped [\s\S]*claude:[^"]+00000206"[\s\S]*Open thread/);
   const joined = streams.find(s => s.name === "Webhook retries")!;
   assert.equal(joined.earlier.length, 2);
@@ -84,11 +86,18 @@ test("the sample logs join titles, lineage, task, PR and issue status without se
   assert.equal(running.from?.id, parent.id);
   assert.equal(parent.children[0].id, running.id);
   assert.equal(running.doing, "Running the invite acceptance tests");
+  assert.deepEqual(running.messages?.map(m => m.role), ["user", "agent"]);
+  assert.match(streamDetail(running), /Claude · Opus 5.5 · medium effort · Main session · Started by Invite expiry/);
+  assert.doesNotMatch(streamDetail(running), /npm run test:invites/);
   assert.ok(streams.find(s => s.state === "stopped")?.stoppedAt);
-  assert.deepEqual(reviews.map(r => r.number), [413]);
+  assert.deepEqual(reviews.map(r => r.number), [412, 413]);
+  assert.equal(reviews[0].review?.state, "waiting");
+  assert.equal(reviews[1].review?.state, "running");
+  assert.match(streamDetail(reviews[1]), /Review running/);
+  assert.match(streamDetail(reviews[0]), /Review stopped/);
   assert.equal(reviews[0].requestedAt, prs[1].updatedAt);
-  assert.match(streamRow({ ...reviews[0], draft: true }), /Your review was requested · Draft/);
-  assert.match(streamDetail({ ...reviews[0], draft: true }), /Start review/);
+  assert.match(streamRow({ ...reviews[0], review: undefined, draft: true }), /Your review was requested · Draft/);
+  assert.match(streamDetail({ ...reviews[0], review: undefined, draft: true }), /Start review/);
   assert.equal(streams.find(s => s.fromPr)?.fromPr?.number, 412);
   assert.deepEqual(buildStreams({ active: [], completed: [], issues: [] }, { prs }).reviews.map(r => r.number), [412, 413]);
 });
@@ -99,10 +108,12 @@ test("raw and custom titles, missing joins, subagents and closed requests", () =
   setConfig({});
   const { streams, reviews } = buildStreams(inventory, { prs: [{ title: "Expiry", slug: "acme/atlas", state: "CLOSED", requestedOfMe: true, number: 38 }] });
   assert.equal(streams.length, 1);
-  assert.equal(streams[0].name, thread.title);
+  // A title of references and one word names no work: the PR it names does, and the word is the status.
+  assert.equal(streams[0].name, "#38 Expiry");
+  assert.equal(streams[0].status, "QA");
   assert.deepEqual(streams[0].keys.map(k => k.id), ["OPS-12", "acme/atlas#38"]);
   assert.equal(streams[0].keys[1].state, "CLOSED");
-  assert.deepEqual(buildStreams(inventory).streams[0].keys.map(k => k.id), ["OPS-12", "#38"]);
+  assert.deepEqual(buildStreams(inventory).streams[0].keys.map(k => k.id), ["OPS-12"]);
   assert.deepEqual(reviews, []);
   setConfig({ streams: { titlePattern: "^QA \\| (?<topic>.+)$" } });
   assert.equal(buildStreams(inventory).streams[0].name, "OPS-12 #38");
@@ -183,6 +194,9 @@ test("report and recap links, last-turn writes, safe workspace previews and copy
   });
   await resolveArtifacts(root, streams, documents);
   const arts = streams[0].artifacts;
+  assert.equal(streams[0].paths[dir + "missing.jpg"], null);
+  assert.equal(streams[0].paths[dir + "escape.png"], null);
+  assert.equal(streams[0].paths[dir + "notes.md"], dir + "notes.md");
   assert.deepEqual(arts.map(a => a.kind), ["outbound", "image", "diagram", "image", "server", "server", "document"]);
   assert.deepEqual(arts.flatMap(a => "path" in a ? [a.path] : []), [draft, dir + "after.png", dir + "flow.draft", dir + "screen one.png", dir + "notes.md"]);
   assert.deepEqual(arts.filter(a => a.kind === "server").map(a => a.running), [true, false]);
@@ -259,13 +273,14 @@ test("only real files survive, relative to cwd then the workspace, deduped and r
   report.closing = "`alias.ts` `./run.ts` `run.test.ts` `./scratchpad` reference.md " + join(cwd, "run.ts") + " http://localhost:3300";
   const { streams } = buildStreams({ active: [], completed: [thread], issues: [] }, { root, now: asked });
   await resolveArtifacts(root, streams, []);
+  assert.match(streamDetail(streams[0]), /data-nv-file="[^"]+run.ts"/);
   assert.deepEqual(streams[0].artifacts, [
     { kind: "server", url: "http://localhost:3300/", running: false },
     { kind: "path", path: join(cwd, "run.ts") }, { kind: "path", path: join(cwd, "old.ts") }, { kind: "path", path: "reference.md" },
   ]);
 });
 
-test("bare PRs use the session checkout, preserving distinct repositories and only listing overflow chips", async () => {
+test("only resolved PRs appear, with no checkout guess for ambiguous numbers and no duplicate overflow", async () => {
   setConfig({ github: { owner: "acme", defaultRepo: "atlas", repos: ["orbit"] } });
   const { thread, report } = waitingThread();
   thread.cwd = "/acme/feature/src";
@@ -273,17 +288,14 @@ test("bare PRs use the session checkout, preserving distinct repositories and on
   const inventory = { active: [], completed: [thread], issues: [] };
   report.closing = "acme/orbit#412 #412 https://github.com/acme/orbit/pull/412";
   report.ask = "Which change?";
-  const slugs = await streamSlugs(inventory, async cwd => {
-    assert.equal(cwd, "/acme/feature/src");
-    return "acme/orbit";
-  });
-  const data = { now: asked, prs, slugs };
+  const data = { now: asked, prs };
   const row = () => buildStreams(inventory, data).streams[0];
   assert.deepEqual(row().keys.map(k => k.id), ["TASK-0101", "acme/orbit#412"]);
   assert.deepEqual(row().artifacts, []);
   thread.cwd = "/acme/orbit";
   report.closing += " acme/atlas#412";
   assert.deepEqual(row().keys.map(k => k.id), ["TASK-0101", "acme/orbit#412", "#412"]);
+  for (let i = 500; i < 516; i++) prs.push({ ...prs[0], number: i });
   report.closing += " " + Array.from({ length: 16 }, (_, i) => "#" + (i + 500)).join(" ");
   const s = row();
   assert.equal(s.artifacts.length, 10);
@@ -293,7 +305,7 @@ test("bare PRs use the session checkout, preserving distinct repositories and on
   assert.match(html, /Show 2 more/);
   assert.equal(html.match(/data-number=/g)?.length, 16);
   assert.doesNotMatch(html, /data-number="514"/);
-  report.firstPr = "acme/orbit#515";
+  report.firstPr = "acme/atlas#515";
   assert.equal(row().artifacts.length, 9, "the lineage link already shows the originating PR");
 });
 
@@ -367,6 +379,11 @@ test("stream replies write addressed Up next notes verbatim, with a no-write dry
   assert.equal((await post("other", "Continue")).status, 400);
   assert.equal((await post("comment", " ")).status, 400);
   process.env.PLAN_VIEWER_DRY_RUN = "1";
+  const remove = { url: "/api/code/remove-reviewer", method: "POST", headers: { host: "localhost" },
+    async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify({ slug: "acme/atlas", number: 412 })); } };
+  let removal;
+  await handleRequest(remove as any, { once() {}, writeHead(status: number) { assert.equal(status, 200); }, end(content: string) { removal = JSON.parse(content); } } as any);
+  assert.deepEqual(removal, { dryRun: true, args: ["pr", "edit", "412", "--repo", "acme/atlas", "--remove-reviewer", "@me"] });
   const comment = "  Keep {question} verbatim.\n\n[Notes](./notes.md)  ";
   const preview = await post("comment", comment);
   assert.equal(preview.dryRun, true);
@@ -465,4 +482,91 @@ test("open suggestions follow the current session and standalone drafts use the 
   assert.match(streamDetail(drafts[0]), /outbound-panel[\s\S]*data-outbound-action="copy"[\s\S]*expired invitation/);
   assert.doesNotMatch(streamDetail(drafts[0]), /data-needs-reply/);
   setConfig({});
+});
+
+test("status topics use the subject, steps follow dependencies and a draft can be approved from the pane", () => {
+  setConfig({ outbound: { send: ["test-sender"] } });
+  const { thread, report } = waitingThread();
+  thread.title = "🙋 decide · TASK-0101 gate passed";
+  report.ask = "Ship?";
+  const path = "tasks/TASK-0101/notify.md";
+  const context = streamFiles([{ path, modified: asked, contents: "---\noutbound: email\nstep: TASK-0101 W2\nstatus: ready\ntarget: Support\nsend: deliver\n---\n# Notify pilot\n<!-- send:start -->\nWelcome\n<!-- send:end -->" }]);
+  const task = { id: "TASK-0101", title: "Workspace invites", status: "active", work: [
+    { id: "W1", title: "Check limits", status: "completed" },
+    { id: "W2", title: "Notify pilot", status: "active" },
+    { id: "W3", title: "Enable flag", status: "open", deps: ["W2"] },
+  ] };
+  const documents = [{ task }];
+  const [s] = buildStreams({ active: [], completed: [thread], issues: [] }, { ...context, documents }).streams;
+  assert.equal(s.name, "TASK-0101 Workspace invites");
+  assert.equal(s.status, "gate passed");
+  for (const [title, status] of [["🙋 decide · TASK-0101", ""], ["🙋 approve · TASK-0101 drafts, #2576", "drafts"]]) {
+    thread.title = title;
+    const [named] = buildStreams({ active: [], completed: [thread], issues: [] }, { ...context, documents }).streams;
+    assert.equal(named.name, "TASK-0101 Workspace invites");
+    assert.equal(named.status, status);
+  }
+  thread.title = "🙋 decide · magic-link SendGrid";
+  assert.equal(buildStreams({ active: [], completed: [thread], issues: [] }, { ...context, documents }).streams[0].name, "magic-link SendGrid");
+  thread.title = "🙋 decide · TASK-0101 gate passed";
+  assert.deepEqual(s.steps.map(step => step.status), ["done", "current", "next"]);
+  assert.match(streamDetail(s), /How we got here[\s\S]+aria-current="step"[\s\S]+notify.md/);
+  const [draft] = standaloneDrafts(context.drafts, [], asked, documents);
+  for (const render of [streamRow, streamDetail]) assert.match(render(draft), /Support[\s\S]*Workspace invites[\s\S]*W2 Notify pilot[\s\S]*W3 Enable flag/);
+  assert.match(streamDetail(draft), /data-outbound-action="approve"/);
+  assert.equal(draftContext(draft.outbound).after, "Nothing follows");
+  draft.outbound.fields.after_send = "Watch replies";
+  assert.equal(draftContext(draft.outbound, task).after, "Watch replies");
+  setConfig({});
+});
+
+test("a PR title from metadata is eligible, a GitHub issue and unknown or ambiguous PRs are not", () => {
+  setConfig({ github: { owner: "acme", defaultRepo: "atlas" } });
+  const { thread, report } = waitingThread();
+  thread.title = "🙋 decide · #901 gate passed";
+  report.closing = "acme/atlas#902 and #903 and #904";
+  const meta = { title: "Invite mail", state: "Open", tone: "open" as const, fetchedAt: asked };
+  const { streams: [s] } = buildStreams({ active: [], completed: [thread], issues: [] }, {
+    now: asked, metadata: { "github:acme/orbit#901": { ...meta, pr: { checks: "SUCCESS" } as any }, "github:acme/atlas#902": meta },
+    prs: ["acme/atlas", "acme/orbit"].map(slug => ({ slug, number: 904, title: "Retry", state: "OPEN" })),
+  });
+  assert.equal(s.name, "#901 Invite mail");
+  assert.doesNotMatch(streamRow({ ...s, question: undefined, recap: "Check #903 ![missing](missing.png)" }), /<img |github\.com\/acme\/atlas\/pull\/903/);
+  assert.deepEqual(s.keys.map(k => k.id), ["acme/orbit#901"]);
+  assert.deepEqual(s.steps.map(step => step.id), ["Issue", "PR", "CI", "Review", "Merge"]);
+  setConfig({});
+});
+
+test("a running review supersedes the queued note and only other reviewers remain", async () => {
+  const root = "examples/agent-logs";
+  const { threads, prs, now, me, plans } = JSON.parse(await readFile(root + "/streams.json", "utf8"));
+  prs[1].myNotes = [{ path: "reference/queued.md" }];
+  const { reviews, streams } = buildStreams(await sampleThreads(root + "/claude", threads), { prs, now, me });
+  await resolveArtifacts(resolve("examples/workspace"), streams, [{ path: "reference/invites/README.md" }], plans);
+  assert.match(streamDetail(reviews[0]), /Plan · Workspace invites/);
+  assert.deepEqual(reviews[1].reviewers, ["jordan"]);
+  const card = streamDetail(reviews[1]);
+  assert.match(card, /Checking the quarantine list[\s\S]*Review running[\s\S]*nv-skillset[\s\S]*Remove me[\s\S]*Open on GitHub[\s\S]*reference\/invites\/README.md/);
+  assert.doesNotMatch(card, /Note queued/);
+});
+
+test("conversation projection omits tools, preserves the start and prefers agent text to commands", async t => {
+  const dir = await mkdtemp(join(tmpdir(), "acme-live-"));
+  t.after(() => rm(dir, { recursive: true, force: true }));
+  const folder = join(dir, "projects/-acme");
+  await mkdir(folder, { recursive: true });
+  const cliId = "00000000-0000-4000-8000-000000000099";
+  const records = [message("Start here", "user"), ...Array.from({ length: 12 }, (_, i) => message([say("Progress " + i)])),
+    message([{ type: "tool_use", name: "Bash", input: { description: "cd /tmp && echo no" } }]),
+    message([{ type: "tool_result", content: "unwanted" }], "user")];
+  await writeFile(join(folder, cliId + ".jsonl"), records.map(r => JSON.stringify(r)).join("\n") + "\n");
+  const { thread } = waitingThread();
+  const inventory = await sampleThreads(dir, [{ ...thread, cwd: "/acme", cliId, state: "active" }]);
+  const [running] = buildStreams(inventory).streams;
+  assert.equal(running.doing, "Progress 11");
+  assert.equal(running.messages?.length, 8);
+  assert.equal(running.messages?.[0].text, "Start here");
+  assert.doesNotMatch(streamDetail(running), /unwanted|echo no/);
+  assert.equal(conversationLine({ type: "response_item", payload: { type: "function_call_output", output: "ignored" } }, "Codex"), undefined);
+  assert.deepEqual(conversationLine({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ text: "Reading" }] } }, "Codex"), { role: "agent", text: "Reading" });
 });

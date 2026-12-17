@@ -3,7 +3,9 @@ import { open, readFile, readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
-import { emptyReport, readReportLine, reports } from "./streams.ts";
+import { emptyReport, firstPull, readReportLine, reports } from "./streams.ts";
+
+import { conversationLine } from "./agent-session.ts";
 
 const run = promisify(execFile);
 const uuid = "[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}";
@@ -246,7 +248,7 @@ function spawn(source: string) {
 }
 
 type LiveFiles = ReturnType<typeof openAgentFiles>;
-async function codexThreads(home: string, files: LiveFiles | null, turns: Map<string, { key: string; turn: Turn | null }>, taskCache: CodexTaskCache) {
+async function codexThreads(home: string, files: LiveFiles | null, turns: Map<string, { key: string; turn: Turn | null }>, taskCache: CodexTaskCache, liveOnly = false) {
   const rollouts = files?.rollouts;
   const index = await codexIndex(home).then(rows => ({ rows, issue: "" }), () => ({ rows: [], issue: "Codex history is unavailable." }));
   const rows = new Map(index.rows.filter(row => idPattern.test(row.id)).map(row => [row.id, row]));
@@ -288,6 +290,7 @@ async function codexThreads(home: string, files: LiveFiles | null, turns: Map<st
       parent: string(spawned?.parent_thread_id) || undefined, kind, tokens: row.tokens, branch: row.branch, startedAt: Number(row.startedAt) || undefined,
       title: displayTitle(row.title || role.replaceAll("_", " "), basename(row.cwd) || "Codex thread"), cwd: row.cwd,
       updatedAt: state === "active" ? info.mtimeMs : turn.updatedAt, state, url: `codex://threads/${id}`, ...(tasks.length ? { tasks } : {}) };
+    if (liveOnly) logPaths.set(thread, path);
     (state === "active" || state === "background" ? active : completed).push(thread);
     return thread;
   }
@@ -295,6 +298,7 @@ async function codexThreads(home: string, files: LiveFiles | null, turns: Map<st
   // Subagents never count toward the history limit, so an orchestrator's workers cannot push its siblings out.
   const listed = new Set<string>();
   for (const id of rollouts?.keys() || []) if (await load(id)) listed.add(id);
+  if (liveOnly) return { threads: active, issue: index.issue };
   let roots = 0;
   for (const [id, row] of rows) {
     if (roots >= historyLimit) break;
@@ -599,6 +603,7 @@ async function claudeUsage(threads: Thread[], config: string, cache: UsageCache,
       path = index.get(id) || "";
       if (!path) continue;
     }
+    if (streams) logPaths.set(thread, path);
     const usage = await transcriptUsage(path, cache, streams).catch(() => null);
     if (streams && usage) reports.set(thread, { ...usage.report, written: new Set(usage.report.written) });
     // Background tasks die with their session, so only a running session can be waiting on them.
@@ -613,23 +618,82 @@ async function claudeUsage(threads: Thread[], config: string, cache: UsageCache,
   }
 }
 
+const logPaths = new WeakMap<Thread, string>();
+
+// Separate from the latest-turn report. Read only active logs, incrementally, and
+// discard the private conversation as soon as the session stops.
+function conversationReader() {
+  const cache = new Map<string, { offset: number; messages: { role: string; text: string }[]; model?: string; effort?: string }>();
+  return async (threads: Thread[]) => {
+    const live = new Set<string>();
+    for (const t of threads) {
+      if (t.state !== "active" && t.state !== "background") continue;
+      const path = logPaths.get(t);
+      if (!path || reports.get(t)?.sdk) continue;
+      live.add(path);
+      const info = await fileInfo(path);
+      if (!info) continue;
+      const hit = cache.get(path);
+      const entry = hit && hit.offset <= info.size ? hit : { offset: 0, messages: [] };
+      await readAppended(path, entry, info.size, line => {
+        try {
+          const event = object(line);
+          if (event.isSidechain) return;
+          if (event.type === "assistant" && event.message?.model && event.message.model !== "<synthetic>") {
+            entry.model = event.message.model;
+            entry.effort = event.perTurnEffort || event.effort || entry.effort;
+          } else if (event.type === "turn_context") {
+            entry.model = event.payload?.model || entry.model;
+            entry.effort = event.payload?.effort || event.payload?.collaboration_mode?.settings?.reasoning_effort || entry.effort;
+          }
+          const msg = conversationLine(event, t.provider);
+          if (!msg) return;
+          const last = entry.messages.at(-1);
+          if (t.provider === "Codex" && msg.role === "user" && last?.role === msg.role && last.text === msg.text) return;
+          entry.messages.push(msg);
+          if (entry.messages.length > 8) entry.messages.splice(1, 1);
+        } catch { /* malformed record */ }
+      }).catch(() => {});
+      cache.set(path, entry);
+      t.model = entry.model || t.model;
+      t.effort = entry.effort || t.effort;
+      const report = reports.get(t) || emptyReport();
+      report.messages = entry.messages.slice();
+      if (!report.firstPr && report.messages[0]?.role === "user") {
+        report.firstPr = firstPull(report.messages[0].text);
+      }
+      reports.set(t, report);
+    }
+    for (const key of cache.keys()) if (!live.has(key)) cache.delete(key);
+  };
+}
+
 // The demo supplies fictional thread metadata in place of Desktop and lsof. Use the real transcript reader.
 export async function sampleThreads(claudeConfig: string, threads: Thread[]): Promise<Inventory> {
   await claudeUsage(threads, claudeConfig, new Map(), true);
+  await conversationReader()(threads);
   return { active: threads.filter(t => t.state === "active"), completed: threads.filter(t => t.state !== "active"), issues: [] };
 }
 
-// Independent of Chat Threads' per-provider history window and Codex process/usage scans.
+// Independent of Chat Threads’ history window. Only open Codex logs are relevant.
 export function createStreamThreads({
   home = homedir(), claudeConfig = process.env.CLAUDE_CONFIG_DIR || join(home, ".claude"), readLiveFiles = readOpenFiles,
 } = {}) {
   const desktop = join(home, "Library", "Application Support", "Claude", "claude-code-sessions");
   const cache: UsageCache = new Map();
+  const conversations = conversationReader();
+  const codexHome = process.env.CODEX_HOME || join(home, ".codex");
+  const turns = new Map<string, { key: string; turn: Turn | null }>(), tasks: CodexTaskCache = new Map();
   let pending: Promise<Inventory> | undefined;
   async function scan(): Promise<Inventory> {
     const files = await readLiveFiles().catch(() => null);
     const threads = await claudeThreads(claudeConfig, desktop, files?.claudePids || new Set(), true);
     await claudeUsage(threads, claudeConfig, cache, true);
+    if (files?.rollouts.size) {
+      const live = await codexThreads(codexHome, files, turns, tasks, true).catch(() => null);
+      if (live) threads.push(...live.threads);
+    }
+    await conversations(threads);
     return { active: threads.filter(t => t.state !== "completed"), completed: threads.filter(t => t.state === "completed"), issues: [] };
   }
   return () => pending ||= scan().finally(() => { pending = undefined; });

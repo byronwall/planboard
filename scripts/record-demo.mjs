@@ -33,7 +33,7 @@ async function walk(dir) {
 }
 for (const file of await walk(workspace)) {
   if ((await stat(file)).mtimeMs < NOW) continue;
-  const time = new Date(/TASK-\d+\.md$/.test(file) ? NOW - 2 * 3_600_000 : Date.parse("2026-10-15T11:00:00Z"));
+  const time = new Date(/(?:TASK-\d+|rollout-email)\.md$/.test(file) ? NOW - 2 * 3_600_000 : Date.parse("2026-10-15T11:00:00Z"));
   await utimes(file, time, time);
 }
 const bin = join(root, "bin");

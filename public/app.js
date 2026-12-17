@@ -1348,7 +1348,7 @@ function renderNeedsPage() {
   elements.chunkNav.hidden = true;
   elements.chunkNav.replaceChildren();
   document.querySelector("#chat-library-toggle").setAttribute("aria-expanded", "false");
-  renderNeeds(elements.chunks, { updateCounts: updateNeedsCount, notify: showNotice, openIssue, peek: peekDocument });
+  renderNeeds(elements.chunks, { updateCounts: updateNeedsCount, notify: showNotice, openIssue, openPlan, documentArticle, peek: peekDocument });
 }
 
 function showChatThreads() {
@@ -1712,9 +1712,9 @@ function renderImageViewer() {
     if (mainImage.complete && mainImage.naturalWidth) syncLoadedImage();
   }
   imageViewerResizeObserver?.disconnect();
-  imageViewerResizeObserver = new ResizeObserver(() => {
-    if (imageViewerState.isFitView) fitImageViewer();
-  });
+  imageViewerResizeObserver = new ResizeObserver(() => requestAnimationFrame(() => {
+    if (elements.imageViewer.open && imageViewerState?.isFitView) fitImageViewer();
+  }));
   imageViewerResizeObserver.observe(elements.imageViewer.querySelector(".image-viewer-stage"));
   const activeThumbnail = elements.imageViewer.querySelector('.image-viewer-thumbnail[aria-current="true"]');
   window.requestAnimationFrame(() => activeThumbnail?.scrollIntoView({ block: "nearest", inline: "nearest" }));
@@ -3762,6 +3762,11 @@ connectPlanning({ documents: () => state.documents, open: (path, anchor = "") =>
 // doesn't leave that context. Links to other documents peek those; Enter or Open goes to the document itself.
 let peekDialog = null;
 // `anchor` scrolls the peek to that section; Open then opens the document at whichever section is in view.
+function documentArticle(doc, path, prefix = "peek") {
+  return `<article class="issue-overview-text doc-peek-text">${doc.chunks.map((chunk, index) => doc.format === "text" ? `<pre class="plain-text">${escapeHtml(chunk.markdown)}</pre>`
+      : `${index || chunk.kind !== "overview" ? `<h${Math.min(chunk.level + 1, 4)} id="${prefix}-${escapeHtml(chunk.anchor)}">${escapeHtml(chunk.title)}</h${Math.min(chunk.level + 1, 4)}>` : ""}<div class="markdown">${renderMarkdownSource(chunk.markdown, path)}</div>`).join("")}</article>`;
+}
+
 async function peekDocument(path, anchor = "") {
   if (!peekDialog) {
     peekDialog = createOverlay("issue-overview doc-peek");
@@ -3809,8 +3814,7 @@ async function peekDocument(path, anchor = "") {
     if (!response.ok) throw new Error(doc.error || "Could not open that document.");
     if (peekDialog.dataset.path !== path) return;
     peekDialog.outbound = doc.outbound || null;
-    main.innerHTML = `${doc.outbound ? `<div class="doc-peek-outbound">${outboundPanel(doc.outbound, { showBody: true })}</div>` : ""}<article class="issue-overview-text doc-peek-text">${doc.chunks.map((chunk, index) => doc.format === "text" ? `<pre class="plain-text">${escapeHtml(chunk.markdown)}</pre>`
-      : `${index || chunk.kind !== "overview" ? `<h${Math.min(chunk.level + 1, 4)} id="peek-${escapeHtml(chunk.anchor)}">${escapeHtml(chunk.title)}</h${Math.min(chunk.level + 1, 4)}>` : ""}<div class="markdown">${renderMarkdownSource(chunk.markdown, path)}</div>`).join("")}</article>`;
+    main.innerHTML = `${doc.outbound ? `<div class="doc-peek-outbound">${outboundPanel(doc.outbound, { showBody: true })}</div>` : ""}${documentArticle(doc, path)}`;
     const target = anchor && main.querySelector(`#peek-${CSS.escape(anchor)}`);
     main.scrollTop = target ? target.getBoundingClientRect().top - main.getBoundingClientRect().top - 8 : 0;
   } catch (error) {

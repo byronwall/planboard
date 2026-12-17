@@ -494,7 +494,7 @@ export function inlineMarkdown(value, currentPath = "", bare = true) {
         : linkedImage(target, currentPath) ? `<a class="markdown-asset-link" href="${escapeHtml(assetHref(attachment.path))}" data-image-link="${escapeHtml(attachment.path)}" target="_blank" rel="noreferrer">${label}</a>`
         : `<a class="markdown-asset-link" href="${escapeHtml(assetHref(attachment.path))}" target="_blank" rel="noreferrer">${label}&#8288;${glyph("external-link", "external-mark")}<span class="sr-only"> (opens in a new tab)</span></a>`);
     } else {
-      push(`<span class="markdown-unavailable-link" title="This target is not available in Planboard">${label}</span>`);
+      push(`<span class="markdown-unavailable-link" data-unavailable-path="${escapeHtml(target)}" title="This target is not available in Planboard">${label}</span>`);
     }
     cursor = match.index + match[0].length;
   }

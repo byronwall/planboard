@@ -155,7 +155,7 @@ globalThis.document?.addEventListener("click", (event) => {
   const row = event.target.closest?.(".dock-ref-row");
   if (row && !event.metaKey && !event.ctrlKey && !event.shiftKey) row.closest("[popover]")?.hidePopover();
 });
-const rowObserver = globalThis.ResizeObserver && new ResizeObserver((entries) => entries.forEach((entry) => fitReferenceRow(entry.target)));
+const rowObserver = globalThis.ResizeObserver && new ResizeObserver((entries) => requestAnimationFrame(() => entries.forEach(({ target }) => { if (target.isConnected) fitReferenceRow(target); })));
 // Called once the dock is in the page: fit before the first paint, then on every resize.
 export function mountReferenceRow(root) {
   const row = root.querySelector(".doc-dock-refs");

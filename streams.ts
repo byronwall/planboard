@@ -4,19 +4,25 @@ import { config, referenceConfig, STREAM_HEADER_KEYS } from "./public/config.js"
 import { mkdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
-import { isAbsolute, relative, resolve, sep } from "node:path";
-import { draftFromText, outboundFields, type OutboundDraft } from "./outbound.ts";
+import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { afterSending, draftFromText, outboundFields, type OutboundDraft } from "./outbound.ts";
 import { isTaskAsset, notesFolder, taskFile, taskOfPath } from "./public/layout.js";
-import { pullRequestRefs, resolveMarkdownAttachment } from "./public/markdown.js";
+import { resolveMarkdownAttachment } from "./public/markdown.js";
 
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 export const emptyReport = () => ({
+  messages: [] as { role: string; text: string }[], latest: "",
   names: [] as string[], firstPr: null as string | null, recap: "", ask: "", actions: [] as string[], suggested: "",
   closing: "", doing: "", stoppedAt: 0, askedAt: 0, wrapped: false, sdk: false, written: new Set<string>(),
 });
 type Report = ReturnType<typeof emptyReport>;
 // Keep reports off the serialized Chat Threads inventory. The streams scan only needs the latest turn.
 export const reports = new WeakMap<Thread, Report>();
+
+export const firstPull = (prompt: string) =>
+  /https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)\b/i.exec(prompt)?.slice(1).join("#") ||
+  /\b([\w.-]+\/[\w.-]+#\d+)\b/.exec(prompt)?.[1] ||
+  /\breview(?:\s+(?:PR|of|on|pull request))?\s+(#\d+)\b/i.exec(prompt)?.[1] || "";
 
 export function readReportLine(report: Report, event: any) {
   if (event.isSidechain) return;
@@ -31,7 +37,7 @@ export function readReportLine(report: Report, event: any) {
     const names = report.firstPr !== null ? report.names : [...new Set(
       [...prompt.matchAll(/^[ \t]*stream:[ \t]*(.+)$/gim)].flatMap(m => m[1].split("+").map(text).filter(Boolean))
     )].slice(0, 2);
-    const firstPr = report.firstPr ?? (/https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)\b/i.exec(prompt)?.slice(1).join("#") || "");
+    const firstPr = report.firstPr ?? firstPull(prompt);
     Object.assign(report, emptyReport(), { names, firstPr, sdk: report.sdk });
     return true; // a real user turn, also the boundary for the initial tail read
   }
@@ -53,6 +59,7 @@ export function readReportLine(report: Report, event: any) {
         report.askedAt = report.stoppedAt = Date.parse(event.timestamp) || 0;
       } else if (!report.wrapped) report.closing = "";
     } else if (part?.type === "text" && text(part.text)) {
+      report.latest = text(part.text);
       report.closing += (report.closing ? "\n\n" : "") + text(part.text);
       report.stoppedAt = Date.parse(event.timestamp) || report.stoppedAt;
     }
@@ -85,8 +92,16 @@ export async function streamNames(root: string, inventory: Inventory) {
 }
 
 // Use the same snapshot as the document index, without exposing notes or drafts in /api/documents.
+function streamDraft(path: string, contents: string, modified: number) {
+  const draft = draftFromText(path, contents, modified);
+  const after = draft && afterSending(contents);
+  if (draft && after) draft.fields.after_send ||= after;
+  return draft;
+}
+
 export function streamFiles(files: { path: string; contents: string; modified: number }[]) {
   const suggestions = new Map<string, string[]>(), drafts: OutboundDraft[] = [];
+  const stepFiles = new Map<string, string[]>();
   for (const { path, contents, modified } of files) {
     if (!path.endsWith(".md") || !contents.startsWith("---")) continue;
     if (path.startsWith(notesFolder(taskOfPath(path)) + "/")) {
@@ -95,23 +110,46 @@ export function streamFiles(files: { path: string; contents: string; modified: n
       if (!suggestions.has(to.trim())) suggestions.set(to.trim(), []);
       suggestions.get(to.trim())!.push(suggest.trim());
     } else if (isTaskAsset(path)) {
-      const draft = draftFromText(path, contents, modified);
+      const step = outboundFields(contents).step?.trim().replace(/\s+/, " ");
+      if (step) {
+        if (!stepFiles.has(step)) stepFiles.set(step, []);
+        stepFiles.get(step)!.push(path);
+      }
+      const draft = streamDraft(path, contents, modified);
       if (draft && ["draft", "ready", "failed"].includes(draft.fields.status)) drafts.push(draft);
     }
   }
-  return { suggestions, drafts };
+  return { suggestions, drafts, stepFiles };
 }
 
 // Drafts no stream names get their own group under the streams, and only recent ones: a workspace can hold
 // dozens of older drafts, which the Outbox page lists.
-export function standaloneDrafts(drafts: OutboundDraft[], streams: { artifacts: Artifact[] }[], now = Date.now()) {
+type Step = { id: string; title: string; status: string; deps?: string[]; ready?: boolean; parent?: string };
+type Task = { id: string; title: string; status: string; work?: Step[] };
+
+export function draftContext(draft: OutboundDraft, task?: Task) {
+  const f = draft.fields, id = f.step?.trim().split(/\s+/).at(-1);
+  const step = task?.work?.find(item => item.id === id);
+  const next = task?.work?.filter(item => id && item.deps?.includes(id) && item.status !== "completed");
+  return {
+    task: task?.title || taskOfPath(draft.path),
+    purpose: step ? step.id + " " + step.title : f.section || f.step || draft.title,
+    after: f.after_send || f.after || f.next || f.follows || next?.map(item => item.id + " " + item.title).join(", ") || "Nothing follows",
+  };
+}
+
+export function standaloneDrafts(drafts: OutboundDraft[], streams: { artifacts: Artifact[] }[], now = Date.now(), documents: Data["documents"] = [], root = process.cwd()) {
   const named = new Set(streams.flatMap(s => s.artifacts.flatMap(a => a.kind === "outbound" ? [a.path] : [])));
   const cutoff = streamCutoff(now);
-  return drafts.filter(d => !named.has(d.path) && (d.modified || 0) >= cutoff).map(draft => ({
-    id: "outbound:" + draft.path, state: "drafts", name: draft.fields.target || draft.title, title: draft.title,
-    recap: draft.body.split("\n")[0] || draft.title, stoppedAt: draft.modified, outbound: draft,
-    keys: [{ kind: "task", id: taskOfPath(draft.path) }],
-  }));
+  const tasks = new Map(documents.flatMap(d => d.task ? [[d.task.id, d.task] as const] : []));
+  return drafts.filter(d => !named.has(d.path) && (d.modified || 0) >= cutoff).map(draft => {
+    const id = taskOfPath(draft.path), task = tasks.get(id);
+    return {
+      id: "outbound:" + draft.path, state: "drafts", name: draft.fields.target || draft.title, title: draft.title,
+      recap: draft.body.split("\n")[0] || draft.title, stoppedAt: draft.modified, outbound: draft,
+      artifacts: draftPaths(draft, root), context: draftContext(draft, task), keys: [{ kind: "task", id, label: task?.title, state: task?.status }],
+    };
+  });
 }
 
 function pattern(source: string) {
@@ -127,11 +165,11 @@ function questionParts(closing: string) {
   return Object.keys(parts).length === 4 ? parts : undefined;
 }
 
-type FileRef = { kind: "path"; path: string; cwd?: string; written?: boolean };
+type FileRef = { kind: "path"; path: string; cwd?: string; raw?: string; written?: boolean };
 type LinkRef = { kind: "server" | "link"; url: string; running?: boolean };
 type PullRef = { kind: "pr"; slug: string; number: number; id: string; label?: string; state?: string; ci?: string };
 type Artifact = FileRef | LinkRef | PullRef | { kind: "document" | "diagram" | "image" | "attachment"; path: string; modified?: number } |
-  { kind: "outbound"; path: string; draft: Pick<OutboundDraft, "path" | "title" | "body" | "fields"> };
+  { kind: "outbound"; path: string; draft: OutboundDraft; context?: ReturnType<typeof draftContext> };
 
 function localPort(url: URL) {
   if (!["localhost", "127.0.0.1"].includes(url.hostname)) return "";
@@ -145,9 +183,9 @@ function references(source: string, report: Report, root: string, cwd: string, p
     if (!value || /[*?{}\[\]]|(?:^|\/)refs\/|(?:^|\/)scratchpad(?:\/|$)/.test(value)) return;
     const full = value.startsWith("~/") ? resolve(homedir(), value.slice(2)) : value;
     const path = full.startsWith(root + sep) ? relative(root, full) : full;
-    found.set(full, { kind: "path", path, cwd: isAbsolute(full) ? root : cwd, written });
+    found.set(full, { kind: "path", path, raw: value, cwd: isAbsolute(full) ? root : cwd, written });
   }
-  const targets = /\]\(<?([^<>\n)]+)>?\)|`([^`\n]+)`|(?:^|[\s("'<>])((?:https?:\/\/|file:\/\/|(?:localhost|127\.0\.0\.1):\d+|[\w.@~-]*\/)[^\s<>"'`)\]]+|[\w.-]+\.(?:md|txt|png|jpe?g|gif|svg|webp|draft|[jt]sx?))(?=\W|$)/gim;
+  const targets = /\]\(<?([^<>\n)]+)>?\)|`([^`\n]+)`|(?:^|[\s("'<>])((?:https?:\/\/|file:\/\/|(?:localhost|127\.0\.0\.1):\d+|[\w.@~-]*\/)[^\s<>"'`)\]]+|[\w.-]+\.(?:md|txt|png|jpe?g|gif|svg|webp|draft|[jt]sx?|py|css|html|mjs|json|toml|ya?ml|rs|go|sh|sql))(?=\W|$)/gim;
   for (const match of source.matchAll(targets)) {
     const value = (match[1] || match[2] || match[3] || "").trim().replace(/[.,;!]+$/, "");
     if (/^(https?:\/\/|(?:localhost|127\.0\.0\.1):\d+)/i.test(value)) {
@@ -170,9 +208,17 @@ function references(source: string, report: Report, root: string, cwd: string, p
   return [...found.values()];
 }
 
-// Outside the workspace only check file metadata for copyable paths. Never read their contents or
+function draftPaths(draft: OutboundDraft, root: string) {
+  const { target, after_send, section } = draft.fields;
+  return references([draft.body, target, after_send, section].join("\n"), emptyReport(), root, dirname(resolve(root, draft.path)), new Set())
+    .filter(ref => ref.kind === "path");
+}
+
+// Outside the workspace only check file metadata for editor links. Never read their contents or
 // follow a workspace symlink to produce a preview. Cache both hits and misses across the whole scan.
-export async function resolveArtifacts(root: string, streams: { artifacts: Artifact[] }[], documents: { path: string }[]) {
+type StreamPlan = { id: string; title: string; repo: string; folder: string; pulls: string[]; document?: string };
+type Checked = { artifacts: Artifact[]; links?: { path: string; kind: string }[]; paths?: Record<string, string | null>; keys?: { kind: string; slug?: string; number?: number }[]; fromPr?: { slug: string; number: number }; plans?: Pick<StreamPlan, "id" | "title" | "document">[] };
+export async function resolveArtifacts(root: string, streams: Checked[], documents: { path: string; task?: Task }[], plans: StreamPlan[] = []) {
   const indexed = new Set(documents.map(d => d.path));
   const realRoot = await realpath(root);
   const temp = ["/tmp", "/private/tmp", "/var/folders", "/private/var/folders", tmpdir()].map(dir => resolve(dir) + sep);
@@ -197,10 +243,9 @@ export async function resolveArtifacts(root: string, streams: { artifacts: Artif
     const path = inside ? relative(realRoot, absolute) : absolute;
     let artifact: Artifact = { kind: "path", path };
     if (inside && indexed.has(path)) {
-      const draft = isTaskAsset(path) && draftFromText(path, await readFile(absolute, "utf8"));
+      const draft = isTaskAsset(path) && streamDraft(path, await readFile(absolute, "utf8"), modified);
       if (draft) {
-        const { outbound, target, status } = draft.fields;
-        artifact = { kind: "outbound", path, draft: { path, fields: { outbound, target, status }, title: draft.title, body: draft.body } };
+        artifact = { kind: "outbound", path, draft, context: draftContext(draft, documents.find(d => d.task?.id === taskOfPath(path))?.task) };
       } else artifact = { kind: "document", path };
     } else if (inside) {
       const asset = resolveMarkdownAttachment(path, "");
@@ -223,7 +268,22 @@ export async function resolveArtifacts(root: string, streams: { artifacts: Artif
     const ranked: { artifact: Artifact; rank: number; modified: number }[] = [];
     const paths = stream.artifacts.filter((a): a is FileRef => a.kind === "path");
     const found = await Promise.all(paths.map(locate));
+    // Named drafts contain their own relative links. Validate these too, but
+    // don't promote the contents of each draft into the report's artifact list.
+    const nested = found.flatMap(file => file?.artifact.kind === "outbound" ? draftPaths(file.artifact.draft, root) : []);
+    const linked = await Promise.all(nested.map(locate));
+    const aliases: Record<string, string | null> = Object.create(null);
+    stream.paths = aliases;
+    stream.links = linked.flatMap((file, i) => {
+      const path = file && "path" in file.artifact ? file.artifact.path : null;
+      aliases[nested[i].path] = path;
+      return file && path ? [{ path, kind: file.artifact.kind }] : [];
+    });
     for (const [i, file] of found.entries()) {
+      const path = paths[i].path;
+      const target = file && "path" in file.artifact ? file.artifact.path : null;
+      aliases[path] = target;
+      if (paths[i].raw) aliases[paths[i].raw!] = target;
       if (!file) continue;
       const written = !!paths[i].written || !!files.get(file.absolute)?.written;
       files.set(file.absolute, { ...file, written });
@@ -235,6 +295,11 @@ export async function resolveArtifacts(root: string, streams: { artifacts: Artif
     for (const artifact of stream.artifacts) {
       if (artifact.kind !== "path") ranked.push({ artifact, rank: artifact.kind === "server" ? 2 : 5, modified: 0 });
     }
+    const refs = new Set((stream.keys || []).filter(k => k.kind === "pr").map(k => k.slug?.toLowerCase() + "#" + k.number));
+    if (stream.fromPr) refs.add(prKey(stream.fromPr));
+    stream.plans = plans.filter(plan => plan.pulls.some(key => refs.has(key)) ||
+      [...files.keys()].some(file => file.startsWith(resolve(plan.repo, plan.folder) + sep)))
+      .map(({ id, title, document }) => ({ id, title, document }));
     stream.artifacts = ranked.sort((a, b) => a.rank - b.rank || b.modified - a.modified).map(item => item.artifact);
   }
 }
@@ -244,7 +309,7 @@ type Pr = {
   slug: string; number: number; title: string; state: string; draft?: boolean; ci?: string; requestedOfMe?: boolean;
   requestedAt?: string; updatedAt?: string; author?: string; url?: string; repo?: string; reviewDecision?: string;
   additions?: number; deletions?: number; changedFiles?: number; myNotes?: unknown[]; base?: string; branch?: string;
-  fromDefault?: boolean; isCrossRepository?: boolean;
+  reviewers?: string[]; fromDefault?: boolean; isCrossRepository?: boolean;
 };
 type Data = {
   cachedNames?: Map<string, string[]>;
@@ -254,9 +319,10 @@ type Data = {
   root?: string;
   changes?: { path: string; at: number }[];
   runs?: { url: string; state: string }[];
-  documents?: { path?: string; modified?: number; task?: { id: string; title: string; status: string } }[];
+  documents?: { path?: string; modified?: number; task?: Task }[];
   prs?: Pr[];
-  slugs?: Map<string, string>;
+  me?: string;
+  stepFiles?: Map<string, string[]>;
   metadata?: Record<string, LinkMetadata>;
 };
 const prKey = (pr: Pick<Pr, "slug" | "number">) => `${pr.slug}#${pr.number}`.toLowerCase();
@@ -272,18 +338,31 @@ function streamCutoff(now: number) {
   return now - Math.max(0, Number.isFinite(days) ? days : 3) * 86400000;
 }
 
-// A session can be in a worktree or a subdirectory, even before Code knows about any PRs there.
-// Ask Code for the cached origin only for visible sessions that mention bare numbers.
-export async function streamSlugs(inventory: Inventory, lookup: (cwd: string) => Promise<string>) {
-  const dirs = new Set<string>();
-  const cutoff = streamCutoff(Date.now());
-  for (const t of [...inventory.active, ...inventory.completed]) {
-    if (!isAbsolute(t.cwd) || t.kind === "subagent" || reports.get(t)?.sdk || !visible(t, cutoff)) continue;
-    const report = reports.get(t);
-    if ([t.title, report?.recap, report?.closing, report?.ask].some(s => s && /(?:^|[^\w&/#-])#\d+/.test(s))) dirs.add(t.cwd);
-  }
-  return new Map(await Promise.all([...dirs].map(async cwd => [cwd, await lookup(cwd)] as const)));
+function currentText(value: string) {
+  return value.split("\n").map(line => line.trim()).find(line => line && !/^(?:\x60|[$>]|(?:cd|echo|git|npm|node|python3?|bash|sh|zsh|rg|ls|cat|export|pnpm|bun|gh|curl|sudo|make|env)\s|[\w_]+=|\/\S+\/)|&&|\|\|/.test(line)) || "";
 }
+
+function workflow(task: Task | undefined, files: Map<string, string[]>, pr?: Pr) {
+  if (task) {
+    const steps = task.work || [];
+    const current = steps.find(step => step.status === "active" && !steps.some(child => child.parent === step.id && child.status === "active"))
+      || steps.find(step => step.status === "waiting") || steps.find(step => step.ready) || steps.find(step => step.status === "open");
+    return steps.map(step => ({
+      id: step.id, title: step.title, status: step.status === "completed" ? "done" : step === current ? "current" : step.status === "active" ? "active" : step.status === "deferred" ? "deferred" : "next",
+      files: files.get(task.id + " " + step.id) || [],
+    }));
+  }
+  if (!pr) return [];
+  const merged = pr.state === "MERGED", approved = pr.reviewDecision === "APPROVED";
+  const at = merged ? 5 : pr.draft ? 1 : pr.ci && pr.ci !== "SUCCESS" ? 2 : approved ? 4 : 3;
+  return ["Issue", "PR", "CI", "Review", "Merge"].map((id, i) => ({
+    id, title: [pr.title.match(/\b[A-Z][A-Z0-9]*-\d+\b/)?.[0] || "No issue", "#" + pr.number, words(pr.ci, "No checks"), words(pr.reviewDecision, "No review"), words(pr.state, "Open")][i],
+    status: i === at ? "current" : i === 0 && !/\b[A-Z][A-Z0-9]*-\d+\b/.test(pr.title) || i === 2 && !pr.ci ? "unknown" : i < at ? "done" : "next", files: [],
+  }));
+}
+
+// GitHub's enum values (REVIEW_REQUIRED, PENDING) read as sentence case in the steps.
+const words = (value: string | undefined, none: string) => value ? value.charAt(0) + value.slice(1).toLowerCase().replaceAll("_", " ") : none;
 
 const sessionStart = (t: Thread) => t.startedAt || t.updatedAt;
 
@@ -307,7 +386,7 @@ function sessionGroups(threads: Thread[], labels: (t: Thread) => string[]) {
   return [...groups];
 }
 
-export function buildStreams(inventory: Inventory, { cachedNames = new Map(), suggestions = new Map(), drafts = [], documents = [], prs = [], slugs = new Map(), metadata = {}, now = Date.now(), changes = [], runs = [], root = process.cwd() }: Data = {}) {
+export function buildStreams(inventory: Inventory, { cachedNames = new Map(), suggestions = new Map(), drafts = [], documents = [], prs = [], me = "", stepFiles = new Map(), metadata = {}, now = Date.now(), changes = [], runs = [], root = process.cwd() }: Data = {}) {
   const settings = config().streams;
   const cutoff = streamCutoff(now);
   const modified = new Map(documents.map(doc => [doc.path, doc.modified || 0]));
@@ -317,19 +396,15 @@ export function buildStreams(inventory: Inventory, { cachedNames = new Map(), su
   const refs = referenceConfig();
   const tasks = new Map(documents.flatMap(doc => doc.task ? [[doc.task.id, doc.task] as const] : []));
   const pulls = new Map(prs.map(pr => [prKey(pr), pr]));
-  const byNumber = new Map<number, Pr | null>();
-  for (const pr of prs) byNumber.set(pr.number, byNumber.has(pr.number) ? null : pr);
-  const repos = new Map(prs.filter(pr => pr.repo).map(pr => [pr.repo!, pr.slug]));
-  const roots = [...repos.keys()].sort((a, b) => b.length - a.length);
-  function sessionSlug(cwd: string) {
-    const slug = slugs.get(cwd);
-    if (slug && /^[\w.-]+\/[\w.-]+$/.test(slug)) return slug;
-    const repo = roots.find(path => cwd === path || cwd.startsWith(path + sep));
-    if (repo) return repos.get(repo);
-    const name = cwd.toLowerCase().split(sep).reverse().find(part => Object.hasOwn(refs.repos, part));
-    return refs.owner && name ? refs.owner + "/" + name : "";
+  for (const [key, meta] of Object.entries(metadata)) {
+    const match = /^github:([\w.-]+\/[\w.-]+)#(\d+)$/.exec(key);
+    if (!match || !meta?.pr) continue; // GitHub issue numbers share the same namespace
+    const pr = { slug: match[1], number: Number(match[2]), title: meta.title, state: meta.state.toUpperCase(), ci: meta.pr.checks, reviewDecision: meta.pr.review };
+    if (!pulls.has(prKey(pr))) pulls.set(prKey(pr), pr);
   }
-  function keys(source: string, home = "") {
+  const byNumber = new Map<number, Pr | null>();
+  for (const pr of pulls.values()) byNumber.set(pr.number, byNumber.has(pr.number) ? null : pr);
+  function keys(source: string) {
     const result: (PullRef | { kind: "task" | "issue"; id: string; label?: string; state?: string; service?: string })[] = [];
     for (const id of new Set(source.match(/\b[A-Z][A-Z0-9]*-\d+\b/g))) {
       if (/^TASK-\d{4}$/.test(id)) {
@@ -341,23 +416,27 @@ export function buildStreams(inventory: Inventory, { cachedNames = new Map(), su
         result.push({ kind: "issue", id, label: meta?.title, state: meta?.state, service });
       }
     }
-    const names = new Set(pullRequestRefs(source, home));
-    // Also keep short and unconfigured numbers, which the document renderer leaves as plain text.
-    for (const [, repo, n] of source.matchAll(/(?:^|[^\w&/#-])(?:([\w.-]+(?:\/[\w.-]+)?))?#(\d+)\b/g)) {
-      const slug = !repo ? home || refs.defaultSlug || byNumber.get(Number(n))?.slug || ""
-        : repo.includes("/") || !refs.owner ? repo : refs.owner + "/" + repo;
-      names.add(slug.toLowerCase() + "#" + n);
+    // A bare number is useful only when exactly one known PR owns it. Never infer a
+    // repository from the viewer, the session's cwd or the Markdown default.
+    const names = new Set<string>();
+    const normalized = source.replace(/https?:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/gi, " $1#$2");
+    for (const [, repo, numbers] of normalized.matchAll(/(?:^|[^\w&/#-])(?:([\w.-]+(?:\/[\w.-]+)?))?#(\d+(?:\/#?\d+)*)\b/g)) {
+      for (const n of numbers.split(/\/#?/)) {
+        const slug = !repo ? byNumber.get(Number(n))?.slug : repo.includes("/") ? repo : refs.owner && refs.owner + "/" + repo;
+        if (slug) names.add(slug.toLowerCase() + "#" + n);
+      }
     }
     for (const key of names) {
       const [slug, n] = key.split("#");
       const pr = pulls.get(key);
+      if (!pr) continue;
       const id = slug && slug !== refs.defaultSlug.toLowerCase() ? key : "#" + n;
       result.push({ kind: "pr", id, slug, number: Number(n), label: pr?.title, state: pr?.draft && pr.state === "OPEN" ? "DRAFT" : pr?.state, ci: pr?.ci });
     }
     return result;
   }
 
-  const threads = [...inventory.active, ...inventory.completed].filter(t => t.provider === "Claude" && t.kind !== "subagent" && !reports.get(t)?.sdk);
+  const threads = [...inventory.active, ...inventory.completed].filter(t => (t.provider === "Claude" && t.kind !== "subagent" || t.provider === "Codex" && (t.state === "active" || t.state === "background")) && !reports.get(t)?.sdk);
   const names = new Map(threads.map(t => {
     const groups = titlePattern?.exec(t.title)?.groups;
     return [t.id, { id: t.id, name: groups?.topic || t.title, emoji: groups?.emoji, hidden: hide.some(re => re?.test(t.title)) }];
@@ -373,7 +452,6 @@ export function buildStreams(inventory: Inventory, { cachedNames = new Map(), su
     for (const t of group) current.set(t.id, head.id);
     if (visible(head, cutoff) || group.some(t => suggestions.has(t.id))) listed.add(head.id);
   }
-  const folded = new Set<string>();
   const draftPaths = new Set(drafts.map(d => d.path));
   const rows = groups.filter(group => listed.has(group.at(-1)!.id)).map(group => {
     const t = group.at(-1)!;
@@ -382,16 +460,29 @@ export function buildStreams(inventory: Inventory, { cachedNames = new Map(), su
     const earlier = group.slice(0, -1).sort((a, b) => sessionStart(b) - sessionStart(a));
     const suggestedNotes = [t, ...earlier].flatMap(member => suggestions.get(member.id) || []);
     const running = t.state === "active" || t.state === "background";
-    const source = running ? "" : [report.recap, report.closing, report.ask].join("\n");
+    const source = [running ? report.messages.map(m => m.text).join("\n") || report.latest : [report.recap, report.closing, report.ask].join("\n"), ...suggestedNotes].join("\n");
     const parentId = t.parent && (current.get(t.parent) || t.parent);
     const parent = parentId && parentId !== id ? names.get(parentId) : undefined;
-    const key = (report.firstPr || earlier.map(member => reports.get(member)?.firstPr).find(Boolean))?.toLowerCase();
-    const pr = key && pulls.get(key);
+    const start = (report.firstPr || earlier.map(member => reports.get(member)?.firstPr).find(Boolean))?.toLowerCase();
+    const unique = start?.startsWith("#") && byNumber.get(Number(start.slice(1)));
+    const key = unique ? prKey(unique) : start;
+    const pr = key ? pulls.get(key) : undefined;
     const [slug, number] = (key || "").split("#");
-    if (key) folded.add(key);
     const state = running ? "running" : report.ask || suggestedNotes.length ? "waiting" : "stopped";
-    const chips = keys([t.title, source].join("\n"), sessionSlug(t.cwd));
-    const artifacts = references(source, report, root, t.cwd, ports);
+    const chips = keys([t.title, source].join("\n"));
+    const task = tasks.get(chips.find(k => k.kind === "task" && tasks.has(k.id))?.id || "");
+    const subject = task || pr || chips.find(k => k.kind === "pr" && k.label) || chips.find(k => k.label);
+    let status = subject && /^(?:(?:review |pre-review )?gate|checks?|ci|tests?|build|review|deploy(?:ment)?|shakedown|fix(?:es)?|pr)?\s*(?:has )?(?:passed|failed|ready|done|complete[d]?|merged|shipped|approved|blocked|green|running|stopped|queued|in progress|waiting|needs? review)\b/i.test(name) ? name : "";
+    // A topic that is only references, or references and a word or two ("TASK-0285", "drafts, #2576"), names no work:
+    // the subject does, and any words left are the status.
+    const leftover = name.replace(/#\d+|\b[A-Z][A-Z0-9]*-\d+\b|[,·:;()|]/g, " ").trim();
+    const refsOnly = subject && leftover !== name.trim() && leftover.split(/\s+/).filter(Boolean).length <= 2;
+    if (refsOnly && !status) status = leftover;
+    const subjectName = subject && ("number" in subject ? "#" + subject.number : subject.id) + " " + ("title" in subject ? subject.title : subject.label);
+    const pull = chips.find(k => k.kind === "pr");
+    const messages = report.messages;
+    const latest = messages.findLast(m => m.role === "agent" && currentText(m.text));
+    const artifacts = references([source, t.title, ...(task?.work || []).map(step => step.title)].join("\n"), report, root, t.cwd, ports);
     // Carry forward named drafts, but keep the report and other artifacts specific to the latest session.
     if (draftPaths.size) for (const member of earlier) {
       const old = reports.get(member);
@@ -402,16 +493,21 @@ export function buildStreams(inventory: Inventory, { cachedNames = new Map(), su
     }
     for (const chip of chips.slice(STREAM_HEADER_KEYS)) if (chip.kind === "pr" && chip.slug && prKey(chip) !== key) artifacts.push(chip);
     return {
-      id, name, emoji, title: t.title, url: t.url, state,
+      id, name: (status || refsOnly) && subjectName ? subjectName : name, status, emoji, title: t.title, url: t.url, state,
+      steps: workflow(task, stepFiles, pr || (pull && pulls.get(prKey(pull)))),
+      provider: t.provider, model: t.model, effort: t.effort, subagent: t.kind === "subagent",
+      startedBy: parent?.name || (pr && "#" + pr.number) || t.parent || (t.kind === "automation" ? "Automation" : t.kind === "agent" || t.kind === "subagent" ? "Parent session" : "You · " + t.source),
+      messages: running ? messages : undefined,
       startedAt: sessionStart(t), stoppedAt: running ? null : report.stoppedAt || t.updatedAt,
       from: parent && !listed.has(parent.id) ? { ...parent, hidden: true } : parent, askedAt: report.askedAt,
+      paths: {} as Record<string, string | null>, plans: [] as Pick<StreamPlan, "id" | "title" | "document">[],
       artifacts, suggestions: suggestedNotes, rejoins: [t, ...earlier].map(labels).find(pair => pair.length === 2),
       earlier: earlier.map(member => ({
         id: member.id, title: member.title, url: member.url,
         stoppedAt: member.state === "active" || member.state === "background" ? null : reports.get(member)?.stoppedAt || member.updatedAt,
       })),
-      fromPr: pr ? prRef(pr) : key ? { slug, number: Number(number), title: "" } : undefined,
-      doing: running ? report.doing || t.tasks?.[0]?.label : undefined,
+      fromPr: pr ? prRef(pr) : key ? { slug, number: Number(number), title: "", unresolved: true } : undefined,
+      doing: running ? currentText(latest?.text || report.latest) : undefined,
       question: !running && report.ask ? { ask: report.ask, actions: report.actions, parts: questionParts(report.closing) } : undefined,
       suggested: running ? "" : report.suggested, recap: running ? "" : report.recap,
       closing: running ? "" : report.closing, keys: chips,
@@ -464,12 +560,16 @@ export function buildStreams(inventory: Inventory, { cachedNames = new Map(), su
     if (reasons.length) return { reason: new Intl.ListFormat("en").format(reasons) };
   }
   const streams = rows.map(row => ({ ...row, children: children.get(row.id) || [], stale: stale(row) }));
-  const reviews = prs.filter(pr => pr.state === "OPEN" && pr.requestedOfMe && !folded.has(prKey(pr))).map(pr => {
+  const reviews = prs.filter(pr => pr.state === "OPEN" && pr.requestedOfMe).map(pr => {
+    const review = streams.filter(s => s.fromPr && prKey(s.fromPr) === prKey(pr))
+      .sort((a, b) => Number(b.state === "running") - Number(a.state === "running") || b.startedAt - a.startedAt)[0];
     const parent = pr.base && prs.find(p => p !== pr && p.state === "OPEN" && p.slug === pr.slug && p.branch === pr.base && !p.isCrossRepository && !p.fromDefault);
     return {
       ...prRef(pr), id: "pr:" + prKey(pr), state: "others", requestedAt: pr.requestedAt || pr.updatedAt, estimated: !pr.requestedAt, updatedAt: pr.updatedAt,
       repo: pr.repo, author: pr.author || "", url: pr.url, additions: pr.additions, deletions: pr.deletions, changedFiles: pr.changedFiles,
       ci: pr.ci, reviewDecision: pr.reviewDecision, draft: pr.draft, branch: pr.branch, myNotes: pr.myNotes,
+      review, steps: review?.steps?.length ? review.steps : workflow(undefined, stepFiles, pr),
+      reviewers: (pr.reviewers || []).filter(login => !["@me", me.toLowerCase()].includes(login.toLowerCase())),
       parentNumber: parent ? parent.number : undefined, keys: keys(pr.title),
     };
   });

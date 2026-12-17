@@ -490,3 +490,34 @@ async function stamp(session: Session) {
   const sizes = await Promise.all(files.map((file) => stat(file).then((info) => info.size, () => 0)));
   return sizes.join(",");
 }
+
+// Needs you reads just this log, never the subagent tree or tool payloads. Keep the start
+// alongside the last seven messages, including narration before a request's usage arrives.
+export function conversationLine(record: JSONObject, provider: Session["provider"]) {
+  if (record.isSidechain || record.isMeta || record.isCompactSummary) return;
+  let role = "", text = "";
+  if (provider === "Claude") {
+    const content = record.message?.content;
+    if (record.type === "user" && !(Array.isArray(content) && content.some(block => block?.type === "tool_result"))) {
+      role = "user";
+      text = contentText(content);
+      if (NOISE.test(text)) return;
+    } else if (record.type === "assistant" && record.message?.model !== "<synthetic>") {
+      role = "agent";
+      text = contentText(Array.isArray(content) ? content.filter(block => block?.type === "text") : content);
+    }
+  } else {
+    const payload = record.payload || {};
+    if (record.type === "event_msg" && payload.type === "user_message") {
+      role = "user";
+      text = string(payload.message);
+    } else if (record.type === "event_msg" && payload.type === "item_completed" && payload.item?.type === "UserMessage") {
+      role = "user";
+      text = contentText(payload.item.content);
+    } else if (record.type === "response_item" && payload.type === "message" && payload.role === "assistant") {
+      role = "agent";
+      text = outputText(payload.content);
+    }
+  }
+  if (text.trim()) return { role, text: clip(text.trim(), role === "agent" ? SAID : MESSAGE) };
+}

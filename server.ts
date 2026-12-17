@@ -14,7 +14,7 @@ import { metadataKey } from "./public/dock.js";
 import { CodexDesktopClient, taskTitle, withImages } from "./codex-desktop.ts";
 import { createLinkMetadataStore, slackChannelNames } from "./link-metadata.ts";
 import { createCodeDashboard, githubImage } from "./code-dashboard.ts";
-import { buildStreams, resolveArtifacts, standaloneDrafts, streamFiles, streamNames, streamSlugs } from "./streams.ts";
+import { buildStreams, resolveArtifacts, standaloneDrafts, streamFiles, streamNames } from "./streams.ts";
 import { createChatThreads, createStreamThreads, sampleThreads } from "./chat-threads.ts";
 import { createSessionReader } from "./agent-session.ts";
 import { createSessionNotes } from "./session-notes.ts";
@@ -1260,24 +1260,66 @@ async function readSteps() {
 
 const chatThreads = createChatThreads();
 const streamThreads = createStreamThreads();
-async function streamsIndex() {
+const removedReviews = new Map<string, number>();
+const streamsIndex = memo(readStreams, todayPath, 15_000);
+async function readStreams() {
   const sample = process.env.PLAN_VIEWER_SAMPLE_STREAMS;
-  const [{ documents, suggestions, drafts }, metadata] = await Promise.all([documentIndex(), lookupLinkMetadata.cached()]);
-  const context = { root: ROOT, documents, suggestions, drafts, metadata, changes: recentChanges, runs: codeDashboard.allRuns() };
-  let result, clock;
+  const [{ documents, suggestions, drafts, stepFiles }, metadata] = await Promise.all([documentIndex(), lookupLinkMetadata.cached()]);
+  const context = { root: ROOT, documents, suggestions, drafts, stepFiles, metadata, changes: recentChanges, runs: codeDashboard.allRuns() };
+  let result, clock, initiatives;
   if (sample) {
-    const { threads, prs, now } = JSON.parse(await readFile(join(sample, "streams.json"), "utf8"));
+    const { threads, prs, now, plans: samplePlans, me } = JSON.parse(await readFile(join(sample, "streams.json"), "utf8"));
     const inventory = await sampleThreads(join(sample, "claude"), threads);
     // Checkout mtimes aren't events in the fictional session timeline.
     clock = now;
-    result = buildStreams(inventory, { ...context, now, documents: documents.map(d => ({ ...d, modified: 0 })), prs: await codeDashboard.withReviews(prs) });
+    initiatives = samplePlans || [];
+    result = buildStreams(inventory, { ...context, now, me, documents: documents.map(d => ({ ...d, modified: 0 })), prs: await codeDashboard.withReviews(prs) });
   } else {
-    const [inventory, index] = await Promise.all([streamThreads(), codeDashboard.prIndex({ cachedOnly: true }).catch(() => ({ prs: [] }))]);
-    const [slugs, cachedNames] = await Promise.all([streamSlugs(inventory, codeDashboard.githubSlug), streamNames(ROOT, inventory)]);
-    result = buildStreams(inventory, { ...context, prs: index.prs, slugs, cachedNames });
+    const [inventory, index, cachedPlans] = await Promise.all([
+      streamThreads(), codeDashboard.prIndex({ cachedOnly: true }).catch(() => ({ prs: [], me: "" })), plans.streamPlans().catch(() => []),
+    ]);
+    initiatives = cachedPlans;
+    result = buildStreams(inventory, { ...context, prs: index.prs, me: index.me, cachedNames: await streamNames(ROOT, inventory) });
   }
-  await resolveArtifacts(ROOT, result.streams, documents);
-  return { ...result, drafts: standaloneDrafts(drafts, result.streams, clock) };
+  await resolveArtifacts(ROOT, result.streams, documents, initiatives);
+  for (const [id, until] of removedReviews) {
+    if (Date.now() >= until || !result.reviews.some(r => r.id === id)) removedReviews.delete(id);
+  }
+  const reviews = result.reviews.filter(r => !removedReviews.has(r.id)).map(r => r.review ? r : {
+    ...r, plans: initiatives.filter(plan => plan.pulls.includes(r.slug.toLowerCase() + "#" + r.number)).map(({ id, title, document }) => ({ id, title, document })),
+  });
+  const standalone = standaloneDrafts(drafts, result.streams, clock, documents, ROOT).sort((a, b) => b.stoppedAt - a.stoppedAt);
+  await resolveArtifacts(ROOT, standalone, documents, initiatives);
+  return { ...result, reviews, drafts: standalone, draftTotal: drafts.length };
+}
+
+// Code's normal open action accepts a worktree directory. A file must itself
+// resolve inside a tracked checkout or the workspace, even after symlinks.
+async function openEditorFile(path: string) {
+  const absolute = await realpath(resolve(ROOT, path));
+  if (!(await stat(absolute)).isFile()) throw new Error("That file is unavailable.");
+  const roots = [ROOT, ...await codeDashboard.readRepos()];
+  const inside = async (paths: string[]) => (await Promise.all(paths.map(p => realpath(p).catch(() => ""))))
+    .some(p => p && absolute.startsWith(p + sep));
+  if (!await inside(roots) && !await inside((await codeDashboard.worktreeIndex()).map(t => t.path))) {
+    throw new Error("The file is outside this workspace and its tracked repositories.");
+  }
+  if (process.env.PLAN_VIEWER_DRY_RUN === "1") return { dryRun: true };
+  const [command, ...args] = config().code.editor;
+  await promisify(execFile)(command, args.map(arg => arg.replaceAll("{path}", () => absolute)), { timeout: 15_000 });
+  return { opened: true };
+}
+
+async function removeReviewer(slug: string, number: number) {
+  if (!Number.isSafeInteger(number) || number < 1) throw new Error("Bad pull request.");
+  const args = ["pr", "edit", String(number), "--repo", slug, "--remove-reviewer", "@me"];
+  if (process.env.PLAN_VIEWER_DRY_RUN === "1" || process.env.PLAN_VIEWER_SAMPLE_STREAMS) return { dryRun: true, args };
+  const id = "pr:" + slug.toLowerCase() + "#" + number;
+  if (!(await streamsIndex()).reviews.some(r => r.id === id)) throw new Error("This review is no longer requested.");
+  await promisify(execFile)("gh", args, { timeout: 30_000 });
+  removedReviews.set(id, Date.now() + 10 * 60_000);
+  codeDashboard.load(true).then(() => invalidateMemo()).catch(() => {});
+  return { removed: true };
 }
 
 const readSession = createSessionReader();
@@ -1508,6 +1550,11 @@ export async function handleRequest(request: IncomingMessage, response: ServerRe
     if (request.method === "POST" && url.pathname.startsWith("/api/code/")) {
       const body = await readJson(request);
       const action = url.pathname.slice("/api/code/".length);
+      if (action === "remove-reviewer" || (action === "open" && body.file === true)) {
+        if (!/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(request.headers.host || "") ||
+            (request.headers.origin && request.headers.origin !== "http://" + request.headers.host)) return json(response, 403, { error: "Use the local viewer." });
+        return json(response, 200, action === "remove-reviewer" ? await removeReviewer(...checkedPr(body.slug, body.number)) : await openEditorFile(String(body.path || "")));
+      }
       if (action === "notes") return json(response, 200, await codeDashboard.notes.change(...checkedPr(body.slug, body.number), { op: body.op, id: String(body.id || ""), ids: Array.isArray(body.ids) ? body.ids.map(String) : undefined, title: String(body.title || ""), note: body.note || {} }));
       if (action === "stack-notes") return json(response, 200, await codeDashboard.notes.stackChange(...checkedStack(body.slug, body.numbers), { op: body.op, id: String(body.id || ""), ids: Array.isArray(body.ids) ? body.ids.map(String) : undefined, note: body.note || {} }));
       if (action === "plan-agent") return json(response, 200, await plans.launch(String(body.app || ""), String(body.id || ""), String(body.kind || ""), String(body.doc || ""), String(body.note || "")).then(() => ({ opened: true })));

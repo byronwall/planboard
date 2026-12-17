@@ -30,6 +30,9 @@ export function outboundFields(text: string): OutboundFields {
   return Object.fromEntries([...match[1].matchAll(/^([a-z_]+):[ \t]*(.*)$/gm)].map((m) => [m[1], m[2]]));
 }
 
+const AFTER = /^## (?:After it's (?:sent|done)|Follow-through)\s*$([\s\S]*?)(?=^## |(?![\s\S]))/mi;
+export const afterSending = (text: string) => text.match(AFTER)?.[1].trim() || "";
+
 export const outboundBody = (text: string) => text.match(BODY)?.[2].trim() || "";
 
 // 12 hex digits over the send line and the body between the markers. Mirrors sha() in the workspace's outbound.py,
