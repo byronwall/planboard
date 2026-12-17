@@ -1,16 +1,16 @@
-diagram "Target: Byron works the cards; sessions report to the work item"
-subtitle "The object is the address; threads become plumbing"
+diagram "Target: Byron works the cards; sessions report to their stream"
+subtitle "The work stream is the address; threads become plumbing"
 
 node byron "Byron" icon=user color=amber
 
 group pb "Planboard" color=blue
-node needs "Needs you\none card per work item" in=pb
+node needs "Needs you\none card per work stream" in=pb
 node composer "New work\none box for anything" in=pb
-node item "Work item page\nupdates, artifacts, sessions" in=pb
+node item "Recent\nTasks and Activity, merged later" in=pb
 
 group behind "Behind the page" color=slate
 node router "Router\nthe orchestrator, no chat" in=behind
-node owners "Who owns what\nsession to task, PR" in=behind
+node owners "Work streams\nfrom session lineage" in=behind
 node sessions "Sessions" in=behind count=many
 
 group folder "Task folder" color=mint

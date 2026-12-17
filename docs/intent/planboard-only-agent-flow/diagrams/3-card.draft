@@ -1,7 +1,7 @@
-diagram "One Needs-you card: decide without opening the thread"
+diagram "One work stream card: decide without opening the thread"
 subtitle "Each row answers a question Byron now asks the orchestrator"
 
-group card "TASK-0212 rule-view stack · #2432 to #2437 · asked 2 h ago" color=blue
+group card "Lizi rule-view fixes · TASK-0212 · #2432 to #2437 · from Dec 15 orchestrator · asked 2 h ago" color=blue
 layout card cells direction=down
 node changed "What changed since you looked\nthe session's own words, not a summary of them" in=card
 node ask "What it needs from you\ncontext · choice · implication · recommendation" in=card color=amber shade=200

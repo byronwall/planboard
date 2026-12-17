@@ -1,0 +1,38 @@
+diagram "Work streams cut across tasks and sessions"
+subtitle "One card per stream; streams split and sometimes rejoin"
+
+group tasks "Tasks" color=slate
+node t276 "TASK-0276\ncomponent rework" in=tasks
+node t212 "TASK-0212\nLizi's prod instance" in=tasks
+
+group streams "Work streams" color=blue
+group layer13 "One card: layer 13 work" in=streams
+node s1 "Layer 13 builds\nsession + subagents" in=layer13
+node s2 "13a/13b push\nfresh session" in=layer13
+group icons "One card: icon sizes" in=streams
+node s3 "Icon size exceptions\nsplit off from 13a" in=icons
+group rules "One card: rule-view fixes" in=streams
+node s4 "Rule-view fixes\n#2432 to #2437" in=rules
+group retro "One card: pin retro" in=streams
+node s5 "Pin process retro\nsplit off" in=retro
+
+node orch "Orchestrator\nnot a card" color=stone shade=200
+
+legend blue "A card on Needs you"
+legend slate "Where the work is filed"
+legend stone "Plumbing, hidden" shade=200
+legend line solid "Starts, continues or rejoins"
+legend line dashed "Touches the task"
+
+edge o1 orch -> s1 "starts"
+edge o2 orch -> s4 "starts"
+edge c1 s1 -> s2 "continues"
+edge c2 s2 -> s3 "splits off"
+edge c3 s4 -> s5 "splits off"
+edge r1 s3 -> s2 "rejoins" constraint=false
+edge f1 layer13 -> t276 kind=async
+edge f2 icons -> t276 kind=async
+edge f3 rules -> t212 kind=async
+edge f4 retro -> t212 kind=async
+
+layout root engine=compound-flow direction=right

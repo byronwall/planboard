@@ -4,16 +4,16 @@
     "title": "Run the agent fleet from Planboard alone",
     "slug": "planboard-only-agent-flow",
     "scale": "capability",
-    "current_phase": "shape",
+    "current_phase": "plan",
     "last_updated": "2026-12-17",
     "summary": "Byron steers his orchestrator and worker agents by typing into Claude Code threads. The goal is to give feedback once, on the object it concerns, in Planboard, and have the right agent act on it, with thread lifecycle invisible.",
     "status": "planned",
-    "next_action": "Byron answers round 2; then finalize shape and write the proof-first plan."
+    "next_action": "Byron reviews the plan; on approval build milestone 1 (read-only Needs you page)."
   },
   "artifacts": {
     "intent_brief": {
       "path": "intent-brief.md",
-      "status": "draft",
+      "status": "current",
       "updated_at": "2026-12-17"
     },
     "brainstorm": {
@@ -23,13 +23,13 @@
     },
     "shape_brief": {
       "path": "shape-brief.md",
-      "status": "draft",
+      "status": "current",
       "updated_at": "2026-12-17"
     },
     "implementation_plan": {
       "path": "implementation-plan.md",
-      "status": "not-created",
-      "updated_at": null
+      "status": "draft",
+      "updated_at": "2026-12-17"
     }
   },
   "sources": [
@@ -81,6 +81,13 @@
       "location": "~/.claude/projects/*/*.jsonl",
       "anchor": "mcp__ccd_turn__wrap_up tool inputs carry recap, ask and actions for each stop",
       "authority": "repo"
+    },
+    {
+      "id": "qa-round-2",
+      "type": "qa",
+      "location": "conversation",
+      "anchor": "Byron answers to five closing questions, Dec 17",
+      "authority": "user"
     }
   ],
   "intent": {
@@ -92,7 +99,8 @@
         "sources": [
           "S1"
         ],
-        "confidence": "high"
+        "confidence": "high",
+        "importance": "core"
       },
       {
         "id": "C2",
@@ -173,7 +181,8 @@
         "sources": [
           "qa-round-1"
         ],
-        "confidence": "high"
+        "confidence": "high",
+        "importance": "core"
       },
       {
         "id": "C11",
@@ -200,7 +209,8 @@
         "sources": [
           "qa-round-1"
         ],
-        "confidence": "high"
+        "confidence": "high",
+        "importance": "core"
       },
       {
         "id": "C14",
@@ -237,6 +247,52 @@
           "qa-round-1"
         ],
         "confidence": "medium"
+      },
+      {
+        "id": "C18",
+        "statement": "The card unit is a work stream: a coherent run of work, usually a session and what it spawns. A task can hold several streams; streams split from a common source and sometimes rejoin.",
+        "kind": "decision",
+        "sources": [
+          "qa-round-2"
+        ],
+        "confidence": "high",
+        "importance": "core"
+      },
+      {
+        "id": "C19",
+        "statement": "Needs you replaces today plan as the landing page. Steps and Outbox can go; Tasks and Activity can merge into one recent-work page.",
+        "kind": "decision",
+        "sources": [
+          "qa-round-2"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C20",
+        "statement": "Stale questions are marked with a refresh button; nothing refreshes itself and spends tokens.",
+        "kind": "decision",
+        "sources": [
+          "qa-round-2"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C21",
+        "statement": "Agents ask in four parts (context, choice, implication, recommendation) and an Explain more button sends a weak question back; both.",
+        "kind": "decision",
+        "sources": [
+          "qa-round-2"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C22",
+        "statement": "Suggested next steps are metadata on the stream or its question, not a separate list.",
+        "kind": "decision",
+        "sources": [
+          "qa-round-2"
+        ],
+        "confidence": "high"
       }
     ],
     "themes": [
@@ -267,7 +323,7 @@
     "selected_option": null
   },
   "shape": {
-    "status": "draft",
+    "status": "current",
     "appetite": "A Planboard page and its plumbing over a few milestones, reusing Chat Threads log reading, Outbox draft rendering and the note popover. Not a chat client.",
     "problem": "The manager role runs through chat threads and an orchestrator that paraphrases; Planboard pages lack the context to act.",
     "recommended_shape": "Needs you page: one card per work item with what changed (session own words), what it needs, artifacts inline and actions delivered verbatim to the owning session; a router behind the page delivers and routes new work; housekeeping becomes rules; doer mode opens the thread.",
@@ -290,9 +346,9 @@
       }
     ],
     "first_proof": {
-      "question": "Are sessions own stop reports (wrap-up recap, question, buttons, closing message) enough for Byron to decide without opening the thread?",
-      "artifact": "Read-only Needs you page built from session logs, grouped by task or PR in the title, with Open thread as the only action",
-      "decision_rule": "If Byron can decide most waiting items from the card alone in one morning, build delivery next; if not, change agent reporting to a four-part report file first."
+      "question": "Are sessions own stop reports enough for Byron to decide a waiting work stream without opening the thread, and do derived streams match how he thinks of the work?",
+      "artifact": "Read-only Needs you page from session logs, one card per work stream, Open thread as the only action",
+      "decision_rule": "If Byron decides most waiting streams from the card alone in one morning, build delivery next; if not, add the four-part question to agent instructions first."
     },
     "rabbit_holes": [
       {
@@ -304,32 +360,157 @@
         "risk": "Inferring session ownership from titles may misgroup sessions; may need an explicit registry written at start."
       }
     ],
-    "open_decisions": [
-      {
-        "id": "D1",
-        "question": "A card per work item or per session?"
-      },
-      {
-        "id": "D2",
-        "question": "Should stale questions refresh themselves before Byron sees them?"
-      }
-    ]
+    "open_decisions": []
   },
   "implementation": {
-    "status": "not-started",
+    "status": "planned",
     "repository_snapshot": {
-      "root": null,
-      "revision": null,
-      "worktree_status": null,
-      "subsystems": [],
-      "test_commands": [],
-      "deployment_surfaces": []
+      "root": "/Users/byronwall/repos/plan-viewer",
+      "revision": "7617bab",
+      "worktree_status": "clean before planning docs",
+      "subsystems": [
+        "chat-threads.ts",
+        "agent-session.ts",
+        "public/chat-threads.js",
+        "public/outbound.js",
+        "steps.ts saveLaunchNote",
+        "public/app.js VIEWS",
+        "public/shortcuts.js"
+      ],
+      "test_commands": [
+        "npm test"
+      ],
+      "deployment_surfaces": [
+        "npm package planboard",
+        "site/demo"
+      ]
     },
-    "dependencies": [],
-    "fast_local_loop": null,
-    "milestones": [],
-    "cut_line": [],
-    "open_decisions": []
+    "dependencies": [
+      {
+        "id": "DEP1",
+        "name": "Claude Desktop session metadata and logs",
+        "material": true,
+        "seam": "streams.ts over createChatThreads rows and log tails",
+        "first_proof_role": {
+          "mode": "real",
+          "rationale": "Read-only; the question is whether real reports suffice"
+        },
+        "local_proof": "Fictional fixture logs with wrap-up calls in streams.test.ts",
+        "live_proof": "One morning in Byron workspace",
+        "proof_rungs": [
+          "fake",
+          "contract-test",
+          "deployed"
+        ],
+        "failure_modes": [
+          "log format changes",
+          "sessions without a wrap-up call"
+        ],
+        "rollout": "New route only",
+        "application_seam": "streams.ts: streams(threads, readLogTail) returns cards"
+      },
+      {
+        "id": "DEP2",
+        "name": "Delivering text to a running Claude Desktop session",
+        "material": true,
+        "seam": "deliver(streamId, text, kind)",
+        "first_proof_role": {
+          "mode": "absent",
+          "rationale": "Milestones 1 and 2 decide whether delivery is worth building"
+        },
+        "local_proof": "PLAN_VIEWER_DRY_RUN contract test of the note written",
+        "live_proof": "Scratch-session spike of claude -p --resume, then one real reply via the orchestrator mailbox",
+        "proof_rungs": [
+          "fake",
+          "contract-test",
+          "sandbox",
+          "deployed"
+        ],
+        "failure_modes": [
+          "Desktop window holds the session",
+          "orchestrator not running",
+          "message paraphrased"
+        ],
+        "rollout": "streams.deliver config, off by default",
+        "application_seam": "deliver(streamId, text, kind)"
+      }
+    ],
+    "fast_local_loop": {
+      "command": "PLANNING_ROOT=fixtures/planning node --experimental-strip-types --test streams.test.ts"
+    },
+    "milestones": [
+      {
+        "id": "m1",
+        "title": "Read-only Needs you page",
+        "status": "planned",
+        "outcome": "Byron sees every waiting work stream with its question and closing message on one page",
+        "proof": "One morning of use; count of waiting streams decided from the card alone, recorded here",
+        "valid_intermediate_state": "New page beside the old ones; nothing writes",
+        "rollback": "Remove the rail entry; startPage stays on today"
+      },
+      {
+        "id": "m2",
+        "title": "Artifacts inline and stale marks",
+        "status": "planned",
+        "outcome": "A card shows the draft, diagram, image or server it is about, and says when it went stale",
+        "proof": "Demo workspace card with a fictional outbound draft renders its text; fixture test for stale rules",
+        "valid_intermediate_state": "Still read-only",
+        "rollback": "Cards fall back to links"
+      },
+      {
+        "id": "m3",
+        "title": "Reply from the card",
+        "status": "planned",
+        "outcome": "A button or comment on a card reaches that session verbatim",
+        "proof": "Dry-run contract test; one real button click received word for word",
+        "valid_intermediate_state": "Delivery off unless streams.deliver is set",
+        "rollback": "Unset streams.deliver; buttons go back to display only"
+      },
+      {
+        "id": "m4",
+        "title": "Four-part questions",
+        "status": "planned",
+        "outcome": "Questions arrive with context, choice, implication and recommendation",
+        "proof": "Share of cards decided without opening the thread rises over the milestone 1 count",
+        "valid_intermediate_state": "Cards render either shape",
+        "rollback": "Revert the instruction text"
+      },
+      {
+        "id": "m5",
+        "title": "Stream names, rejoins and suggestions",
+        "status": "planned",
+        "outcome": "Continued and rejoined work shows as one card; suggestions sit on the card",
+        "proof": "The 13a/13b and icon-size example draws as in diagram 5",
+        "valid_intermediate_state": "Unnamed sessions still form streams by lineage",
+        "rollback": "Ignore stream names; lineage only"
+      },
+      {
+        "id": "m6",
+        "title": "Landing page and page consolidation",
+        "status": "planned",
+        "outcome": "Planboard opens on Needs you; Steps and Outbox leave the rail; Tasks and Activity merge",
+        "proof": "rail.test.js and check-rail pass; Byron works a day without Steps or Outbox",
+        "valid_intermediate_state": "Old routes still answer",
+        "rollback": "startPage back to today; rail entries restored"
+      }
+    ],
+    "cut_line": [
+      "notifications",
+      "self-refreshing stale questions",
+      "chat or transcript view in Planboard",
+      "Codex threads as streams",
+      "removing the orchestrator"
+    ],
+    "open_decisions": [
+      {
+        "id": "PD1",
+        "question": "Where stream metadata lives: tmp/streams.json or a durable workspace folder"
+      },
+      {
+        "id": "PD2",
+        "question": "Delivery path: orchestrator mailbox or direct resume (milestone 3 spike)"
+      }
+    ]
   },
   "history": [
     {
@@ -339,6 +520,10 @@
     {
       "date": "2026-12-17",
       "event": "Round 1 answers absorbed; intent brief rewritten around doer and manager modes; draft shape brief and four diagrams added; round 2 (five questions) asked."
+    },
+    {
+      "date": "2026-12-17",
+      "event": "Round 2 absorbed: card per work stream, Needs you as landing, manual stale refresh, four-part questions plus Explain more, suggestions as metadata. Shape current; streams diagram added; implementation plan drafted."
     }
   ],
   "closure": null
