@@ -1,0 +1,55 @@
+{
+  "schema_version": "0.5.0",
+  "initiative": {
+    "title": "Run the agent fleet from Planboard alone",
+    "slug": "planboard-only-agent-flow",
+    "scale": "capability",
+    "current_phase": "intent",
+    "last_updated": "2026-12-17",
+    "summary": "Byron steers his orchestrator and worker agents by typing into Claude Code threads. The goal is to give feedback once, on the object it concerns, in Planboard, and have the right agent act on it, with thread lifecycle invisible.",
+    "status": "planned",
+    "next_action": "Byron answers question round 1 in chat; then update the brief and brainstorm shapes."
+  },
+  "artifacts": {
+    "intent_brief": { "path": "intent-brief.md", "status": "draft", "updated_at": "2026-12-17" },
+    "brainstorm": { "path": "brainstorm.md", "status": "not-requested", "updated_at": null },
+    "shape_brief": { "path": "shape-brief.md", "status": "not-created", "updated_at": null },
+    "implementation_plan": { "path": "implementation-plan.md", "status": "not-created", "updated_at": null }
+  },
+  "sources": [
+    { "id": "S1", "type": "transcript", "location": "conversation", "anchor": "Byron's Dec 17 dictation opening this initiative", "authority": "user" },
+    { "id": "S2", "type": "transcript", "location": "~/.claude/projects/*/*.jsonl", "anchor": "Byron's own messages Dec 7-17: 23 orchestrator threads (204 msgs), ~110 spawned workers (~400 msgs), 33 direct threads (72 msgs); harness, task-notification, side-session and Background prompts excluded", "authority": "user" },
+    { "id": "S3", "type": "repo", "location": "docs/guide.md", "anchor": "Chat Threads; Steps and the Outbox; Launch buttons save notes", "authority": "repo" },
+    { "id": "S4", "type": "doc", "location": "/Users/byronwall/repos/daily-planning/reference/orchestration.md", "anchor": "session-check timer, Up next backstop pings, gate-as-one-session (2026-12-14)", "authority": "repo" },
+    { "id": "S5", "type": "repo", "location": "/Users/byronwall/repos/daily-planning/config/viewer.json", "anchor": "steps.start runs claude -p with model and permission mode", "authority": "repo" }
+  ],
+  "intent": {
+    "claims": [
+      { "id": "C1", "statement": "Feedback should land on the object it concerns (task, step, PR, artifact) and be routed to the right agent; Byron should not need to know which thread owns it.", "kind": "goal", "sources": ["S1"], "confidence": "high" },
+      { "id": "C2", "statement": "Byron wants to work only in Planboard and be ignorant of the threads running behind it.", "kind": "goal", "sources": ["S1"], "confidence": "high" },
+      { "id": "C3", "statement": "A large share of orchestrator messages is thread housekeeping (archive, detach, hand off, re-own, re-arm, revive), which should disappear rather than move to a UI.", "kind": "observation", "sources": ["S2"], "confidence": "medium" },
+      { "id": "C4", "statement": "Byron answers orchestrator readouts item by item (quoted reply blocks, short button answers); the readout is effectively a decision list.", "kind": "observation", "sources": ["S2"], "confidence": "high" },
+      { "id": "C5", "statement": "Status is not visible enough: about 50 messages ask where things stand or whether work was lost or stalled.", "kind": "observation", "sources": ["S2"], "confidence": "high" },
+      { "id": "C6", "statement": "Agent questions often arrive without enough context; Byron repeatedly asks for context, choice, implication and recommendation.", "kind": "observation", "sources": ["S2"], "confidence": "high" },
+      { "id": "C7", "statement": "Long iterative design feedback (mockups, diagrams, prototypes, ContextRecorder sessions) is a major worker-thread activity and must stay first-class.", "kind": "constraint", "sources": ["S2"], "confidence": "high" },
+      { "id": "C8", "statement": "Gates should be one coordinating session with subagents, not several sessions.", "kind": "decision", "sources": ["S4"], "confidence": "high" },
+      { "id": "C9", "statement": "Irreversible and outbound actions keep an explicit human approval.", "kind": "constraint", "sources": ["S2"], "confidence": "high" }
+    ],
+    "themes": ["dispatch", "per-item verdicts", "stock-take", "thread housekeeping", "decision-ready questions", "design feedback loops", "outbound approval"],
+    "conflicts": [
+      { "id": "X1", "statement": "Ignorant of threads vs long multi-round design conversations that are naturally a chat.", "sources": ["S1", "S2"] }
+    ],
+    "human_questions": []
+  },
+  "brainstorm": { "status": "not-requested", "requested_count": 7, "options": [], "selected_option": null },
+  "shape": { "status": "not-started", "appetite": null, "problem": null, "recommended_shape": null, "success_moves": [], "first_proof": null, "rabbit_holes": [], "open_decisions": [] },
+  "implementation": {
+    "status": "not-started",
+    "repository_snapshot": { "root": null, "revision": null, "worktree_status": null, "subsystems": [], "test_commands": [], "deployment_surfaces": [] },
+    "dependencies": [], "fast_local_loop": null, "milestones": [], "cut_line": [], "open_decisions": []
+  },
+  "history": [
+    { "date": "2026-12-17", "event": "Initiative opened from Byron's dictation; mined Dec 7-17 Claude Code threads; intent brief drafted; question round 1 asked in chat." }
+  ],
+  "closure": null
+}
