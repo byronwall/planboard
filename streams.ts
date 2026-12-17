@@ -102,10 +102,13 @@ export function streamFiles(files: { path: string; contents: string; modified: n
   return { suggestions, drafts };
 }
 
-export function standaloneDrafts(drafts: OutboundDraft[], streams: { artifacts: Artifact[] }[]) {
+// Drafts no stream names get their own group under the streams, and only recent ones: a workspace can hold
+// dozens of older drafts, which the Outbox page lists.
+export function standaloneDrafts(drafts: OutboundDraft[], streams: { artifacts: Artifact[] }[], now = Date.now()) {
   const named = new Set(streams.flatMap(s => s.artifacts.flatMap(a => a.kind === "outbound" ? [a.path] : [])));
-  return drafts.filter(d => !named.has(d.path)).map(draft => ({
-    id: "outbound:" + draft.path, state: "waiting", name: draft.fields.target || draft.title, title: draft.title,
+  const cutoff = streamCutoff(now);
+  return drafts.filter(d => !named.has(d.path) && (d.modified || 0) >= cutoff).map(draft => ({
+    id: "outbound:" + draft.path, state: "drafts", name: draft.fields.target || draft.title, title: draft.title,
     recap: draft.body.split("\n")[0] || draft.title, stoppedAt: draft.modified, outbound: draft,
     keys: [{ kind: "task", id: taskOfPath(draft.path) }],
   }));

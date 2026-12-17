@@ -11,7 +11,7 @@ import { openNotePopover, saveUpNextNote } from "./note-popover.js";
 import { pageAction } from "./shortcuts.js";
 import { whenNotSelecting } from "./selection-hold.js";
 
-const groups = { waiting: "Waiting on you", others: "From others", new: "New since you looked", running: "Running" };
+const groups = { waiting: "Waiting on you", others: "From others", new: "New since you looked", running: "Running", drafts: "Drafts to send" };
 const sections = { all: "All", ...groups };
 const g = name => glyph(name, "nvg");
 const md = value => inlineMarkdown(value || "", "", true);
@@ -218,8 +218,9 @@ export async function refreshNeeds(updateCounts) {
 }
 
 export function needsAttention(filtered) {
+  // Drafts to send are counted by the Outbox, so the rail counts questions and review requests only.
   if (filtered && page?.items) return page.items.filter(s => s.state === "waiting" || s.number);
-  return data && [...data.streams.filter(s => s.state === "waiting"), ...data.drafts, ...data.reviews];
+  return data && [...data.streams.filter(s => s.state === "waiting"), ...data.reviews];
 }
 export function needsChatItem() {
   const s = page?.item;
@@ -373,7 +374,7 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, peek }
     };
     const cutoff = Math.min(since, ...rows.filter(s => s.state === "new" && s.stoppedAt).map(time));
     const clock = formatDateTime(cutoff, "en-US", { ...(localTodayKey(new Date(cutoff)) !== localTodayKey() && { month: "short", day: "numeric" }), hour: "numeric", minute: "2-digit" });
-    root.querySelector(".nv-sub").innerHTML = `${count("waiting")} waiting · ${count("others", "review")} from others · ${count("new")} new since ${clock} · ${count("running")} running`;
+    root.querySelector(".nv-sub").innerHTML = `${count("waiting")} waiting · ${count("others", "review")} from others · ${count("new")} new since ${clock} · ${count("running")} running · ${count("drafts", "draft")} to send`;
     const note = root.querySelector(".nv-orch");
     const started = items.filter(s => s.from?.hidden).length;
     note.textContent = data.hidden.length ? `${data.hidden.join(", ")} hidden · showing the ${started} ${plural(started, "stream")} they started` : "";

@@ -455,9 +455,11 @@ test("open suggestions follow the current session and standalone drafts use the 
   const sent = { ...invites, sent: { kind: "button", label: invites.suggestions[0] } };
   assert.match(streamDetail(sent), /is-sent" data-needs-reply="button"[^>]*data-reply-text=[^>]*disabled/);
   await resolveArtifacts(root, streams, files);
-  const drafts = standaloneDrafts(context.drafts, streams);
+  const drafts = standaloneDrafts(context.drafts, streams, now);
   assert.equal(drafts.length, 1);
-  assert.equal(drafts[0].state, "waiting");
+  assert.equal(drafts[0].state, "drafts");
+  // Older than streams.days: the Outbox page still lists it, Needs you doesn't.
+  assert.equal(standaloneDrafts(context.drafts, streams, (drafts[0].stoppedAt || now) + 4 * 86400000).length, 0);
   assert.match(streamRow(drafts[0]), /support@acme.test[\s\S]*pilot group/);
   assert.doesNotMatch(streamRow(drafts[0]), /expired invitation/);
   assert.match(streamDetail(drafts[0]), /outbound-panel[\s\S]*data-outbound-action="copy"[\s\S]*expired invitation/);

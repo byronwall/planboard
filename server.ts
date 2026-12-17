@@ -1264,11 +1264,12 @@ async function streamsIndex() {
   const sample = process.env.PLAN_VIEWER_SAMPLE_STREAMS;
   const [{ documents, suggestions, drafts }, metadata] = await Promise.all([documentIndex(), lookupLinkMetadata.cached()]);
   const context = { root: ROOT, documents, suggestions, drafts, metadata, changes: recentChanges, runs: codeDashboard.allRuns() };
-  let result;
+  let result, clock;
   if (sample) {
     const { threads, prs, now } = JSON.parse(await readFile(join(sample, "streams.json"), "utf8"));
     const inventory = await sampleThreads(join(sample, "claude"), threads);
     // Checkout mtimes aren't events in the fictional session timeline.
+    clock = now;
     result = buildStreams(inventory, { ...context, now, documents: documents.map(d => ({ ...d, modified: 0 })), prs: await codeDashboard.withReviews(prs) });
   } else {
     const [inventory, index] = await Promise.all([streamThreads(), codeDashboard.prIndex({ cachedOnly: true }).catch(() => ({ prs: [] }))]);
@@ -1276,7 +1277,7 @@ async function streamsIndex() {
     result = buildStreams(inventory, { ...context, prs: index.prs, slugs, cachedNames });
   }
   await resolveArtifacts(ROOT, result.streams, documents);
-  return { ...result, drafts: standaloneDrafts(drafts, result.streams) };
+  return { ...result, drafts: standaloneDrafts(drafts, result.streams, clock) };
 }
 
 const readSession = createSessionReader();
