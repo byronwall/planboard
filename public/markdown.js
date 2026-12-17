@@ -302,12 +302,12 @@ const linkList = (first, rest, link) => first + slashListItems(rest).map((item) 
 
 // Every PR a document names as `owner/repo#N`, in the forms the renderer links: GitHub URLs, `<repo>#N` and bare `#N`
 // (slash lists included), so a PR overview can list the documents that cite it.
-export function pullRequestRefs(text) {
+export function pullRequestRefs(text, bareSlug) {
   const { refs } = referencePatterns();
   const found = [...text.matchAll(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/g)].map(([, slug, n]) => `${slug}#${n}`);
-  const add = (repo, n, rest) => [n, ...slashListItems(rest).map((item) => item.replace("#", ""))].forEach((item) => found.push(`${githubSlug(repo)}#${item}`));
+  const add = (repo, n, rest) => [n, ...slashListItems(rest).map((item) => item.replace("#", ""))].forEach((item) => found.push(`${repoSlug(repo)}#${item}`));
   for (const [, name, n, rest] of text.matchAll(new RegExp(`(?:^|[^\\w/-])${refs.ownerPattern}(${refs.repoNames})#(\\d+)${LIST}`, "gi"))) add(refs.repos[name.toLowerCase()], n, rest);
-  if (refs.defaultSlug) for (const [, n, rest] of text.matchAll(new RegExp(`(?:^|[^\\w&;/#])#(\\d{3,})${LIST}`, "g"))) add(refs.defaultRepo, n, rest);
+  if (bareSlug || refs.defaultSlug) for (const [, n, rest] of text.matchAll(new RegExp(`(?:^|[^\\w&;/#])#(\\d{3,})${LIST}`, "g"))) add(bareSlug || refs.defaultRepo, n, rest);
   return [...new Set(found.map((ref) => ref.toLowerCase()))];
 }
 

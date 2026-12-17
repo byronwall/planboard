@@ -1,13 +1,14 @@
 import assert from "node:assert/strict";
 import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
-import { appendFile, mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
+import { appendFile, mkdir, mkdtemp, readFile, readdir, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import test from "node:test";
-import { buildStreams, emptyReport, readReportLine, reports, resolveArtifacts } from "./streams.ts";
+import { buildStreams, emptyReport, readReportLine, reports, resolveArtifacts, streamSlugs } from "./streams.ts";
 import { createStreamThreads, openAgentFiles, sampleThreads, type Thread } from "./chat-threads.ts";
 import { prTiming } from "./code-dashboard.ts";
 import { outboundPreview } from "./public/outbound.js";
 import { setConfig } from "./public/config.js";
+import { streamDetail, streamRow, withSent } from "./public/needs-you.js";
 import { prReviewPrompt } from "./public/pr-review.js";
 
 const wrap = (ask: string) => ({ type: "tool_use", name: "mcp__ccd_turn__wrap_up", input: { ask, recap: "Recap", actions: ["Continue", "Pause"] } });
@@ -61,7 +62,10 @@ test("the sample logs join titles, lineage, task, PR and issue status without se
   assert.equal(parent.state, "waiting");
   assert.match(parent.stale?.reason || "", /CI finished green/);
   await resolveArtifacts(resolve("examples/workspace"), streams, [{ path: "tasks/TASK-0101/retry-review.md" }]);
-  assert.deepEqual(parent.artifacts.map(a => a.kind), ["diagram", "server", "image", "pr"]);
+  assert.deepEqual(parent.artifacts.map(a => a.kind).sort(), ["diagram", "image", "server"]);
+  assert.match(streamDetail(parent), /src="\/api\/diagram\?path=tasks%2FTASK-0101%2Finvite-flow.draft&amp;v=\d+"/);
+  assert.match(streamDetail(parent), /class="nv-strip"/);
+  assert.match(parent.question?.parts?.recommendation || "", /Update the email/);
   assert.equal(streams.find(s => s.fromPr)?.artifacts[0].kind, "outbound");
   assert.equal(parent.question?.actions[0], "Update the email");
   assert.match(parent.closing, /expiry checks/);
@@ -150,7 +154,10 @@ test("report and recap links, last-turn writes, safe workspace previews and copy
   await mkdir(join(root, dir), { recursive: true });
   await writeFile(join(root, draft), await readFile(resolve("examples/workspace", draft)));
   for (const file of ["notes.md", "screen one.png", "after.png", "flow.draft"]) await writeFile(join(root, dir, file), "");
-  await symlink(join(root, ".."), join(root, dir, "escape.png"));
+  await symlink(resolve("package.json"), join(root, dir, "escape.png"));
+  for (const [i, name] of ["screen one.png", "flow.draft", "after.png"].entries()) {
+    await utimes(join(root, dir, name), 100 + i, 100 + i);
+  }
   const { thread, report } = waitingThread();
   const write = (name: string, file_path: string) => ({ type: "tool_use", name, input: { file_path } });
   readReportLine(report, message([write("Write", "/acme/previous.png")]));
@@ -166,10 +173,12 @@ test("report and recap links, last-turn writes, safe workspace previews and copy
   });
   await resolveArtifacts(root, streams, documents);
   const arts = streams[0].artifacts;
-  assert.deepEqual(arts.map(a => a.kind), ["outbound", "server", "image", "diagram", "document", "server", "path", "path", "path", "image", "pr"]);
-  assert.deepEqual(arts.filter(a => a.kind === "path").map(a => a.path), [dir + "escape.png", "/outside/acme.png", dir + "missing.jpg"]);
+  assert.deepEqual(arts.map(a => a.kind), ["outbound", "image", "diagram", "image", "server", "server", "document"]);
+  assert.deepEqual(arts.flatMap(a => "path" in a ? [a.path] : []), [draft, dir + "after.png", dir + "flow.draft", dir + "screen one.png", dir + "notes.md"]);
   assert.deepEqual(arts.filter(a => a.kind === "server").map(a => a.running), [true, false]);
-  assert.equal(arts.find(a => a.kind === "pr")?.ci, "SUCCESS");
+  assert.equal(streams[0].keys.find(a => a.kind === "pr")?.ci, "SUCCESS");
+  assert.match(streamRow(streams[0]), /data-tip="7 artifacts"/);
+  assert.match(streamDetail(streams[0]), /nv-draft[\s\S]*nv-thumbs[\s\S]*Running[\s\S]*notes.md/);
   const outbound = arts.find(a => a.kind === "outbound")!;
   const preview = outboundPreview(outbound.draft);
   assert.match(preview, /draft · not sent/);
@@ -216,4 +225,155 @@ test("PR cache dates only completed checks, preserving a force-push to an older 
   const moved = prTiming(reset, timing);
   assert.notEqual(moved.headAt, reset.committedDate);
   assert.equal(prTiming(reset, moved).headAt, moved.headAt);
+});
+
+test("only real files survive, relative to cwd then the workspace, deduped and ranked by writes and mtime", async t => {
+  await mkdir("tmp", { recursive: true });
+  const root = await mkdtemp(resolve("tmp/acme-paths-"));
+  const cwd = await mkdtemp(resolve("tmp/acme-cwd-"));
+  const temp = await mkdtemp(join(tmpdir(), "acme-temp-"));
+  t.after(async () => {
+    for (const dir of [root, cwd, temp]) await rm(dir, { recursive: true, force: true });
+  });
+  const { thread, report } = waitingThread();
+  thread.cwd = cwd;
+  const ignored = ["refs/backup/x", "refs/backup/x{,b,c}", "results{a,b}.txt", "test?.ts", "x[0].txt", "*.png", "scratchpad/foo.md"];
+  for (const name of ["refs/backup", "scratchpad"]) await mkdir(join(cwd, name), { recursive: true });
+  for (const name of [...ignored, "run.ts", "old.ts"]) await writeFile(join(cwd, name), "");
+  await utimes(join(cwd, "old.ts"), 100, 100);
+  await writeFile(join(root, "reference.md"), "");
+  await writeFile(join(root, "run.ts"), "");
+  await writeFile(join(temp, "real.png"), "");
+  await symlink(join(cwd, "run.ts"), join(cwd, "alias.ts"));
+  report.written = new Set([...ignored, "old.ts", "run.ts", join(temp, "real.png"), "/tmp/output.png", "/private/tmp/x", "/var/folders/test/draft", "missing.ts"]);
+  report.closing = "`alias.ts` `./run.ts` `run.test.ts` `./scratchpad` reference.md " + join(cwd, "run.ts") + " http://localhost:3300";
+  const { streams } = buildStreams({ active: [], completed: [thread], issues: [] }, { root, now: asked });
+  await resolveArtifacts(root, streams, []);
+  assert.deepEqual(streams[0].artifacts, [
+    { kind: "server", url: "http://localhost:3300/", running: false },
+    { kind: "path", path: join(cwd, "run.ts") }, { kind: "path", path: join(cwd, "old.ts") }, { kind: "path", path: "reference.md" },
+  ]);
+});
+
+test("bare PRs use the session checkout, preserving distinct repositories and only listing overflow chips", async () => {
+  setConfig({ github: { owner: "acme", defaultRepo: "atlas", repos: ["orbit"] } });
+  const { thread, report } = waitingThread();
+  thread.cwd = "/acme/feature/src";
+  const prs = ["atlas", "orbit"].map(name => ({ repo: "/acme/" + name, slug: "acme/" + name, number: 412, title: name, state: "OPEN" }));
+  const inventory = { active: [], completed: [thread], issues: [] };
+  report.closing = "acme/orbit#412 #412 https://github.com/acme/orbit/pull/412";
+  report.ask = "Which change?";
+  const slugs = await streamSlugs(inventory, async cwd => {
+    assert.equal(cwd, "/acme/feature/src");
+    return "acme/orbit";
+  });
+  const data = { now: asked, prs, slugs };
+  const row = () => buildStreams(inventory, data).streams[0];
+  assert.deepEqual(row().keys.map(k => k.id), ["TASK-0101", "acme/orbit#412"]);
+  assert.deepEqual(row().artifacts, []);
+  thread.cwd = "/acme/orbit";
+  report.closing += " acme/atlas#412";
+  assert.deepEqual(row().keys.map(k => k.id), ["TASK-0101", "acme/orbit#412", "#412"]);
+  report.closing += " " + Array.from({ length: 16 }, (_, i) => "#" + (i + 500)).join(" ");
+  const s = row();
+  assert.equal(s.artifacts.length, 10);
+  assert.deepEqual(s.artifacts.map(a => a.kind === "pr" && a.number), [506, 507, 508, 509, 510, 511, 512, 513, 514, 515]);
+  assert.match(streamRow(s), /10 artifacts/);
+  const html = streamDetail(s);
+  assert.match(html, /Show 2 more/);
+  assert.equal(html.match(/data-number=/g)?.length, 16);
+  assert.doesNotMatch(html, /data-number="514"/);
+  report.firstPr = "acme/orbit#515";
+  assert.equal(row().artifacts.length, 9, "the lineage link already shows the originating PR");
+});
+
+test("only four complete labelled lines in the closing message replace the raw question", () => {
+  setConfig({});
+  const { thread, report } = waitingThread();
+  const parts = "**Context:** One week.\n**CHOICE:** Extend?\n**Implication:** More time.\n**Recommendation:** Keep it.";
+  const row = () => buildStreams({ active: [], completed: [thread], issues: [] }).streams[0];
+  readReportLine(report, message([wrap("Extend?")]));
+  report.recap = parts;
+  for (const closing of ["", parts.split("\n").slice(0, 3).join("\n"), parts.replace("Extend?", " "), "Quoted " + parts]) {
+    report.closing = closing;
+    assert.equal(row().question?.parts, undefined);
+    assert.match(streamDetail(row()), /nv-ask is-raw/);
+  }
+  for (const closing of [parts, parts.replace("Recommendation", "recommend")]) {
+    report.closing = "Intro\n\n" + closing + "\n\nAfter";
+    assert.deepEqual(row().question?.parts, { context: "One week.", choice: "Extend?", implication: "More time.", recommendation: "Keep it." });
+    assert.match(streamRow(row()), /Extend\? <span>· Keep it\./);
+    assert.match(streamDetail(row()), /nv-strip[\s\S]*nv-recommendation">Keep it\./);
+  }
+});
+
+test("reply controls are opt-in, the stale reason has its own line and sent survives until a newer stop", () => {
+  setConfig({});
+  const { thread, report } = waitingThread();
+  readReportLine(report, message([wrap("Continue?")]));
+  const s = { ...buildStreams({ active: [], completed: [thread], issues: [] }).streams[0], stale: { reason: "CI finished green" } };
+  const controls = (row: unknown) => streamDetail(row).match(/<button [^>]*data-needs-reply[^>]*>/g) || [];
+  assert.equal(controls(s).length, 5);
+  assert.ok(controls(s).every(button => button.includes("disabled") && button.includes("data-tip")));
+  assert.match(streamDetail(s), /<\/div><span class="nv-stale"[^>]+CI finished green/);
+  setConfig({ streams: { deliver: "note" } });
+  assert.ok(controls(s).every(button => !button.includes("disabled")));
+  const sent = { label: "Continue", kind: "button", at: asked };
+  const replies = { a: sent };
+  const done = withSent(s, replies);
+  assert.ok(controls(done).every(button => button.includes("disabled")));
+  assert.equal(controls(done).filter(button => button.includes("is-sent")).length, 1);
+  assert.match(streamDetail(done), /Sent: Continue/);
+  assert.match(streamRow(done), /Sent: Continue/);
+  assert.equal(withSent({ ...s, stoppedAt: null }, replies).sent, sent);
+  assert.equal(withSent({ ...s, stoppedAt: asked + 1 }, replies).sent, undefined);
+  assert.deepEqual(replies, {});
+});
+
+test("stream replies write addressed Up next notes verbatim, with a no-write dry run and overridable prompts", async t => {
+  const root = await mkdtemp(join(tmpdir(), "acme-reply-"));
+  const env = { PLANNING_ROOT: process.env.PLANNING_ROOT, PLAN_VIEWER_DRY_RUN: process.env.PLAN_VIEWER_DRY_RUN };
+  t.after(async () => {
+    for (const key of ["PLANNING_ROOT", "PLAN_VIEWER_DRY_RUN"]) {
+      if (env[key] === undefined) delete process.env[key]; else process.env[key] = env[key];
+    }
+    setConfig({});
+    await rm(root, { recursive: true, force: true });
+  });
+  process.env.PLANNING_ROOT = root;
+  const { handleRequest, ROOT } = await import("./server.ts");
+  assert.equal(ROOT, root);
+  async function post(kind: string, text: string, host = "localhost") {
+    const request = { url: "/api/streams/local_acme-123/reply", method: "POST", headers: { host }, async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify({ text, kind })); } };
+    let status = 0, body;
+    const response = { once() {}, writeHead(code: number) { status = code; }, end(content: string) { body = JSON.parse(content); } };
+    await handleRequest(request as any, response as any);
+    return { status, ...body };
+  }
+  assert.equal((await post("button", "Continue")).status, 403);
+  setConfig({ streams: { deliver: "note" } });
+  assert.equal((await post("button", "Continue", "example.org")).status, 403);
+  assert.equal((await post("other", "Continue")).status, 400);
+  assert.equal((await post("comment", " ")).status, 400);
+  process.env.PLAN_VIEWER_DRY_RUN = "1";
+  const comment = "  Keep {question} verbatim.\n\n[Notes](./notes.md)  ";
+  const preview = await post("comment", comment);
+  assert.equal(preview.dryRun, true);
+  assert.match(preview.note, /note: open\ncreated: .*\nto: local_acme-123\ndeliver: verbatim\nkind: comment\n---/);
+  assert.ok(preview.note.endsWith(comment + "\n"));
+  assert.match((await post("explain", "Extend?")).note, /\*\*Context:\*\*[\s\S]+\*\*Choice:\*\*[\s\S]+\*\*Implication:\*\*[\s\S]+\*\*Recommend:\*\*[\s\S]+Extend\?/);
+  assert.match((await post("refresh", "Extend?")).note, /Re-check.*Extend\?.*no longer applies/);
+  assert.deepEqual(await readdir(root), []);
+  await mkdir(join(root, "config/prompts"), { recursive: true });
+  await writeFile(join(root, "config/prompts/refresh-question.md"), "Check again. {question}");
+  assert.match((await post("refresh", "Extend?")).note, /Check again\. Extend\?/);
+  delete process.env.PLAN_VIEWER_DRY_RUN;
+  const saved = await post("comment", comment);
+  const choice = await post("button", "Extend expiry");
+  assert.equal(saved.status, 200);
+  assert.match(saved.note, /^reference\/notes\//);
+  assert.notEqual(saved.note, choice.note);
+  const content = await readFile(join(root, saved.note), "utf8");
+  assert.equal(content.split("\nto:")[1], preview.note.split("\nto:")[1]);
+  assert.match(await readFile(join(root, choice.note), "utf8"), /kind: button[\s\S]*\n\nExtend expiry\n$/);
 });

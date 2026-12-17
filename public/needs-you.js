@@ -1,12 +1,13 @@
 import { outboundPreview } from "./outbound.js";
 import { assetHref, diagramHref, escapeHtml as esc, inlineMarkdown, renderMarkdown } from "./markdown.js";
 import { brandMark, glyph } from "./icons.js";
-import { agentName, config } from "./config.js";
+import { agentName, config, STREAM_HEADER_KEYS } from "./config.js";
 import { taskFile } from "./layout.js";
 import { formatDateTime, localTodayKey } from "./dates.js";
 import { chatThreadItem, prItem } from "./chat-item.js";
 import { ago, avatar, hideTip, icon, openPrOverlay, personName, showTip, skillNote } from "./code.js";
 import { keepSavedNotes, queuedReviewButton, reviewMove, startReview } from "./pr-review.js";
+import { openNotePopover } from "./note-popover.js";
 import { pageAction } from "./shortcuts.js";
 import { whenNotSelecting } from "./selection-hold.js";
 
@@ -20,11 +21,24 @@ const ciDot = ci => ciStates[ci] ? `<i class="nv-ci is-${ciStates[ci][0]}" data-
 
 const plural = (n, noun) => n === 1 ? noun : noun + "s";
 
+const replyTip = "Replies will be available with delivery. Open the thread to reply now.";
+const expanded = new Set();
+const sending = new Set();
+
+function replyButton(s, kind, label, style, icon = "", key = "") {
+  const selected = s.sent?.kind === kind && (kind !== "button" || s.sent.label === label);
+  const off = config().streams.deliver !== "note";
+  const tip = kind === "refresh" ? "Refresh will be available with delivery." : replyTip;
+  const disabled = off || s.sent || sending.has(s.id);
+  return `<button class="nv-btn ${style}${selected ? " is-sent" : ""}" data-needs-reply="${kind}" data-reply-key="${key}"
+    ${disabled ? "disabled" : ""}${off ? ` data-tip="${tip}"` : ""}>${icon ? g(selected ? "check" : icon) : ""}<span>${esc(label)}</span>${key ? `<kbd>${key}</kbd>` : ""}</button>`;
+}
+
 function staleMark(s, short = false) {
   if (!s.stale) return "";
   const reason = esc(s.stale.reason);
   return `<span class="nv-stale" data-tip="${reason}">${g("clock")}<span>Stale${short ? "" : " · " + reason}</span>
-    ${short ? "" : `<button class="nv-btn nv-refresh" disabled data-tip="Refresh will be available with delivery.">${g("refresh-cw")}Refresh</button>`}</span>`;
+    ${short ? "" : replyButton(s, "refresh", "Refresh", "nv-refresh", "refresh-cw")}</span>`;
 }
 
 function artifactCount(s) {
@@ -38,7 +52,7 @@ function artifact(a) {
     const diagram = a.kind === "diagram";
     const caption = esc(a.path.split("/").pop());
     return `<button class="markdown-image-trigger nv-thumb" ${diagram ? "data-diagram" : "data-image-path"}="${path}" data-tip="${path}">
-      <img class="markdown-image" loading="lazy" src="${esc((diagram ? diagramHref : assetHref)(a.path))}" alt="${caption}"><span>${caption}</span></button>`;
+      <img class="markdown-image" loading="eager" src="${esc((diagram ? diagramHref : assetHref)(a.path, a.modified))}" alt="${caption}"><span>${caption}</span></button>`;
   }
   if (a.kind === "outbound") return outboundPreview(a.draft);
   if (a.kind === "pr") return `<div class="nv-line">${keys({ keys: [a] })}<span class="nv-by">${esc([a.state, ciStates[a.ci]?.[1]].filter(Boolean).join(" · "))}</span></div>`;
@@ -52,11 +66,15 @@ function artifact(a) {
 
 function artifacts(s) {
   if (!s.artifacts?.length) return "";
+  const shown = expanded.has(s.id) ? s.artifacts : s.artifacts.slice(0, 8);
+  const remaining = s.artifacts.length - shown.length;
   const thumb = a => a.kind === "image" || a.kind === "diagram";
-  const thumbs = s.artifacts.filter(thumb);
+  const thumbs = shown.filter(thumb);
   return `<div class="nv-subhead"><h3 class="nv-label">Artifacts</h3></div><div class="nv-arts">
+    ${shown.filter(a => a.kind === "outbound").map(artifact).join("")}
     ${thumbs.length ? `<div class="nv-thumbs">${thumbs.map(artifact).join("")}</div>` : ""}
-    ${s.artifacts.filter(a => !thumb(a)).map(artifact).join("")}</div>`;
+    ${shown.filter(a => a.kind !== "outbound" && !thumb(a)).map(artifact).join("")}
+    ${remaining ? `<button class="nv-more" data-needs-more>Show ${remaining} more</button>` : ""}</div>`;
 }
 
 function age(s, detail = false) {
@@ -71,7 +89,7 @@ function age(s, detail = false) {
 const prLink = (pr, label) => `<a href="https://github.com/${esc(pr.slug)}/pull/${pr.number}" data-external data-pull="${esc(pr.slug)}" data-number="${pr.number}">${label}</a>`;
 function keys(s, short = false) {
   if (!s.keys.length) return "";
-  return `<span class="nv-keys">${s.keys.slice(0, short ? 3 : 9).map(k => {
+  return `<span class="nv-keys">${s.keys.slice(0, short ? 3 : STREAM_HEADER_KEYS).map(k => {
     const symbol = k.kind === "task" ? g("file-text") : k.kind === "pr" ? g("git-pull-request") :
       ["linear", "jira"].includes(k.service) ? brandMark(k.service) : g("circle-help");
     const attrs = k.kind === "task" ? `data-task-peek="${taskFile(k.id)}"` : k.kind === "issue" ? `data-needs-issue="${k.service === "linear" ? "linear:" : ""}${esc(k.id)}"` :
@@ -104,15 +122,18 @@ function why(pr) {
   const decision = { APPROVED: "Approved", CHANGES_REQUESTED: "Changes requested", REVIEW_REQUIRED: "Review required" }[pr.reviewDecision];
   return ["Your review was requested", pr.draft && "Draft", decision].filter(Boolean).join(" · ");
 }
-function row(s) {
+export function streamRow(s) {
   const running = s.state === "running";
-  const mark = s.number ? g("git-pull-request") : running ? g("loader-circle") : s.question ? g("circle-help") : '<i class="nv-newdot"></i>';
-  const summary = running ? "" : s.number ? why(s) : s.question ? esc(s.question.ask) : md(s.recap || s.closing.split("\n")[0]);
+  const mark = s.sent ? g("check") : s.number ? g("git-pull-request") : running ? g("loader-circle") : s.question ? g("circle-help") : '<i class="nv-newdot"></i>';
+  const parts = s.question?.parts;
+  const summary = running ? "" : s.number ? why(s) : parts ? `${esc(parts.choice)} <span>· ${esc(parts.recommendation)}</span>`
+    : s.question ? esc(s.question.ask) : md(s.recap || s.closing.split("\n")[0]);
+  const sent = s.sent ? `<span class="nv-sent-row" data-tip="Sent: ${esc(s.sent.label)}">Sent: ${esc(s.sent.label)}</span>` : "";
   return `<tr class="code-row${running ? " is-run" : ""}" data-stream="${esc(s.id)}" tabindex="-1"><td>
-    <div class="nv-line"><span class="nv-mark is-${s.state}" data-tip="${esc(s.title)}">${mark}</span><span class="nv-name">${esc(s.name || s.title)}</span>
-    ${running && s.doing ? `<span class="nv-doing">· ${esc(s.doing)}</span>` : ""}
+    <div class="nv-line"><span class="nv-mark is-${s.sent ? "new" : s.state}" data-tip="${esc(s.title)}">${mark}</span><span class="nv-name">${esc(s.name || s.title)}</span>
+    ${running && sent ? sent : running && s.doing ? `<span class="nv-doing">· ${esc(s.doing)}</span>` : ""}
     ${staleMark(s, true)}${running ? artifactCount(s) : ""}${age(s)}</div>
-    ${running ? "" : `<div class="nv-summary">${summary}</div>
+    ${running ? "" : `<div class="nv-summary"><div>${summary}</div>${sent}</div>
     <div class="nv-line nv-meta">${s.number ? facts(s) : lineage(s) + kids(s) + keys(s, true) + artifactCount(s)}</div>`}
   </td></tr>`;
 }
@@ -120,7 +141,7 @@ function row(s) {
 function header(s, middle, bottom) {
   const title = esc(s.name || s.title);
   return `<header class="nv-detail-head"><div class="nv-line"><h2 data-tip="${title}">${title}</h2>${age(s, true)}</div>
-    <div class="nv-line">${middle}</div><div class="nv-line">${bottom}${staleMark(s)}</div></header>`;
+    <div class="nv-line">${middle}</div><div class="nv-line">${bottom}</div>${staleMark(s)}</header>`;
 }
 
 function reviewDetail(pr) {
@@ -146,21 +167,23 @@ function question(q) {
     `<div><p class="nv-label">${label}</p><span class="nv-${key}">${md(q.parts[key])}</span></div>`).join("")}</div>`;
 }
 
-function detail(s) {
+export function streamDetail(s) {
   if (s.number) return reviewDetail(s);
   const running = s.state === "running";
   const origin = lineage(s) || (s.from?.hidden ? `<span class="nv-by">started by ${esc(s.from.name)}</span>` : "");
-  const disabled = 'disabled data-tip="Replies will be available with delivery. Open the thread to reply now."';
   const replies = (s.question?.actions || []).map((action, i) =>
-    `<button class="nv-btn ${!i && s.question.parts ? "is-primary" : "is-secondary"}" ${disabled}>${esc(action)}${i < 9 ? `<kbd>${i + 1}</kbd>` : ""}</button>`).join("");
+    replyButton(s, "button", action, !i && s.question.parts ? "is-primary" : "is-secondary", "", i < 9 ? String(i + 1) : "")).join("");
+  const status = s.sent ? `${g("check")}<span data-tip="Sent: ${esc(s.sent.label)}"><b>Sent: ${esc(s.sent.label)}</b> · queued in Up next · updates at the next stop</span>`
+    : s.suggested ? `${g("arrow-right")}<span>Suggested next · <b>${esc(s.suggested)}</b> · the session’s pick</span>` : "";
   return header(s, keys(s) || origin, (s.keys.length ? origin : "") + kids(s)) + `<div class="nv-body">
     ${running ? `<p class="nv-recap">${esc(s.doing || "Working")} · Nothing to decide until it stops.</p>` : question(s.question)}
     <div class="nv-actions">${replies}
-      ${s.question ? `<button class="nv-btn ${s.question.parts ? "is-quiet" : "is-primary"}" ${disabled}>${g("message-square")}Explain more<kbd>E</kbd></button>` : ""}
-      <button class="nv-btn is-quiet" ${disabled}>${g("pen-line")}Comment<kbd>R</kbd></button><span class="nv-gap"></span>
+      ${s.question ? replyButton(s, "explain", "Explain more", s.question.parts ? "is-quiet" : "is-primary", "message-square", "E") : ""}
+      ${replyButton(s, "comment", "Comment", "is-quiet", "pen-line", "R")}<span class="nv-gap"></span>
       ${s.url ? `<a class="nv-btn is-quiet" data-external data-thread-open href="${esc(s.url)}">${g("arrow-up-right")}Open thread<kbd>O</kbd></a>` :
         '<button class="nv-btn is-quiet" disabled data-tip="Opens in Claude Desktop after the terminal session exits">Open thread<kbd>O</kbd></button>'}</div>
-    ${running ? "" : `<div class="nv-status">${s.suggested ? `${g("arrow-right")}<span>Suggested next · <b>${esc(s.suggested)}</b> · the session’s pick</span>` : ""}</div>
+    <div class="nv-status${s.sent ? " is-sent" : ""}">${status}</div>
+    ${running ? "" : `
       <div class="nv-subhead"><h3 class="nv-label">What changed</h3>${s.closing ? '<button class="nv-more" data-report>Full report</button>' : ""}</div>
       <p class="nv-recap">${md(s.recap || s.closing.split("\n")[0] || "No closing message recorded.")}</p>`}
     ${artifacts(s)}</div>`;
@@ -198,6 +221,12 @@ function load(updateCounts) {
 }
 
 export function watchNeeds(updateCounts) {
+  sends = readStored("needs-sent");
+  window.addEventListener("storage", event => {
+    if (event.key !== "needs-sent") return;
+    sends = readStored("needs-sent");
+    if (page?.root.isConnected) page.draw(true);
+  });
   load(updateCounts);
   setInterval(() => {
     if (!document.hidden) load(updateCounts);
@@ -206,19 +235,29 @@ export function watchNeeds(updateCounts) {
     if (!page?.root.isConnected || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey ||
         event.target.closest?.("input, textarea, select, [contenteditable]") || document.querySelector("dialog[open], :popover-open:not(.code-tip):not(.tab-brief)")) return;
     const action = pageAction("needs", event.key.toLowerCase());
-    if (action) { event.preventDefault(); page.key(action); }
+    if (action) { event.preventDefault(); page.key(action, event.key.toUpperCase()); }
   });
 }
 
 const storageKey = "needs-seen";
-function readSeen() {
-  try { return JSON.parse(localStorage.getItem(storageKey)) || {}; } catch { return {}; }
+function readStored(key = storageKey) {
+  try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; }
+}
+let sends = {};
+function saveSends() {
+  try { localStorage.setItem("needs-sent", JSON.stringify(sends)); } catch {}
+}
+
+export function withSent(s, replies) {
+  const sent = replies[s.id];
+  if (sent && s.stoppedAt > sent.at) delete replies[s.id];
+  return { ...s, state: s.state === "stopped" ? "new" : s.state, sent: replies[s.id] };
 }
 
 // Snapshot seen times on entry. Reading a row never pulls it out from under the cursor during this visit.
 export function renderNeeds(container, { updateCounts, notify, openIssue, peek }) {
   const params = new URLSearchParams(location.search);
-  const seen = readSeen();
+  const seen = readStored();
   const since = Number(seen.visit) || Date.now();
   let section = Object.hasOwn(sections, params.get("section")) ? params.get("section") : "all";
   let selected = params.get("stream"), items = [];
@@ -250,7 +289,7 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, peek }
       tr.tabIndex = active ? 0 : -1;
       if (active && reveal) tr.scrollIntoView({ block: "nearest", behavior: "instant" });
     }
-    const html = item ? detail(item) : "";
+    const html = item ? streamDetail(item) : "";
     if (view.detail !== html) {
       const y = pane.scrollTop;
       view.detail = html;
@@ -258,7 +297,7 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, peek }
       pane.scrollTop = changed ? 0 : y;
     }
     if (item?.state === "new" && !document.hidden && (!live || changed || reveal)) {
-      try { localStorage.setItem(storageKey, JSON.stringify({ ...readSeen(), visit: Date.now(), [selected]: item.stoppedAt })); } catch {}
+      try { localStorage.setItem(storageKey, JSON.stringify({ ...readStored(), visit: Date.now(), [selected]: item.stoppedAt })); } catch {}
     }
     const url = new URL(location.href);
     for (const [key, value] of Object.entries({ stream: selected, section: section === "all" ? "" : section, q: filter.value })) {
@@ -268,7 +307,7 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, peek }
   }
 
   function matches(s) {
-    const content = [s.stale && "stale", s.stale?.reason, s.artifacts?.map(a => a.path || a.url), s.name, s.title, s.question?.ask, s.question?.actions, s.recap, s.doing, s.author, s.number && personName(s.author),
+    const content = [s.stale && "stale", s.stale?.reason, s.artifacts?.map(a => a.path || a.url), s.name, s.title, s.question?.ask, s.question?.actions, ...Object.values(s.question?.parts || {}), s.recap, s.doing, s.author, s.number && personName(s.author),
       s.slug, s.number && "#" + s.number, s.from?.name, s.fromPr?.title, s.fromPr && "#" + s.fromPr.number, ...s.keys.flatMap(k => [k.id, k.label])].join(" ").toLowerCase();
     return filter.value.toLowerCase().trim().split(/\s+/).every(word => content.includes(word));
   }
@@ -281,8 +320,10 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, peek }
     const focused = document.activeElement.closest("tr[data-stream]");
     const anchor = live && [...table.querySelectorAll("tr[data-stream]")].find(tr => tr.dataset.stream && tr.offsetTop >= scroll);
     const offset = anchor ? anchor.offsetTop - scroll : 0;
-    const all = [...data.streams, ...data.reviews].map(s => s.state === "stopped" ? { ...s, state: "new" } : s);
-    const rows = all.filter(s => s.state !== "new" || !seen[s.id] || seen[s.id] < s.stoppedAt);
+    const before = Object.keys(sends).length;
+    const all = [...data.streams.map(s => withSent(s, sends)), ...data.reviews];
+    if (Object.keys(sends).length !== before) saveSends();
+    const rows = all.filter(s => s.state !== "new" || s.sent || !seen[s.id] || seen[s.id] < s.stoppedAt);
     const filtered = rows.filter(matches).sort((a, b) => time(b) - time(a));
     const lists = Object.entries(groups).map(([key, name]) => [key, name, filtered.filter(s => s.state === key)]);
     const counts = Object.fromEntries(lists.map(([key,,list]) => [key, list.length]));
@@ -308,7 +349,7 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, peek }
     note.textContent = data.hidden.length ? `${data.hidden.join(", ")} hidden · showing the ${started} ${plural(started, "stream")} they started` : "";
     note.dataset.tip = note.textContent;
     table.innerHTML = shown.map(([, name, list]) =>
-      `<tbody><tr class="nv-group"><th scope="rowgroup">${name}<span>${list.length}</span></th></tr>${list.map(row).join("")}</tbody>`
+      `<tbody><tr class="nv-group"><th scope="rowgroup">${name}<span>${list.length}</span></th></tr>${list.map(streamRow).join("")}</tbody>`
     ).join("") || '<tbody><tr><td>No matching streams</td></tr></tbody>';
     const sameRow = anchor && [...table.querySelectorAll("tr[data-stream]")].find(tr => tr.dataset.stream === anchor.dataset.stream);
     table.parentElement.scrollTop = sameRow ? sameRow.offsetTop - offset : live ? scroll : 0;
@@ -319,12 +360,37 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, peek }
     root.dataset.needsState = "ready";
   }
 
-  function key(action) {
+  async function reply(s, kind, label, text) {
+    if (sending.has(s.id) || sends[s.id]) throw new Error("A reply is already queued.");
+    sending.add(s.id);
+    const at = Date.now();
+    if (view.item?.id === s.id) for (const button of pane.querySelectorAll("[data-needs-reply]")) button.disabled = true;
+    try {
+      const response = await fetch(`/api/streams/${encodeURIComponent(s.id)}/reply`, {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind, text }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Could not send reply.");
+      if (result.dryRun) return notify("Dry run. No reply saved.");
+      sends[s.id] = { at, kind, label };
+      saveSends();
+      notify(`Queued in Up next for ${s.name}.`);
+    } finally {
+      sending.delete(s.id);
+      view.detail = null;
+      draw(true);
+    }
+  }
+
+  function key(action, key) {
     hideTip();
     if (action === "filter") return filter.focus();
     if (action === "open") return pane.querySelector("[data-thread-open]")?.click();
     if (action === "review" && view.item?.number) return pane.querySelector("[data-needs-review]")?.click();
-    if (action === "review" || action === "reply") return notify("Replies will be available with delivery. Open the thread to reply now.");
+    if (action === "review" || action === "reply") {
+      if (config().streams.deliver !== "note") return notify(replyTip);
+      return pane.querySelector(`[data-reply-key="${key}"]`)?.click();
+    }
     const index = items.findIndex(s => s.id === selected);
     const next = items[index + (action === "next" ? 1 : -1)];
     if (!next) return;
@@ -351,6 +417,16 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, peek }
         <div class="markdown nv-report">${renderMarkdown(s.closing, "")}</div>`;
       report.showModal();
       report.scrollTop = 0;
+    }
+    if ("needsMore" in attrs) { expanded.add(s.id); return select(s); }
+    if (attrs.needsReply && !el.disabled) {
+      const kind = attrs.needsReply;
+      if (kind === "comment") return openNotePopover(el, {
+        heading: `Comment on ${s.name}`, detail: "Queued in Up next for verbatim delivery", required: true, reply: true,
+        placeholder: "Write a reply", notify, save: text => reply(s, kind, text, text),
+      });
+      const label = el.querySelector("span").textContent;
+      return reply(s, kind, label, kind === "button" ? label : s.question.ask).catch(error => notify(error.message, true));
     }
     if (attrs.nvCopy) return navigator.clipboard.writeText(attrs.nvCopy).then(() => {
       el.innerHTML = g("check");

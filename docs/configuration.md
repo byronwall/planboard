@@ -56,6 +56,7 @@ The viewer's **Setup** page lists every key below with its value and edits the t
 | `trackers` | Issue keys: `prefix` (uppercase), `service`, and a `url` with `{id}`. Keys for `linear` and `jira` also get titles and states, through the Linear API key and `acli`. |
 | `traceUrl` | Trace viewer for 32-character hex trace IDs (OpenTelemetry's form), with `{id}` for the ID, such as an Observe or Jaeger trace URL. Those IDs are never taken for commits; empty leaves them as text. |
 | `streams.days` | Days of stopped Claude sessions to show on Needs you (default `3`). The window rolls from the current time. Running sessions and unanswered wrap-up questions stay visible regardless of age. Desktop history is independent of Chat Threads. |
+| `streams.deliver` | Defaults to `""` (replies disabled). Set to `"note"` to queue Needs you replies in `reference/notes/`. Each open note has `to:` with the session ID, `deliver: verbatim` and `kind:` (`button`, `comment`, `explain` or `refresh`). A separate watcher must forward the note body to the session. Explain more and Refresh use the `explain-more` and `refresh-question` prompt templates with the `{question}` slot. |
 | `streams.hideTitles` | Regular expressions matched against full Claude titles on Needs you. Matching sessions appear by name in the hidden note and as the source of streams they started. Default `[]` hides none. |
 | `streams.titlePattern` | Unicode regular expression with named groups `topic` and optionally `emoji`. By default Needs you shows the topic from “emoji stage · key topic” titles with task, issue or PR keys. An empty, invalid or unmatched pattern keeps the original title. |
 | `code.reposFile` | Tracked repositories for the Code page, as `{ "repos": ["/absolute/path/to/checkout"] }`; the gear menu writes it. Each checkout needs a GitHub `origin` and a signed-in `gh` for PRs and CI. |
@@ -111,7 +112,7 @@ Every prompt the viewer sends is a Markdown file in the viewer's [`prompts/`](..
 | `PLAN_VIEWER_PORT` | Port for `planboard serve`, over `port` in the config. |
 | `PLAN_VIEWER_WATCH=0` | Run the server without `node --watch` (it otherwise restarts itself when the viewer's own code changes). |
 | `PLAN_VIEWER_SAMPLE_STREAMS` | Folder containing fictional `streams.json` and `claude/projects` transcripts for Needs you. The demo uses `examples/agent-logs` instead of local sessions and PRs. |
-| `PLAN_VIEWER_DRY_RUN=1` | Validate agent handoffs and log them without opening Codex or Claude; the dispatch response carries the generated `prompt`. Useful when testing. |
+| `PLAN_VIEWER_DRY_RUN=1` | Validate agent handoffs and log them without opening Codex or Claude; the dispatch response carries the generated `prompt`. For enabled Needs you replies, the response includes the complete Markdown `note` and `dryRun: true`. No note is written. |
 | `LINEAR_API_KEY` | Linear key for titles, states, and the Issues page. `[linear] API_KEY` in `config.toml` works too. |
 | `SLACK_TOKEN` | Slack token for message and channel titles. `[slack] TOKEN` in `config.toml` works too. |
 | `TZ` | Time zone that decides which day is "today". |

@@ -43,8 +43,8 @@ export const PAGE_SHORTCUTS = {
     { id: "previous", keys: ["K", "↑"], row: "move", shadows: "walks the inbox, which has no document sections" },
     { id: "filter", keys: ["F"], label: "Filter streams and reviews" },
     { id: "open", keys: ["O"], label: "Open the selected Claude thread" },
-    { id: "review", keys: ["1"], label: "Start review on a request from others" },
-    { id: "reply", keys: ["2", "3", "4", "5", "6", "7", "8", "9", "E", "R"], label: "Replies, Explain more and Comment", hint: "Unavailable until delivery" },
+    { id: "review", keys: ["1"], label: "First reply or Start review" },
+    { id: "reply", keys: ["2", "3", "4", "5", "6", "7", "8", "9", "E", "R"], label: "Replies, Explain more and Comment", hint: "Requires note delivery" },
   ] },
   activity: { title: "Activity", keys: [
     { id: "next", keys: ["J", "↓"], label: "Next / previous row", row: "move", shadows: "walks the list; a list has no sections" },

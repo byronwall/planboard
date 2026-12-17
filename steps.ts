@@ -1,6 +1,7 @@
 // Steps: every open work-breakdown line across the workspace's tasks, with who makes the next move. A step stores its
 // status, prerequisites and an optional `{kind, size}`; everything else here is derived. Outbound drafts and other
 // machinery files (task assets whose front matter names a `step:`) supply the kind when the line doesn't.
+import { randomUUID } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
 import { mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, posix, resolve, sep } from "node:path";
@@ -452,14 +453,17 @@ export const relinkFrom = (text: string, source: string, note: string) => !sourc
   /^[a-z][\w+.-]*:/i.test(link) || link.startsWith("/") || /^(daily|tasks|reference|config)\//.test(link) ? match
     : open + posix.relative(posix.dirname(note), posix.join(posix.dirname(source), link)));
 
+// Only the stream reply route supplies delivery metadata. Ordinary /api/notes bodies cannot opt in.
+type Delivery = { to: string; kind: "button" | "comment" | "explain" | "refresh"; dryRun: boolean };
+
 // A launch button's prompt (Shakedown, Discuss, a cleanup review…) saved as an Up next note instead of opened as an
 // agent chat (`/api/notes`). The comment typed in the popover goes on top (`withNote`); these notes aren't tied to a
 // task, so they land in reference/notes/. Steps, the composer and diagrams save through /api/dispatch, which ties them.
-export async function saveLaunchNote(root: string, body: Record<string, unknown>, user: string, now = new Date()) {
+export async function saveLaunchNote(root: string, body: Record<string, unknown>, user: string, now = new Date(), delivery?: Delivery) {
   const title = String(body.title || "").slice(0, 200), comment = String(body.comment || "").slice(0, 12_000);
   const prompt = withNote(String(body.prompt || "").slice(0, 60_000), comment, user);
   if (!prompt.trim()) throw new Error("Nothing to save.");
-  return saveNote(root, { commentary: title || comment || "Note", prompt }, now);
+  return saveNote(root, { commentary: title || comment || "Note", prompt, delivery }, now);
 }
 
 // A note's text, as one string copied from `source`, or as pieces each copied from its own document (`from`; "" for
@@ -469,13 +473,13 @@ export type NoteText = string | { text: string; from: string }[];
 
 // `step` (`TASK-0101 W2.1`) ties the note to a step: a decision voiced over, or direction for one step. While the note
 // is open it stands in for that step, so the step leaves its mover's list.
-export async function saveNote(root: string, { commentary, prompt: text, source = "", task = "", step = "", images = [] as string[] }: { commentary: string; prompt: NoteText; source?: string; task?: string; step?: string; images?: string[] }, now = new Date()) {
+export async function saveNote(root: string, { commentary, prompt: text, source = "", task = "", step = "", images = [] as string[], delivery }: { commentary: string; prompt: NoteText; delivery?: Delivery; source?: string; task?: string; step?: string; images?: string[] }, now = new Date()) {
   // The heading keeps link labels only: a link cut off at 90 characters would leave half a target behind.
   const title = commentary.trim().split("\n")[0].replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\s+/g, " ").slice(0, 90) || "Note";
   const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "note";
   const folder = notesFolder(task);
-  const stem = `${stamp(now)}-${slug}`;
-  await mkdir(join(root, folder), { recursive: true });
+  const stem = `${stamp(now)}-${slug}` + (delivery ? "-" + randomUUID().slice(0, 8) : "");
+  if (!delivery?.dryRun) await mkdir(join(root, folder), { recursive: true });
   // Pasted images move beside the note, so they last as long as it does (they arrive in the ignored tmp/).
   const kept: string[] = [];
   for (const [index, image] of images.entries()) {
@@ -484,10 +488,13 @@ export async function saveNote(root: string, { commentary, prompt: text, source 
     kept.push(to);
   }
   const path = `${folder}/${stem}.md`;
-  const front = [`note: open`, `created: ${now.toLocaleString("sv-SE").slice(0, 16)}`, source && `source: ${source}`, task && `task: ${task}`, step && `step: ${step}`].filter(Boolean).join("\n");
+  const front = [`note: open`, `created: ${now.toLocaleString("sv-SE").slice(0, 16)}`, source && `source: ${source}`, task && `task: ${task}`, step && `step: ${step}`,
+    delivery && `to: ${delivery.to}\ndeliver: verbatim\nkind: ${delivery.kind}`].filter(Boolean).join("\n");
   const prompt = (typeof text === "string" ? [{ text, from: source }] : text).map((piece) => relinkFrom(piece.text, piece.from, path)).join("\n");
   const body = kept.length ? `${prompt}\n\nAttached images (pasted with the note; open each file to view it):\n${kept.map((file) => `- ${file}`).join("\n")}` : prompt;
-  await writeFile(join(root, path), `---\n${front}\n---\n\n# ${title}\n\n${body}\n`);
+  const content = `---\n${front}\n---\n\n# ${title}\n\n${body}\n`;
+  if (delivery?.dryRun) return { path, title, content };
+  await writeFile(join(root, path), content);
   return { path, title };
 }
 

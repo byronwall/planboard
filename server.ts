@@ -14,7 +14,7 @@ import { metadataKey } from "./public/dock.js";
 import { CodexDesktopClient, taskTitle, withImages } from "./codex-desktop.ts";
 import { createLinkMetadataStore, slackChannelNames } from "./link-metadata.ts";
 import { createCodeDashboard, githubImage } from "./code-dashboard.ts";
-import { buildStreams, resolveArtifacts } from "./streams.ts";
+import { buildStreams, resolveArtifacts, streamSlugs } from "./streams.ts";
 import { createChatThreads, createStreamThreads, sampleThreads } from "./chat-threads.ts";
 import { createSessionReader } from "./agent-session.ts";
 import { createSessionNotes } from "./session-notes.ts";
@@ -1270,7 +1270,8 @@ async function streamsIndex() {
     result = buildStreams(inventory, { ...context, now, documents: documents.map(d => ({ ...d, modified: 0 })), prs: await codeDashboard.withReviews(prs) });
   } else {
     const [inventory, index] = await Promise.all([streamThreads(), codeDashboard.prIndex({ cachedOnly: true }).catch(() => ({ prs: [] }))]);
-    result = buildStreams(inventory, { ...context, prs: index.prs });
+    const slugs = await streamSlugs(inventory, codeDashboard.githubSlug);
+    result = buildStreams(inventory, { ...context, prs: index.prs, slugs });
   }
   await resolveArtifacts(ROOT, result.streams, documents);
   return result;
@@ -1290,8 +1291,25 @@ export async function handleRequest(request: IncomingMessage, response: ServerRe
   }
   try {
     const url = new URL(request.url || "/", "http://localhost");
-    if (request.method === "GET" && ["/api/chat-threads", "/api/streams"].includes(url.pathname)) {
+    const reply = request.method === "POST" && /^\/api\/streams\/([\w-]+)\/reply$/.exec(url.pathname);
+    if (reply || (request.method === "GET" && ["/api/chat-threads", "/api/streams"].includes(url.pathname))) {
       if (!/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(request.headers.host || "")) return json(response, 403, { error: "Chat Threads requires localhost." });
+      if (reply) {
+        if (config().streams.deliver !== "note") return json(response, 403, { error: "Stream replies are disabled." });
+        if (request.headers.origin && request.headers.origin !== "http://" + request.headers.host) return json(response, 403, { error: "Replies require the local viewer." });
+        const { kind, text } = await readJson(request);
+        if (!["button", "comment", "explain", "refresh"].includes(kind) || typeof text !== "string" || !text.trim()) {
+          return json(response, 400, { error: "Choose a reply or enter a comment." });
+        }
+        const prompt = kind === "explain" || kind === "refresh"
+          ? fill(kind === "explain" ? "explain-more" : "refresh-question", { question: text }) : text;
+        if (!prompt.trim() || prompt.length > 60_000) return json(response, 400, { error: "Reply must be between 1 and 60,000 characters." });
+        const dryRun = process.env.PLAN_VIEWER_DRY_RUN === "1";
+        const saved = await saveLaunchNote(ROOT, { title: `Reply to ${reply[1]}`, prompt }, config().user, new Date(), { to: reply[1], kind, dryRun });
+        if (dryRun) return json(response, 200, { dryRun, note: saved.content });
+        viewerWrites.add(saved.path);
+        return json(response, 200, { note: saved.path });
+      }
       return json(response, 200, url.pathname === "/api/streams" ? await streamsIndex() : await chatThreads());
     }
     if (request.method === "GET" && url.pathname === "/api/chat-session") {

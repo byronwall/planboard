@@ -25,6 +25,7 @@ export const DEFAULT_CONFIG = {
   trackers: [],
   streams: {
     days: 3,
+    deliver: "",
     hideTitles: [],
     titlePattern: String.raw`^(?<emoji>\p{Extended_Pictographic}\S*)\s+[^·]+·\s*(?:(?:[A-Z][A-Z0-9]*-\d+|(?:[\w.-]+(?:/[\w.-]+)?)?#\d+)\s+)*(?<topic>.+)$`,
   },
@@ -193,3 +194,6 @@ export const agentName = () => AGENTS[agentApp()];
 export function setAgentApp(app) {
   try { localStorage.setItem("code-agent-app", app); } catch {}
 }
+
+// PRs beyond the Needs you header also appear in Artifacts.
+export const STREAM_HEADER_KEYS = 9;

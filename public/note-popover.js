@@ -8,11 +8,11 @@ import { glyph } from "./icons.js";
 let pop = null;
 let current = null;
 
-const HINT = "<kbd>Enter</kbd> save · <kbd>Esc</kbd> cancel";
+const hintText = () => `<kbd>Enter</kbd> ${current?.reply ? "send" : "save"} · <kbd>Esc</kbd> cancel`;
 
 /**
  * @param {Element} anchor the button that opened it; focus returns there on close
- * @param {{ heading: string, detail?: string, placeholder?: string, required?: boolean,
+ * @param {{ heading: string, detail?: string, placeholder?: string, required?: boolean, reply?: boolean,
  *   prompt?: (comment: string) => Promise<string>, save?: (comment: string) => Promise<unknown>,
  *   send?: { label: string, run: (comment: string) => Promise<unknown> }, notify: (message: string, error?: boolean) => void }} options
  *   `prompt(comment)` is the prompt the button would send, with the comment applied (the launch routes take it as `note`);
@@ -24,10 +24,11 @@ export function openNotePopover(anchor, options) {
   const { heading, detail = "", placeholder = "Add a comment for the agent (optional)", required = false, send } = options;
   pop.innerHTML = `<header><b>${escapeHtml(heading)}</b>${detail ? `<span title="${escapeHtml(detail)}">${escapeHtml(detail)}</span>` : ""}</header>
     <textarea name="comment" rows="2" aria-label="${escapeHtml(heading)}" placeholder="${escapeHtml(placeholder)}"${required ? " required" : ""}></textarea>
-    <footer><span class="note-pop-hint" data-note-hint>${HINT}</span>
+    <footer><span class="note-pop-hint" data-note-hint>${hintText()}</span>
       ${options.prompt ? `<button type="button" class="note-pop-icon" data-note-copy title="Copy the prompt, with your comment" aria-label="Copy the prompt">${glyph("copy")}</button>` : ""}
       ${send ? `<button type="button" class="note-pop-send" data-note-send title="${escapeHtml(send.label)} now, with your comment (⌘Enter)">${escapeHtml(send.label)}</button>` : ""}
       <button type="submit" class="note-pop-save">Save note</button></footer>`;
+  if (options.reply) pop.querySelector(".note-pop-save").textContent = "Send";
   (anchor.closest("dialog[open]") || [...document.querySelectorAll("dialog[open]")].pop() || document.body).append(pop);
   if (!pop.matches(":popover-open")) pop.showPopover();
   const box = anchor.getBoundingClientRect(), width = pop.offsetWidth;
@@ -58,7 +59,7 @@ const hint = (message = "") => {
   const line = pop.querySelector("[data-note-hint]");
   line.classList.toggle("is-error", Boolean(message));
   line.title = message;
-  line.innerHTML = message ? escapeHtml(message) : HINT;
+  line.innerHTML = message ? escapeHtml(message) : hintText();
 };
 
 async function save(options, comment) {
@@ -70,9 +71,9 @@ async function save(options, comment) {
 async function act(kind, button) {
   const options = current, textarea = pop.querySelector("textarea");
   if (!options || textarea.readOnly) return;
-  const comment = textarea.value.trim();
+  const comment = options.reply ? textarea.value : textarea.value.trim();
   // A required comment is the note itself; launching or copying without one is fine.
-  if (kind === "save" && options.required && !comment) { textarea.focus(); return hint("Write the note first."); }
+  if (kind === "save" && options.required && !comment.trim()) { textarea.focus(); return hint("Write the note first."); }
   hint();
   if (kind === "copy") {
     try {
