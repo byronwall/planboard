@@ -73,6 +73,27 @@ function addFont(body) {
 // A diagram with pages: "slides" for a deck (`slide` lines), "print" for a poster or document (`panel` lines), else "".
 export const deckKind = (source) => /^[ \t]*slide\s/m.test(source || "") ? "slides" : /^[ \t]*panel\s/m.test(source || "") ? "print" : "";
 
+// What a list shows for a `.draft`: its `diagram` (or `deck`) title, its subtitle, and, for a diagram with pages, its
+// kind and slide count. `title` is "" when the source names none.
+export function draftMeta(source) {
+  const text = source || "";
+  const quoted = (keyword) => text.match(new RegExp(`^\\s*${keyword}\\s+"((?:[^"\\\\]|\\\\.)*)"`, "m"))?.[1]?.replace(/\\(.)/g, "$1") || "";
+  const deck = deckKind(text);
+  return { title: quoted("diagram") || quoted("deck"), subtitle: quoted("subtitle"), ...deck ? { deck, slides: deck === "slides" ? text.match(/^[ \t]*slide\s/gm).length : 0 } : {} };
+}
+
+// A diagram or image in a tracked repository rather than the workspace (an initiative's, on the Plans page): its key is
+// `git:<ref>:<path>`, the ref a commit SHA or a checkout's folder (URI-encoded), the path from the repository root.
+// The diagram routes take the key wherever they take a workspace path; the server reads the file from git.
+export const gitFileKey = (ref, path) => `git:${encodeURIComponent(ref)}:${path}`;
+export function parseGitFileKey(key) {
+  const match = /^git:([^:]+):(.+)$/.exec(key || "");
+  if (!match) return null;
+  try { return { ref: decodeURIComponent(match[1]), path: match[2] }; } catch { return null; }
+}
+// A key at a commit is a copy of what git holds, so there is nothing to edit; one in a checkout is the file itself.
+export const isReadOnlyDiagram = (key) => Boolean(parseGitFileKey(key) && !parseGitFileKey(key).ref.startsWith("/"));
+
 // What the viewer pages through in a diagram with pages, in reading order: each page once, or each build step of a page
 // that has them (`why@1`, `why@2`). `at` is the page's place in the list.
 export const deckFrames = (pages) => pages.flatMap((page, at) => page.steps

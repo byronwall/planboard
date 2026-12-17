@@ -1,4 +1,9 @@
 # Offline mode plan
 
-1. Cache reads.
-2. Queue writes.
+## M1: Cache reads
+
+Reads come from the local cache when the network drops.
+
+## M2: Queue writes
+
+Writes wait in a queue and replay in order once the network is back.

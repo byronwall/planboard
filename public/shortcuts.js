@@ -175,7 +175,8 @@ export const OVERLAY_SHORTCUTS = {
   ] },
   plan: { title: "Initiative reader", dialog: ".plan-overview", keys: [
     { keys: ["J", "K"], label: "Next / previous initiative" },
-    { keys: ["]", "["], label: "Next / previous document", hint: "the briefs, the listed files, then the map" },
+    { keys: ["]", "["], label: "Next / previous document", hint: "the briefs, the diagrams, the listed files, then the map" },
+    { keys: ["D"], label: "Diagrams", hint: "when the initiative has any" },
     { keys: ["M"], label: "Map" },
     { keys: ["B"], label: "Back" },
     { keys: ["U"], label: "Draft an update", hint: "⇧U on a finished one drafts its retirement" },

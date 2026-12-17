@@ -1,4 +1,6 @@
-import { escapeHtml, markdownOutline, renderMarkdown } from "./markdown.js";
+import { assetHref, diagramHref, escapeHtml, markdownOutline, renderMarkdown } from "./markdown.js";
+import { gitFileKey } from "./diagram.js";
+import { deckBadge } from "./diagrams-page.js";
 import { agentApp, agentName as appName } from "./config.js";
 import { termMatch } from "./search.js";
 import { ago, copied, fadeIn, hideTip, iconButton, isSummonKey, openPrOverlay, repoBadge, showTip, sideFacts, when, heat } from "./code.js";
@@ -14,6 +16,9 @@ const FINISHED = new Set(["completed", "cancelled"]);
 const ps = { data: null, error: "", loading: null, root: true, worktrees: false, maps: new Map(), docs: new Map() };
 let notify = (message) => console.warn(message);
 export const setPlanNotice = (show) => { notify = show; };
+// app.js hands over the image viewer: (items, index, trigger) opens it on a set of diagrams and pictures.
+let openViewer = null;
+export const setPlanViewer = (open) => { openViewer = open; };
 
 // ---------- data ----------
 
@@ -261,16 +266,56 @@ function docsSection(item, current = "", { reader = false } = {}) {
   const files = others ? `<ul class="plan-tree">${fileTree(item, current)}</ul>` : "";
   if (reader) return others ? `<section data-plan-files><h4>Files <span>${others}</span></h4>${files}</section>` : "";
   const map = `<li><button type="button" class="plan-doc-link" data-plan-open="${escapeHtml(item.id)}" data-doc="map"><i class="plan-doc-dot is-file"></i><b>Map</b><span class="code-muted">initiative-map.json</span></button></li>`;
-  return `<section><h4>Documents</h4><ul class="plan-docs">${briefRows(item)}${map}</ul>${others ? `<h5>Files <span>${others}</span></h5>${files}` : ""}</section>`;
+  const figures = item.figures?.length ? `<li><button type="button" class="plan-doc-link" data-plan-open="${escapeHtml(item.id)}" data-doc="diagrams"><i class="plan-doc-dot is-file"></i><b>Diagrams</b><span class="code-muted">${figureCount(item)}</span></button></li>` : "";
+  return `<section><h4>Documents</h4><ul class="plan-docs">${briefRows(item)}${figures}${map}</ul>${others ? `<h5>Files <span>${others}</span></h5>${files}` : ""}</section>`;
 }
 
+// A milestone row opens the plan at that milestone's section, when the initiative has a plan to read.
 function milestonesSection(item) {
   if (!item.milestones.length) return "";
   const { done, total } = milestoneCounts(item);
-  return `<section><h4>Milestones <span>${done} of ${total} done</span></h4><ol class="plan-ms">${item.milestones.map((m) => {
+  const plan = planDoc(item);
+  return `<section><h4>Milestones <span>${done} of ${total} done</span></h4><ol class="plan-ms">${item.milestones.map((m, index) => {
     const state = milestoneState(m.status);
-    return `<li class="is-${state}"><i class="plan-doc-dot is-${state === "done" ? "full" : state === "active" ? "partial" : "empty"}"></i><code>${escapeHtml(m.id)}</code><span>${escapeHtml(m.title || "Untitled")}</span>${state === "done" || state === "todo" ? "" : `<em>${escapeHtml(m.status)}</em>`}</li>`;
+    const row = `<i class="plan-doc-dot is-${state === "done" ? "full" : state === "active" ? "partial" : "empty"}"></i><code>${escapeHtml(m.id)}</code><span>${escapeHtml(m.title || "Untitled")}</span>${state === "done" || state === "todo" ? "" : `<em>${escapeHtml(m.status)}</em>`}`;
+    return `<li class="is-${state}">${plan ? `<button type="button" class="plan-ms-link" data-plan-milestone="${index}" data-id="${escapeHtml(item.id)}" data-tip="${escapeHtml(`Read ${m.id} in ${plan.name}`)}">${row}</button>` : row}</li>`;
   }).join("")}</ol></section>`;
+}
+
+// The plan the milestones live in: the map's implementation plan, else a file named plan.md or implementation-plan.md.
+const planDoc = (item) => item.docs.find((doc) => doc.role === "implementation_plan") || item.docs.find((doc) => /(^|\/)(implementation[-_])?plan\.md$/i.test(doc.name));
+
+// The plan's section for a milestone: a heading that holds its title, else one that names its ID (`M2: …`), else
+// "Milestone 2" for an ID numbered that way. "" when none does.
+export function milestoneAnchor(headings, milestone) {
+  const words = (text) => String(text || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
+  const title = words(milestone.title);
+  const id = words(milestone.id);
+  const number = /^(m|milestone)? ?(\d+)$/.exec(id)?.[2];
+  const tests = [
+    (heading) => title && words(heading.title).includes(title),
+    (heading) => id && ` ${words(heading.title)} `.includes(` ${id} `),
+    (heading) => number && new RegExp(`(^| )milestone ${number}( |$)`).test(words(heading.title)),
+  ];
+  for (const test of tests) {
+    const hit = headings.find(test);
+    if (hit) return hit.anchor;
+  }
+  return "";
+}
+
+async function openMilestone(id, index) {
+  const item = byId(id);
+  const milestone = item?.milestones[index];
+  const plan = item && planDoc(item);
+  if (!milestone || !plan) return;
+  const anchor = milestoneAnchor(flatten(markdownOutline(await fetchDoc(item, plan.path))), milestone);
+  if (!anchor) notify(`${plan.name} has no section for ${milestone.id}; it opens at the top.`);
+  if (readerOpen() && reader.id === id) {
+    if (reader.doc !== plan.path) reader.back.push({ id: reader.id, doc: reader.doc });
+    return showDoc(plan.path, { keepBack: true, anchor });
+  }
+  return openPlan(id, plan.path, { anchor });
 }
 
 function depsSection(item) {
@@ -299,6 +344,52 @@ function planPanel(item, { reader = false } = {}) {
   return `${item.summary ? `<p class="plan-detail-summary">${escapeHtml(item.summary)}</p>` : ""}${item.error ? `<p class="work-warning">${escapeHtml(item.error)}</p>` : ""}
     ${planFacts(item)}${docsSection(item, reader.doc, { reader: true })}${milestonesSection(item)}${depsSection(item)}${prSection(item)}${historySection(item)}`;
 }
+
+// ---------- diagrams ----------
+
+// An initiative's diagrams (`.draft`) and pictures, from its folder at the initiative's commit or checkout. Each is
+// named to the diagram routes by its `git:` key, so the image viewer draws, pages and copies it as it does a workspace
+// diagram; at a commit it is read-only.
+const figureKey = (item, figure) => gitFileKey(item.ref, figure.path);
+const figureSrc = (item, figure) => (figure.kind === "diagram" ? diagramHref(figureKey(item, figure)) : assetHref(figureKey(item, figure)));
+const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
+function figureCount(item) {
+  const diagrams = item.figures.filter((figure) => figure.kind === "diagram").length;
+  const images = item.figures.length - diagrams;
+  return [diagrams && plural(diagrams, "diagram"), images && plural(images, "image")].filter(Boolean).join(" · ");
+}
+const figureFolder = (figure) => figure.name.split("/").slice(0, -1).join("/");
+
+// The Diagrams tab: every figure as a card (the Diagrams page's look), under its subfolder when there are several.
+function figuresHtml(item) {
+  const folders = [...new Set(item.figures.map(figureFolder))];
+  const card = (figure) => {
+    const index = item.figures.indexOf(figure);
+    return `<button class="markdown-image-trigger diagram-thumb diagram-card plan-figure" type="button" data-plan-figure="${index}" aria-label="Open the ${escapeHtml(figure.title)} ${figure.kind}">
+      <span class="diagram-thumb-frame"><img class="markdown-image" src="${escapeHtml(figureSrc(item, figure))}" alt="${escapeHtml(figure.title)}" loading="lazy" decoding="async">${deckBadge(figure)}</span>
+      <span class="diagram-card-text"><strong>${escapeHtml(figure.title)}</strong>${figure.subtitle ? `<span>${escapeHtml(figure.subtitle)}</span>` : ""}<code class="diagram-card-meta">${escapeHtml(figure.name)}</code></span>
+    </button>`;
+  };
+  const groups = folders.map((folder) => {
+    const figures = item.figures.filter((figure) => figureFolder(figure) === folder);
+    return `${folders.length > 1 ? `<h4 class="plan-figures-folder">${escapeHtml(folder ? `${folder}/` : "This folder")} <span>${figures.length}</span></h4>` : ""}<div class="diagram-strip plan-figures">${figures.map(card).join("")}</div>`;
+  }).join("");
+  return `<h2 class="plan-doc-title">Diagrams</h2><p class="plan-front-matter"><span>${escapeHtml(figureCount(item))}</span><span>${escapeHtml(item.folder || ".")}</span></p>${groups}`;
+}
+
+// Opens the image viewer on the initiative's figures, at one of them; the rail lists the rest.
+function openFigure(item, index, trigger) {
+  if (!openViewer || !item.figures[index]) return;
+  const folders = new Set(item.figures.map(figureFolder));
+  const items = item.figures.map((figure) => ({
+    trigger, diagram: figure.kind === "diagram" ? figureKey(item, figure) : "", src: figureSrc(item, figure), alt: figure.title,
+    group: folders.size > 1 ? figureFolder(figure) || item.slug : "", ...(figure.deck ? { deck: figure.deck, slides: figure.slides } : {}),
+  }));
+  openViewer(items, index, trigger);
+}
+
+// The figure a repository path names: the diagram itself, or the picture rendered beside it.
+const figureAt = (item, path) => item.figures?.findIndex((figure) => figure.path === path || figure.image === path) ?? -1;
 
 // ---------- agent drafts ----------
 
@@ -339,6 +430,7 @@ export function planClick(dataset, target) {
   }
   if (dataset.planOpen) { if (readerOpen() && dataset.planOpen === reader.id) showDoc(dataset.doc || "map"); else openPlan(dataset.planOpen, dataset.doc || ""); return true; }
   if (dataset.planGoto) { openPlan(dataset.planGoto); return true; }
+  if (dataset.planMilestone !== undefined) { openMilestone(dataset.id, Number(dataset.planMilestone)).catch((error) => notify(error.message, true)); return true; }
   if (dataset.planPr) { openPrOverlay(dataset.slug, Number(dataset.planPr)); return true; }
   if (dataset.planAgent) { draft(dataset.planAgent, dataset.id, openDoc(), target).catch((error) => notify(error.message, true)); return true; }
   if (dataset.planCopyPrompt) { copyPrompt(target, dataset.planCopyPrompt, dataset.id, openDoc()).catch((error) => notify(error.message, true)); return true; }
@@ -378,7 +470,7 @@ async function fetchMap(item) {
 
 // Relative links between Markdown files become reader links; the rest render as usual.
 const READER_LINK = "https://plan-reader.invalid/";
-function readerMarkdown(source, path) {
+function readerMarkdown(source, path, item) {
   const { facts, body } = frontMatter(source);
   // The renderer leaves "# " lines alone (documents get their title from the page), so the first becomes the
   // reader's title and any later one a section.
@@ -392,7 +484,7 @@ function readerMarkdown(source, path) {
   }).map((line) => (/^#\s+/.test(line) ? `#${line}` : line));
   const meta = facts.length ? `<p class="plan-front-matter">${facts.map(([key, value]) => `<span data-tip="${escapeHtml(label(key))}">${escapeHtml(value)}</span>`).join("")}</p>` : "";
   const head = `${title ? `<h2 class="plan-doc-title">${escapeHtml(title)}</h2>` : ""}${meta}`;
-  return head + linkedMarkdown(lines.join("\n"), path);
+  return head + linkedMarkdown(lines.join("\n"), path, item);
 }
 
 // A leading YAML block of simple `key: value` lines, shown as facts above the document instead of as text.
@@ -404,17 +496,42 @@ function frontMatter(source) {
   return { facts, body: source.slice(match[0].length) };
 }
 
-function linkedMarkdown(body, path) {
-  const rewritten = body.replace(/\]\(\s*<?([^)\s>]+)>?(\s+"[^"]*")?\s*\)/g, (match, href) => {
+// A relative path from a document to the repository path it names, or "" for a URL, an anchor or an absolute path.
+function resolvePath(href, path) {
+  if (/^[a-z][\w+.-]*:|^#|^\//i.test(href)) return "";
+  try { return decodeURIComponent(new URL(href.split("#")[0], `https://x.invalid/${path}`).pathname.slice(1)); } catch { return ""; }
+}
+
+// An embedded diagram or picture of the initiative (`![What](diagrams/a.png)`) draws as a thumbnail that opens the image
+// viewer; it is swapped in after rendering, since the renderer only knows workspace files.
+const FIGURE_TOKEN = "PLANFIGURE";
+function figureThumb(item, index, label) {
+  const figure = item.figures[index];
+  const name = label || figure.title;
+  return `<button class="markdown-image-trigger diagram-thumb plan-figure" type="button" data-plan-figure="${index}" aria-label="Open the ${escapeHtml(name)} ${figure.kind}"><span class="diagram-thumb-frame"><img class="markdown-image" src="${escapeHtml(figureSrc(item, figure))}" alt="${escapeHtml(name)}" loading="lazy" decoding="async">${deckBadge(figure)}</span><span class="diagram-thumb-caption">${escapeHtml(name)}</span></button>`;
+}
+
+function linkedMarkdown(body, path, item) {
+  const embeds = [];
+  const withFigures = item?.figures?.length ? body.replace(/!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g, (match, label, href) => {
+    const index = figureAt(item, resolvePath(href, path));
+    if (index < 0) return match;
+    embeds.push(figureThumb(item, index, label));
+    return `${FIGURE_TOKEN}${embeds.length - 1}X`;
+  }) : body;
+  const rewritten = withFigures.replace(/\]\(\s*<?([^)\s>]+)>?(\s+"[^"]*")?\s*\)/g, (match, href) => {
     if (/^[a-z][\w+.-]*:|^#|^\//i.test(href)) return match;
     const [file, anchor = ""] = href.split("#");
+    // A link to a diagram or its picture opens it in the image viewer (followLink).
+    if (item && figureAt(item, resolvePath(href, path)) >= 0) return `](${READER_LINK}${encodeURI(resolvePath(href, path))})`;
     if (!/\.(md|json)$/i.test(file)) return match;
     try {
       const resolved = decodeURIComponent(new URL(file, `https://x.invalid/${path}`).pathname.slice(1));
       return `](${READER_LINK}${encodeURI(resolved)}${anchor ? `#${anchor}` : ""})`;
     } catch { return match; }
   });
-  return renderMarkdown(rewritten, "");
+  const html = renderMarkdown(rewritten, "");
+  return embeds.length ? html.replace(new RegExp(`${FIGURE_TOKEN}(\\d+)X`, "g"), (match, at) => embeds[Number(at)] ?? match) : html;
 }
 
 // The map, laid out for reading: known sections get a shape, anything else still shows as nested facts.
@@ -500,6 +617,9 @@ function ensureDialog() {
     if (link?.href.startsWith(READER_LINK)) { event.preventDefault(); return followLink(link.href); }
     const outline = event.target.closest("[data-outline]");
     if (outline) return scrollToHeading(outline.dataset.outline);
+    // The image viewer opens here on the initiative's whole set, so the app's handler for overlay images stays out.
+    const figure = event.target.closest("[data-plan-figure]");
+    if (figure) { event.stopPropagation(); return openFigure(byId(reader.id), Number(figure.dataset.planFigure), figure); }
     const target = event.target.closest("button, input[type=checkbox]");
     if (!target) return;
     if ("planClose" in target.dataset) return dialog.close();
@@ -523,6 +643,7 @@ function ensureDialog() {
     if (step) stepOverview(step);
     else if ((key === "[" || key === "]") && item) showDoc(tabs[(tabs.indexOf(reader.doc) + (key === "]" ? 1 : -1) + tabs.length) % tabs.length]);
     else if (key === "m" && item) showDoc("map");
+    else if (key === "d" && item?.figures?.length) showDoc("diagrams");
     else if (key === "b" && reader.back.length) goBack();
     else if (key === "u" && item) draft(event.shiftKey && FINISHED.has(item.status) ? "retire" : "update", item.id, openDoc()).catch((error) => notify(error.message, true));
     else if (key === "y" && item) { const folder = folderPath(item); navigator.clipboard.writeText(folder).then(() => notify(`Copied ${folder}`)); }
@@ -532,7 +653,7 @@ function ensureDialog() {
 }
 
 // [ and ] step through the briefs, the files listed in the side column, then the map.
-const docTabs = (item) => (item ? [...STAGES.map((stage) => item.docs.find((doc) => doc.role === stage.brief)?.path).filter(Boolean), ...[...box().querySelectorAll(".plan-tree-file")].map((button) => button.dataset.doc), "map"] : []);
+const docTabs = (item) => (item ? [...STAGES.map((stage) => item.docs.find((doc) => doc.role === stage.brief)?.path).filter(Boolean), ...(item.figures?.length ? ["diagrams"] : []), ...[...box().querySelectorAll(".plan-tree-file")].map((button) => button.dataset.doc), "map"] : []);
 
 function stepOverview(step) {
   const index = reader.list.indexOf(reader.id);
@@ -545,6 +666,8 @@ function followLink(href) {
   const path = decodeURIComponent(url.pathname.slice(1));
   const item = byId(reader.id);
   if (!item) return;
+  const figure = figureAt(item, path);
+  if (figure >= 0) return openFigure(item, figure, box().querySelector(`a[href="${CSS.escape(href)}"]`));
   // A link into another initiative's folder opens that initiative; a map link opens the Map tab.
   const owner = all().filter((other) => other.repo === item.repo && other.ref === item.ref && (!other.folder || path.startsWith(`${other.folder}/`))).sort((a, b) => b.folder.length - a.folder.length)[0];
   reader.back.push({ id: reader.id, doc: reader.doc });
@@ -572,10 +695,11 @@ function renderOverview() {
 // Tabs are the lifecycle briefs and the map; any other open file shows as its folder path after them.
 function renderTabs(item) {
   const briefs = STAGES.map((stage) => [stage, item.docs.find((doc) => doc.role === stage.brief)]).filter(([, doc]) => doc);
-  const tabs = [...briefs.map(([stage, doc]) => [doc.path, stage.label, doc.name]), ["map", "Map", "initiative-map.json"]];
+  const figures = item.figures?.length ? [["diagrams", "Diagrams", `${figureCount(item)} in this folder (D)`, item.figures.length]] : [];
+  const tabs = [...briefs.map(([stage, doc]) => [doc.path, stage.label, doc.name]), ...figures, ["map", "Map", "initiative-map.json (M)"]];
   const open = !tabs.some(([path]) => path === reader.doc) ? item.docs.find((doc) => doc.path === reader.doc)?.name || reader.doc : "";
   const crumb = open ? `<span class="plan-reader-crumb" aria-current="page">${open.split("/").map((part, index, parts) => index === parts.length - 1 ? `<b>${escapeHtml(part.replace(/\.md$/i, ""))}</b>` : `<span>${escapeHtml(part)}</span>`).join("<i>/</i>")}</span>` : "";
-  box().querySelector('[data-o="tabs"]').innerHTML = `${reader.back.length ? `<button type="button" class="plan-reader-back" data-plan-back data-tip="Back (B)">← Back</button>` : ""}${tabs.map(([path, name, tip]) => `<button type="button" data-reader-doc="${escapeHtml(path)}" aria-pressed="${reader.doc === path}" data-tip="${escapeHtml(tip)}">${escapeHtml(name)}</button>`).join("")}${crumb}`;
+  box().querySelector('[data-o="tabs"]').innerHTML = `${reader.back.length ? `<button type="button" class="plan-reader-back" data-plan-back data-tip="Back (B)">← Back</button>` : ""}${tabs.map(([path, name, tip, count]) => `<button type="button" data-reader-doc="${escapeHtml(path)}" aria-pressed="${reader.doc === path}" data-tip="${escapeHtml(tip)}">${escapeHtml(name)}${count ? ` <span class="plan-reader-count">${count}</span>` : ""}</button>`).join("")}${crumb}`;
   const files = box().querySelector("[data-plan-files]");
   if (files) files.outerHTML = docsSection(item, reader.doc, { reader: true });
 }
@@ -595,9 +719,10 @@ async function showDoc(path, { keepBack = false, anchor = "" } = {}) {
   let headings = [];
   try {
     if (doc === "map") html = mapHtml(item, await fetchMap(item));
+    else if (doc === "diagrams") html = item.figures?.length ? figuresHtml(item) : `<p class="code-muted">No diagrams in this folder.</p>`;
     else {
       const body = await fetchDoc(item, doc);
-      html = readerMarkdown(body, doc);
+      html = readerMarkdown(body, doc, item);
       headings = flatten(markdownOutline(body));
     }
   } catch (error) {

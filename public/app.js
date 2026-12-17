@@ -23,13 +23,13 @@ import { chatThreadItem, diagramItem, docItem, issueItem, sessionItem, slackItem
 import { announceClosed, createOverlay, setOverlayParams } from "./overlay.js";
 import { installBrief } from "./brief.js";
 import { openNotePopover } from "./note-popover.js";
-import { comparePanels, deckFrameOf, deckFrames, deckKind, inlineSvg, isDiffDiagram, sourceHtml } from "./diagram.js";
+import { comparePanels, deckFrameOf, deckFrames, deckKind, gitFileKey, inlineSvg, isDiffDiagram, isReadOnlyDiagram, parseGitFileKey, sourceHtml } from "./diagram.js";
 import { deckBadge, diagramsPageHtml, filterDiagrams } from "./diagrams-page.js";
 import { renderSetupPage } from "./setup-page.js";
 import { bindOutbound, outboundPanel } from "./outbound.js";
 import { MOVE_FILTERS, SORTS, GROUPS, FACETS, facetMenuHtml, presetKinds, attachScorePopover, moveCounts, movePill, promptHtml, showStepLayer, stepActionsHtml, stepBodyHtml, stepInspectorHtml, stepKey, scheduledTasks, stepListHtml, stepRowHtml, stepTitleText, stepsTableHtml, stepsToolbarHtml, stepToggleHtml, taskStepsHtml, visibleSteps } from "./steps-page.js";
 import { TASK_DEFAULT_RANGE as DEFAULT_RANGE, TASK_RANGES, axisOf, blocksHtml, eventBlocks, rangeWindow, rangeWords, stripHtml, taskEvents, taskFileCounts, windowLabels } from "./task-activity.js";
-import { cachedPlans, loadPlans, openPlan, planChatItem, planForLink, planTitle, plansSummary, renderPlansPage, searchPlans, setPlanNotice } from "./plans.js";
+import { cachedPlans, loadPlans, openPlan, planChatItem, planForLink, planTitle, plansSummary, renderPlansPage, searchPlans, setPlanNotice, setPlanViewer } from "./plans.js";
 import { AGENTS, agentApp, agentName, config, issuesOn, referenceConfig, setConfig, setAgentApp } from "./config.js";
 import { addDays, dateKey, localTodayKey, parseDateKey, startOfWeek, formatDateTime, relativeTime } from "./dates.js";
 import { dailyFile, dateOfPath, isTaskAsset, isTaskFile, taskFile, taskOfPath, taskRelative } from "./layout.js";
@@ -125,6 +125,7 @@ function showNotice(message, error = false, { description = "", action = null, k
   return entry;
 }
 setPlanNotice(showNotice);
+setPlanViewer((items, index, trigger) => openImageViewerAt(items, index, trigger));
 setSlackNotice(showNotice);
 setSessionNotice(showNotice);
 setSlackFavorites({ toggle: (href) => toggleFavorite(href), has: (href) => isFavorite(href) });
@@ -1639,7 +1640,7 @@ function renderImageViewer() {
       </div>
       <div class="image-viewer-controls" aria-label="Image controls">
         ${item.diagram && isDiffDiagram(item.source) ? panelsToggle(item) : ""}
-        ${item.diagram ? `<button class="image-viewer-text" type="button" data-image-action="toggle-source" aria-pressed="${imageViewerState.showSource}" data-tip="Show the .draft source beside the drawing (S)">Source</button><button class="image-viewer-text" type="button" data-image-action="copy-png" data-tip="Copy the drawing as a PNG that carries its source (C)">Copy PNG</button><button class="image-viewer-text" type="button" data-image-action="report-diagram" data-tip="Report a bad drawing to draftably: opens its report page with this diagram, words hidden, to mark what is wrong (R)">Report</button><button class="image-viewer-text image-viewer-edit" type="button" data-image-action="edit-diagram" data-tip="Open ${escapeHtml(item.diagram.split("/").pop())} in the draftably editor; saves redraw here (E)">Edit</button>` : ""}
+        ${item.diagram ? `<button class="image-viewer-text" type="button" data-image-action="toggle-source" aria-pressed="${imageViewerState.showSource}" data-tip="Show the .draft source beside the drawing (S)">Source</button><button class="image-viewer-text" type="button" data-image-action="copy-png" data-tip="Copy the drawing as a PNG that carries its source (C)">Copy PNG</button><button class="image-viewer-text" type="button" data-image-action="report-diagram" data-tip="Report a bad drawing to draftably: opens its report page with this diagram, words hidden, to mark what is wrong (R)">Report</button>${isReadOnlyDiagram(item.diagram) ? "" : `<button class="image-viewer-text image-viewer-edit" type="button" data-image-action="edit-diagram" data-tip="Open ${escapeHtml(item.diagram.split("/").pop())} in the draftably editor; saves redraw here (E)">Edit</button>`}` : ""}
         <button type="button" data-image-action="zoom-out" aria-label="Zoom out">−</button>
         <button class="image-viewer-reset" type="button" data-image-action="reset" aria-label="Reset image to fit"><span data-image-zoom>Fit</span><span>Reset</span></button>
         <button type="button" data-image-action="zoom-in" aria-label="Zoom in">+</button>
@@ -4470,7 +4471,8 @@ const knownDiagram = (path) => state.diagrams?.find((diagram) => diagram.path ==
 function hasPages(item) {
   if (!item?.diagram) return false;
   if (item.frames) return item.frames.length > 1;
-  const known = knownDiagram(item.diagram);
+  // A diagram outside the workspace (an initiative's) carries what its list knew about its pages on the item itself.
+  const known = knownDiagram(item.diagram) || (item.deck ? { deck: item.deck, slides: item.slides } : null);
   const kind = deckKind(item.source) || known?.deck || "";
   return kind === "print" || (kind === "slides" && (known?.slides ?? 2) > 1);
 }
@@ -4699,6 +4701,18 @@ function openDiagramLink(href) {
   // diagram redrawn as panels) can't find the workspace, so it keeps the link as written: a path from the workspace
   // root, where draftably starts a relative link. The folder is tried first, then the root.
   const from = currentDiagram()?.diagram || "";
+  // A diagram in a repository (an initiative's) links to its neighbours there: another `.draft` opens in this viewer.
+  const repoFile = parseGitFileKey(from);
+  if (repoFile) {
+    const url = new URL(href, `https://repo/${repoFile.path.split("/").slice(0, -1).map(encodeURIComponent).join("/")}/`);
+    const target = decodeURIComponent(url.pathname.slice(1));
+    if (!target.endsWith(".draft")) { showNotice(`${target} is in the repository, not this workspace; give the diagram's link a URL to open it here.`, true); return; }
+    const key = gitFileKey(repoFile.ref, target);
+    const index = imageViewerState.items.findIndex((item) => item.diagram === key);
+    if (index >= 0) return selectImageViewerItem(index);
+    imageViewerState.items.push({ diagram: key, src: diagramHref(key), alt: target.split("/").pop().replace(/\.draft$/, ""), group: "" });
+    return selectImageViewerItem(imageViewerState.items.length - 1);
+  }
   const resolve = (base) => {
     const url = new URL(href, `https://workspace/${base}`);
     return { path: decodeURIComponent(url.pathname.slice(1)).replace(/:\d+(?::\d+)?$/, ""), anchor: decodeURIComponent(url.hash.slice(1)) };
@@ -4829,7 +4843,7 @@ function imageViewerKeydown(event) {
   else if (event.key === "-") zoomImageViewer(.8);
   else if (key === "0") resetImageViewerTransform();
   else if (key === "s" && currentDiagram() && !(event.metaKey || event.ctrlKey || event.altKey)) toggleDiagramSource();
-  else if (key === "e" && currentDiagram() && !(event.metaKey || event.ctrlKey || event.altKey)) openDiagramEditor(currentDiagram().diagram);
+  else if (key === "e" && currentDiagram() && !isReadOnlyDiagram(currentDiagram().diagram) && !(event.metaKey || event.ctrlKey || event.altKey)) openDiagramEditor(currentDiagram().diagram);
   else if (key === "d" && currentDiagram() && !(event.metaKey || event.ctrlKey || event.altKey)) focusDiagramAsk();
   else if (key === "c" && currentDiagram() && !(event.metaKey || event.ctrlKey || event.altKey)) copyDiagramPng();
   else if (key === "r" && currentDiagram() && !(event.metaKey || event.ctrlKey || event.altKey)) reportDiagram();

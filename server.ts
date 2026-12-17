@@ -9,7 +9,7 @@ import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { parseActions, parseWorkBreakdown, REFERENCE_ROLES, stalledTaskReason } from "./public/actions.js";
 import { extractChatLinks, inlineMarkdown, plainInline, pullRequestRefs } from "./public/markdown.js";
-import { deckKind, isDiffDiagram } from "./public/diagram.js";
+import { deckKind, draftMeta, isDiffDiagram, parseGitFileKey } from "./public/diagram.js";
 import { metadataKey } from "./public/dock.js";
 import { CodexDesktopClient, taskTitle, withImages } from "./codex-desktop.ts";
 import { createLinkMetadataStore, slackChannelNames } from "./link-metadata.ts";
@@ -549,11 +549,9 @@ export async function listDiagrams() {
   const paths = (await Promise.all(DOC_ROOTS.map((folder) => walkDocuments(folder, [".draft"])))).flat();
   const diagrams = await Promise.all(paths.map(async (path) => {
     const [contents, { mtimeMs }] = await Promise.all([readFile(join(ROOT, path), "utf8"), stat(join(ROOT, path))]);
-    const quoted = (keyword: string) => contents.match(new RegExp(`^\\s*${keyword}\\s+"((?:[^"\\\\]|\\\\.)*)"`, "m"))?.[1]?.replace(/\\(.)/g, "$1") || "";
     // A deck (`slide` lines) counts its slides; a poster or document (`panel` lines) has pages only its layout knows.
-    const deck = deckKind(contents);
-    return { path, title: quoted("diagram") || quoted("deck") || basename(path, ".draft"), subtitle: quoted("subtitle"), modified: mtimeMs, task: taskOfPath(path), embeddedIn: [] as string[],
-      ...deck ? { deck, slides: deck === "slides" ? contents.match(/^[ \t]*slide\s/gm)!.length : 0 } : {} };
+    const meta = draftMeta(contents);
+    return { path, ...meta, title: meta.title || basename(path, ".draft"), modified: mtimeMs, task: taskOfPath(path), embeddedIn: [] as string[] };
   }));
   // Which of its task's documents embed each diagram, so a viewer opened on every diagram can group them by document.
   const byPath = new Map(diagrams.map((diagram) => [diagram.path, diagram]));
@@ -711,6 +709,14 @@ export function safeAssetPath(requested: string) {
   const absolute = resolve(ROOT, normalized);
   if (!absolute.startsWith(ROOT + sep)) throw new Error("Invalid asset path.");
   return { relative: normalized, absolute };
+}
+
+// A diagram or image the viewer names: a workspace path, or a `git:<ref>:<path>` key for one in a tracked repository
+// (an initiative's, read through the Plans scan). `origin` is where it lives, for prompts; `readOnly` when it is a copy.
+export async function diagramAsset(requested: string): Promise<{ relative: string; absolute: string; origin: string; readOnly: boolean }> {
+  if (parseGitFileKey(requested)) return plans.file(requested);
+  const asset = safeAssetPath(requested);
+  return { ...asset, origin: asset.relative, readOnly: false };
 }
 
 export async function loadDocument(requested: string) {
@@ -899,8 +905,10 @@ async function dispatchToCodex(path: string, scope: string, chunkId: string, com
   if (!commentary.trim() && !copy) throw new Error(note ? "Add a note before saving it." : "Add a request before opening a draft.");
   if (commentary.length > MAX_COMMENT_LENGTH) throw new Error("Commentary is too long for this first version.");
   if (scope === "diagram") {
-    const source = safeAssetPath(diagram);
-    if (extname(source.relative) !== ".draft") throw new Error("Not a .draft diagram.");
+    const asset = await diagramAsset(diagram);
+    if (extname(asset.relative) !== ".draft") throw new Error("Not a .draft diagram.");
+    // A repository's diagram is named where it lives there, not by its key or a copy of it.
+    const source = parseGitFileKey(diagram) ? { relative: asset.origin, absolute: asset.origin } : asset;
     const prompt = buildDiagramPrompt(source, commentary, path ? await loadDocument(path) : undefined);
     dispatchLog(requestId, "validated", { scope, diagram: source.relative, path, commentaryLength: commentary.length });
     return openDraft(`Diagram: ${basename(source.relative, ".draft")}`, prompt);
@@ -1078,7 +1086,7 @@ const pageTarget = (page: string) => {
 };
 
 export async function renderDiagram(requested: string, panels = "", page = "") {
-  const asset = safeAssetPath(requested);
+  const asset = await diagramAsset(requested);
   if (extname(asset.relative) !== ".draft") throw new Error("Invalid diagram path.");
   pageTarget(page);
   const mtime = (await stat(asset.absolute)).mtimeMs;
@@ -1100,7 +1108,7 @@ export async function renderDiagram(requested: string, panels = "", page = "") {
 const pageLists = new Map<string, { stamp: string; pages: Promise<DiagramPage[]> }>();
 export type DiagramPage = { id: string; title: string; steps: number };
 export async function diagramPages(requested: string) {
-  const asset = safeAssetPath(requested);
+  const asset = await diagramAsset(requested);
   if (extname(asset.relative) !== ".draft") throw Object.assign(new Error("Not a .draft diagram."), { status: 400 });
   const [source, { mtimeMs }] = await Promise.all([readFile(asset.absolute, "utf8"), stat(asset.absolute)]);
   if (!deckKind(source)) return [];
@@ -1165,7 +1173,7 @@ async function drawDiagram(asset: { relative: string; absolute: string }, panels
 // hidden rides after the link's #, so nothing leaves this machine until the reader sends it from that page. A diff
 // diagram is reported as the viewer draws it (inline or in panels).
 export async function diagramReportLink(requested: string, panels = "") {
-  const asset = safeAssetPath(requested);
+  const asset = await diagramAsset(requested);
   if (extname(asset.relative) !== ".draft") throw Object.assign(new Error("Not a .draft diagram."), { status: 400 });
   const [command, ...args] = config().diagrams.command;
   let stdout = "";
@@ -1188,7 +1196,7 @@ export async function diagramReportLink(requested: string, panels = "") {
 // nothing and still succeeds. A plain diagram is copied at 2×, as drawn under the viewer's layout; a page at the size
 // draftably exports it (a slide at 1×, a print page at 150 dpi), at most 3840 pixels wide so an A0 poster still pastes.
 export async function copyDiagram(requested: string, panels = "", page = "", write = writeClipboard) {
-  const asset = safeAssetPath(requested);
+  const asset = await diagramAsset(requested);
   if (extname(asset.relative) !== ".draft") throw Object.assign(new Error("Not a .draft diagram."), { status: 400 });
   pageTarget(page);
   const [command, ...args] = config().diagrams.command;
@@ -1308,7 +1316,7 @@ export async function handleRequest(request: IncomingMessage, response: ServerRe
       return;
     }
     if (request.method === "GET" && url.pathname === "/api/asset") {
-      const asset = safeAssetPath(url.searchParams.get("path") || "");
+      const asset = await diagramAsset(url.searchParams.get("path") || "");
       const assetStat = await stat(asset.absolute);
       if (!assetStat.isFile()) return json(response, 404, { error: "Asset not found." });
       response.writeHead(200, {
@@ -1352,8 +1360,9 @@ export async function handleRequest(request: IncomingMessage, response: ServerRe
     }
     // Opens the draftably editor on the file (it reuses a running one for the folder and opens the browser itself).
     if (request.method === "POST" && url.pathname === "/api/diagram/open") {
-      const asset = safeAssetPath(String((await readJson(request)).path || ""));
+      const asset = await diagramAsset(String((await readJson(request)).path || ""));
       if (extname(asset.relative) !== ".draft") return json(response, 400, { error: "Not a .draft diagram." });
+      if (asset.readOnly) return json(response, 400, { error: "This diagram is read from a commit; edit it in a checkout of its repository." });
       const [command, ...args] = config().diagrams.command;
       const child = spawn(command, [...args, "open", asset.absolute], { cwd: dirname(asset.absolute), detached: true, stdio: "ignore" });
       child.on("error", () => {});

@@ -1,0 +1,11 @@
+diagram "Ledger sync: Atlas polls for changes"
+subtitle "Simpler to run, but balances trail by the poll interval"
+
+node poller "Poller" color=blue
+node billing "Billing service" color=slate shade=200
+node ledger "Atlas ledger" color=green shade=300
+
+edge ask poller -> billing "changes since cursor"
+edge write poller -> ledger "apply batch"
+
+layout root engine=layered fit=slide

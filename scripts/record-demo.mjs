@@ -15,6 +15,7 @@ import { delimiter, dirname, join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { sampleChatThreads } from "./chat-threads-sample.mjs";
 import { git, makeDemoWorkspace } from "./demo-workspace.mjs";
+import { gitFileKey } from "../public/diagram.js";
 import "./demo/key.js";
 
 const repo = fileURLToPath(new URL("..", import.meta.url)).replace(/\/$/, "");
@@ -137,6 +138,12 @@ try {
     for (const item of plans.initiatives) {
       await get("/api/code/plan-map", { id: item.id });
       for (const { path } of item.docs) await get("/api/code/plan-doc", { repo: item.repo, ref: item.ref, path });
+      // Diagrams and pictures by their `git:` key: drawn, read as source, and their pages.
+      for (const figure of item.figures || []) {
+        const path = gitFileKey(item.ref, figure.path);
+        await get("/api/asset", { path });
+        if (figure.kind === "diagram") await get("/api/diagram", { path });
+      }
     }
   }
 

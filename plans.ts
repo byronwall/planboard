@@ -1,11 +1,12 @@
 import { execFile, spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
-import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { claudeNewSessionUrl as claudeUrl, codexNewTaskUrl } from "./codex-desktop.ts";
 import { fillPrompt } from "./prompts.ts";
 import { config } from "./public/config.js";
+import { draftMeta, parseGitFileKey } from "./public/diagram.js";
 
 // Plans: the initiatives (`initiative-map.json` plus the briefs beside it) on each tracked repo's origin/main, read
 // straight from git so the hundreds of worktree copies never matter, plus the open PRs that touch or propose them,
@@ -16,10 +17,11 @@ const exec = promisify(execFile);
 const MAP_FILE = "initiative-map.json";
 const SKIPPED = new Set(["node_modules", "dist", "build", "vendor"]);
 const PR_TTL_MS = 2 * 60_000;
-const CACHE_VERSION = 3; // bump when what a scan extracts from a map changes, so cached scans are redone
+const CACHE_VERSION = 4; // bump when what a scan extracts from a map changes, so cached scans are redone
 const MAX_DOC_BYTES = 2_000_000;
 const LOCAL_TTL_MS = 60_000;
-const PATHSPECS = [`:(glob)**/${MAP_FILE}`, ":(glob)**/*.md"];
+const FIGURE = /\.(draft|png|jpe?g|gif|webp|svg)$/i;
+const PATHSPECS = [`:(glob)**/${MAP_FILE}`, ":(glob)**/*.md", ...["draft", "png", "jpg", "jpeg", "gif", "webp", "svg"].map((ext) => `:(glob)**/*.${ext}`)];
 const DONE = new Set(["closed", "done", "complete", "completed"]);
 const STARTED = new Set(["in_progress", "in-progress", "started", "partially_implemented", "partial", "active"]);
 export const LIFECYCLE = ["planned", "active", "paused", "completed", "cancelled"];
@@ -27,6 +29,8 @@ export const PHASES = ["intent", "brainstorm", "shape", "plan", "execution", "re
 const ARTIFACT_LABELS: Record<string, string> = { intent_brief: "Intent", brainstorm: "Brainstorm", shape_brief: "Shape", implementation_plan: "Plan" };
 
 type Doc = { path: string; name: string; label: string; role: string; status: string };
+// A diagram (`.draft`, with `image` the picture rendered beside it, if any) or a picture of its own in an initiative's folder.
+export type Figure = { path: string; name: string; kind: "diagram" | "image"; title: string; subtitle: string; deck?: string; slides?: number; image?: string };
 type Checkout = { repo: string; path: string; branch: string; head: string; root: boolean };
 type Local = { path: string; branch: string; uncommitted: boolean; files: string[]; onMain: boolean };
 type PrTouch = { number: number; title: string; url: string; draft: boolean; author: string; branch: string; updatedAt: string; change: "edits" | "retires" | "proposes"; files: string[] };
@@ -34,7 +38,7 @@ export type Initiative = {
   id: string; repo: string; folder: string; ref: string; source: "main" | "pr" | "root" | "worktree"; checkout?: Local;
   slug: string; title: string; summary: string; status: string; inferred: boolean; evidence: string; phase: string; scale: string;
   nextAction: string; lastUpdated: string; dependsOn: string[]; related: string[]; history: { date: string; event: string; reason: string }[]; historyCount: number;
-  docs: Doc[]; edited: number; error?: string; prs: PrTouch[];
+  docs: Doc[]; figures: Figure[]; edited: number; error?: string; prs: PrTouch[];
   briefs: Record<string, string>; milestones: { id: string; title: string; status: string }[];
 };
 
@@ -47,10 +51,15 @@ const inFolder = (folder: string, path: string) => !folder || path.startsWith(`$
 // Every initiative map in a tree listing, skipping hidden, dependency, build and vendor folders.
 export const mapPaths = (files: string[]) => files.filter((path) => (path === MAP_FILE || path.endsWith(`/${MAP_FILE}`)) && !hidden(path));
 
-// The Markdown files that belong to one initiative: its folder, minus folders that hold their own initiative.
-export function folderDocs(folder: string, files: string[], folders: string[], artifacts: unknown): Doc[] {
+// The files of one kind that belong to one initiative: its folder, minus folders that hold their own initiative.
+function ownFiles(folder: string, files: string[], folders: string[], kind: (path: string) => boolean) {
   const nested = folders.filter((other) => other !== folder && inFolder(folder, other));
-  const found = files.filter((path) => path.toLowerCase().endsWith(".md") && inFolder(folder, path) && !hidden(path.slice(folder.length)) && !nested.some((other) => inFolder(other, path)));
+  return files.filter((path) => kind(path) && inFolder(folder, path) && !hidden(path.slice(folder.length)) && !nested.some((other) => inFolder(other, path)));
+}
+
+// The Markdown files that belong to one initiative.
+export function folderDocs(folder: string, files: string[], folders: string[], artifacts: unknown): Doc[] {
+  const found = ownFiles(folder, files, folders, (path) => path.toLowerCase().endsWith(".md"));
   const roles = new Map<string, [string, any]>();
   for (const [key, value] of Object.entries(artifacts && typeof artifacts === "object" ? artifacts : {})) {
     const target = text((value as any)?.path);
@@ -68,6 +77,36 @@ export function folderDocs(folder: string, files: string[], folders: string[], a
     const label = ARTIFACT_LABELS[role] || (role || name.replace(/\.md$/i, "")).replace(/[_-]/g, " ").replace(/\//g, " / ");
     return { path, name, label: label[0].toUpperCase() + label.slice(1), role, status: text(artifact?.status) };
   });
+}
+
+// The diagrams and pictures that belong to one initiative, in file-name order (numbered diagrams keep their order). A
+// picture with a `.draft` of the same name beside it is that diagram's rendering, so it rides on the diagram instead of
+// showing twice. Titles start as the file name; `titleFigures` reads each diagram's own.
+const stem = (path: string) => path.replace(/\.[^./]+$/, "");
+export function folderFigures(folder: string, files: string[], folders: string[]): Figure[] {
+  const found = ownFiles(folder, files, folders, (path) => FIGURE.test(path));
+  const drafts = new Set(found.filter((path) => path.toLowerCase().endsWith(".draft")).map(stem));
+  const rendered = new Map(found.filter((path) => !path.toLowerCase().endsWith(".draft") && drafts.has(stem(path))).map((path) => [stem(path), path]));
+  return found.filter((path) => path.toLowerCase().endsWith(".draft") || !drafts.has(stem(path)))
+    .map((path): Figure => {
+      const name = folder ? path.slice(folder.length + 1) : path;
+      const diagram = path.toLowerCase().endsWith(".draft");
+      return { path, name, kind: diagram ? "diagram" : "image", title: stem(name.split("/").pop()!), subtitle: "", ...(diagram && rendered.has(stem(path)) ? { image: rendered.get(stem(path)) } : {}) };
+    })
+    .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+}
+
+// Each diagram's title, subtitle and pages from its source; `read` answers the sources of many paths at once.
+export async function titleFigures(figures: Figure[], read: (paths: string[]) => Promise<Map<string, string | null>>) {
+  const diagrams = figures.filter((figure) => figure.kind === "diagram");
+  if (!diagrams.length) return;
+  const sources = await read(diagrams.map((figure) => figure.path)).catch(() => new Map<string, string | null>());
+  for (const figure of diagrams) {
+    const source = sources.get(figure.path);
+    if (typeof source !== "string") continue;
+    const meta = draftMeta(source);
+    Object.assign(figure, meta, { title: meta.title || figure.title });
+  }
 }
 
 // Lifecycle status from the map, else inferred from recorded milestone and execution states (no tickets here).
@@ -98,7 +137,7 @@ export function briefStates(artifacts: unknown) {
 // One initiative from its map's JSON text; a map that doesn't parse becomes an error row, not a missing one.
 export function initiativeFrom(repo: string, mapPath: string, source: string | null, ref: string, files: string[], folders: string[]): Initiative {
   const folder = folderOf(mapPath);
-  const base = { id: `${repo}:${folder || "."}`, repo, folder, ref, source: "main" as const, slug: folder.split("/").pop() || repo.split("/").pop() || "", summary: "", phase: "", scale: "", nextAction: "", lastUpdated: "", dependsOn: [], related: [], history: [], historyCount: 0, edited: 0, prs: [], evidence: "", inferred: false, briefs: {}, milestones: [] };
+  const base = { id: `${repo}:${folder || "."}`, repo, folder, ref, source: "main" as const, slug: folder.split("/").pop() || repo.split("/").pop() || "", summary: "", phase: "", scale: "", nextAction: "", lastUpdated: "", dependsOn: [], related: [], history: [], historyCount: 0, edited: 0, prs: [], evidence: "", inferred: false, briefs: {}, milestones: [], figures: folderFigures(folder, files, folders) };
   let map: any;
   try {
     map = JSON.parse(source ?? "");
@@ -274,6 +313,7 @@ export function createPlans(root: string, deps: { repos: () => Promise<string[]>
       if (source === null) continue; // the checkout removes this initiative
       const inside = listed.filter((path) => inFolder(folder, path) && existsSync(join(tree.path, path)));
       const item = initiativeFrom(tree.repo, mapPath, source, tree.path, inside, folders);
+      await titleFigures(item.figures, async (paths) => new Map(await Promise.all(paths.map(async (path) => [path, await readFile(join(tree.path, path), "utf8").catch(() => null)] as const))));
       const edited = Math.max(0, ...await Promise.all(paths.map((path) => stat(join(tree.path, path)).then((info) => info.mtimeMs, () => 0))));
       items.push({ ...item, id: `${item.id}@${tree.root ? "root" : tree.path}`, source: tree.root ? "root" : "worktree", edited, checkout: { path: tree.path, branch: tree.branch, uncommitted: paths.some((path) => uncommitted.has(path)), files: paths, onMain: onMain.has(folder) } });
     }
@@ -304,11 +344,13 @@ export function createPlans(root: string, deps: { repos: () => Promise<string[]>
     const folders = maps.map(folderOf);
     const sources = await catFiles(repo, maps.map((path) => `${sha}:${path}`));
     const initiatives = maps.map((path) => initiativeFrom(repo, path, sources.get(`${sha}:${path}`) ?? null, sha, files, folders));
+    const figures = initiatives.flatMap((item) => item.figures);
+    await titleFigures(figures, async (paths) => new Map([...await catFiles(repo, paths.map((path) => `${sha}:${path}`))].map(([spec, body]) => [spec.slice(sha.length + 1), body])));
     if (maps.length) {
       const times = newestTimes(await git(repo, ["log", "--format=%x00%ct", "--name-only", sha, "--", ...folders.map((folder) => folder || ".")]).catch(() => ""));
       for (const item of initiatives) item.edited = Math.max(0, ...[...times].filter(([path]) => inFolder(item.folder, path)).map(([, time]) => time));
     }
-    cache.repos[repo] = { sha, base, files: files.filter((path) => path.toLowerCase().endsWith(".md") || mapPaths([path]).length), initiatives };
+    cache.repos[repo] = { sha, base, files: files.filter((path) => path.toLowerCase().endsWith(".md") || FIGURE.test(path) || mapPaths([path]).length), initiatives };
     persist();
     return cache.repos[repo];
   }
@@ -460,5 +502,47 @@ export function createPlans(root: string, deps: { repos: () => Promise<string[]>
     return { id, map: JSON.parse(body) };
   }
 
-  return { load, doc, map, prompt, launch };
+  // A diagram or picture of an initiative, named by its `git:<ref>:<path>` key, as a file the diagram routes can read:
+  // in a scanned checkout, the file itself; at a commit the view has seen (main, or an open PR's head), a copy of the
+  // blob kept under the workspace's tmp/plan-files/<sha>/, which never changes, so it is written once. `origin` is where
+  // the file lives in the repository, for prompts that name it.
+  async function file(key: string) {
+    const parsed = parseGitFileKey(key);
+    if (!parsed) throw new Error("Not a repository file.");
+    const { ref, path } = parsed;
+    cleanPath(path);
+    if (!FIGURE.test(path)) throw new Error("Only diagrams and images can be read.");
+    const find = async () => {
+      if (ref.startsWith("/")) return checkouts.has(ref) ? { repo: checkouts.get(ref)!.repo, slug: "" } : null;
+      const main = Object.entries(cache.repos).find(([, scan]) => scan.sha === ref && scan.files.includes(path));
+      if (main) return { repo: main[0], slug: "" };
+      for (const repo of await deps.repos()) {
+        const slug = await deps.slug(repo).catch(() => "");
+        const pr = (cache.prs[slug]?.prs || []).find((candidate) => candidate.head === ref && candidate.files.some((each: any) => each.path === path));
+        if (pr) return { repo, slug };
+      }
+      return null;
+    };
+    let where = await find();
+    if (!where) { await load(); where = await find(); }
+    if (!where || !(await deps.repos()).includes(where.repo)) throw new Error(`${path} isn't in a commit or checkout the Plans page has read.`);
+    if (ref.startsWith("/")) {
+      const absolute = join(ref, path);
+      if (!existsSync(absolute)) throw new Error(`${path} isn't in that checkout.`);
+      return { relative: key, absolute, origin: absolute, readOnly: false };
+    }
+    if (!/^[0-9a-f]{40}$/.test(ref)) throw new Error("Unknown commit.");
+    const absolute = join(root, "tmp", "plan-files", ref, path);
+    if (!existsSync(absolute)) {
+      const bytes = await exec("git", ["-C", where.repo, "cat-file", "blob", `${ref}:${path}`], { encoding: "buffer", maxBuffer: 64 << 20 }).then(({ stdout }) => stdout as unknown as Buffer)
+        .catch(() => where!.slug ? exec("gh", ["api", `repos/${where!.slug}/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${ref}`, "-H", "Accept: application/vnd.github.raw"], { encoding: "buffer", maxBuffer: 64 << 20 }).then(({ stdout }) => stdout as unknown as Buffer) : Promise.reject(new Error(`${path} isn't in that commit.`)));
+      await mkdir(dirname(absolute), { recursive: true });
+      const partial = `${absolute}.${process.pid}.partial`;
+      await writeFile(partial, bytes);
+      await rename(partial, absolute);
+    }
+    return { relative: key, absolute, origin: join(where.repo, path), readOnly: true };
+  }
+
+  return { load, doc, map, prompt, launch, file };
 }

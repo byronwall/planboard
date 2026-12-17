@@ -2971,10 +2971,16 @@ button.plan-pr { border: 0; font: inherit; font-size: .74rem; font-weight: 650; 
 .plan-next { color: var(--ink); line-height: 1.4; }
 .plan-pr-list li { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 7px; font-size: .8rem; }
 .plan-pr-title { color: var(--ink); }
-.plan-history li { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 0 8px; font-size: .78rem; line-height: 1.35; }
-.plan-history time { color: var(--quiet-text); font-variant-numeric: tabular-nums; }
+/* Activity is a subway line: a stop per entry, its date above its text, so the text takes the column's whole width. */
+.plan-history li { position: relative; display: grid; gap: 1px; padding: 0 0 9px 15px; font-size: .78rem; line-height: 1.35; }
+.plan-history li::before { content: ""; position: absolute; top: .32em; left: 1px; width: 7px; height: 7px; border-radius: 50%; background: var(--paper); box-shadow: inset 0 0 0 1.5px #9aa8c4; }
+.plan-history li::after { content: ""; position: absolute; top: calc(.32em + 9px); bottom: 1px; left: 4px; width: 1px; background: #c3ccdb; }
+.plan-history li:first-child::before { background: #7d93d9; box-shadow: none; }
+.plan-history li:last-child { padding-bottom: 0; }
+.plan-history li:last-child::after { display: none; }
+.plan-history time { color: var(--quiet-text); font-size: .72rem; font-variant-numeric: tabular-nums; }
 .plan-history b { color: var(--ink); font-weight: 600; }
-.plan-history span { grid-column: 2; color: var(--muted); }
+.plan-history span { color: var(--muted); }
 
 .plan-overview .code-diff-head > .plan-status .plan-mark { width: 18px; height: 18px; }
 .plan-reader { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; }
@@ -3056,7 +3062,8 @@ button.plan-pr { border: 0; font: inherit; font-size: .74rem; font-weight: 650; 
 .plan-link-missing { color: var(--quiet-text); font-size: .76rem; }
 .plan-deps h5, .code-detail h5, .code-diff-pr h5 { margin: 6px 0 2px; color: var(--muted); font-size: .72rem; font-weight: 600; }
 .code-detail h5 span, .code-diff-pr h5 span { color: var(--quiet-text); font-weight: 500; }
-.plan-pr-list, .plan-docs, .plan-history, .plan-ms { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; }
+.plan-pr-list, .plan-docs, .plan-ms { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; }
+.plan-history { display: grid; margin: 4px 0 0; padding: 0; list-style: none; }
 .plan-doc-link { display: flex; align-items: baseline; gap: 7px; width: 100%; border: 0; border-radius: 6px; background: none; margin-left: -4px; padding: 2px 4px; color: inherit; font: inherit; font-size: .8rem; text-align: left; transition: background-color 140ms; }
 button.plan-doc-link:hover { background: var(--hover-field); }
 .plan-doc-link b { min-width: 3.6em; color: var(--action-ink); font-weight: 600; }
@@ -3073,6 +3080,21 @@ button.plan-doc-link:hover { background: var(--hover-field); }
 .plan-ms li.is-done span { color: var(--muted); }
 .plan-ms code { color: var(--quiet-text); font-size: .7rem; }
 .plan-ms em { color: #a46a06; font-size: .72rem; font-style: normal; }
+/* A milestone with a plan to read is a button that opens the Plan at its section; the row keeps its grid. */
+.plan-ms li:has(> .plan-ms-link) { display: block; }
+.plan-ms-link { display: grid; grid-template-columns: 7px auto minmax(0, 1fr) auto; align-items: baseline; gap: 6px; width: calc(100% + 8px); margin-left: -4px; border: 0; border-radius: 6px; background: none; padding: 1px 4px; color: inherit; font: inherit; text-align: left; cursor: pointer; transition: background-color 140ms; }
+.plan-ms-link .plan-doc-dot { align-self: center; }
+.plan-ms-link:hover { background: var(--hover-field); }
+.plan-ms-link:hover span { color: var(--action-ink); }
+.plan-ms-link:active { background: var(--selected); }
+.plan-ms-link:focus-visible { outline: none; background: var(--hover-field); }
+.plan-reader-count { color: var(--quiet-text); font-variant-numeric: tabular-nums; font-weight: 500; }
+.plan-figures-folder { margin: 14px 0 6px; color: var(--muted); font-size: .76rem; font-weight: 600; }
+.plan-figures-folder span { color: var(--quiet-text); font-weight: 500; }
+.plan-reader-text .plan-figures { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 18px 16px; margin: 10px 0 18px; }
+.plan-reader-text .markdown-image-trigger.plan-figure.diagram-card { width: auto; grid-template-rows: auto auto; gap: 7px; }
+.plan-reader-text .plan-figure.diagram-card .diagram-thumb-frame { aspect-ratio: 16 / 10; padding: 10px; }
+.plan-figure .diagram-card-text code.diagram-card-meta { overflow: hidden; margin-top: 2px; border: 0; background: none; padding: 0; color: var(--quiet-text); font-size: .7rem; text-overflow: ellipsis; white-space: nowrap; }
 .plan-tree, .plan-tree ul { margin: 0; padding: 0; list-style: none; }
 .plan-tree ul { margin-left: 14px; }
 .plan-tree button { display: flex; align-items: baseline; gap: 5px; width: 100%; border: 0; border-radius: 5px; background: none; margin-left: -4px; padding: 2px 4px; color: var(--body-ink); font: inherit; font-size: .78rem; line-height: 1.35; text-align: left; overflow-wrap: anywhere; transition: background-color 140ms; }

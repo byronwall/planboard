@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { execFile } from "node:child_process";
-import { cp, mkdir, mkdtemp, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { createPlans, folderDocs, mapPaths, newestTimes, prTouches, statusOf } from "./plans.ts";
+import { createPlans, folderDocs, folderFigures, mapPaths, newestTimes, prTouches, statusOf } from "./plans.ts";
+import { gitFileKey, isReadOnlyDiagram, parseGitFileKey } from "./public/diagram.js";
 import { setConfig } from "./public/config.js";
 
 const exec = promisify(execFile);
@@ -32,6 +33,23 @@ test("an initiative's documents put the lifecycle briefs first and leave nested 
   const files = ["i/initiative-map.json", "i/notes.md", "i/shape.md", "i/intent.md", "i/child/initiative-map.json", "i/child/plan.md"];
   const docs = folderDocs("i", files, ["i", "i/child"], { shape_brief: { path: "shape.md", status: "current" }, intent_brief: { path: "intent.md" } });
   assert.deepEqual(docs.map((doc) => [doc.path, doc.label]), [["i/intent.md", "Intent"], ["i/shape.md", "Shape"], ["i/notes.md", "Notes"]]);
+});
+
+test("an initiative's diagrams carry the picture rendered beside them, and pictures of their own show too", () => {
+  const files = ["i/initiative-map.json", "i/d/10-late.draft", "i/d/2-early.draft", "i/d/2-early.png", "i/sketch.jpg", "i/notes.md", "i/child/initiative-map.json", "i/child/x.draft", "i/.hidden/y.draft"];
+  const figures = folderFigures("i", files, ["i", "i/child"]);
+  assert.deepEqual(figures.map((figure) => [figure.name, figure.kind, figure.image || ""]), [["d/2-early.draft", "diagram", "i/d/2-early.png"], ["d/10-late.draft", "diagram", ""], ["sketch.jpg", "image", ""]]);
+  assert.equal(figures[0].title, "2-early"); // until the source is read
+});
+
+test("a repository file's key names its commit or checkout and its path", () => {
+  const sha = "a".repeat(40);
+  assert.deepEqual(parseGitFileKey(gitFileKey(sha, "docs/x/a.draft")), { ref: sha, path: "docs/x/a.draft" });
+  assert.deepEqual(parseGitFileKey(gitFileKey("/repos/atlas: two", "a.draft")), { ref: "/repos/atlas: two", path: "a.draft" });
+  assert.equal(parseGitFileKey("tasks/TASK-0101/a.draft"), null);
+  assert.equal(isReadOnlyDiagram(gitFileKey(sha, "a.draft")), true);
+  assert.equal(isReadOnlyDiagram(gitFileKey("/repos/atlas", "a.draft")), false);
+  assert.equal(isReadOnlyDiagram("tasks/TASK-0101/a.draft"), false);
 });
 
 test("a map without a status gets one inferred from its milestones", () => {
@@ -83,6 +101,26 @@ test("plans come from origin/main, with invalid maps as error rows and briefs re
   await assert.rejects(plans.doc(repo, ledger.ref, "../secrets.md"), /Bad path/);
   await assert.rejects(plans.doc("/elsewhere", ledger.ref, "x.md"), /Not a tracked/);
   assert.equal((await plans.map(ledger.id)).map.initiative.slug, "ledger-sync");
+
+  // Diagrams come from the commit: titled from their source, and read as files the diagram routes can draw.
+  assert.deepEqual(ledger.figures.map((figure) => [figure.name, figure.title, figure.image || ""]), [
+    ["diagrams/1-push.draft", "Ledger sync: billing pushes each change", "docs/intent/ledger-sync/diagrams/1-push.png"],
+    ["diagrams/2-polling.draft", "Ledger sync: Atlas polls for changes", ""],
+    ["whiteboard.png", "whiteboard", ""],
+  ]);
+  assert.equal(ledger.figures[0].subtitle, "Balances land within a minute instead of the next morning");
+  const drawn = await plans.file(gitFileKey(ledger.ref, "docs/intent/ledger-sync/diagrams/1-push.draft"));
+  assert.equal(drawn.readOnly, true);
+  assert.equal(drawn.absolute, join(root, "tmp", "plan-files", ledger.ref, "docs/intent/ledger-sync/diagrams/1-push.draft"));
+  assert.equal(drawn.origin, join(repo, "docs/intent/ledger-sync/diagrams/1-push.draft"));
+  assert.match(await readFile(drawn.absolute, "utf8"), /^diagram "Ledger sync: billing pushes each change"/);
+  const picture = await plans.file(gitFileKey(ledger.ref, "docs/intent/ledger-sync/whiteboard.png"));
+  assert.equal((await readFile(picture.absolute)).subarray(1, 4).toString(), "PNG"); // bytes, not text
+  await assert.rejects(plans.file(gitFileKey(ledger.ref, "docs/intent/ledger-sync/shape-brief.md")), /Only diagrams and images/);
+  await assert.rejects(plans.file(gitFileKey(ledger.ref, "../x.draft")), /Bad path/);
+  await assert.rejects(plans.file(gitFileKey("b".repeat(40), "docs/intent/ledger-sync/diagrams/1-push.draft")), /isn't in a commit or checkout/);
+  const local = await plans.file(gitFileKey(repo, "docs/intent/ledger-sync/diagrams/2-polling.draft"));
+  assert.deepEqual([local.absolute, local.readOnly], [join(repo, "docs/intent/ledger-sync/diagrams/2-polling.draft"), false]);
 
   const { draft } = await plans.prompt("claude", ledger.id, "update", "docs/intent/ledger-sync/shape-brief.md");
   assert.match(draft, /^Use \/plan-skill to update the initiative "Ledger sync for Atlas"/);
