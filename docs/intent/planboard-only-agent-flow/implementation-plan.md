@@ -16,6 +16,8 @@ Next come artifacts and staleness on the card, which are still read-only. Then r
 
 Every milestone leaves Planboard working: the new page sits beside the old ones until the last milestone, and landing on it is a config key.
 
+**The picked mockup is R2-A** (planning workspace TASK-0296, round 2, approved Dec 17): an inbox. On the left, a fixed-width list (about 560px at 1600, 460px at 1280) of four-line rows: the stream name with its age and stale mark, the ask or recap in two clamped lines, then one line of chips (task, PR, issue, lineage) with their status. On the right, a wider detail pane: a sticky header, the four parts (one row of four at 820px of pane width or more, two by two below), the action buttons, the suggested next, What changed with the full report one click away, and Artifacts. Toolbar: a section segment with counts (All, Waiting on you, From others, New since you looked, Running), a filter, and the note naming hidden orchestrators. Running rows are one line. Each milestone builds the parts of R2-A it covers, pixel for pixel; a difference needs a recorded reason.
+
 ## Implementation strategy
 
 - **First proof:** the Needs you page, read-only, one card per work stream, with Open thread as the only action.
@@ -36,6 +38,10 @@ This milestone answers the main question with no agent changes and no writes.
 - **Change — `streams.ts` (server)**
   - Build streams from `createChatThreads` rows: each top-level session that isn't an orchestrator is a stream; a session another worker started is its own stream with `from` set; subagents stay inside. An orchestrator is recognized by a title pattern in config (`streams.hideTitles`, default empty; Byron's is `^🔀`).
   - Read each Claude session's log tail for the last `wrap_up` input (recap, question, buttons) and the assistant text after it (the closing message); take task, PR and issue keys from the title and that text.
+  - Names come from titles: sessions follow `<emoji> <stage> · <key> <topic>`, so the row shows the topic as the name, the keys as chips and the emoji as state, falling back to the raw title. The pattern is config (`streams.titlePattern`) with a neutral default.
+  - Running streams carry what they are doing now: the last tool call's `description` in the log tail.
+  - Hidden orchestrators come back as names (`hidden: [...]`), so the page can say what it hides and a card can say "started by Dec 17 orchestrator".
+  - Chips carry their status: the task's title from the task index, the PR's state and CI from the Code view's PR cache, the issue's title from `link-metadata.ts`, joined in `/api/streams` so the list renders without more requests.
   - `/api/streams` (GET); tests in `streams.test.ts` over fictional logs: extraction, orchestrator hiding, lineage, keys.
 - **Change — From others: review requests**
   - Add the open PRs that `code-dashboard.ts` already marks `requestedOfMe` as cards with no session: author, size, CI, when the review was requested, and a re-request after new commits. A PR that a live stream names (a review session started for it) folds into that stream's card.
@@ -43,9 +49,10 @@ This milestone answers the main question with no agent changes and no writes.
   - "Re-requested after new commits" needs the time of Byron's last review and the PR's commit dates, which the Code view's PR data doesn't hold yet; add them to the scan or show the plain request time until it does. The PR scan must keep running while Planboard is open. `code-dashboard.ts` already refreshes open PRs every 10 minutes in the background for ⌘K (`BACKGROUND_MS`); confirm that this pass carries `requestedOfMe`, else extend it, and consider a shorter interval for the review-requested query alone.
   - Test: a fixture PR with `requestedOfMe` appears as a card and disappears once a stream names it.
 - **Change — `public/needs-you.js` (client)**
-  - Sections: Waiting on you, New since you looked (seen state per stream and stop time, in localStorage), Running (one line each).
-  - Card: name, key chips (existing PR, issue and task overlays), from-line, what changed, the question and its buttons (shown, not yet clickable), age, Open thread (the existing `claude://` link).
-  - One `VIEWS` entry, a rail button, a key in `shortcuts.js`; `pages.test.js` and `rail.test.js` pass.
+  - R2-A's list and detail pane. Sections: Waiting on you, From others, New since you looked (seen state per stream and stop time, in localStorage; the header names the "since" time), Running (one line each).
+  - Detail pane: name, key chips (existing PR, issue and task overlays), from-line, what changed, the question and its buttons (shown, not yet clickable), age, Open thread (the existing `claude://` link). A question with no four parts is the common case until milestone 4, so the raw-question look (the question as written, Explain more prominent) is first class, not a fallback.
+  - The selection lives in the URL (`?view=needs&stream=`); J and K move it. Page keys (1–9 for the buttons, E, R, O, U) shadow app-wide ones in `shortcuts.js` with reasons; C stays the app-wide Draft key, so Comment is R.
+  - One `VIEWS` entry, a rail button with the count of things waiting, a key in `shortcuts.js`; `pages.test.js` and `rail.test.js` pass.
 - **Change — docs and demo**
   - `docs/guide.md` section, `docs/configuration.md` keys (`streams.hideTitles`, `startPage`), AGENTS.md layout row, a changeset; `record-demo.mjs` records `/api/streams`.
 
@@ -59,8 +66,10 @@ This milestone answers the main question with no agent changes and no writes.
 
 - **Change — artifacts inline**
   - Paths and links in the report: an outbound draft renders through `outbound.js`; images through the image viewer; `.draft` files as diagram thumbnails (`/api/diagram`); PR links as chips with state; localhost URLs as server links checked against Local servers.
+  - Also the files the session wrote since its previous stop (Write and Edit tool calls in its log): a session's before and after screenshots often sit in its task file, not in its closing message.
+  - `/api/streams` returns each stream's artifacts with the list, so a row can count them without a request per selection.
 - **Change — stale mark**
-  - A question is stale when, after it was asked, its PR head moved, a stream it started stopped, or a task file it names changed. The mark only; nothing refreshes.
+  - A question is stale when, after it was asked, its PR head moved, its PR's CI finished, a stream it started stopped, or a task file it names changed. The mark says which in one line ("CI finished green 22 min after it asked"), from the PR cache's times and `/api/changes`. The mark only; nothing refreshes.
 
 ### Desired end state
 
@@ -85,7 +94,8 @@ This milestone answers the main question with no agent changes and no writes.
 ## Milestone 4: Questions arrive ready to decide
 
 - **Change — agent instructions:** when an agent asks Byron something, its closing message gives the context, the choice, the implication and a recommendation. Byron's global instructions and Planboard's start prompts both say so.
-- **Change — card:** those four parts render as labelled rows; a question without them shows Explain more first. Nothing is blocked.
+- **Change — where the parts live:** `wrap_up`'s question is capped at 100 characters and holds one question, so the four parts go in the closing message in a fixed shape (`**Context:** …`, `**Choice:** …`, `**Implication:** …`, `**Recommend:** …`) that `/api/streams` parses, not in new wrap-up fields.
+- **Change — card:** those four parts render as R2-A's labelled strip; a question without them keeps the raw-question look from milestone 1. Nothing is blocked.
 
 ### Desired end state
 
@@ -122,6 +132,7 @@ After the last milestone lands, the agent that lands it retires this initiative 
 ## Below the cut line
 
 - Notifications (the page is open all day).
+- A view of the whole day: how the work streams intersect and flow from morning to now (Byron, Dec 17: "some sense of just like a global view of how all these work streams intersect with each other").
 - Stale questions refreshing themselves.
 - Any chat or transcript view in Planboard.
 - Codex threads as streams, and delivery to them.
