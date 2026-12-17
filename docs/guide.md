@@ -5,6 +5,7 @@ Everything the viewer does, page by page. Start with the [README](../README.md) 
 - [Using the viewer](#using-the-viewer)
 - [Code view](#code-view)
 - [Issues](#issues)
+- [Needs you](#needs-you)
 - [Chat Threads](#chat-threads)
 - [Session analysis](#session-analysis)
 - [Setup](#setup)
@@ -49,6 +50,17 @@ Open **Activity** in the sidebar (`?view=activity`) for one newest-first feed of
 - **Time.** **7d** (the default), **Today** or **30d**; `←` `→` step back a day at a time. It shows the newest 150 rows; **Show 150 more** at the bottom, or arrowing past the last row, adds the next 150, and **Show all N** loads the rest at once. The type (`&type=`), task, range, text filter (`&q=`) and selection (`&sel=`) stay in the URL, and a selection further down loads far enough to show it.
 - **Clicks.** A click anywhere on a row, its title included, selects it; a double click (or `Enter`) opens it. A `⌘`-click on the title opens it in a new tab. The Task key in a row is its own button: it filters to that task.
 - **Keys.** `J` `K` move, `Enter` opens the row (a document, the diagram beside its source, a PR overview, a chat's session), `O` opens it in a new tab, `Y` copies its link, `F` focuses the filter, `S` opens the task picker, `U` shows or hides completed tasks, and `Esc` clears the selection, then every filter. `T` stays Today's plan here as everywhere.
+
+### Needs you
+
+Open **Needs you** (`?view=needs`) to see questions from Claude and pull requests awaiting your review. The rail counts both and follows your filters while this page is open. The list uses the same local sessions and history limit as Chat Threads. A session that starts another gets a count of its children. Each child has its own row with a link back to the parent. Subagents stay inside their session. [Configuration](configuration.md) covers hiding orchestrators and shortening titles.
+
+- **Waiting on you** shows the last wrap-up question and its choices. Read **What changed** for the recap or **Full report** for the closing message. Reply, Explain more and Comment are disabled until delivery is available. Use **Open thread** (`O`) to answer in Claude. A terminal-only session can open in Desktop after it exits.
+- **From others** shows open PRs requesting your review, with author, size, review decision and checks when available. The age says “updated” when GitHub has no request time. **Start review** (`1`) opens the same note popover as Code. Enter saves an Up next note, and the draft button opens the selected agent. Click **Note queued** to peek at the saved note. Once a Claude session names the PR URL in its first prompt, its stream replaces the request.
+- **New since you looked** shows stops without a question. Opening one records its stop time in this browser. The list stays in place for this visit. On your next visit, read stops drop out and a later stop on the same stream appears again. The header shows the previous visit time or the earliest unread stop if older.
+- **Running** shows the latest tool description when available.
+
+Use `J` and `K` or the arrow keys to move, `F` to filter, and `C` to draft about the selected item. The URL keeps the section, filter and selection. Task, PR and issue chips open the corresponding peek or overview when available. The page checks for changes every 30 seconds while visible. Code refreshes PRs in the background every ten minutes.
 
 ### Chat Threads
 

@@ -14,7 +14,8 @@ import { metadataKey } from "./public/dock.js";
 import { CodexDesktopClient, taskTitle, withImages } from "./codex-desktop.ts";
 import { createLinkMetadataStore, slackChannelNames } from "./link-metadata.ts";
 import { createCodeDashboard, githubImage } from "./code-dashboard.ts";
-import { createChatThreads } from "./chat-threads.ts";
+import { buildStreams } from "./streams.ts";
+import { createChatThreads, sampleThreads } from "./chat-threads.ts";
 import { createSessionReader } from "./agent-session.ts";
 import { createSessionNotes } from "./session-notes.ts";
 import { createPeople } from "./people.ts";
@@ -1256,6 +1257,18 @@ async function readSteps() {
 }
 
 const chatThreads = createChatThreads();
+async function streamsIndex() {
+  const sample = process.env.PLAN_VIEWER_SAMPLE_STREAMS;
+  const [documents, metadata] = await Promise.all([listDocuments(), lookupLinkMetadata.cached()]);
+  if (sample) {
+    const { threads, prs } = JSON.parse(await readFile(join(sample, "streams.json"), "utf8"));
+    const inventory = await sampleThreads(join(sample, "claude"), threads);
+    return buildStreams(inventory, { documents, metadata, prs: await codeDashboard.withReviews(prs) });
+  }
+  const [inventory, index] = await Promise.all([chatThreads(), codeDashboard.prIndex({ cachedOnly: true }).catch(() => ({ prs: [] }))]);
+  return buildStreams(inventory, { documents, metadata, prs: index.prs });
+}
+
 const readSession = createSessionReader();
 const sessionNotes = createSessionNotes(ROOT);
 
@@ -1270,9 +1283,9 @@ export async function handleRequest(request: IncomingMessage, response: ServerRe
   }
   try {
     const url = new URL(request.url || "/", "http://localhost");
-    if (request.method === "GET" && url.pathname === "/api/chat-threads") {
+    if (request.method === "GET" && ["/api/chat-threads", "/api/streams"].includes(url.pathname)) {
       if (!/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(request.headers.host || "")) return json(response, 403, { error: "Chat Threads requires localhost." });
-      return json(response, 200, await chatThreads());
+      return json(response, 200, url.pathname === "/api/streams" ? await streamsIndex() : await chatThreads());
     }
     if (request.method === "GET" && url.pathname === "/api/chat-session") {
       if (!/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(request.headers.host || "")) return json(response, 403, { error: "Chat sessions require localhost." });

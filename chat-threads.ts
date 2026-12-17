@@ -3,6 +3,7 @@ import { open, readFile, readdir, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
+import { emptyReport, readReportLine, reports } from "./streams.ts";
 
 const run = promisify(execFile);
 const uuid = "[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}";
@@ -21,7 +22,7 @@ type AgentDetails = { model?: string; usage?: Usage; cliId?: string; live?: bool
   tokens?: number | null; branch?: string; startedAt?: number;
   // session: the key /api/chat-session reads this thread's log by ("codex:<id>" or "claude:<cli session id>").
   session?: string };
-type Thread = AgentDetails & {
+export type Thread = AgentDetails & {
   id: string;
   provider: Provider;
   source: string;
@@ -32,7 +33,7 @@ type Thread = AgentDetails & {
   state: "active" | "waiting" | "background" | "completed" | "interrupted";
   url: string | null;
 };
-type Inventory = { active: Thread[]; completed: Thread[]; issues: string[] };
+export type Inventory = { active: Thread[]; completed: Thread[]; issues: string[] };
 type JSONObject = Record<string, any>;
 
 type CodexIndexRow = AgentDetails & {
@@ -413,24 +414,29 @@ async function claudeThreads(config: string, desktopRoot: string, pids: Set<numb
 // The same pass tracks background tasks: a tool call with run_in_background starts one, and the <task-notification>
 // naming its tool call ID (or an error result for it) ends it.
 // TaskStop (or KillShell) ends one by the short ID its launch result gave, and writes no notification.
-type UsageCache = Map<string, Usage & { offset: number; ids: Set<string>; tasks: Map<string, Task>; aliases: Map<string, string> }>;
+type UsageCache = Map<string, Usage & { report: ReturnType<typeof emptyReport>; offset: number; ids: Set<string>; tasks: Map<string, Task>; aliases: Map<string, string> }>;
 // Reads only what was appended to a log since the last call, line by line. Logs only grow; a shorter file starts over.
 async function readAppended(path: string, entry: { offset: number }, size: number, onLine: (line: string) => void) {
   if (size === entry.offset) return;
   const file = await open(path, "r");
   try {
+    const decoder = new TextDecoder();
     let partial = "";
+    let consumed = entry.offset;
     for (let position = entry.offset; position < size;) {
       const length = Math.min(1 << 20, size - position);
       const { buffer, bytesRead } = await file.read(Buffer.alloc(length), 0, length, position);
       if (!bytesRead) break;
       position += bytesRead;
-      const lines = (partial + buffer.subarray(0, bytesRead).toString()).split("\n");
+      const chunk = buffer.subarray(0, bytesRead);
+      const newline = chunk.lastIndexOf(10);
+      if (newline >= 0) consumed = position - bytesRead + newline + 1;
+      const lines = (partial + decoder.decode(chunk, { stream: true })).split("\n");
       partial = lines.pop() || "";
       for (const line of lines) onLine(line);
     }
     // Stop before a line still being written, so the next read starts at its beginning.
-    entry.offset = size - Buffer.byteLength(partial);
+    entry.offset = consumed;
   } finally { await file.close(); }
 }
 
@@ -438,7 +444,7 @@ async function transcriptUsage(path: string, cache: UsageCache) {
   const info = await fileInfo(path);
   if (!info?.isFile()) return null;
   let entry = cache.get(path);
-  if (!entry || info.size < entry.offset) entry = { tokens: 0, input: 0, cached: 0, output: 0, offset: 0, ids: new Set(), tasks: new Map(), aliases: new Map() };
+  if (!entry || info.size < entry.offset) entry = { report: emptyReport(), tokens: 0, input: 0, cached: 0, output: 0, offset: 0, ids: new Set(), tasks: new Map(), aliases: new Map() };
   cache.set(path, entry);
   const { tasks, aliases, ids } = entry;
   const total = entry;
@@ -449,8 +455,12 @@ async function transcriptUsage(path: string, cache: UsageCache) {
       return;
     }
     try {
-      if (line.includes('"tool_result"') && line.includes('"type":"user"')) {
-        for (const part of object(line).message?.content || []) {
+      if (!line.includes('"assistant"') && !line.includes('"user"')) return;
+      const event = object(line);
+      readReportLine(total.report, event);
+      const message = event.message;
+      if (event.type === "user" && Array.isArray(message?.content)) {
+        for (const part of message.content) {
           if (part?.type !== "tool_result" || !tasks.has(part.tool_use_id)) continue;
           if (part.is_error) { tasks.delete(part.tool_use_id); continue; }
           const text = typeof part.content === "string" ? part.content : JSON.stringify(part.content);
@@ -459,8 +469,7 @@ async function transcriptUsage(path: string, cache: UsageCache) {
         }
         return;
       }
-      if (!line.includes('"usage"') || !line.includes('"type":"assistant"')) return;
-      const message = object(line).message;
+      if (event.type !== "assistant" || !message?.usage) return;
       for (const part of message?.content || []) {
         if (part?.type !== "tool_use") continue;
         if (["TaskStop", "KillShell"].includes(part.name)) tasks.delete(aliases.get(string(part.input?.task_id || part.input?.shell_id)) || "");
@@ -547,6 +556,7 @@ async function claudeUsage(threads: Thread[], config: string, cache: UsageCache)
       if (!path) continue;
     }
     const usage = await transcriptUsage(path, cache).catch(() => null);
+    if (usage) reports.set(thread, { ...usage.report });
     // Background tasks die with their session, so only a running session can be waiting on them.
     if (live && usage?.tasks.size && thread.state === "completed") {
       thread.state = "background";
@@ -557,6 +567,12 @@ async function claudeUsage(threads: Thread[], config: string, cache: UsageCache)
       thread.usage = { tokens: usage.tokens, input: usage.input, cached: usage.cached, output: usage.output };
     }
   }
+}
+
+// The demo supplies fictional thread metadata in place of Desktop and lsof. Use the real transcript reader.
+export async function sampleThreads(claudeConfig: string, threads: Thread[]): Promise<Inventory> {
+  await claudeUsage(threads, claudeConfig, new Map());
+  return { active: threads.filter(t => t.state === "active"), completed: threads.filter(t => t.state !== "active"), issues: [] };
 }
 
 export function createChatThreads({

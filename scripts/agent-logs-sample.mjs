@@ -232,7 +232,49 @@ async function codex() {
   await writeFile(join(folder, name), records.map((record) => JSON.stringify(record)).join("\n") + "\n");
 }
 
+// Needs you uses the same JSONL format, with a small inventory standing in for Desktop, lsof and the PR cache.
+async function streams() {
+  const now = Date.parse("2026-10-22T16:40:00Z");
+  const threads = [], cwd = "/Users/dev/acme/atlas";
+  const folder = join(root, "claude", "projects", "-Users-dev-acme-atlas");
+  await mkdir(folder, { recursive: true });
+  async function session(title, user, minutes, parent, wrap, closing, description) {
+    const cliId = `5e55a0c1-0103-4a11-9c3e-ac0e0000020${threads.length}`;
+    const id = "local_" + cliId, startedAt = now - minutes * 60000;
+    const list = [{ user, gap: 0 }];
+    if (wrap) list.push({ tools: [{ name: "mcp__ccd_turn__wrap_up", input: wrap, result: "ok" }] }, { text: closing });
+    if (description) list.push({ tools: [{ name: "Bash", input: { description, command: "npm run test:invites" } }] });
+    const { records, end } = claudeLog(cwd, cliId, { start: startedAt, context: 4000, list });
+    if (description) records.pop(); // still running
+    await writeFile(join(folder, cliId + ".jsonl"), records.map(r => JSON.stringify(r)).join("\n") + "\n");
+    threads.push({ id, cliId, title, cwd, parent, provider: "Claude", source: "Desktop", url: "claude://claude.ai/epitaxy/" + id,
+      state: description ? "active" : "completed", startedAt, updatedAt: end });
+    return id;
+  }
+  const lead = await session("🔀 plan · Atlas coordination", "Coordinate the rollout.", 120, undefined,
+    { recap: "Split the rollout by service." }, "The service owners have their checklists.");
+  const invites = await session("🙋 decide · TASK-0101 Invite expiry", "Check the expiry policy.", 19, lead,
+    { recap: "The mailer and API both use a seven-day window. The copy still promises two weeks.", ask: "Keep the seven-day window and update the email, or extend the expiry to two weeks?", actions: ["Update the email", "Extend expiry"] },
+    "I checked **both expiry checks** in #412. The API rejects links after seven days. The mailer uses the same deadline.\n\nOnly the email template still promises two weeks. See ATL-12 for the original wording.");
+  await session("🙋 review · TASK-0102 Webhook retries", "Check duplicate billing events.", 41, lead,
+    { recap: "The fixture reproduces two deliveries for a single payment. The second now exits before writing a receipt.", ask: "Should I add a replay test for delayed payments too?", actions: ["Add replay test", "Keep this scope"] },
+    "The duplicate delivery test passes. **Delayed payments** take a different path through the queue.");
+  await session("✅ done · TASK-0103 Dashboard cold start", "Measure cold start.", 11, lead,
+    { recap: "The dashboard opens in 1.74 seconds after deferring the chart library." }, "Five runs on the production bundle gave a median of **1.74 s**, down from 4.82 s.");
+  await session("🛠️ build · TASK-0101 Expiry tests", "Check the expiry boundary.", 6, invites, null, null, "Running the invite acceptance tests");
+  await session("🙋 review · #412 Invite mailer", "Review https://github.com/acme/atlas/pull/412", 26, undefined,
+    { recap: "The retry path can send a second invite. I left a draft with the reproduction.", ask: "Add a failing test to the review?", actions: ["Add a test", "Keep the draft"] },
+    "I reproduced the duplicate on the second retry in #412. No comments have been posted.");
+  const prs = ["Invite mailer", "OPS-100 Run quarantined specs nightly"].map((title, i) => ({
+    slug: "acme/atlas", repo: cwd, number: 412 + i, title, author: "sam", url: `https://github.com/acme/atlas/pull/${412 + i}`,
+    state: "OPEN", requestedOfMe: true, updatedAt: stamp(now - 38 * 60000), ci: i ? "PENDING" : "SUCCESS",
+    reviewDecision: "REVIEW_REQUIRED", additions: 78, deletions: 11, changedFiles: 4,
+  }));
+  await writeFile(join(root, "streams.json"), JSON.stringify({ threads, prs }, null, 2) + "\n");
+}
+
 await rm(root, { recursive: true, force: true });
 await claude();
 await codex();
+await streams();
 console.log(`Wrote ${root}`);

@@ -34,7 +34,7 @@
   },
   "scripts": {
     "test": "PLANNING_ROOT=fixtures/planning node --experimental-strip-types --test --test-timeout=30000 --test-force-exit --test-reporter=dot '*.test.*'",
-    "dev:demo": "PLANNING_ROOT=examples/workspace node --experimental-strip-types cli.ts serve",
+    "dev:demo": "PLANNING_ROOT=examples/workspace PLAN_VIEWER_SAMPLE_STREAMS=examples/agent-logs node --experimental-strip-types cli.ts serve",
     "hooks:install": "git config core.hooksPath .githooks",
     "prepare": "git rev-parse --git-dir >/dev/null 2>&1 && git config core.hooksPath .githooks || true",
     "changeset:add": "node scripts/add-changeset.mjs",

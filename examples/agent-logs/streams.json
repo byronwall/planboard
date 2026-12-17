@@ -1,0 +1,114 @@
+{
+  "threads": [
+    {
+      "id": "local_5e55a0c1-0103-4a11-9c3e-ac0e00000200",
+      "cliId": "5e55a0c1-0103-4a11-9c3e-ac0e00000200",
+      "title": "🔀 plan · Atlas coordination",
+      "cwd": "/Users/dev/acme/atlas",
+      "provider": "Claude",
+      "source": "Desktop",
+      "url": "claude://claude.ai/epitaxy/local_5e55a0c1-0103-4a11-9c3e-ac0e00000200",
+      "state": "completed",
+      "startedAt": 1792680000000,
+      "updatedAt": 1792680013967
+    },
+    {
+      "id": "local_5e55a0c1-0103-4a11-9c3e-ac0e00000201",
+      "cliId": "5e55a0c1-0103-4a11-9c3e-ac0e00000201",
+      "title": "🙋 decide · TASK-0101 Invite expiry",
+      "cwd": "/Users/dev/acme/atlas",
+      "parent": "local_5e55a0c1-0103-4a11-9c3e-ac0e00000200",
+      "provider": "Claude",
+      "source": "Desktop",
+      "url": "claude://claude.ai/epitaxy/local_5e55a0c1-0103-4a11-9c3e-ac0e00000201",
+      "state": "completed",
+      "startedAt": 1792686060000,
+      "updatedAt": 1792686082765
+    },
+    {
+      "id": "local_5e55a0c1-0103-4a11-9c3e-ac0e00000202",
+      "cliId": "5e55a0c1-0103-4a11-9c3e-ac0e00000202",
+      "title": "🙋 review · TASK-0102 Webhook retries",
+      "cwd": "/Users/dev/acme/atlas",
+      "parent": "local_5e55a0c1-0103-4a11-9c3e-ac0e00000200",
+      "provider": "Claude",
+      "source": "Desktop",
+      "url": "claude://claude.ai/epitaxy/local_5e55a0c1-0103-4a11-9c3e-ac0e00000202",
+      "state": "completed",
+      "startedAt": 1792684740000,
+      "updatedAt": 1792684765860
+    },
+    {
+      "id": "local_5e55a0c1-0103-4a11-9c3e-ac0e00000203",
+      "cliId": "5e55a0c1-0103-4a11-9c3e-ac0e00000203",
+      "title": "✅ done · TASK-0103 Dashboard cold start",
+      "cwd": "/Users/dev/acme/atlas",
+      "parent": "local_5e55a0c1-0103-4a11-9c3e-ac0e00000200",
+      "provider": "Claude",
+      "source": "Desktop",
+      "url": "claude://claude.ai/epitaxy/local_5e55a0c1-0103-4a11-9c3e-ac0e00000203",
+      "state": "completed",
+      "startedAt": 1792686540000,
+      "updatedAt": 1792686566484
+    },
+    {
+      "id": "local_5e55a0c1-0103-4a11-9c3e-ac0e00000204",
+      "cliId": "5e55a0c1-0103-4a11-9c3e-ac0e00000204",
+      "title": "🛠️ build · TASK-0101 Expiry tests",
+      "cwd": "/Users/dev/acme/atlas",
+      "parent": "local_5e55a0c1-0103-4a11-9c3e-ac0e00000201",
+      "provider": "Claude",
+      "source": "Desktop",
+      "url": "claude://claude.ai/epitaxy/local_5e55a0c1-0103-4a11-9c3e-ac0e00000204",
+      "state": "active",
+      "startedAt": 1792686840000,
+      "updatedAt": 1792686846740
+    },
+    {
+      "id": "local_5e55a0c1-0103-4a11-9c3e-ac0e00000205",
+      "cliId": "5e55a0c1-0103-4a11-9c3e-ac0e00000205",
+      "title": "🙋 review · #412 Invite mailer",
+      "cwd": "/Users/dev/acme/atlas",
+      "provider": "Claude",
+      "source": "Desktop",
+      "url": "claude://claude.ai/epitaxy/local_5e55a0c1-0103-4a11-9c3e-ac0e00000205",
+      "state": "completed",
+      "startedAt": 1792685640000,
+      "updatedAt": 1792685655939
+    }
+  ],
+  "prs": [
+    {
+      "slug": "acme/atlas",
+      "repo": "/Users/dev/acme/atlas",
+      "number": 412,
+      "title": "Invite mailer",
+      "author": "sam",
+      "url": "https://github.com/acme/atlas/pull/412",
+      "state": "OPEN",
+      "requestedOfMe": true,
+      "updatedAt": "2026-10-22T16:02:00.000Z",
+      "ci": "SUCCESS",
+      "reviewDecision": "REVIEW_REQUIRED",
+      "additions": 78,
+      "deletions": 11,
+      "changedFiles": 4
+    },
+    {
+      "slug": "acme/atlas",
+      "repo": "/Users/dev/acme/atlas",
+      "number": 413,
+      "title": "OPS-100 Run quarantined specs nightly",
+      "author": "sam",
+      "url": "https://github.com/acme/atlas/pull/413",
+      "state": "OPEN",
+      "requestedOfMe": true,
+      "updatedAt": "2026-10-22T16:02:00.000Z",
+      "ci": "PENDING",
+      "reviewDecision": "REVIEW_REQUIRED",
+      "additions": 78,
+      "deletions": 11,
+      "changedFiles": 4
+    }
+  ]
+}

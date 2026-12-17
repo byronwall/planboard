@@ -14,6 +14,7 @@ import { assetHref, delimitedTable, diagramHref, documentHref, refreshAssetImage
 import { GLOBAL_SHORTCUTS, OVERLAY_SHORTCUTS, PAGE_SHORTCUTS, keyName, overlayFor, pageClaim } from "./shortcuts.js";
 import { TABS as CODE_TABS, connectPlanning, setPeople, ago, copyPrompt, cachedPrIndex, commitLinkMatch, diffSize, hideTip, icon, showTip, modKey, installCommitCards, codeChatItem, prChatItem, loadPrIndex, openCommit, openPrOverlay, openWorktreeOverlay, openServers, isSummonKey, prefetchPr, reloadCode, renderCodePage } from "./code.js";
 import { TABS as ISSUE_TABS, cachedIssues, isMyIssue, issueChatItem, loadIssues, openIssue, renderIssuesPage } from "./issues.js";
+import { needsAttention, needsChatItem, renderNeeds, watchNeeds } from "./needs-you.js";
 import { renderChatThreads } from "./chat-threads.js";
 import { openSession, setSessionNotice } from "./session.js";
 import { activityChatItem, renderActivityPage } from "./activity.js";
@@ -172,6 +173,7 @@ function resetPageNavigation() {
   elements.taskPathStatus.textContent = "";
   elements.copyTaskPath.classList.remove("is-copied", "copy-error");
   elements.copyTaskPath.title = "Click to copy path";
+  if (state.view !== "needs" && elements.chunks.querySelector(".nv-page")) updateNeedsCount();
   syncRailCurrent();
   elements.chunks.classList.remove("tasks-page", "steps-page", "library-page", "diagrams-page", "code-page", "plans-page", "issues-page", "slack-page", "activity-page", "setup-page");
 }
@@ -306,6 +308,12 @@ const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
 function navSummary(view) {
   const docs = state.documents;
+  if (view === "needs") {
+    const rows = needsAttention(state.view === "needs");
+    const count = rows ? `${rows.length} for you` : "";
+    return { count, attention: !!rows?.length, card: tipHead("Needs you", count) + (rows?.slice(0, 8).map(s =>
+      tipRow(s.number ? "Review" : "Waiting", s.name || s.title, s.question?.ask || s.slug, "attention", `stream:${s.id}`)).join("") || tipEmpty(rows ? "Nothing waits on you." : "Loading streams…")) };
+  }
   if (view === "activity") {
     const midnight = new Date().setHours(0, 0, 0, 0);
     const today = docs.filter((doc) => doc.modified >= midnight).length;
@@ -370,14 +378,20 @@ function navSummary(view) {
   return { count: "", card: "" };
 }
 
+function updateNavCount(button) {
+  const { count, attention } = navSummary(button.dataset.view);
+  let badge = button.querySelector(".view-navigation-count");
+  if (!badge) badge = button.appendChild(Object.assign(document.createElement("span"), { className: "view-navigation-count" }));
+  badge.textContent = count;
+  badge.classList.toggle("is-attention", Boolean(attention));
+}
+
 function updateNavCounts() {
-  for (const button of document.querySelectorAll(".view-navigation-link[data-view]")) {
-    const { count, attention } = navSummary(button.dataset.view);
-    let badge = button.querySelector(".view-navigation-count");
-    if (!badge) badge = button.appendChild(Object.assign(document.createElement("span"), { className: "view-navigation-count" }));
-    badge.textContent = count;
-    badge.classList.toggle("is-attention", Boolean(attention));
-  }
+  document.querySelectorAll(".view-navigation-link[data-view]").forEach(updateNavCount);
+}
+
+function updateNeedsCount() {
+  updateNavCount(document.querySelector("#open-needs"));
 }
 
 async function loadWaiting(attempt = 0) {
@@ -1310,6 +1324,25 @@ function renderSlack() {
   elements.chunkNav.replaceChildren();
   elements.chunks.classList.add("code-page", "slack-page");
   renderSlackPage(elements.chunks, { showNotice, toggleFavorite, isFavorite, favorites: () => favorites.map((favorite) => favorite.href) });
+}
+
+function showNeeds(id = "") {
+  if (state.openComposer && elements.handoffPopover.matches(":popover-open") && !requestComposerClose()) return;
+  closeComposer();
+  history.pushState(null, "", "?view=needs" + (id ? "&stream=" + encodeURIComponent(id) : ""));
+  renderNeedsPage();
+  window.scrollTo({ top: 0, behavior: "instant" });
+}
+
+function renderNeedsPage() {
+  state.view = "needs";
+  resetPageNavigation();
+  elements.title.textContent = "Needs you";
+  elements.count.textContent = "";
+  elements.chunkNav.hidden = true;
+  elements.chunkNav.replaceChildren();
+  document.querySelector("#chat-library-toggle").setAttribute("aria-expanded", "false");
+  renderNeeds(elements.chunks, { updateCounts: updateNeedsCount, notify: showNotice, openIssue, peek: peekDocument });
 }
 
 function showChatThreads() {
@@ -2825,6 +2858,7 @@ function syncGlobalHandoff() {
 // the page, else the page's selected row (chat-item.js). Lists with no selection (Chat Threads, Diagrams) use the row
 // under the pointer or with focus. A document page has none: its draft is about the document.
 const PAGE_CHAT_ITEMS = {
+  needs: needsChatItem,
   tasks: () => elements.chunks.querySelector(`tr[data-select-task][aria-selected="true"]`) && docItem(state.documents.find((doc) => doc.path === selectedTaskPath)),
   activity: activityChatItem,
   code: codeChatItem,
@@ -3708,6 +3742,7 @@ elements.setupButton.addEventListener("click", showSetup);
 elements.diagramsButton.addEventListener("click", () => showDiagrams());
 elements.activityButton.addEventListener("click", () => showActivity());
 elements.codeButton.addEventListener("click", () => showCode());
+document.querySelector("#open-needs").addEventListener("click", () => showNeeds());
 elements.chatThreadsButton.addEventListener("click", showChatThreads);
 document.querySelector("#chat-library-toggle").addEventListener("click", event => {
   const button = event.currentTarget;
@@ -3935,7 +3970,8 @@ function openRailItem(target) {
   const [kind, ...rest] = target.split(":");
   const value = rest.join(":");
   closeRailCard();
-  if (kind === "doc") peekDocument(value);
+  if (kind === "stream") showNeeds(value);
+  else if (kind === "doc") peekDocument(value);
   else if (kind === "pr") { const [slug, number] = value.split("#"); openPrOverlay(slug, Number(number)); }
   else if (kind === "issue") openIssue(value);
   else if (kind === "slack") openSlackThread(value);
@@ -5210,6 +5246,7 @@ const PAGES = [
   ...Object.entries(LIBRARY_VIEWS).map(([view, { title, intro }]) => ({ title, detail: intro, icon: "reference", run: () => showLibrary(view) })),
   { title: "Diagrams", detail: "Every diagram in the workspace", icon: "diagram", run: () => showDiagrams() },
   { title: "Plans", detail: "Initiatives in tracked repositories", icon: "initiative", run: () => showPlans() },
+  { title: "Needs you", detail: "Agent decisions and review requests", icon: "chats", run: () => showNeeds() },
   { title: "Chat Threads", detail: "Active and completed Codex and Claude threads", icon: "chats", run: showChatThreads },
   { title: "Setup", detail: "Integrations, settings and their setup helpers", icon: "settings", run: showSetup },
   { title: "Keyboard shortcuts", detail: "Every key, for each page and overview (?)", icon: "list", run: () => openShortcutGuide() },
@@ -5658,6 +5695,7 @@ const VIEWS = Object.assign(Object.create(null), {
   code: { boot: () => renderCode(), back: (params) => showCode({ historyMode: "none", tab: params.get("tab") || "" }) },
   plans: { boot: () => renderPlans(), back: () => showPlans({ historyMode: "none" }) },
   issues: { boot: () => renderIssues(), back: (params) => showIssues({ historyMode: "none", tab: params.get("tab") || "" }) },
+  needs: { boot: renderNeedsPage, back: renderNeedsPage },
   "chat-threads": { boot: renderChatThreadsPage, back: renderChatThreadsPage },
   setup: { boot: renderSetup, back: renderSetup },
   slack: { boot: () => renderSlack(), back: () => showSlack({ historyMode: "none" }) },
@@ -5956,6 +5994,7 @@ function visitResult(href) {
   if (view === "code") return page("code", "Code", CODE_TABS[params.get("tab") || "prs"] || "Pull requests");
   if (view === "plans") return page("initiative", "Plans", "Initiatives by repo and status");
   if (view === "issues") return page("issue", "Issues", ISSUE_TABS[params.get("tab") || "all"] || "All");
+  if (view === "needs") return page("chats", "Needs you", "Agent decisions and review requests");
   if (view === "chat-threads") return page("chats", "Chat Threads", "Codex and Claude");
   if (view === "setup") return page("settings", "Setup", "Integrations and settings");
   if (view === "slack") return page("slack", "Slack", "Linked threads");
@@ -6127,6 +6166,7 @@ async function boot() {
     else if (initial) await selectDocument(initial, { historyMode: "none", anchor: locationAnchor(), scrollY: savedScrollPosition() });
     else showNotice("No supported files were found under daily, tasks, plans, or reference.", true);
     connectLiveUpdates();
+    watchNeeds(updateNeedsCount);
     loadPlans().then(updateNavCounts, () => {});
     loadDiagrams();
     if (!stepsData) loadSteps();

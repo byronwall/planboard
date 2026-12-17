@@ -79,7 +79,7 @@ export function createLinkMetadataStore(root: string) {
       return name ? [[key, { title: "", state: name, tone: "open" as Tone, fetchedAt: Date.now() }]] : [];
     }));
   }
-  return Object.assign(lookup, { pending: (keys: string[]) => keys.filter((key) => inFlight.has(key)) });
+  return Object.assign(lookup, { cached: load, pending: (keys: string[]) => keys.filter((key) => inFlight.has(key)) });
 }
 
 const chunks = <T>(items: T[]) => Array.from({ length: Math.ceil(items.length / BATCH) }, (_, i) => items.slice(i * BATCH, (i + 1) * BATCH));

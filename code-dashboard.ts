@@ -371,20 +371,22 @@ export function createCodeDashboard(root: string) {
 
   // Everything ⌘K needs to find a PR by number without touching the network: open PRs with their CI and reviews,
   // then every other PR from the history. A stale cache refreshes in the background.
-  async function prIndex() {
+  async function prIndex({ cachedOnly = false } = {}) {
     const repos = await readRepos();
     const slugs = new Map(await Promise.all(repos.map(async (repo) => [repo, await githubSlug(repo)] as const)));
     const prs: any[] = [];
     for (const repo of repos) {
       const slug = slugs.get(repo) || "";
       if (!slug) continue;
-      if (Date.now() - (openPrs.get(repo)?.at || 0) > PR_TTL_MS) refreshOpenPrs(repo, slug).catch(() => {});
-      refreshBackground([], [slug]); // history and CI, each only when past its own TTL
+      if (!cachedOnly) {
+        if (Date.now() - (openPrs.get(repo)?.at || 0) > PR_TTL_MS) refreshOpenPrs(repo, slug).catch(() => {});
+        refreshBackground([], [slug]); // history and CI, each only when past its own TTL
+      }
       const open = (openPrs.get(repo)?.prs || []).map((pr: any) => ({ ...pr, ...prExtras.get(slug)?.byNumber.get(pr.number), state: "OPEN" }));
       const openNumbers = new Set(open.map((pr: any) => pr.number));
       prs.push(...open, ...(prHistory.get(slug)?.prs || []).filter((pr) => !openNumbers.has(pr.number)).map((pr) => ({ repo, slug, ...pr, url: `https://github.com/${slug}/pull/${pr.number}` })));
     }
-    if (!login) login = (await exec("gh", ["api", "user", "--jq", ".login"]).catch(() => ({ stdout: "" }))).stdout.trim();
+    if (!cachedOnly && !login) login = (await exec("gh", ["api", "user", "--jq", ".login"]).catch(() => ({ stdout: "" }))).stdout.trim();
     return { prs: await withReviews(prs), me: login, skills: prSkills(), previews: repos.filter(hasPreview), runnable: repos.filter(hasRun), runs: runs.list(), loading: openPrsLoading.size > 0 || Boolean(scan) };
   }
 
@@ -1097,5 +1099,5 @@ export function createCodeDashboard(root: string) {
     return { before: old, after: now };
   }
 
-  return { notes: prNotes, readRepos, githubSlug, load, localDir, prIndex, worktreeIndex, startBackgroundRefresh, commits, commitDetail, commitSummary, diff, fileContent, fileSides, lineCounts, worktreeDetail, prDetail, launchSession, addRepo, removeRepo, open, openPreview, startRun, checkoutPr, runPr, stopRun, restartRun, allRuns, runLog, launchAgent, removeWorktrees, cleanupPrompt, launchCleanup };
+  return { notes: prNotes, readRepos, githubSlug, load, localDir, prIndex, withReviews, worktreeIndex, startBackgroundRefresh, commits, commitDetail, commitSummary, diff, fileContent, fileSides, lineCounts, worktreeDetail, prDetail, launchSession, addRepo, removeRepo, open, openPreview, startRun, checkoutPr, runPr, stopRun, restartRun, allRuns, runLog, launchAgent, removeWorktrees, cleanupPrompt, launchCleanup };
 }

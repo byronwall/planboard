@@ -1,0 +1,323 @@
+import { escapeHtml as esc, inlineMarkdown, renderMarkdown } from "./markdown.js";
+import { brandMark, glyph } from "./icons.js";
+import { agentName, config } from "./config.js";
+import { taskFile } from "./layout.js";
+import { formatDateTime, localTodayKey } from "./dates.js";
+import { chatThreadItem, prItem } from "./chat-item.js";
+import { ago, avatar, hideTip, icon, openPrOverlay, personName, showTip, skillNote } from "./code.js";
+import { keepSavedNotes, queuedReviewButton, reviewMove, startReview } from "./pr-review.js";
+import { pageAction } from "./shortcuts.js";
+import { whenNotSelecting } from "./selection-hold.js";
+
+const groups = { waiting: "Waiting on you", others: "From others", new: "New since you looked", running: "Running" };
+const sections = { all: "All", ...groups };
+const g = name => glyph(name, "nvg");
+const md = value => inlineMarkdown(value || "", "", true);
+const time = s => s.number ? Date.parse(s.requestedAt) : s.stoppedAt || s.startedAt;
+const ciStates = { SUCCESS: ["pass", "Passing"], FAILURE: ["fail", "Failing"], ERROR: ["fail", "Error"], PENDING: ["pending", "Running"], EXPECTED: ["pending", "Expected"] };
+const ciDot = ci => ciStates[ci] ? `<i class="nv-ci is-${ciStates[ci][0]}" data-tip="CI ${ciStates[ci][1].toLowerCase()}"></i>` : "";
+
+function age(s, detail = false) {
+  const at = time(s);
+  if (!at) return "";
+  const m = Math.max(0, Math.round((Date.now() - at) / 60000));
+  const span = m < 60 ? m + "m" : m < 1440 ? Math.round(m / 60) + "h" : Math.round(m / 1440) + "d";
+  const label = s.number ? (s.estimated ? "updated" : "requested") : s.state === "waiting" ? "asked" : "stopped";
+  return `<span class="nv-age" data-tip="${esc(formatDateTime(at, "en-US", { dateStyle: "medium", timeStyle: "short" }))}">${!detail ? span : s.state === "running" ? "running " + span : label + " " + span + " ago"}</span>`;
+}
+
+const prLink = (pr, label) => `<a href="https://github.com/${esc(pr.slug)}/pull/${pr.number}" data-external data-pull="${esc(pr.slug)}" data-number="${pr.number}">${label}</a>`;
+function keys(s, short = false) {
+  if (!s.keys.length) return "";
+  return `<span class="nv-keys">${s.keys.slice(0, short ? 3 : 9).map(k => {
+    const symbol = k.kind === "task" ? g("file-text") : k.kind === "pr" ? g("git-pull-request") :
+      ["linear", "jira"].includes(k.service) ? brandMark(k.service) : g("circle-help");
+    const attrs = k.kind === "task" ? `data-task-peek="${taskFile(k.id)}"` : k.kind === "issue" ? `data-needs-issue="${k.service === "linear" ? "linear:" : ""}${esc(k.id)}"` :
+      k.slug?.includes("/") ? `data-pull="${esc(k.slug)}" data-number="${k.number}"` : "";
+    const tip = [k.id, k.label, k.state, k.ci && "CI " + k.ci].filter(Boolean).join(" · ");
+    const tag = attrs ? "button" : "span";
+    return `<${tag} class="nv-key is-${esc((k.state || "").toLowerCase())}" ${attrs} data-tip="${esc(tip)}">${symbol}<b>${esc(k.id)}</b>${!short && k.label ? `<span>${esc(k.label)}</span>` : ""}${ciDot(k.ci)}</${tag}>`;
+  }).join("")}</span>`;
+}
+
+function lineage(s) {
+  if (s.fromPr) return `<span class="nv-from">${g("git-pull-request")}from ${prLink(s.fromPr, esc(`#${s.fromPr.number} ${s.fromPr.title}`))}</span>`;
+  if (s.from && !s.from.hidden) return `<span class="nv-from">${g("corner-up-left")}from <a href="?view=needs&stream=${encodeURIComponent(s.from.id)}" data-parent="${esc(s.from.id)}">${esc(s.from.name)}</a></span>`;
+  return "";
+}
+function kids(s) {
+  if (!s.children.length) return "";
+  const live = s.children.filter(child => child.state === "running").length;
+  return `<span class="nv-kids" data-tip="${esc(s.children.map(c => c.name).join(", "))}">${g("git-branch")}started ${s.children.length}${live ? ` · <em>${live} running</em>` : ""}</span>`;
+}
+
+function facts(pr) {
+  const [tone, status] = ciStates[pr.ci] || ["", "No CI data"];
+  return `${avatar(pr.author)}<span class="nv-by">${esc(personName(pr.author))}</span><span class="nv-prfacts">
+    <span class="nv-repo">${prLink(pr, esc(pr.slug.split("/").pop()) + ` <b>#${pr.number}</b>`)}</span>
+    <span class="nv-size"><i class="is-add">+${pr.additions}</i> <i class="is-del">−${pr.deletions}</i> · ${pr.changedFiles} ${pr.changedFiles === 1 ? "file" : "files"}</span>
+    <span class="nv-cistate is-${tone}">${ciDot(pr.ci)}${status}</span></span>`;
+}
+function why(pr) {
+  const decision = { APPROVED: "Approved", CHANGES_REQUESTED: "Changes requested", REVIEW_REQUIRED: "Review required" }[pr.reviewDecision];
+  return ["Your review was requested", pr.draft && "Draft", decision].filter(Boolean).join(" · ");
+}
+function row(s) {
+  const running = s.state === "running";
+  const mark = s.number ? g("git-pull-request") : running ? g("loader-circle") : s.question ? g("circle-help") : '<i class="nv-newdot"></i>';
+  const summary = running ? "" : s.number ? why(s) : s.question ? esc(s.question.ask) : md(s.recap || s.closing.split("\n")[0]);
+  return `<tr class="code-row${running ? " is-run" : ""}" data-stream="${esc(s.id)}" tabindex="-1"><td>
+    <div class="nv-line"><span class="nv-mark is-${s.state}" data-tip="${esc(s.title)}">${mark}</span><span class="nv-name">${esc(s.name || s.title)}</span>
+    ${running && s.doing ? `<span class="nv-doing">· ${esc(s.doing)}</span>` : ""}
+    <span data-nv-part="stale" hidden></span>${age(s)}</div>
+    ${running ? "" : `<div class="nv-summary">${summary}</div>
+    <div class="nv-line nv-meta">${s.number ? facts(s) : lineage(s) + kids(s) + keys(s, true)}</div>`}
+  </td></tr>`;
+}
+
+function header(s, middle, bottom) {
+  const title = esc(s.name || s.title);
+  return `<header class="nv-detail-head"><div class="nv-line"><h2 data-tip="${title}">${title}</h2>${age(s, true)}</div>
+    <div class="nv-line">${middle}</div><div class="nv-line">${bottom}<span data-nv-part="stale" hidden></span></div></header>`;
+}
+
+function reviewDetail(pr) {
+  const skills = [...config().code.prSkills, { id: "discuss", label: "Discuss" }];
+  const queued = pr.myNotes?.length;
+  const start = queued ? queuedReviewButton(pr, "nv-btn is-sent", icon, ago) :
+    `<button class="nv-btn is-primary" data-needs-review>${g("workflow")}Start review <kbd>1</kbd></button>`;
+  const skillButtons = skills.map(skill => `<button class="code-icon-button nv-skill" data-needs-skill="${esc(skill.id)}" aria-label="${esc(skill.label)}" data-tip="${esc(skill.label)} · save a note or draft in ${agentName()}">${icon(skill.icon || skill.id)}</button>`).join("");
+  return header(pr, facts(pr), keys(pr, true)) + `<div class="nv-body"><div class="nv-strip nv-review">
+    <div><p class="nv-label">Why it needs you</p>${why(pr)}</div>
+    <div><p class="nv-label">Start review</p>Save the ${esc(reviewMove().label || "review")} prompt as an Up next note, or draft it in ${agentName()}. A Claude review session appears as a stream from #${pr.number}.</div></div>
+    <div class="nv-actions" data-review>${start}<span class="nv-skillset">${skillButtons}</span><span class="nv-gap"></span>
+    <a class="nv-btn is-quiet" data-external href="https://github.com/${esc(pr.slug)}/pull/${pr.number}" target="_blank" rel="noreferrer">${brandMark("github")}Open on GitHub</a></div>
+    <div class="nv-status">${queued ? g("check") + "Saved as an Up next note" : g("user") + "<span>Requested of <b>you</b></span>"}</div>
+    <div data-nv-part="artifacts" hidden></div></div>`;
+}
+
+function question(q) {
+  if (!q) return "";
+  if (!q.parts) return `<div class="nv-ask is-raw"><p class="nv-raw">${esc(q.ask)}</p>
+    <p class="nv-weak">${g("circle-help")}Not in four parts. Open the thread for more context.</p></div>`;
+  return `<div class="nv-strip">${[["Context", "context"], ["Choice", "choice"], ["Implication", "implication"], ["Recommend", "recommendation"]].map(([label, key]) =>
+    `<div><p class="nv-label">${label}</p><span class="nv-${key}">${md(q.parts[key])}</span></div>`).join("")}</div>`;
+}
+
+function detail(s) {
+  if (s.number) return reviewDetail(s);
+  const running = s.state === "running";
+  const origin = lineage(s) || (s.from?.hidden ? `<span class="nv-by">started by ${esc(s.from.name)}</span>` : "");
+  const disabled = 'disabled data-tip="Replies will be available with delivery. Open the thread to reply now."';
+  const replies = (s.question?.actions || []).map((action, i) =>
+    `<button class="nv-btn ${!i && s.question.parts ? "is-primary" : "is-secondary"}" ${disabled}>${esc(action)}${i < 9 ? `<kbd>${i + 1}</kbd>` : ""}</button>`).join("");
+  return header(s, keys(s) || origin, (s.keys.length ? origin : "") + kids(s)) + `<div class="nv-body">
+    ${running ? `<p class="nv-recap">${esc(s.doing || "Working")} · Nothing to decide until it stops.</p>` : question(s.question)}
+    <div class="nv-actions">${replies}
+      ${s.question ? `<button class="nv-btn ${s.question.parts ? "is-quiet" : "is-primary"}" ${disabled}>${g("message-square")}Explain more<kbd>E</kbd></button>` : ""}
+      <button class="nv-btn is-quiet" ${disabled}>${g("pen-line")}Comment<kbd>R</kbd></button><span class="nv-gap"></span>
+      ${s.url ? `<a class="nv-btn is-quiet" data-external data-thread-open href="${esc(s.url)}">${g("arrow-up-right")}Open thread<kbd>O</kbd></a>` :
+        '<button class="nv-btn is-quiet" disabled data-tip="Opens in Claude Desktop after the terminal session exits">Open thread<kbd>O</kbd></button>'}</div>
+    ${running ? "" : `<div class="nv-status">${s.suggested ? `${g("arrow-right")}<span>Suggested next · <b>${esc(s.suggested)}</b> · the session’s pick</span>` : ""}</div>
+      <div class="nv-subhead"><h3 class="nv-label">What changed</h3>${s.closing ? '<button class="nv-more" data-report>Full report</button>' : ""}</div>
+      <p class="nv-recap">${md(s.recap || s.closing.split("\n")[0] || "No closing message recorded.")}</p>`}
+    <div data-nv-part="artifacts" hidden></div></div>`;
+}
+
+let data, pending, page;
+export function needsAttention(filtered) {
+  if (filtered && page?.items) return page.items.filter(s => s.state === "waiting" || s.number);
+  return data && [...data.streams.filter(s => s.state === "waiting"), ...data.reviews];
+}
+export function needsChatItem() {
+  const s = page?.item;
+  if (!s) return null;
+  if (s.number) return prItem({ ...s, state: "OPEN" });
+  return { ...chatThreadItem({ title: s.title, link: s.url || "" }), facts: [s.question?.ask, s.recap, s.doing].filter(Boolean).join("\n") };
+}
+
+function load(updateCounts) {
+  if (pending) return pending;
+  const requested = Date.now();
+  pending = fetch("/api/streams").then(async response => {
+    const body = await response.json();
+    if (!response.ok) throw new Error(body.error || "Could not read streams.");
+    whenNotSelecting("needs", () => {
+      if (page?.root.isConnected && document.querySelector(".note-pop:popover-open, .nv-report-dialog[open]")) return;
+      keepSavedNotes(body.reviews, requested);
+      data = body;
+      if (page?.root.isConnected) page.draw(true);
+      else updateCounts();
+    });
+  }).catch(error => {
+    if (page?.root.isConnected) page.root.querySelector(".nv-orch").textContent = error.message;
+  }).finally(() => { pending = null; });
+  return pending;
+}
+
+export function watchNeeds(updateCounts) {
+  load(updateCounts);
+  setInterval(() => {
+    if (!document.hidden) load(updateCounts);
+  }, 30000);
+  window.addEventListener("keydown", event => {
+    if (!page?.root.isConnected || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey ||
+        event.target.closest?.("input, textarea, select, [contenteditable]") || document.querySelector("dialog[open], :popover-open:not(.code-tip):not(.tab-brief)")) return;
+    const action = pageAction("needs", event.key.toLowerCase());
+    if (action) { event.preventDefault(); page.key(action); }
+  });
+}
+
+const storageKey = "needs-seen";
+function readSeen() {
+  try { return JSON.parse(localStorage.getItem(storageKey)) || {}; } catch { return {}; }
+}
+
+// Snapshot seen times on entry. Reading a row never pulls it out from under the cursor during this visit.
+export function renderNeeds(container, { updateCounts, notify, openIssue, peek }) {
+  const params = new URLSearchParams(location.search);
+  const seen = readSeen();
+  const since = Number(seen.visit) || Date.now();
+  let section = Object.hasOwn(sections, params.get("section")) ? params.get("section") : "all";
+  let selected = params.get("stream"), items = [];
+  container.innerHTML = `<div class="nv-page" data-needs-state="loading">
+    <header class="nv-head"><h1>Needs you</h1><span class="nv-sub"></span></header>
+    <div class="code-toolbar"><div class="code-toolbar-row">
+      <div class="code-segment" role="group" aria-label="Section">${Object.entries(sections).map(([key, name]) =>
+        `<button data-section="${key}">${name} <span class="code-count"></span></button>`).join("")}</div>
+      <label class="code-filter">${g("search")}<input type="search" aria-label="Filter streams, tasks, PRs" placeholder="Filter streams, tasks, PRs"></label>
+      <span class="nv-orch"></span>
+    </div></div>
+    <div class="nv-split"><div class="code-list"><table class="code-table" aria-label="Work streams"></table></div>
+      <aside class="nv-pane" aria-label="Stream detail"></aside></div>
+    <dialog class="nv-report-dialog" aria-label="Full report"></dialog>
+  </div>`;
+  const root = container.firstElementChild;
+  const table = root.querySelector("table"), pane = root.querySelector(".nv-pane");
+  const filter = root.querySelector("input"), report = root.querySelector("dialog");
+  filter.value = params.get("q") || "";
+  const view = page = { root, draw, key, item: null };
+
+  function select(item, reveal = false, live = false) {
+    const changed = view.item?.id !== item?.id || view.item?.stoppedAt !== item?.stoppedAt;
+    selected = item?.id;
+    view.item = item;
+    for (const tr of table.querySelectorAll("[data-stream]")) {
+      const active = tr.dataset.stream === selected;
+      tr.setAttribute("aria-selected", active);
+      tr.tabIndex = active ? 0 : -1;
+      if (active && reveal) tr.scrollIntoView({ block: "nearest", behavior: "instant" });
+    }
+    const html = item ? detail(item) : "";
+    if (view.detail !== html) {
+      const y = pane.scrollTop;
+      view.detail = html;
+      pane.innerHTML = html;
+      pane.scrollTop = changed ? 0 : y;
+    }
+    if (item?.state === "new" && !document.hidden && (!live || changed || reveal)) {
+      try { localStorage.setItem(storageKey, JSON.stringify({ ...readSeen(), visit: Date.now(), [selected]: item.stoppedAt })); } catch {}
+    }
+    const url = new URL(location.href);
+    for (const [key, value] of Object.entries({ stream: selected, section: section === "all" ? "" : section, q: filter.value })) {
+      if (value) url.searchParams.set(key, value); else url.searchParams.delete(key);
+    }
+    if (url.href !== location.href) history.replaceState(history.state, "", url);
+  }
+
+  function matches(s) {
+    const content = [s.name, s.title, s.question?.ask, s.question?.actions, s.recap, s.doing, s.author, s.number && personName(s.author),
+      s.slug, s.number && "#" + s.number, s.from?.name, s.fromPr?.title, s.fromPr && "#" + s.fromPr.number, ...s.keys.flatMap(k => [k.id, k.label])].join(" ").toLowerCase();
+    return filter.value.toLowerCase().trim().split(/\s+/).every(word => content.includes(word));
+  }
+
+  function draw(live = false) {
+    if (!data || !root.isConnected) return;
+    hideTip();
+    const initial = root.dataset.needsState === "loading";
+    const scroll = table.parentElement.scrollTop;
+    const focused = document.activeElement.closest("tr[data-stream]");
+    const anchor = live && [...table.querySelectorAll("tr[data-stream]")].find(tr => tr.dataset.stream && tr.offsetTop >= scroll);
+    const offset = anchor ? anchor.offsetTop - scroll : 0;
+    const all = [...data.streams, ...data.reviews].map(s => s.state === "stopped" ? { ...s, state: "new" } : s);
+    const rows = all.filter(s => s.state !== "new" || !seen[s.id] || seen[s.id] < s.stoppedAt);
+    const filtered = rows.filter(matches).sort((a, b) => time(b) - time(a));
+    const lists = Object.entries(groups).map(([key, name]) => [key, name, filtered.filter(s => s.state === key)]);
+    const counts = Object.fromEntries(lists.map(([key,,list]) => [key, list.length]));
+    counts.all = filtered.length;
+    for (const button of root.querySelectorAll("[data-section]")) {
+      const key = button.dataset.section;
+      button.setAttribute("aria-pressed", key === section);
+      button.querySelector(".code-count").textContent = counts[key];
+    }
+    const shown = lists.filter(([key,,list]) => list.length && (section === "all" || key === section));
+    items = shown.flatMap(([, , list]) => list);
+    view.items = items;
+    updateCounts();
+    const count = key => `<b>${section === "all" || key === section ? counts[key] : 0}</b>`;
+    const cutoff = Math.min(since, ...rows.filter(s => s.state === "new" && s.stoppedAt).map(time));
+    const clock = formatDateTime(cutoff, "en-US", { ...(localTodayKey(new Date(cutoff)) !== localTodayKey() && { month: "short", day: "numeric" }), hour: "numeric", minute: "2-digit" });
+    root.querySelector(".nv-sub").innerHTML = `${count("waiting")} waiting · ${count("others")} reviews from others · ${count("new")} new since ${clock} · ${count("running")} running`;
+    const note = root.querySelector(".nv-orch");
+    const started = data.streams.filter(s => s.from?.hidden).length;
+    note.textContent = data.hidden.length ? `${data.hidden.join(", ")} hidden · showing the ${started} ${started === 1 ? "stream" : "streams"} they started` : "";
+    note.dataset.tip = note.textContent;
+    table.innerHTML = shown.map(([, name, list]) =>
+      `<tbody><tr class="nv-group"><th scope="rowgroup">${name}<span>${list.length}</span></th></tr>${list.map(row).join("")}</tbody>`
+    ).join("") || '<tbody><tr><td>No matching streams</td></tr></tbody>';
+    const sameRow = anchor && [...table.querySelectorAll("tr[data-stream]")].find(tr => tr.dataset.stream === anchor.dataset.stream);
+    table.parentElement.scrollTop = sameRow ? sameRow.offsetTop - offset : live ? scroll : 0;
+    // A deep link or a child's "from" can still open a previously read report.
+    const target = items.find(s => s.id === selected) || (!filter.value && section === "all" && all.find(s => s.id === selected));
+    select(target || items[0], initial || !live, live && !initial);
+    if (focused) table.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
+    root.dataset.needsState = "ready";
+  }
+
+  function key(action) {
+    hideTip();
+    if (action === "filter") return filter.focus();
+    if (action === "open") return pane.querySelector("[data-thread-open]")?.click();
+    if (action === "review" && view.item?.number) return pane.querySelector("[data-needs-review]")?.click();
+    if (action === "review" || action === "reply") return notify("Replies will be available with delivery. Open the thread to reply now.");
+    const index = items.findIndex(s => s.id === selected);
+    const next = items[index + (action === "next" ? 1 : -1)];
+    if (!next) return;
+    select(next, true);
+    table.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
+  }
+
+  filter.addEventListener("input", () => draw());
+  root.addEventListener("pointerover", event => {
+    const target = event.target.closest("[data-tip]");
+    if (target?.dataset.tip) showTip(target); else hideTip();
+  });
+  root.addEventListener("pointerleave", hideTip);
+  root.addEventListener("scroll", hideTip, true);
+  root.addEventListener("click", event => {
+    hideTip();
+    const el = event.target.closest("button, a");
+    const attrs = el?.dataset || {};
+    const s = view.item;
+    if (attrs.section && section !== attrs.section) { section = attrs.section; return draw(); }
+    if (event.target === report || "closeReport" in attrs) return report.close();
+    if ("report" in attrs) {
+      report.innerHTML = `<header>${esc(s.name)} · Full report<button class="code-icon-button" aria-label="Close" data-close-report>${icon("fail")}</button></header>
+        <div class="markdown nv-report">${renderMarkdown(s.closing, "")}</div>`;
+      report.showModal();
+      report.scrollTop = 0;
+    }
+    if (attrs.codeReview) return peek(attrs.codeReview);
+    if ("needsReview" in attrs) return startReview(el, s, { author: personName(s.author), parent: s.parentNumber, notify, render: () => draw(true) });
+    if (attrs.needsSkill) return skillNote(el, attrs.needsSkill, s.url, s.repo);
+    if (attrs.needsIssue) return openIssue(attrs.needsIssue).then(ok => { if (!ok) notify("Issue unavailable in this workspace.", true); });
+    if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+    if (attrs.pull) { event.preventDefault(); return openPrOverlay(attrs.pull, Number(attrs.number)); }
+    if (attrs.parent) { event.preventDefault(); section = "all"; filter.value = ""; selected = attrs.parent; draw(); }
+    const tr = event.target.closest("tr[data-stream]");
+    if (tr && !el && tr.dataset.stream !== selected) select(items.find(item => item.id === tr.dataset.stream));
+  });
+  try { localStorage.setItem(storageKey, JSON.stringify({ ...seen, visit: Date.now() })); } catch {}
+  if (data) draw();
+  load(updateCounts);
+}

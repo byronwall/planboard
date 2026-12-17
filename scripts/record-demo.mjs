@@ -47,6 +47,7 @@ const server = spawn(process.execPath, ["--experimental-strip-types", "--no-warn
   env: {
     PATH: [bin, dirname(process.execPath), "/usr/bin", "/bin"].join(delimiter), HOME: join(root, "home"), TZ: "UTC", DEMO_NOW: String(NOW),
     npm_config_cache: process.env.npm_config_cache || join(homedir(), ".npm"), // so draftably is not downloaded every run
+    PLAN_VIEWER_SAMPLE_STREAMS: join(root, "agent-logs"),
     CLAUDE_CONFIG_DIR: join(root, "agent-logs/claude"), CODEX_HOME: join(root, "agent-logs/codex"),
     PLANNING_ROOT: workspace, PLAN_VIEWER_PORT: String(port), PLAN_VIEWER_DRY_RUN: "1",
   },
@@ -110,7 +111,7 @@ try {
   const code = await get("/api/code");
 
   const { documents } = await get("/api/documents");
-  for (const path of ["/api/config", "/api/people", "/api/changes", "/api/waiting", "/api/steps", "/api/task-files", "/api/outbound", "/api/code/pr-index", "/api/code/runs", "/api/slack"]) await get(path);
+  for (const path of ["/api/config", "/api/people", "/api/streams", "/api/changes", "/api/waiting", "/api/steps", "/api/task-files", "/api/outbound", "/api/code/pr-index", "/api/code/runs", "/api/slack"]) await get(path);
   await get("/api/activity", { since: "1" });
   fixed("/api/version", { running: "", head: "", behind: 0, watched: false });
 

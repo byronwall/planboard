@@ -1,6 +1,7 @@
 {
   "title": "Planboard",
   "user": "Alex",
+  "streams": { "hideTitles": ["^🔀"] },
   "github": { "owner": "acme", "defaultRepo": "atlas", "repos": ["Orbit"] },
   "trackers": [
     { "prefix": "ATL", "service": "linear", "url": "https://linear.app/acme/issue/{id}" },

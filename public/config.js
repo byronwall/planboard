@@ -23,6 +23,10 @@ export const DEFAULT_CONFIG = {
   // Issue keys such as `ABC-123`: { prefix, service: "linear" | "jira" | other, url: "https://…/{id}" }.
   // Linear and Jira keys also get titles and states through the Linear key and `acli`.
   trackers: [],
+  streams: {
+    hideTitles: [],
+    titlePattern: String.raw`^(?<emoji>\p{Extended_Pictographic}\S*)\s+[^·]+·\s*(?:(?:[A-Z][A-Z0-9]*-\d+|(?:[\w.-]+(?:/[\w.-]+)?)?#\d+)\s+)*(?<topic>.+)$`,
+  },
   // Trace viewer for 32-character hex trace IDs, `{id}` replaced (an Observe or Jaeger trace URL). Empty leaves them as text.
   traceUrl: "",
   code: {
@@ -131,6 +135,7 @@ export const DEFAULT_CONFIG = {
 const merge = (overrides = {}) => ({
   ...DEFAULT_CONFIG,
   ...overrides,
+  streams: { ...DEFAULT_CONFIG.streams, ...overrides.streams },
   github: { ...DEFAULT_CONFIG.github, ...overrides.github },
   code: { ...DEFAULT_CONFIG.code, ...overrides.code },
   outbound: { ...DEFAULT_CONFIG.outbound, ...overrides.outbound },

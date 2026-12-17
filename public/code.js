@@ -8,7 +8,8 @@ import { splitHighlightedLines } from "./code-highlight.js";
 import { mapHtml, mapSvg, moveGroups, svgToPng, tileCard } from "./diff-map.js";
 import { anchorNote } from "./note-anchor.js";
 import { draftsKeepingMyRequest, hasMyReview, myReview, reviewBackToMe, waitsOnMyReview } from "./review-scope.js";
-import { openNotePopover, saveUpNextNote } from "./note-popover.js";
+import { keepSavedNotes, post, queuedReviewButton, reviewAsk, reviewMove, startReview } from "./pr-review.js";
+import { openNotePopover } from "./note-popover.js";
 import { announceClosed, createOverlay, setOverlayParams } from "./overlay.js";
 
 // Code dashboard: tracked repos' worktrees (most recent first), their open PRs, and worktree cleanup.
@@ -161,13 +162,6 @@ const matches = (text) => !ui.filter || ui.filter.toLowerCase().split(/\s+/).eve
 // The overview can open without the Code page, so the slug may come from the worktree detail instead.
 const githubUrl = (tree) => { const slug = ui.data?.slugs?.[tree.repo] || ui.detail.get(`tree:${tree.path}`)?.slug; return slug && tree.branch !== "(detached)" ? `https://github.com/${slug}/tree/${tree.branch}` : ""; };
 
-async function post(action, body) {
-  const response = await fetch(`/api/code/${action}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error || "Request failed.");
-  return result;
-}
-
 // ---------- shared pieces ----------
 
 // Always renders a fixed-width slot so CI arriving from the background scan never shifts the PR number.
@@ -275,7 +269,7 @@ const reviewAttrs = (pr, review) => review.path ? `data-code-review="${escapeHtm
 const reviewTip = (review) => `${review.tip}${review.modified ? ` · saved ${ago(review.modified)} ago` : ""}${review.drafts.length > 1 ? ` · ${review.drafts.length} drafts on this PR` : ""} · click to ${review.path ? "peek the draft" : "open the PR overview"}`;
 function reviewButton(pr, className = "code-review") {
   const review = myReview(pr, myLogin());
-  if (!review) return pr.myNotes?.length ? queuedReviewButton(pr, className) : waitsOnMyReview(pr) && (!pr.state || pr.state === "OPEN") ? startReviewButton(pr, className) : "";
+  if (!review) return pr.myNotes?.length ? queuedReviewButton(pr, className, icon, ago) : waitsOnMyReview(pr) && (!pr.state || pr.state === "OPEN") ? startReviewButton(pr, className) : "";
   // An unsent draft says how fresh it is (a minute-old draft is likely still being written); a posted review, when.
   const detail = review.modified ? `${review.detail} · ${ago(review.modified)}` : review.detail || (review.at ? `${ago(review.at)} ago` : "");
   return `<button type="button" class="${className} code-review-${review.kind}" ${reviewAttrs(pr, review)} data-tip="${escapeHtml(reviewTip(review))}" aria-label="${escapeHtml(reviewTip(review))}">${icon(REVIEW_GLYPHS[review.kind] || "review")}<span><b>${escapeHtml(review.label)}</b>${detail ? `<small>${escapeHtml(detail)}</small>` : ""}</span></button>`;
@@ -283,52 +277,6 @@ function reviewButton(pr, className = "code-review") {
 // Requested of you and not reviewed yet: a quiet "+ Review" that starts your review move (`code.reviewMove`, the
 // Stacks board's Your review button) for this one PR, as an Up next note or a draft in the agent app.
 const startReviewButton = (pr, className) => `<button type="button" class="${className} code-review-start" data-code-review-start="${escapeHtml(`${pr.slug}#${pr.number}`)}" data-tip="${escapeHtml(`Your review is requested and not started · ${reviewMove().label || "Review"}: save an Up next note, or draft it in ${appName()}`)}" aria-label="Start your review of #${pr.number}">${icon("plus")}<span><b>Review</b></span></button>`;
-// A review note saved from + Review and not picked up yet (`pr.myNotes`, open Up next notes for this PR): it replaces
-// + Review, so a second click can't queue the same review twice, and peeks the note. A draft, once an agent writes one,
-// takes over the cell.
-function queuedReviewButton(pr, className) {
-  const [note] = pr.myNotes, more = pr.myNotes.length > 1 ? ` · ${pr.myNotes.length} open notes for this PR` : "";
-  const tip = `Your review note is saved in Up next and waits for an agent to pick it up${note.created ? ` · saved ${ago(note.created)} ago` : ""}${more} · click to peek the note`;
-  return `<button type="button" class="${className} code-review-queued" data-code-review="${escapeHtml(note.path)}" data-tip="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}">${icon("pending")}<span><b>Note queued</b><small>${note.created ? `waiting · ${escapeHtml(ago(note.created))}` : "waiting for pickup"}</small></span></button>`;
-}
-function prReviewPrompt(pr, note = "") {
-  const parent = stackParent(pr);
-  const files = pr.changedFiles ? `, ${pr.changedFiles} files` : "";
-  const line = `- ${pr.url} — ${pr.title} (+${pr.additions} −${pr.deletions}${files}; author ${personName(pr.author)}${parent ? `; stacked on #${parent.number}` : ""})`;
-  return `${reviewAsk()}\n\n${line}${note.trim() ? `\n\nNote: ${note.trim()}` : ""}\n`;
-}
-// Review notes saved from + Review, by `slug#number`, until an /api/code answer requested after the save comes back.
-// The page polls while a scan runs, and a poll already in flight when the note saved answers without it; replacing
-// the PRs with that answer would flip the row back to + Review until the next poll.
-const savedNotes = new Map();
-function keepSavedNotes(prs, requested) {
-  for (const [key, note] of savedNotes) {
-    if (requested > note.created) { savedNotes.delete(key); continue; } // a fresh answer knows (or has seen it picked up)
-    const pr = prs.find((candidate) => `${candidate.slug}#${candidate.number}` === key);
-    if (pr && !pr.myNotes?.some((known) => known.path === note.path)) pr.myNotes = [note, ...(pr.myNotes || [])];
-  }
-}
-function startReview(anchor, key) {
-  const [slug, number] = key.split("#");
-  const pr = ui.data?.prs.find((candidate) => candidate.slug === slug && candidate.number === Number(number));
-  if (!pr) return;
-  const title = `${reviewMove().label || "Review"}: #${pr.number} ${pr.title}`;
-  openNotePopover(anchor, {
-    heading: title, detail: `${personName(pr.author)} · +${pr.additions} −${pr.deletions}`, notify,
-    prompt: async (note) => prReviewPrompt(pr, note),
-    // Saved: the row shows the note waiting at once, before the reload that reads it back from the workspace.
-    save: async (note) => {
-      const saved = await saveUpNextNote({ title, comment: note, prompt: prReviewPrompt(pr) });
-      const queued = { path: saved.note, title, created: Date.now() };
-      savedNotes.set(key, queued);
-      pr.myNotes = [queued, ...(pr.myNotes || [])];
-      render();
-      notify(`Saved a note for Up next: ${saved.note}`);
-    },
-    send: { label: `Draft in ${appName()}`, run: async (note) => { await post("group-move", { title, prompt: prReviewPrompt(pr, note), app: agentApp(), commentary: title }); notify(`Drafted "${title}" in ${appName()}. Review it and press Enter to send.`); } },
-  });
-}
-
 // The inspector and overview row: the state, then every draft for this PR (a second round, a delta), newest first.
 function reviewFacts(pr) {
   const review = myReview(pr, myLogin());
@@ -571,7 +519,7 @@ function prsBody() {
 // ---------- stacks layout ----------
 // Open PRs as stacks sorted into lanes by who moves next, like a hand-drawn "what lands this week" diagram.
 // A real name reads better than a handle: the person's name when it has a space, else their longest known full name.
-const personName = (login) => {
+export const personName = (login) => {
   if (login === myLogin()) return "you";
   const person = personFor(login);
   const full = (person?.keys || []).filter((key) => key.startsWith("n:") && key.includes(" ") && !key.includes("@")).map((key) => key.slice(2)).sort((a, b) => b.length - a.length)[0];
@@ -607,9 +555,8 @@ const MOVES = {
 };
 // Your own review section runs `code.reviewMove` (a review gate that tries to break each PR, say) instead of nudging
 // yourself; without one it asks for a plain review. Other people's review sections keep Nudge.
-const reviewMove = () => config().code.reviewMove || {};
 const moveVerb = (move, column) => move === "review" && column === myLogin() ? reviewMove().label || "Review all" : MOVES[move].verb;
-const reviewAsk = () => reviewMove().ask || "Review each of these PRs; my review is requested on all of them. Start with the bottom of any stack.";
+
 const glyph = (name) => `<svg class="code-icon" viewBox="0 0 24 24" aria-hidden="true">${GLYPHS[name]}</svg>`;
 function placeOf(stack) {
   const pr = stack[0];
@@ -3577,7 +3524,11 @@ async function handleClick(event) {
     if ("codeWtOverlay" in dataset) { const { tree } = selectedItem(); return tree && openWorktreeOverlay(tree.path); }
     if (dataset.diffWt) return openWorktreeOverlay(dataset.diffWt);
     if (dataset.codeReview) return planning.peek(dataset.codeReview);
-    if (dataset.codeReviewStart) return startReview(anchor, dataset.codeReviewStart);
+    if (dataset.codeReviewStart) {
+      const pr = ui.data?.prs.find(item => prKey(item.slug, item.number) === dataset.codeReviewStart);
+      if (pr) startReview(anchor, pr, { author: personName(pr.author), parent: stackParent(pr)?.number, notify, render });
+      return;
+    }
     if (dataset.codeReviewPr) { const [slug, number] = dataset.codeReviewPr.split("#"); return openPrOverlay(slug, Number(number)); }
     if (dataset.codeGotoPr) { ui.tab = "prs"; ui.prScope = "all"; syncUrl(); render({ animate: true }); return select(dataset.codeGotoPr, true); }
     if (dataset.codeRowDiff) { select(dataset.codeRowDiff); return openDiff(); }
@@ -3640,7 +3591,7 @@ async function handleClick(event) {
 // have sent as an Up next note; the launch itself is the popover's quiet button, and ⌥-click still copies the prompt.
 // The comment typed in the popover reaches the prompt as `note` either way.
 const SKILL_LABELS = { "notes-post": "Post review notes", "notes-work": "Work through review notes", "stack-notes-post": "Post stack notes", "stack-notes-work": "Work through stack notes", "discuss-comment": "Discuss comment" };
-function skillNote(anchor, skillId, url, path, commentId = "", stack = []) {
+export function skillNote(anchor, skillId, url, path, commentId = "", stack = []) {
   const label = (meta().skills || []).find((candidate) => candidate.id === skillId)?.label || SKILL_LABELS[skillId] || skillId;
   const pr = [...(ui.data?.prs || []), ...(ui.data?.donePrs || [])].find((candidate) => candidate.url === url);
   const body = { app: agentApp(), skill: skillId, url, path, comment: commentId, ...(stack.length ? { stack } : {}) };
