@@ -31,6 +31,10 @@ Needs you page (opens by default, in place of today's plan)
 │   │   ├── A button or a dictated comment, delivered verbatim to the stream's session
 │   │   ├── Explain more (or Refresh when stale): the session restates the question
 │   │   └── Open thread: that session in Claude Code, for doer mode
+│   ├── From others: things outside Byron's agents that now need him
+│   │   ├── A PR requesting his review, new or re-requested after new commits
+│   │   ├── Shows author, size, CI and when it was requested; no session behind it yet
+│   │   └── Start review uses the PR's existing review launch; the review becomes a stream "from" that PR
 │   ├── Sections: Waiting on you · New since you looked · Running (one line each)
 │   └── New work: one box; the router sends it to a stream or starts one
 ├── BEHIND THE PAGE
@@ -42,6 +46,7 @@ Needs you page (opens by default, in place of today's plan)
 │   └── Direct delivery (`claude --resume`) in place of the router
 └── LATER POSSIBILITIES
     ├── One Recent page from Tasks and Activity; Steps and Outbox retired
+    ├── More from others: review comments or changes requested on his PRs, his PRs failing CI, issues assigned, Slack threads waiting on him
     └── Codex threads as streams
 ```
 
@@ -57,6 +62,8 @@ Needs you page (opens by default, in place of today's plan)
 | The stream moved after its question (commits, child streams finished) | Stale mark; Refresh asks the session to restate it; nothing refreshes on its own |
 | A session finishes with nothing to ask | Its card shows under New since you looked until Byron opens it |
 | An orchestrator session | Never a card; its work shows as the streams it started |
+| Someone requests Byron's review at 11 AM | A From others card appears within one PR scan, with no orchestrator involved |
+| Byron clicks Start review | The usual review launch runs; when its session starts, the PR card becomes that stream's card |
 
 ## Decisions and boundaries
 

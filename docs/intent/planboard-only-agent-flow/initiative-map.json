@@ -88,6 +88,13 @@
       "location": "conversation",
       "anchor": "Byron answers to five closing questions, Dec 17",
       "authority": "user"
+    },
+    {
+      "id": "qa-followup-1",
+      "type": "qa",
+      "location": "conversation",
+      "anchor": "Byron: Code page is integral for finding review work; PRs requesting review at 11 AM must surface",
+      "authority": "user"
     }
   ],
   "intent": {
@@ -293,6 +300,16 @@
           "qa-round-2"
         ],
         "confidence": "high"
+      },
+      {
+        "id": "C23",
+        "statement": "Things others changed that now need Byron belong on the same page, starting with PRs requesting his review; today only the Code page and the morning orchestrator surface them.",
+        "kind": "goal",
+        "sources": [
+          "qa-followup-1"
+        ],
+        "confidence": "high",
+        "importance": "core"
       }
     ],
     "themes": [
@@ -524,6 +541,10 @@
     {
       "date": "2026-12-17",
       "event": "Round 2 absorbed: card per work stream, Needs you as landing, manual stale refresh, four-part questions plus Explain more, suggestions as metadata. Shape current; streams diagram added; implementation plan drafted."
+    },
+    {
+      "date": "2026-12-17",
+      "event": "Added From others cards (review requests first) to intent, shape and milestone 1; other outside sources below the cut line."
     }
   ],
   "closure": null

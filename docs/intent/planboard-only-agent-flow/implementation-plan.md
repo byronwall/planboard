@@ -37,6 +37,10 @@ This milestone answers the main question with no agent changes and no writes.
   - Build streams from `createChatThreads` rows: each top-level session that isn't an orchestrator is a stream; a session another worker started is its own stream with `from` set; subagents stay inside. An orchestrator is recognized by a title pattern in config (`streams.hideTitles`, default empty; Byron's is `^🔀`).
   - Read each Claude session's log tail for the last `wrap_up` input (recap, question, buttons) and the assistant text after it (the closing message); take task, PR and issue keys from the title and that text.
   - `/api/streams` (GET); tests in `streams.test.ts` over fictional logs: extraction, orchestrator hiding, lineage, keys.
+- **Change — From others: review requests**
+  - Add the open PRs that `code-dashboard.ts` already marks `requestedOfMe` as cards with no session: author, size, CI, when the review was requested, and a re-request after new commits. A PR that a live stream names (a review session started for it) folds into that stream's card.
+  - Start review is the PR's existing review launch (note popover), so it needs no delivery seam. The PR scan must keep running while Planboard is open. `code-dashboard.ts` already refreshes open PRs every 10 minutes in the background for ⌘K (`BACKGROUND_MS`); confirm that this pass carries `requestedOfMe`, else extend it, and consider a shorter interval for the review-requested query alone.
+  - Test: a fixture PR with `requestedOfMe` appears as a card and disappears once a stream names it.
 - **Change — `public/needs-you.js` (client)**
   - Sections: Waiting on you, New since you looked (seen state per stream and stop time, in localStorage), Running (one line each).
   - Card: name, key chips (existing PR, issue and task overlays), from-line, what changed, the question and its buttons (shown, not yet clickable), age, Open thread (the existing `claude://` link).
@@ -47,6 +51,7 @@ This milestone answers the main question with no agent changes and no writes.
 ### Desired end state
 
 - Byron opens `?view=needs` in his workspace and sees every waiting stream with its question and closing message.
+- A review requested of him mid-morning shows as a From others card within minutes, without opening the Code view or asking the orchestrator.
 - After one morning, he can say how many waiting streams he decided from the card alone; that count is recorded in the initiative map.
 
 ## Milestone 2: The artifact on the card, and stale marks
@@ -119,4 +124,5 @@ After the last milestone lands, the agent that lands it retires this initiative 
 - Stale questions refreshing themselves.
 - Any chat or transcript view in Planboard.
 - Codex threads as streams, and delivery to them.
+- Other outside sources (review comments and changes requested on his PRs, his PRs failing CI, Jira or Linear issues assigned, Slack threads waiting on him): each is another From others source once review requests prove the card.
 - Folding the orchestrator away entirely.

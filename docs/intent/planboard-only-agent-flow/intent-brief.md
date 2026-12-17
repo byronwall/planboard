@@ -25,6 +25,7 @@ The unit he manages is a **work stream**: a coherent run of work, usually one se
 - Updates come in the session's own words, not an orchestrator's paraphrase.
 - Acting is one click or one comment, and it reaches the agent that owns the item.
 - Artifacts plus "what I changed" are 99% of what he needs from a design loop.
+- Things others changed that now need him show up on the same page, starting with PRs that request his review. Today he finds them by checking the Code page, and only the morning orchestrator puts them on his radar; a request that arrives at 11 AM should appear without anyone looking.
 
 ## The experience you appear to want
 
