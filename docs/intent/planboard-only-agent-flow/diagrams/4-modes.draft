@@ -1,0 +1,29 @@
+diagram "Manager in Planboard, doer in the thread"
+subtitle "Byron's attention picks the surface; the work item stays the same"
+
+group manager "Manager · Planboard" color=blue
+node card "Card: mockup r4 ready\nwhat changed, the mockup inline" in=manager
+node quick "Quick verdict\nbutton or one comment" in=manager
+node later "Next card: r5 built\nwhat changed, what it needs" in=manager
+
+group doer "Doer · Claude Code thread, by choice" color=stone
+node open "Open thread\nlands on this item's session" in=doer
+node loop "Dictate, test, iterate\n5 to 20 minute rounds" in=doer
+node go "\"Now go build it\"\nByron leaves" in=doer
+
+node work "Session works unattended\nno one watches" color=slate shade=200
+
+legend blue "Byron reads and decides"
+legend stone "Byron drives, full attention"
+
+edge e1 card -> quick "small"
+edge e2 card -> open "needs a conversation"
+edge e3 open -> loop
+edge e4 loop -> go
+edge e5 go -> work
+edge e6 quick -> work "delivered verbatim"
+edge e7 work -> later "its stop lands as a card" kind=async
+
+legend line dashed "Report from the session"
+
+layout root flow gap=48 fit=slide

@@ -10,69 +10,58 @@ last_updated: "2026-12-17"
 
 ## My read
 
-Byron runs his day through a chain of Claude Code threads: a daily orchestrator that rolls over three or four times a day, and dozens of worker sessions it starts. Planboard already shows the work (tasks, steps, PRs, issues, Slack, thread status), but every act of steering still happens by typing or dictating into a thread. He wants to give feedback once, on the thing it is about, and have it reach whichever agent should act on it, without knowing or caring which thread that is.
+Byron works in two modes. As a **doer** he is in the loop: dictating for five to twenty minutes, testing a mockup or server, going back and forth with fast replies. As a **manager** he is out of the loop: he needs to know what is happening, decide, approve and move work along. Claude Code threads serve the doer well and should stay. The goal is that the manager never needs a thread: Planboard, already open all day, becomes the one page that says what is going on, what needs him, and what will be sent, built around the artifacts and the updates that link them.
 
-From Dec 7 to Dec 17 he sent about 670 messages: about 200 to 23 orchestrator threads, about 400 to roughly 110 worker threads, and about 70 to threads he started directly. The median message is about 210 characters, but one in ten is a dictation of over 1,000. They fall into a few jobs:
+Today the manager role runs through the daily orchestrator. It works as plumbing: it summarizes, nudges ("let's do this next") and routes anything new to the right place. But it relays a game of telephone. Workers' reports reach him as its summary, so suggested actions arrive without enough detail and he opens the thread or asks for "context, choice, implication, recommendation". About 670 messages from Dec 7 to 17 show this: about 50 stock-takes, about 50 requests for a clearer question, about 50 housekeeping chores and many one-word verdicts typed into chat.
 
-- **Dispatch** (about 50): "start a session to…", usually with a PR, Slack link or task attached.
-- **Per-item verdicts** on an orchestrator readout: he quotes a numbered item (`<!-- reply 3 --> > …`) and answers under it, or clicks a short button ("Merge it", "Post it", "Yes, archive both").
-- **Stock-takes** (about 50): "take stock", "did we lose them on the handoff?", "where are things, did we stall?"
-- **Thread housekeeping** (about 50, almost all in orchestrators): archive, detach, hand off, re-own children, re-arm watchers, revive after a network drop, kill stray dev servers.
-- **Asking for a clearer question** (about 50): "I don't understand the choice; give me the context, the choice, the implication and your recommendation."
-- **Design feedback in a worker** (most of the long dictations): critiques of mockups, diagrams, review wording and prototypes, often from a ContextRecorder session, over five or more rounds.
-- **Outbound approval**: drafting, editing and sending Slack and GitHub replies.
+Planboard's pages already hold the pieces (Activity, Tasks, Steps, Outbox, Chat Threads), but he can't act from them: Activity is a stream, Tasks and Steps don't say what to do next, and a step or draft opened there lacks the context to decide. He falls back to the chat thread because that's where the best summary is.
 
 ## What matters most
 
-- Feedback goes to the object (task, step, PR, diagram, mockup, draft), not to a thread.
-- He sees state without asking: what is running, what is waiting on him, what finished, what got lost.
-- Every question an agent asks him arrives ready to decide: context, options, consequence, recommendation.
-- Thread lifecycle (archive, hand-off, re-own, revive) stops being his job.
+- One page that answers: what is going on, what needs me, what is urgent, what will be sent.
+- Every item carries its own context: what changed, the choice, the artifact itself (the Jira draft, not a link three clicks away).
+- Updates come in the session's own words, not an orchestrator's paraphrase.
+- Acting is one click or one comment, and it reaches the agent that owns the item.
+- Artifacts plus "what I changed" are 99% of what he needs from a design loop.
 
 ## The experience you appear to want
 
-He opens Planboard in the morning and sees one inbox of decisions and results, drawn from every agent. He answers each item where it sits: a click for a yes, a dictated comment for anything more. He adds new work by commenting on a task, PR or Slack thread, and it starts with the right model and context. When a worker shows a mockup or diagram, he reacts on that artifact and the next revision arrives in place. He never reads a transcript unless he chooses to.
+He opens Planboard and sees one list of decisions, approvals, gates and updates, each ready to act on. He clicks a button or dictates a comment and moves on. New work goes into one box and lands in the right place, as it does through the orchestrator today. When an item needs a real conversation, one click opens the thread that owns it, and he drives there. When he says "go build it" and leaves, the session's next stop comes back as an item on the page.
 
 ## Boundaries
 
 ### Must be true
 
-- Long-form dictation stays first-class; many sessions are five-round design conversations.
-- Agents still run unattended for hours (gates, overnight builds, token burns) and report back.
-- Outbound messages, merges and anything irreversible still wait for his explicit approval.
+- Doer mode stays in Claude Code threads; Planboard doesn't rebuild chat.
+- Reviews before irreversible steps stay; the team values them. Buttons, not silent rules, unless a flow's conditions are explicit.
+- Anything he types reaches the owning session verbatim.
 
 ### Must be avoided
 
-- A second place he must check: if Planboard misses something only a thread shows, he falls back to the threads.
-- Litter: parked sessions, gate phases as separate rows, stale orchestrators.
-- A model making a judgment call he wanted escalated (he asked that Sonnet raise problems, not solve them).
+- Telephone: content passing through a summarizer before he sees it.
+- Pages that list items without the context to decide (today's Steps and Outbox).
+- Stale asks that make him re-read everything before saying "fine, send it".
+- Deterministic checks that bounce agent questions.
 
 ## What seems settled
 
-- Gates run as one coordinating session with subagents, not as separate sessions (Dec 14).
-- Up next notes and launch-button notes are the queue for new work; the orchestrator works them.
-- Model routing lives in one table, not in each request.
-- Done threads should be archived automatically by rules he trusts (Dec 9).
+- Planboard is a web page open all day; notifications are not needed now.
+- Comments go wherever makes sense: the owning session if there is one, else something that routes or starts one.
+- The orchestrator's useful jobs are intake routing, proactive next-step suggestions and summarizing; its chat is not.
+- Gates run as one session with subagents (Dec 14); done threads are archived by rules (Dec 9).
 
 ## Possibilities, not decisions
 
-- Planboard sends messages into running sessions (for example `claude -p --resume`), rather than only starting new ones.
-- Each task or PR records the session that owns it, so a comment can be routed there.
-- The orchestrator's readout becomes a Planboard page of decision cards instead of chat text.
-- The orchestrator stops being a long chat thread and becomes a short-lived agent run on each tick, with Planboard files as its memory.
-- An artifacts strip on each task: diagrams, mockups, running servers, before/after images.
+- Cards built first from what sessions already write (their wrap-up recap, question, buttons and closing message, all in the session logs).
+- A router that delivers Planboard input to sessions, either the orchestrator's existing mailbox habit or direct resume.
+- An "Explain more" button that asks the owning session to rewrite its question in four parts.
 
 ## Current reality that matters
 
-- Planboard already has Chat Threads (running, waiting, done), session analysis, Steps with Up next, notes from every launch button, the Outbox for drafts, and `C` to draft about any selected item.
-- Planboard can start an agent (`steps.start` runs `claude -p`), but it cannot yet send a message to a running Desktop session or show an agent's pending question and buttons.
-- Orchestrators reach sessions through Claude Desktop's session tools (`send_message`, `start_session`), which only an in-app agent can call.
-- Workers mostly notify the orchestrator through side-session events (about 800 in this window); Byron only sees them through the orchestrator's summary.
-
-## What still needs your input
-
-Asked in chat as round 1; answers will update this brief.
+- Session logs already record each stop's recap, question and buttons (`wrap_up`), so Planboard can read them without changing agents.
+- Planboard can start `claude -p` runs but can't message a running Desktop session; only an in-app agent can (`send_message`).
+- Session titles carry task and PR keys, a starting point for "who owns what".
 
 ## Next step after confirmation
 
-Brainstorm 6–7 contrasting shapes (from "a Planboard inbox on top of today's threads" to "Planboard is the orchestrator"), then shape the first proof.
+Five closing questions in chat, then a current shape brief and a proof-first plan.

@@ -1,0 +1,24 @@
+diagram "One Needs-you card: decide without opening the thread"
+subtitle "Each row answers a question Byron now asks the orchestrator"
+
+group card "TASK-0212 rule-view stack · #2432 to #2437 · asked 2 h ago" color=blue
+layout card cells direction=down
+node changed "What changed since you looked\nthe session's own words, not a summary of them" in=card
+node ask "What it needs from you\ncontext · choice · implication · recommendation" in=card color=amber shade=200
+node art "Artifacts, inline\nthe Jira or Slack draft itself, diagrams, before and after, server link" in=card
+node buttons "Merge all four   ·   Explain more   ·   Comment   ·   Open thread" in=card
+
+node q1 "\"Where do things stand?\"" shape=text
+node q2 "\"I don't understand the choice\"" shape=text
+node q3 "\"Which draft is this? Three clicks away\"" shape=text
+node q4 "\"Merge it\", \"Post it\", dictation" shape=text
+
+edge a1 q1 -> changed
+edge a2 q2 -> ask
+edge a3 q3 -> art
+edge a4 q4 -> buttons
+
+legend blue "The card"
+legend amber "The decision" shade=200
+
+layout root flow direction=right gap=40 fit=slide

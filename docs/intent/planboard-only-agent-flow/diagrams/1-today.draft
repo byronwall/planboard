@@ -1,0 +1,36 @@
+diagram "Today: every steer goes through a chat thread"
+subtitle "Planboard shows the work; Byron steers it by typing into threads"
+
+node byron "Byron" icon=user color=amber
+
+group pb "Planboard" color=blue frame=soft
+node upnext "Up next and notes" in=pb
+node threads "Chat Threads\nrunning, waiting, done" in=pb
+node steps "Steps, Outbox, Activity\nhard to act on" in=pb
+
+group cc "Claude Code threads" color=slate frame=soft
+node orch "Daily orchestrator\nrolls over 3-4x a day" in=cc
+node workers "Worker sessions" in=cc count=many
+
+node files "Task files and artifacts\ndrafts, diagrams, mockups, servers" icon=folder
+
+legend amber "Byron"
+legend blue "Planboard today"
+legend line solid "Messages into a thread"
+legend line dashed "Reports and watchers"
+
+edge e_orch byron -> orch "dispatch, verdicts,\nstock-takes, housekeeping\n(about 200 msgs)"
+edge e_work byron -> workers "design feedback,\n\"explain the choice\"\n(about 400 msgs)"
+edge e_note byron -> upnext "notes"
+edge e_watch upnext -> orch "Up next watcher" kind=async
+edge e_spawn orch -> workers "start, message, archive"
+edge e_report workers -> orch "side-session events\nsummarized, detail lost [1]" kind=async color=red
+edge e_write workers -> files "write"
+edge e_read files -> steps "listed, without\nthe context to decide" kind=async
+edge e_status workers -> threads "status only" kind=async
+
+legend line dashed "Lossy summary" color=red
+
+footnote 1 "About 800 side-session events reached orchestrators from Dec 7 to 17; Byron saw them only as the orchestrator's summary."
+
+layout root flow gap=56 fit=slide
