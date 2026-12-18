@@ -14,7 +14,8 @@ import { metadataKey } from "./public/dock.js";
 import { CodexDesktopClient, taskTitle, withImages } from "./codex-desktop.ts";
 import { createLinkMetadataStore, slackChannelNames } from "./link-metadata.ts";
 import { createCodeDashboard, githubImage } from "./code-dashboard.ts";
-import { buildStreams, mergeRequest, resolveArtifacts, draftRows, streamFiles, streamNames } from "./streams.ts";
+import { buildStreams, mergeRequest, selectedMergeLayers, resolveArtifacts, draftRows, streamFiles, streamNames } from "./streams.ts";
+import { runMergeCommand } from "./merge-command.ts";
 import { createChatThreads, createStreamThreads, sampleThreads } from "./chat-threads.ts";
 import { createSessionReader, streamScreenshot } from "./agent-session.ts";
 import { createSessionNotes } from "./session-notes.ts";
@@ -1247,8 +1248,15 @@ async function readSteps() {
 const chatThreads = createChatThreads();
 const streamThreads = createStreamThreads();
 const merging = new Set<string>();
+const directMergeConfigured = () => !Array.isArray(config().streams.mergeCommand) || config().streams.mergeCommand.length > 0;
 const removedReviews = new Map<string, number>();
 const streamsIndex = memo(readStreams, todayPath, 15_000);
+async function readMergeRows() {
+  // The merge action needs the current PR rows and task links, even when the chat inventory is unavailable.
+  if (process.env.PLAN_VIEWER_SAMPLE_STREAMS) return (await streamsIndex()).merges;
+  const [{ documents, mergeNotes }, { prs, me }] = await Promise.all([documentIndex(), codeDashboard.prIndex({ cachedOnly: true })]);
+  return buildStreams({ active: [], completed: [], issues: [] }, { root: ROOT, documents, mergeNotes, prs, me }).merges;
+}
 async function readStreams() {
   const sample = process.env.PLAN_VIEWER_SAMPLE_STREAMS;
   const [{ documents, routines, suggestions, drafts, stepFiles, mergeNotes, work, replies }, metadata] = await Promise.all([documentIndex(), lookupLinkMetadata.cached()]);
@@ -1276,7 +1284,7 @@ async function readStreams() {
   });
   const rows = draftRows(drafts, documents, ROOT);
   await resolveArtifacts(ROOT, rows, documents, initiatives);
-  return { ...result, routines, chatWarning, reviews, drafts: rows, work, streams: result.streams.map(s => ({ ...s, replyNote: replies.get(s.id) })) };
+  return { ...result, directMerge: directMergeConfigured(), routines, chatWarning, reviews, drafts: rows, work, streams: result.streams.map(s => ({ ...s, replyNote: replies.get(s.id) })) };
 }
 
 // Code's normal open action accepts a worktree directory. A file must itself
@@ -1342,22 +1350,49 @@ export async function handleRequest(request: IncomingMessage, response: ServerRe
         return response.end(bytes);
       }
       if (merge) {
-        if (request.headers.origin && request.headers.origin !== "http://" + request.headers.host) return json(response, 403, { error: "Merge requests require the local viewer." });
+        const direct = directMergeConfigured();
+        const origin = request.headers.origin;
+        if ((direct || origin) && origin !== "http://" + request.headers.host) return json(response, 403, { error: "Merge requests require the local viewer." });
         if (request.headers["content-type"]?.split(";")[0] !== "application/json") return json(response, 415, { error: "Expected JSON." });
-        const { id, selection, whole } = await readJson(request);
-        if (typeof id !== "string" || merging.has(id)) return json(response, 409, { error: "A merge request is already in progress." });
-        merging.add(id);
+        const { id, selection, whole, mode } = await readJson(request);
+        if (direct ? mode !== "direct" : mode !== undefined && mode !== "agent") return json(response, 409, { error: "The merge action changed. Reload and review it again." });
+        const ref = typeof id === "string" && /^pr:([\w.-]+\/[\w.-]+)#\d+$/.exec(id);
+        if (!ref) return json(response, 400, { error: "Choose a PR to merge." });
+        // The root PR can change after the bottom layer lands, so lock direct merges by repository.
+        const key = ref[1].toLowerCase();
+        if (merging.has(key)) return json(response, 409, { error: "A merge request is already in progress." });
+        merging.add(key);
         try {
-          const row = (await streamsIndex()).merges.find(pr => pr.id === id);
+          const row = (await readMergeRows()).find(pr => pr.id === id);
           if (!row) return json(response, 409, { error: "This PR is no longer ready to merge." });
           if (!Array.isArray(selection) || whole !== (!row.forked && row.layers.length === selection.length)) return json(response, 409, { error: "The stack changed. Review the new scope first." });
+          if (direct !== directMergeConfigured()) return json(response, 409, { error: "The merge action changed. Reload and review it again." });
+          const dryRun = process.env.PLAN_VIEWER_DRY_RUN === "1" || Boolean(process.env.PLAN_VIEWER_SAMPLE_STREAMS);
+          if (direct) {
+            if (row.mergeNote && !row.mergeNote.blocked) return json(response, 409, { error: "An agent merge is already queued." });
+            const layers = selectedMergeLayers(row, selection);
+            if (layers.some(l => !l.branch || !l.base)) return json(response, 409, { error: "The merge scope is incomplete. Refresh and review it again." });
+            if (dryRun) return json(response, 200, { dryRun: true });
+            const command = config().streams.mergeCommand;
+            if (!Array.isArray(command) || !command.length || !command.every(arg => typeof arg === "string" && !arg.includes("\0")) || !command[0].trim()) {
+              return json(response, 503, { error: "Set streams.mergeCommand to an executable and its arguments." });
+            }
+            try {
+              const { note, ...result } = await runMergeCommand(ROOT, command, row, layers, whole);
+              const followUp = typeof note === "string" && posix.normalize(note) === note &&
+                !note.includes("\\") && !note.includes("\0") && isViewableDocumentPath(note) ? note : undefined;
+              return json(response, 200, { ...result, note: followUp });
+            } catch (error) {
+              return json(response, 502, { error: (error as Error).message });
+            }
+          }
           const requestNote = mergeRequest(ROOT, row, selection);
-          if (process.env.PLAN_VIEWER_DRY_RUN === "1" || process.env.PLAN_VIEWER_SAMPLE_STREAMS) return json(response, 200, { dryRun: true, prompt: requestNote.prompt });
+          if (dryRun) return json(response, 200, { dryRun: true, prompt: requestNote.prompt });
           const saved = await saveNote(ROOT, requestNote);
           viewerWrites.add(saved.path);
           return json(response, 200, { note: saved.path });
         } finally {
-          merging.delete(id);
+          merging.delete(key);
         }
       }
       if (reply) {

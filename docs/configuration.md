@@ -58,6 +58,7 @@ The viewer's **Setup** page lists every key below with its value and edits the t
 | `traceUrl` | Trace viewer for 32-character hex trace IDs (OpenTelemetry's form), with `{id}` for the ID, such as an Observe or Jaeger trace URL. Those IDs are never taken for commits; empty leaves them as text. |
 | `streams.days` | Days of stopped Claude sessions to show on Needs you (default `3`). The window rolls from the current time. Running sessions, unanswered wrap-up questions, open suggestions and pending drafts stay visible regardless of age. Named sessions share the newest session’s window. Desktop history is independent of Chat Threads. |
 | `streams.deliver` | Defaults to `""` (replies and Start on suggested notes disabled). New work always saves an Up next note. Set to `"note"` to queue Needs you replies in `reference/notes/`. Each open note has `to:` with the session ID, `deliver: verbatim` and `kind:` (`button`, `comment`, `explain` or `refresh`). A separate watcher must forward the note body to the session. Explain more and Refresh use the `explain-more` and `refresh-question` prompt templates with the `{question}` slot. |
+| `streams.mergeCommand` | Executable and arguments for a direct merge click in Needs you. Empty (`[]`, the default) keeps the Up next agent handoff. Planboard runs the configured argv from the workspace root, without a shell, with a 255-second limit. Dry runs and samples skip execution. See [Merge command](#merge-command) for the input and output contract. |
 | `streams.hideTitles` | Regular expressions matched against full Claude titles on Needs you. Matching sessions appear by name in the hidden note and as the source of streams they started. Default `[]` hides none. |
 | `streams.titlePattern` | Unicode regular expression with named groups `topic` and optionally `emoji`. By default Needs you shows the topic from “emoji stage · key topic” titles with task, issue or PR keys. An empty, invalid or unmatched pattern keeps the original title. |
 | `code.reposFile` | Tracked repositories for the Code page, as `{ "repos": ["/absolute/path/to/checkout"] }`; the gear menu writes it. Each checkout needs a GitHub `origin` and a signed-in `gh` for PRs and CI. |
@@ -100,6 +101,16 @@ The viewer's **Setup** page lists every key below with its value and edits the t
 | `slack.people` | Without a Slack token, a directory search through that same connector for avatars, such as the company's email domain (`"acme.test"`), which pages through everyone's Slack profile photo (about 20 people a call, no model). It joins the daily people index in `tmp/people-cache.json`. Empty skips it. |
 
 Credentials stay with their tools: `gh` for GitHub, `acli` for Jira, `LINEAR_API_KEY` or `[linear] API_KEY` in `config.toml`, and `SLACK_TOKEN` or `[slack] TOKEN`. Link titles are cached in the workspace's ignored `tmp/` folder.
+
+## Merge command
+
+Planboard passes one JSON object on stdin. The repository, base branch, and bottom-first layers come from the server's Ready to merge rows. `whole` is true for the entire unbranched stack and false for a selected prefix. Each layer includes its PR number, head SHA, branch, base, and linked task IDs.
+
+```json
+{"version":1,"repo":"acme/atlas","base":"main","whole":true,"layers":[{"number":42,"head":"acde1234acde1234acde1234acde1234acde1234","branch":"invite-mail","base":"main","tasks":["TASK-0101"]}]}
+```
+
+The command checks live state against that selection before it merges, records its result, and writes any Up next follow-up. It exits zero for a structured outcome and writes one JSON object to stdout with `status` (`merged`, `pending`, `blocked`, or `partial`), a user-facing `message`, `merged` (an array of confirmed `{number, sha, url}` records in bottom-first order), and optionally `note` (the workspace-relative path of the follow-up). A nonzero exit or invalid response is shown as an error. Each new attempt requires a new click.
 
 ## Prompts
 

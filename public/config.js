@@ -27,6 +27,7 @@ export const DEFAULT_CONFIG = {
   streams: {
     days: 3,
     deliver: "",
+    mergeCommand: [],
     hideTitles: [],
     titlePattern: String.raw`^(?<emoji>\p{Extended_Pictographic}\S*)\s+[^·]+·\s*(?:(?:[A-Z][A-Z0-9]*-\d+|(?:[\w.-]+(?:/[\w.-]+)?)?#\d+)\s+)*(?<topic>.+)$`,
   },

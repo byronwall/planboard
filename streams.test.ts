@@ -671,6 +671,7 @@ test("Ready to merge joins my approved PRs to tasks and requires clean checks on
   assert.match(html, /Workspace invites/);
   assert.match(html, /data-merge-preview/);
   assert.match(html, /data-merge-agent="412"[^>]*>.*Merge with agent/);
+  assert.match(streamDetail({ ...merges[0], directMerge: true }), /data-merge-direct="412"[^>]*>.*Merge PR/);
   assert.doesNotMatch(html, /Start review|Remove me/);
   for (const patch of [{ author: "sam" }, { state: "MERGED" }, { state: "CLOSED" }, { draft: true },
     { reviewDecision: "REVIEW_REQUIRED" }, { mergeable: "CONFLICTING" }, { mergeStateStatus: "BLOCKED" },
@@ -717,6 +718,14 @@ test("one agent merge request covers exactly the selected bottom-up prefix and s
   assert.equal(held.state, "waiting");
   assert.match(streamDetail(held), /Confirm the exact head/);
   assert.doesNotMatch(streamDetail(held), /data-merge-agent/);
+  const direct = { ...held, directMerge: true, state: "merge" };
+  assert.doesNotMatch(streamRow(direct), /Merge blocked|Confirm the exact head/);
+  assert.match(streamDetail(direct), /Choose stopping point[\s\S]*data-merge-direct="0" disabled[\s\S]*Earlier request/);
+  assert.doesNotMatch(streamDetail(direct), /Confirm the exact head/);
+  assert.doesNotMatch(streamDetail({ ...queued, directMerge: true }), /data-merge-direct/);
+  const pending = streamDetail({ ...row, directMerge: true, mergeResult: { status: "pending", message: "GitHub accepted it", note: "reference/notes/follow-up.md" } });
+  assert.match(pending, /data-merge-direct="3" disabled[\s\S]*Merge pending[\s\S]*Open follow-up/);
+  assert.doesNotMatch(pending, /Merge queued|Merged/);
   assert.match(streamDetail(queued), /Merge queued through #2/);
   assert.doesNotMatch(streamDetail(queued), /data-merge-agent/);
   assert.throws(() => mergeRequest(root, queued, selection), /already queued/);

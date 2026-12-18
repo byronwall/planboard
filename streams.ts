@@ -651,13 +651,20 @@ export function buildStreams(inventory: Inventory, { cachedNames = new Map(), su
   return { streams, reviews, merges, hidden };
 }
 
-export function mergeRequest(root: string, row: ReturnType<typeof buildStreams>["merges"][number], selection: unknown) {
-  if (row.mergeNote) throw new Error("A merge is already queued.");
+export type MergeRow = ReturnType<typeof buildStreams>["merges"][number];
+
+export function selectedMergeLayers(row: MergeRow, selection: unknown) {
   const layers = row.layers.slice(0, Array.isArray(selection) ? selection.length : 0);
   const expected = layers.map(l => [l.number, l.head, l.branch, l.base]);
   if (!layers.length || layers.some(l => l.blocker) || JSON.stringify(expected) !== JSON.stringify(selection)) {
     throw new Error("The stack or its readiness changed. Refresh and review it again.");
   }
+  return layers;
+}
+
+export function mergeRequest(root: string, row: MergeRow, selection: unknown) {
+  if (row.mergeNote) throw new Error("A merge is already queued.");
+  const layers = selectedMergeLayers(row, selection);
   const last = layers.at(-1)!;
   const full = !row.forked && layers.length === row.layers.length;
   const action = !full ? `Merge through #${last.number}` : layers.length > 1 ? `Merge stack (${layers.length})` : "Merge with agent";

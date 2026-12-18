@@ -125,10 +125,14 @@ function facts(pr) {
     <span class="nv-cistate is-${tone}">${ciDot(pr.ci)}${status}</span></span>`;
 }
 function why(pr) {
-  if (pr.mergeNote?.blocked) return "Merge blocked · " + esc(pr.mergeNote.blocked);
-  if (pr.mergeNote?.claimed) return "Merge claimed · " + esc(pr.base);
-  if (pr.mergeNote) return `${pr.mergeNote.pending ? "Queuing merge" : "Merge queued"} through #${pr.mergeNote.through} · ${esc(pr.base)}`;
-  if (pr.layers?.length > 1 || pr.forked) return `${pr.layers.length} PRs · ${pr.layers.some(l => l.blocker) || pr.forked ? "Choose a stopping point" : "Stack ready to merge"} · ${esc(pr.base)}`;
+  if (pr.mergeResult) return esc(mergeStatus[pr.mergeResult.status]) + " · " + esc(pr.base);
+  const previous = pr.directMerge && pr.mergeNote?.blocked;
+  if (pr.mergeNote && !previous) {
+    if (pr.mergeNote.blocked) return "Merge blocked · " + esc(pr.mergeNote.blocked);
+    if (pr.mergeNote.claimed) return "Merge claimed · " + esc(pr.base);
+    return `${pr.mergeNote.pending ? "Queuing merge" : "Merge queued"} through #${pr.mergeNote.through} · ${esc(pr.base)}`;
+  }
+  if (pr.layers?.length > 1 || pr.forked) return `${pr.layers.length} PRs · ${pr.layers.some(l => l.blocker) || pr.forked || previous ? "Choose a stopping point" : "Stack ready to merge"} · ${esc(pr.base)}`;
   if (pr.state === "merge") return `Approved · Ready to merge into ${esc(pr.base)}`;
   if (pr.reviewDraft) return {
     draft: "Review drafted · not ready to send", ready: "Review ready to send", failed: "Review failed to send",
@@ -316,28 +320,51 @@ function traceWorkflow(graph) {
 const reviewState = s => s.state === "running" ? "Review running" : "Review stopped";
 const progress = s => s.doing || s.question?.ask || s.recap || s.closing?.split("\n")[0] || s.name;
 
-const mergeChoices = new Map(), queuingMerges = new Map();
+const mergeChoices = new Map(), queuingMerges = new Map(), directMerges = new Map();
+const mergeStatus = {
+  running: "Merging…", merged: "Merged", pending: "Merge pending",
+  blocked: "Merge blocked", partial: "Partial merge", error: "Merge result unavailable",
+};
 function mergeRows() {
   return (data.merges || []).map(pr => queuingMerges.has(pr.id)
-    ? { ...pr, state: "queued", mergeNote: queuingMerges.get(pr.id) } : pr);
+    ? { ...pr, state: "queued", mergeNote: queuingMerges.get(pr.id) }
+    : data.directMerge ? {
+      ...pr, directMerge: true, state: pr.mergeNote?.blocked ? "merge" : pr.state, mergeResult: directMerges.get(pr.id),
+    } : pr);
+}
+
+function mergeFeedback(result, previous) {
+  const label = result && mergeStatus[result.status];
+  const message = result?.message || "";
+  return `<div class="nv-merge-feedback">
+    <span role="status"${message ? ` data-tip="${esc(message)}"` : ""}>${label ? `<strong>${esc(label)}</strong>${message ? " · " : ""}` : ""}${esc(message)}</span>
+    ${result?.note ? `<button class="nv-more" data-task-peek="${esc(result.note)}">Open follow-up</button>` : ""}
+    ${previous ? `<button class="nv-more" data-task-peek="${esc(previous.path)}">Earlier request</button>` : ""}
+  </div>`;
 }
 
 function mergeDetail(pr) {
-  const { layers, mergeNote } = pr;
+  const { layers, directMerge, mergeResult } = pr;
+  const previous = directMerge && pr.mergeNote?.blocked ? pr.mergeNote : null;
+  const mergeNote = previous ? null : pr.mergeNote;
+  const busy = mergeResult?.status === "running";
+  const accepted = ["pending", "merged", "partial"].includes(mergeResult?.status);
   const stack = layers.length > 1 || pr.forked;
   const firstBlocked = layers.findIndex(l => l.blocker);
   const full = firstBlocked < 0 && !pr.forked;
-  const through = mergeNote?.through ?? (stack ? mergeChoices.get(pr.id) : undefined) ?? (full ? layers.at(-1).number : 0);
+  const through = mergeNote?.through ?? (stack ? mergeChoices.get(pr.id) : undefined) ?? (full && !(stack && previous) ? layers.at(-1).number : 0);
   const end = layers.findIndex(l => l.number === through);
   const approved = end >= 0 && (firstBlocked < 0 || end < firstBlocked);
-  const action = !stack ? "Merge with agent" : !approved ? "Merge through…" :
+  const action = !stack ? (directMerge ? "Merge PR" : "Merge with agent") : !approved ? "Merge through…" :
     full && end === layers.length - 1 ? `Merge stack (${layers.length})` : `Merge through #${through}`;
-  const picker = !stack || mergeNote ? "" : `<select class="nv-merge-scope" aria-label="Merge through pull request">
+  const picker = !stack || mergeNote ? "" : `<select class="nv-merge-scope" aria-label="Merge through pull request"${busy || accepted ? " disabled" : ""}>
     ${approved ? "" : '<option value="" selected disabled>Choose stopping point</option>'}
     ${layers.map((l, i) => `<option value="${l.number}"${i === end && approved ? " selected" : ""}${firstBlocked >= 0 && i >= firstBlocked ? " disabled" : ""}>${full && i === layers.length - 1 ? "Whole stack · " + layers.length + " PRs" : "Through #" + l.number + " · " + esc(l.title)}</option>`).reverse().join("")}</select>`;
   const queue = mergeNote ? mergeNote.pending ? '<button class="nv-btn is-sent" disabled>Queuing merge…</button>' :
     `<button class="nv-btn is-sent" data-task-peek="${esc(mergeNote.path)}">${g("clock")}${mergeNote.blocked ? "Merge blocked" : mergeNote.claimed ? "Merge claimed" : "Merge queued"} through #${through}</button>`
-    : `<button class="nv-btn is-primary" data-tip="Queue an agent to verify, merge and follow up on the selected work" data-merge-agent="${through}"${approved ? "" : " disabled"}>${g("git-merge")}${action}</button>`;
+    : directMerge
+      ? `<button class="nv-btn is-primary" data-merge-direct="${through}"${approved && !busy && !accepted ? "" : " disabled"}>${g("git-merge")}${action}</button>`
+      : `<button class="nv-btn is-primary" data-tip="Queue an agent to verify, merge and follow up on the selected work" data-merge-agent="${through}"${approved ? "" : " disabled"}>${g("git-merge")}${action}</button>`;
   const approvers = pr.approvers.map(login => esc(personName(login))).join(", ");
   const list = stack ? `<ol class="nv-layers">${layers.map((l, i) =>
     `<li><button class="nv-linkrow" data-pull="${esc(pr.slug)}" data-number="${l.number}">#${l.number} ${esc(l.title)}</button>
@@ -352,6 +379,7 @@ function mergeDetail(pr) {
       ${picker}${queue}
       ${mergeNote?.blocked ? `<strong>${esc(mergeNote.blocked)}</strong>` : mergeNote && !mergeNote.pending ? `<span>${mergeNote.claimed ? "Claimed by " + esc(mergeNote.claimed) : "Awaiting pickup · no agent has claimed this request"}</span>` : ""}
     </div>
+    ${directMerge && !mergeNote ? mergeFeedback(mergeResult, previous) : ""}
     ${list || workflow(pr)}</div>`;
 }
 
@@ -489,6 +517,9 @@ function load(updateCounts, force = false) {
       if (!force && page?.root.isConnected && document.querySelector(".note-pop:popover-open, .nv-confirm:popover-open, .nv-page .outbound-form:not([hidden])")) return;
       keepSavedNotes(body.reviews, requested);
       data = body;
+      for (const [id, result] of directMerges) {
+        if (result.status !== "running" && !body.merges?.some(pr => pr.id === id && pr.head === result.head)) directMerges.delete(id);
+      }
       setRoutines(body.routines);
       if (page?.root.isConnected) page.draw(true);
       else updateCounts();
@@ -824,22 +855,52 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
     }
   }
 
+  async function requestMerge(pr, through, mode) {
+    const end = pr.layers.findIndex(l => l.number === through);
+    const selection = pr.layers.slice(0, end + 1).map(l => [l.number, l.head, l.branch, l.base]);
+    const response = await fetch("/api/streams/merge", {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: pr.id, selection, whole: !pr.forked && selection.length === pr.layers.length, mode }),
+    });
+    const result = await response.json();
+    if (!response.ok) throw new Error(result.error || "Could not read the merge result.");
+    return result;
+  }
+
+  async function mergeDirect(pr, through) {
+    if (directMerges.get(pr.id)?.status === "running") return;
+    directMerges.set(pr.id, { head: pr.head, status: "running" });
+    draw(true);
+    let result;
+    try {
+      result = await requestMerge(pr, through, "direct");
+    } catch (error) {
+      result = { status: "error", message: error.message };
+    }
+    if (result.dryRun) {
+      directMerges.delete(pr.id);
+      notify("Dry run. No merge requested.", false, { kind: "info" });
+    } else {
+      directMerges.set(pr.id, { ...result, head: pr.head });
+      notify(mergeStatus[result.status], ["blocked", "partial", "error"].includes(result.status), {
+        description: result.message,
+        ...(result.status === "pending" && { kind: "info" }),
+        ...(result.note && { action: { label: "Open follow-up", run: () => peek(result.note) } }),
+      });
+    }
+    if (page?.root.isConnected) page.draw(true);
+    else updateCounts();
+    if (!result.dryRun && result.status !== "error") void refreshNeeds(updateCounts);
+  }
+
   async function queueMerge(pr, through) {
     if (pr.mergeNote || queuingMerges.has(pr.id)) return;
-    const end = pr.layers.findIndex(l => l.number === through);
-    if (end < 0) return;
-    const selection = pr.layers.slice(0, end + 1).map(l => [l.number, l.head, l.branch, l.base]);
     const note = { through, at: Date.now(), pending: true };
     const previous = selected, previousSection = section;
     queuingMerges.set(pr.id, note);
     draw(true);
     const fallback = selected;
     try {
-      const response = await fetch("/api/streams/merge", {
-        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: pr.id, selection, whole: !pr.forked && selection.length === pr.layers.length }),
-      });
-      const result = await response.json();
-      if (!response.ok) throw new Error(result.error || "Could not queue the merge.");
+      const result = await requestMerge(pr, through, "agent");
       if (result.dryRun) return notify("Dry run. No merge requested.");
       mergeChoices.delete(pr.id);
       queuingMerges.set(pr.id, { ...note, pending: false, path: result.note });
@@ -913,6 +974,10 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
     if (attrs.section && section !== attrs.section) { section = attrs.section; return draw(); }
     if ("nvClose" in attrs) return read("");
     if ("report" in attrs) return read(reading === "report" ? "" : "report");
+    if (attrs.mergeDirect) {
+      if (event.isTrusted && !el.disabled) return mergeDirect(s, Number(attrs.mergeDirect));
+      return;
+    }
     if (attrs.mergeAgent) return queueMerge(s, Number(attrs.mergeAgent));
     if (attrs.needsDraft) return peek(attrs.needsDraft);
     if (attrs.nvPlan) return openPlan(attrs.nvPlan);
