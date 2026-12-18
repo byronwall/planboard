@@ -1,14 +1,14 @@
 {
   "schema_version": "0.5.0",
   "initiative": {
-    "title": "Reference, recurring reports and Needs you",
+    "title": "Standing instructions, recurring work and Needs you",
     "slug": "reference-and-recurring-work",
     "scale": "capability",
     "current_phase": "intent",
     "last_updated": "2026-12-18",
-    "summary": "Surface relevant decisions in Needs you while keeping recurring reports and their evidence inspectable.",
+    "summary": "Deliver every recommendation with its source and improve standing instructions through separately approved feedback.",
     "status": "planned",
-    "next_action": "Test repeat findings and the scope of dismissal across runs before choosing storage or navigation."
+    "next_action": "Shape a multi-day walkthrough of complete delivery, source inspection and approved changes to a routine."
   },
   "artifacts": {
     "intent_brief": {
@@ -52,6 +52,13 @@
       "type": "question-round",
       "location": "conversation",
       "anchor": "Voiceover round 1, answers 1–8",
+      "authority": "user"
+    },
+    {
+      "id": "qa-round-2",
+      "type": "question-round",
+      "location": "conversation",
+      "anchor": "Final voiceover, answers 9–12",
       "authority": "user"
     }
   ],
@@ -221,6 +228,76 @@
         ],
         "anchor": "Answer 8",
         "confidence": "high"
+      },
+      {
+        "id": "C13",
+        "statement": "Build trust through repeated delivery and direct links to the originating report.",
+        "kind": "required behavior",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "first release",
+        "sources": [
+          "qa-round-2"
+        ],
+        "anchor": "Answer 9",
+        "confidence": "high"
+      },
+      {
+        "id": "C14",
+        "statement": "Show every emitted recommendation, including repeats. No inline condensation or filtering.",
+        "kind": "required behavior",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "first release",
+        "sources": [
+          "qa-round-2"
+        ],
+        "anchor": "Answer 10",
+        "confidence": "high"
+      },
+      {
+        "id": "C15",
+        "statement": "Keep feedback and agent retrospectives separate from delivery. Apply improvements after approval in Needs you. Never infer suppression from dismissal.",
+        "kind": "required behavior",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "first release",
+        "sources": [
+          "qa-round-2"
+        ],
+        "anchor": "Answer 11",
+        "confidence": "high"
+      },
+      {
+        "id": "C16",
+        "statement": "Standing instructions cover both scheduled and event-triggered responsibilities. Start with human triage.",
+        "kind": "required behavior",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "first release",
+        "sources": [
+          "qa-round-2"
+        ],
+        "anchor": "Answer 12",
+        "confidence": "high"
+      },
+      {
+        "id": "C17",
+        "statement": "Allow explicit delegation of selected work to start automatically once trusted.",
+        "kind": "future possibility",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "eventual",
+        "sources": [
+          "qa-round-2"
+        ],
+        "anchor": "Answer 12",
+        "confidence": "high"
       }
     ],
     "themes": [],
@@ -286,7 +363,9 @@
           "10 individual acceptance"
         ]
       },
-      "assumption": "A material change can justify a fresh decision."
+      "assumption": "A material change can justify a fresh decision.",
+      "status": "superseded",
+      "reason": "Round 2 rejects consolidating recommendations across runs. Every emitted recommendation must arrive."
     }
   },
   "brainstorm": {
@@ -329,13 +408,17 @@
     {
       "date": "2026-12-18",
       "change": "Captured eight voiceover answers and compared four routing approaches against eight examples. No implementation selected."
+    },
+    {
+      "date": "2026-12-18",
+      "change": "Completed final four questions. Replaced cross-run consolidation with faithful delivery, separate review and explicit delegation over time."
     }
   ],
   "closure": null,
   "question_rounds": {
     "focus": "Recurring work and attention",
     "per_round": 8,
-    "planned_rounds": 1,
+    "planned_rounds": 2,
     "status": "complete",
     "rounds": [
       {
@@ -392,7 +475,43 @@
             "effect": "Route suggestions directly to Needs you and leave the future of Today open."
           }
         ]
+      },
+      {
+        "round": 2,
+        "theme": "Trust, delivery, feedback and delegation",
+        "source": "qa-round-2",
+        "questions": [
+          {
+            "n": 9,
+            "question": "What would make you trust Needs you enough to stop checking the underlying reports?",
+            "answer": "Seeing it work over several days and being able to open the actual report directly from a recommendation.",
+            "effect": "Verify fidelity over repeated runs and link to the exact report."
+          },
+          {
+            "n": 10,
+            "question": "How much judgment do you want the planning system exercising on your behalf before something reaches you?",
+            "answer": "Show all 45. Fix low-value output in the routine. Keep delivery as close to pass-through as possible and review quality separately.",
+            "effect": "Supersede consolidation. Show every recommendation."
+          },
+          {
+            "n": 11,
+            "question": "What do you want the system to learn from your decisions over time?",
+            "answer": "Accept feedback, have an agent review routines, propose improvements in Needs you and apply approved changes. Never automatically ignore repeats.",
+            "effect": "Explicit approval changes future behavior."
+          },
+          {
+            "n": 12,
+            "question": "How central could recurring work become to the way you use Planboard?",
+            "answer": "Most work follows standing instructions, including daily, weekly and event-driven work. I want to route decisions and eventually authorize selected work to start immediately once trusted.",
+            "effect": "Include event triggers and stage explicit delegation after visible human review."
+          }
+        ]
       }
-    ]
+    ],
+    "round_sizes": [
+      8,
+      4
+    ],
+    "per_round_note": "Original round size. The final round added four questions."
   }
 }
