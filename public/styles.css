@@ -5183,6 +5183,7 @@ body:has(.nv-page) > .note-pop .note-pop-save:active:enabled { background-color:
 .rt-wait-text > .rt-link { font-weight: 500; line-height: 1.4; min-height: 0; }
 .rt-wait-text small { color: var(--muted); font-size: .76rem; font-variant-numeric: tabular-nums; }
 .rt-wait-text small .rt-link { line-height: inherit; min-height: 0; }
+.rt-wait-text small .rt-more { height: auto; margin: 0 0 0 2px; padding: 0 4px; font-size: inherit; line-height: inherit; vertical-align: baseline; }
 .rt-wait-n { color: var(--rt-warn); font-size: .78rem; text-align: right; font-variant-numeric: tabular-nums; line-height: 1.7; }
 
 .rt-edit { border-radius: 7px; }
