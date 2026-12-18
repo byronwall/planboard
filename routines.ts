@@ -16,7 +16,7 @@ const definition = (prompt: string) => {
   return configPath(`prompts/${prompt}.md`);
 };
 type File = { path: string; contents: string };
-type Action = { id: string; title: string; evidence: string; task?: string };
+type Action = { id: string; title: string; evidence: string };
 type Report = { run: string; published: string; revision: string; title: string; summary: string; recommendations: Action[] };
 type Claim = { key: string; digest: string; at: string; task: string; decision: "queue" | "disregard" };
 type Item = Action & { key: string; digest: string; path: string; anchor: string; routine: string; run: string; published: string; revision: string;
@@ -60,13 +60,15 @@ export async function publishRun(root: string, id: string, report: Report) {
   if (![title, published, revision].every(single) || !Number.isFinite(Date.parse(published)) || typeof summary !== "string" || !Array.isArray(recommendations)) throw new Error("Supply title, published, revision, summary and recommendations.");
   const expected = recommendations.map(a => a.id);
   const sections = recommendations.map(a => {
-    if (!routineId(a.id) || !single(a.title) || !a.evidence?.trim() || a.task && !taskId(a.task)) throw new Error("Invalid recommendation.");
+    if (!routineId(a.id) || !single(a.title) || !a.evidence?.trim()) throw new Error("Invalid recommendation.");
     if (/^(?:Milestone\s+\d+|(?:next actions|next steps|work breakdown|scheduled tasks)$)/i.test(a.title.trim())) throw new Error("Reserved report heading.");
     return `## ${a.title}\n\n${a.evidence.trim()}`;
   });
   if (new Set(expected).size !== expected.length || [summary, ...sections.map(s => s.slice(s.indexOf("\n")))].some(s => /^##\s|^###\s+\d+\./m.test(s) || (s.match(/^\s*(?:`{3,}|~{3,})/gm)?.length || 0) % 2)) throw new Error("Duplicate ID or unexpected section in report.");
   const text = [`---\nroutine: ${id}\nrun: ${run}\npublished: ${published}\nrevision: ${revision}\nrecommendations:${expected.length ? " " + expected.join(" ") : ""}\n---\n# ${title}`, summary, ...sections].join("\n\n") + "\n";
-  const manifest = encode({ run, title, published, revision, expected, digest: sha(text), tasks: recommendations.map(a => a.task || "") });
+  // Reports suggest no task: the agent that picks up a queued note files it under a task or starts one. `tasks` stays in
+  // the manifest, empty, so older records keep one shape; a `task` from an older prompt is ignored.
+  const manifest = encode({ run, title, published, revision, expected, digest: sha(text), tasks: recommendations.map(() => "") });
   const file = record(id, "run-" + run);
   if (f.prompt && !/^[a-f0-9]{64}$/.test(revision)) throw new Error("Record the SHA-256 of the prompt actually used.");
   for (const [dest, contents] of [[file, manifest], [path, text]]) {
@@ -117,7 +119,7 @@ function parsePublished(id: string, manifest: any, contents?: string): Run {
   if (routineErrors(path, contents).length || f.routine !== id || f.run !== run || f.revision !== revision || f.published !== published ||
       f.recommendations !== expected.join(" ") || sections.length !== expected.length) return { ...result, error: "Recommendation inventory mismatch" };
   result.items = sections.map(([, title, evidence], i) => ({
-    routine: id, run, published, revision, id: expected[i], title, evidence: evidence.trim(), task: tasks[i],
+    routine: id, run, published, revision, id: expected[i], title, evidence: evidence.trim(),
     anchor: "recommendation-" + expected[i], path, digest, key: `${id}:${run}:${expected[i]}`, feedback: []
   }));
   return result;
@@ -219,14 +221,13 @@ export async function routineCatalog(root: string, files: File[]) {
 }
 
 export async function decideRoutine(root: string, catalog: Awaited<ReturnType<typeof routineCatalog>>,
-  body: {key: string; digest: string; action: string; task?: string; text?: string}, checkpoint = (_stage: string) => {}) {
-  const { key, digest, action, task = "" } = body;
+  body: {key: string; digest: string; action: string; text?: string}, checkpoint = (_stage: string) => {}) {
+  const { key, digest, action } = body;
   const routine = catalog.find(r => r.id === key.split(":")[0]);
   const item = routine && [...routine.edits, ...routine.runs.flatMap(r => r.items)].find(a => a.key === key);
   if (!routine || !item || item.digest !== digest) throw new Error("This recommendation changed. Refresh the report.");
   const id = item.routine;
   const fields = await indexFields(root, id);
-  if (typeof task !== "string") throw new Error("Invalid task.");
   if (!item.edit && sha(await readLocal(root, item.path) || "") !== digest) throw new Error("Source changed. Refresh the report.");
   if (action === "feedback") {
     if (!body.text?.trim() || item.edit) throw new Error("Enter feedback for the routine.");
@@ -237,16 +238,17 @@ export async function decideRoutine(root: string, catalog: Awaited<ReturnType<ty
   const path = base(id, key);
   const previous = await receipt(root, id, key, digest);
   if (previous && !previous.retry) return previous;
+  // Only a receipt written before queueing stopped taking a task names one; its retry still lands in that task while it is open.
   async function checkTarget(target: string) {
     if (!target) return;
-    if (item.edit || !taskId(target)) throw new Error("Choose an open task.");
+    if (item.edit || !taskId(target)) throw new Error("This recommendation's task is not open.");
     const info = outboundFields(await readLocal(root, taskFile(target)) || "");
-    if (info.id !== target || !["open","active","waiting"].includes(info.status)) throw new Error("Choose an open task.");
+    if (info.id !== target || !["open","active","waiting"].includes(info.status)) throw new Error("This recommendation's task is not open.");
   }
   if (!previous) {
     if (action === "queue" && item.edit && (fields.prompt !== item.edit.prompt || await readLocal(root, definition(item.edit.prompt)) !== item.edit.before)) throw new Error("The instruction changed. Request a new proposal.");
-    if (action === "queue") await checkTarget(task);
-    await createOnce(root, path, encode({ key, digest, decision: action, task: action === "queue" ? task : "", at: new Date() }));
+    // A queued recommendation is an Up next note in no task, like any other request: whoever picks it up files it.
+    await createOnce(root, path, encode({ key, digest, decision: action, task: "", at: new Date() }));
   }
   const winner = await receipt(root, id, key, digest);
   if (!winner?.retry || action !== "queue") return winner;
@@ -255,7 +257,7 @@ export async function decideRoutine(root: string, catalog: Awaited<ReturnType<ty
   if (await readLocal(root, note) === null) {
     await checkTarget(winner.task);
     const instruction = item.edit ? `Apply only the approved revision with \u0060planboard routine apply ${id} ${digest}\u0060. If it fails, stop and request a refreshed proposal.`
-      : `${item.evidence}\n\n[Open the recommendation](${item.path}#${item.anchor})`;
+      : `${item.evidence}\n\n[Open the recommendation](${item.path}#${item.anchor})${winner.task ? "" : "\n\nFile this work under the open task it clearly belongs to, or create a new task for it."}`;
     await saveNote(root, { commentary: item.title, prompt: instruction, source: item.path, task: winner.task,
       routine: { key, stem: noteStem(key) } }, new Date(winner.at));
   }

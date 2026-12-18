@@ -120,109 +120,22 @@ function editProgress(a) {
   </ol>`;
 }
 
-const openTasks = () => tasks.filter(t => ["active","open","waiting"].includes(t.status));
-const suggestedTask = a => openTasks().some(t => t.id === a.task) ? a.task : "";
-// Where a recommendation would go now: the section's picker when it is on the page, else the report's open suggestion.
-const destinationOf = a => document.querySelector(`[data-rt-key="${CSS.escape(a.key)}"]`)?.dataset.task ?? suggestedTask(a);
 // Queue all takes the recommendations still waiting for a first decision; a retry, a repair or an instruction edit stays one at a time.
 const queueable = run => run.items.filter(a => !a.receipt && !a.edit);
-const destText = id => { const t = id && tasks.find(t => t.id === id); return t ? `${t.id} · ${t.title}` : "No task"; };
-const destButton = id => `<button type="button" class="rt-dest-btn" data-rt-dest aria-haspopup="listbox" aria-expanded="false" aria-label="Destination task"><span>${esc(destText(id))}</span>${glyph("chevron-down")}</button>`;
-
-// The destination menu: the suggested task, then No task, then every open task by last update, narrowed by a find box.
-// Rows keep one order while it is open, so the row under the pointer never moves.
-function destRows(panel, find) {
-  const suggested = panel.dataset.suggested, needle = find.trim().toLowerCase();
-  const list = openTasks().sort((a, b) => Number(b.id === suggested) - Number(a.id === suggested) || String(b.updated || "").localeCompare(String(a.updated || "")) || b.id.localeCompare(a.id));
-  const rows = [...list.slice(0, suggested ? 1 : 0), {id:"", title:"No task", none:true}, ...list.slice(suggested ? 1 : 0)];
-  return rows.filter(t => !needle || `${t.id} ${t.title}`.toLowerCase().includes(needle));
-}
-function destMenuHtml(panel, find, active) {
-  const current = panel.dataset.task || "";
-  const rows = destRows(panel, find).map((t, i) => `<li role="option" data-rt-pick="${esc(t.id)}" aria-selected="${t.id === current}"${i === active ? ' class="is-active"' : ""}>${glyph("check", "step-facet-tick")}<span class="step-facet-text">${t.none ? `<span class="rt-pick-none">No task</span>` : `<code>${esc(t.id)}</code> ${esc(t.title)}`}</span><span class="step-facet-count">${t.none ? "any agent can pick it up" : t.id === panel.dataset.suggested ? "Suggested" : esc(t.updated ? short(t.updated) : "")}</span></li>`).join("");
-  return `<label class="code-filter">${glyph("search")}<input type="search" data-rt-find placeholder="Find a task" value="${esc(find)}" spellcheck="false" autocomplete="off"></label>
-    <ul class="step-facet-list rt-dest-list" role="listbox" aria-label="Destination task">${rows || `<li class="step-facet-none">No open task matches.</li>`}</ul>
-    <footer><span><kbd>↑</kbd><kbd>↓</kbd> · <kbd>Enter</kbd> pick · <kbd>Esc</kbd></span></footer>`;
-}
-
-function installDestMenu() {
-  const pop = Object.assign(document.createElement("div"), {className:"code-settings step-facet-pop rt-dest-pop", popover:"auto", tabIndex:-1});
-  pop.setAttribute("aria-label", "Destination task");
-  document.body.append(pop);
-  let button = null, panel = null, find = "", active = 0;
-  const rows = () => [...pop.querySelectorAll("[data-rt-pick]")];
-  const render = () => {
-    const input = document.activeElement?.matches?.("[data-rt-find]") ? document.activeElement : null;
-    const caret = input && [input.selectionStart, input.selectionEnd];
-    pop.innerHTML = destMenuHtml(panel, find, active);
-    if (caret) { const box = pop.querySelector("[data-rt-find]"); box.focus(); box.setSelectionRange(...caret); }
-    pop.querySelector("li.is-active")?.scrollIntoView({block:"nearest"});
-  };
-  const place = () => {
-    const r = button.getBoundingClientRect();
-    pop.style.left = `${Math.max(8, Math.min(r.left, innerWidth - pop.offsetWidth - 8))}px`;
-    const below = r.bottom + 6, height = pop.offsetHeight;
-    pop.style.top = `${below + height > innerHeight - 8 && r.top - height - 6 > 8 ? r.top - height - 6 : below}px`;
-  };
-  const pick = id => {
-    // The report's list at the top and the section below decide the same recommendation, so both follow one pick.
-    for (const other of document.querySelectorAll(`[data-rt-key="${CSS.escape(panel.dataset.rtKey)}"]`)) {
-      other.dataset.task = id;
-      const label = other.querySelector("[data-rt-dest] > span");
-      if (label) label.textContent = destText(id);
-    }
-    pop.hidePopover();
-    button.focus();
-  };
-  document.addEventListener("click", e => {
-    const target = e.target.closest?.("[data-rt-dest]");
-    if (!target) return;
-    if (pop.matches(":popover-open") && button === target) return pop.hidePopover();
-    button = target; panel = target.closest("[data-rt-key]"); find = ""; active = 0;
-    pop.showPopover();
-    render();
-    place();
-    button.setAttribute("aria-expanded", "true");
-    pop.querySelector("[data-rt-find]").focus();
-  });
-  pop.addEventListener("toggle", e => { if (e.newState === "closed") button?.setAttribute("aria-expanded", "false"); });
-  pop.addEventListener("click", e => { const row = e.target.closest("[data-rt-pick]"); if (row) pick(row.dataset.rtPick); });
-  pop.addEventListener("input", e => { if (e.target.matches("[data-rt-find]")) { find = e.target.value; active = 0; render(); } });
-  pop.addEventListener("keydown", e => {
-    const list = rows();
-    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-      e.preventDefault();
-      active = Math.max(0, Math.min(list.length - 1, active + (e.key === "ArrowDown" ? 1 : -1)));
-      list.forEach((row, i) => row.classList.toggle("is-active", i === active));
-      list[active]?.scrollIntoView({block:"nearest"});
-    } else if (e.key === "Enter" && list[active]) {
-      e.preventDefault();
-      pick(list[active].dataset.rtPick);
-    } else if (e.key === "Escape") {
-      e.preventDefault();
-      e.stopPropagation();
-      pop.hidePopover();
-      button.focus();
-    }
-    e.stopPropagation();
-  });
-  addEventListener("resize", () => pop.matches(":popover-open") && place());
-}
 
 export function decisionPanel(a, {hint = false} = {}) {
   const c = a.receipt;
   const button = (action, label, primary = false) => `<button type="button" class="rt-btn${primary ? " is-primary" : ""}" data-rt-action="${action}">${label}</button>`;
-  // The destination is the task the Up next note is filed under: the report's suggestion when it is still open, else none.
-  const suggested = suggestedTask(a);
-  const select = `<span class="rt-dest"><span>Up next in</span>${destButton(suggested)}</span>`;
+  // Queue work saves an Up next note in no task; the agent that picks it up files it under a task or starts one, and the
+  // decided line names that task once the note says.
   const assigned = c?.task && tasks.find(t => t.id === c.task);
   const edit = a.edit;
   const decided = c ? `${stateMark(itemState(a))}${assigned ? link(taskFile(c.task), assigned.title) : c.task ? link(taskFile(c.task), c.task) : ""}${c.note ? link(c.note,"Open note") : ""}${c.retry ? button("queue","Retry",true) : ""}` : "";
   const open = c ? "" : edit?.stale ? `${stateMark(itemState(a), "Base changed · request a fresh proposal")}${button("disregard","Decline")}` :
-    `${edit ? "" : select}${button("queue", edit ? "Approve edit" : "Queue work", true)}${button("disregard", edit ? "Decline" : "Disregard")}`;
+    `${button("queue", edit ? "Approve edit" : "Queue work", true)}${button("disregard", edit ? "Decline" : "Disregard")}`;
   const feedback = edit ? "" : `<span class="rt-feedback-slot">${button("feedback","Give feedback")}</span>`;
   const note = !hint || c || edit ? "" : `<p class="rt-hint">Reading and feedback leave this open. Disregard closes only this occurrence.</p>`;
-  return `<div class="rt-controls" data-rt-key="${esc(a.key)}" data-digest="${esc(a.digest)}" data-task="${esc(suggested)}" data-suggested="${esc(suggested)}">
+  return `<div class="rt-controls" data-rt-key="${esc(a.key)}" data-digest="${esc(a.digest)}">
     <div class="rt-actions">${decided || open}${feedback}</div>${note}
     ${edit ? editProgress(a) : a.feedback.length ? `<details class="rt-feedback"><summary>Feedback <span>${a.feedback.length}</span></summary>${a.feedback.map(t => `<p>${esc(t)}</p>`).join("")}</details>` : ""}
   </div>`;
@@ -261,15 +174,15 @@ function runState(run) {
 // Every recommendation in a report, one line each at the top of the page: what waits on you first, then what was decided,
 // each in report order, so a long report needs no scroll to find its findings. A title jumps to its section.
 const ROLLUP_SHOWN = 8;
-// One recommendation per line: its state, its full title (a click jumps to its section), where it goes, and what to do.
-// A recommendation waiting for its first decision carries the same picker, Queue and Disregard as its section (the row
-// is a decision panel of its own, kept in step with the section's), shown on hover or focus in space kept for them.
-// A decided one names where it went and how it stands.
+// One recommendation per line: its state, its full title (a click jumps to its section), its task once one holds it, and
+// what to do. A recommendation waiting for its first decision carries the same Queue and Disregard as its section (the
+// row is a decision panel of its own), shown on hover or focus in space kept for them. A decided one names the task its
+// note was filed under, if any, and how it stands.
 function rollupRow(path, a) {
   const s = itemState(a), decide = !a.receipt && !a.edit, task = a.receipt?.task || "";
-  const panel = decide ? ` data-rt-key="${esc(a.key)}" data-digest="${esc(a.digest)}" data-task="${esc(suggestedTask(a))}" data-suggested="${esc(suggestedTask(a))}"` : "";
+  const panel = decide ? ` data-rt-key="${esc(a.key)}" data-digest="${esc(a.digest)}"` : "";
   const button = (action, label, primary = false) => `<button type="button" class="rt-btn${primary ? " is-primary" : ""}" data-rt-action="${action}">${label}</button>`;
-  const dest = decide ? destButton(suggestedTask(a)) : `<span class="rt-rollup-task">${task ? link(taskFile(task), task) : ""}</span>`;
+  const dest = `<span class="rt-rollup-task">${task ? link(taskFile(task), task) : ""}</span>`;
   const tail = decide ? `<span class="rt-rollup-acts">${button("queue", "Queue", true)}${button("disregard", "Disregard")}</span>` : `<span class="rt-rollup-detail">${esc(s.label)}</span>`;
   return `<li class="rt-rollup-row${decide ? " is-open" : ""}" data-state="${s.key}"${panel}><span class="rt-state" data-state="${s.key}">${glyph(s.icon, "rt-glyph")}</span>${link(path, a.title, a.anchor)}${dest}${tail}</li>`;
 }
@@ -285,7 +198,7 @@ function bulkActions(path, run) {
   const ready = queueable(run), commentable = run.items.filter(a => !a.edit);
   if (commentable.length < 2) return "";
   const bulk = (action, label, tip, primary = false) => `<button type="button" class="rt-btn${primary ? " is-primary" : ""}" data-rt-all="${action}" data-rt-report="${esc(path)}" title="${esc(tip)}">${label}</button>`;
-  return `<span class="rt-bulk">${ready.length > 1 ? bulk("queue", `Queue all ${ready.length}`, "Queue every waiting recommendation in the task on its line", true) + bulk("disregard", `Disregard all ${ready.length}`, "Close every waiting recommendation in this report") : ""}${bulk("feedback", `Feedback on all ${commentable.length}`, "One comment saved on every recommendation in this report; decisions stay open")}</span>`;
+  return `<span class="rt-bulk">${ready.length > 1 ? bulk("queue", `Queue all ${ready.length}`, "Queue every waiting recommendation as an Up next note", true) + bulk("disregard", `Disregard all ${ready.length}`, "Close every waiting recommendation in this report") : ""}${bulk("feedback", `Feedback on all ${commentable.length}`, "One comment saved on every recommendation in this report; decisions stay open")}</span>`;
 }
 
 export function reportHeader(path, {rollup = false} = {}) {
@@ -298,7 +211,6 @@ export function reportHeader(path, {rollup = false} = {}) {
 }
 
 export function installRoutineActions(notify, refresh, tips = {}) {
-  installDestMenu();
   window.addEventListener("keydown", event => {
     const row = document.querySelector(".rt-page [aria-selected=true]");
     if (!row || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey ||
@@ -338,7 +250,7 @@ export function installRoutineActions(notify, refresh, tips = {}) {
         try {
           for (const a of items) {
             const response = await fetch("/api/routines/decision", {method:"POST", headers:{"Content-Type":"application/json"},
-              body:JSON.stringify({key:a.key, digest:a.digest, action, text, task:action === "queue" ? destinationOf(a) : ""})});
+              body:JSON.stringify({key:a.key, digest:a.digest, action, text})});
             const result = await response.json();
             if (!response.ok) throw new Error(`${a.title}: ${result.error}`);
             done++;
@@ -363,7 +275,7 @@ export function installRoutineActions(notify, refresh, tips = {}) {
       for (const b of panel.querySelectorAll("button")) b.disabled = true;
       try {
         const response = await fetch("/api/routines/decision", {method:"POST", headers:{"Content-Type":"application/json"},
-          body:JSON.stringify({key:panel.dataset.rtKey,digest:panel.dataset.digest,action,text,task:panel.dataset.task || ""})});
+          body:JSON.stringify({key:panel.dataset.rtKey,digest:panel.dataset.digest,action,text})});
         const result = await response.json();
         if (!response.ok) throw new Error(result.error);
         notify(result.status);

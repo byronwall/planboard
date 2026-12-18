@@ -1,13 +1,14 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { applyEdit, decideRoutine, proposeEdit, publishRun, routineCatalog } from "./routines.ts";
 import { listNotes, closeNote } from "./steps.ts";
 import { waitingSection, inReference, recommendationRows, setRoutines, totals, taskOrigins } from "./public/routines.js";
-import { routineIndex, routineRecords, routineReport, taskFile } from "./public/layout.js";
+import { notesFolder, routineIndex, routineRecords, routineReport, taskFile } from "./public/layout.js";
 import { parseChunks } from "./server.ts";
 import { outboundFields } from "./outbound.ts";
 import { streamFiles } from "./streams.ts";
@@ -73,7 +74,7 @@ test("routine recommendations reconcile 45 distinct occurrences and independent 
   }
   assert.deepEqual(fragments,new Set(items.map(a=>a.path+"#"+a.anchor)));
   assert.equal(totals(await catalog()).pending,45);
-  const request = {...items[0],action:"queue",task};
+  const request = {...items[0],action:"queue"};
   await Promise.all([decideRoutine(root,list,request),decideRoutine(root,list,request)]);
   await decideRoutine(root,list,{...items[1],action:"disregard"});
   assert.deepEqual(totals(await catalog()),{published:45,queued:1,pending:43,dismissed:1,errors:0});
@@ -92,17 +93,25 @@ for (const stop of ["claimed","published","response"]) test("routine recommendat
   await publishRun(root,"delivery",report());
   const list = await catalog();
   const [one,two] = list[0].runs[0].items;
-  const request = {...one,task,action:"queue"};
+  const request = {...one,action:"queue"};
   const attempt = decideRoutine(root,list,request,stage=>{ if(stage===stop) throw Error("interrupted"); });
   if (stop==="response") await attempt;
   else await assert.rejects(attempt,/interrupted/);
   const before = await listNotes(root);
   if (before.length) await closeNote(root,before[0].path,"viewer","2026-10-21");
-  const c = await decideRoutine(root,await catalog(),{...request,task:""});
-  assert.equal(c.task,task);
+  const c = await decideRoutine(root,await catalog(),request);
+  // A queued recommendation is an Up next note in no task; the agent that picks it up files it under one.
+  assert.equal(c.task,"");
+  assert.ok(c.note.startsWith(notesFolder("") + "/"));
   assert.match(await read(c.note),/origin: delivery:first:batch-0/);
+  assert.match(await read(c.note),/create a new task/);
   assert.equal((await listNotes(root)).length,before.length?0:1);
   setRoutines(await catalog());
+  assert.equal(taskOrigins(task),"");
+  await put(c.note,(await read(c.note)).replace("---\n","---\ntask: "+task+"\n"));
+  const filed = await catalog();
+  setRoutines(filed);
+  assert.equal(filed[0].runs[0].items[0].receipt.task,task);
   assert.match(taskOrigins(task),/recommendation-batch-0/);
   const results = await Promise.all(["queue","disregard"].map(action=>decideRoutine(root,list,{...two,action})));
   assert.equal(results[0].decision,results[1].decision);
@@ -116,12 +125,20 @@ for (const stop of ["claimed","published","response"]) test("routine recommendat
 test("routine recommendations reject changed or missing reports, unsafe destinations and duplicate IDs", async t => {
   const {root,catalog,put,read} = await setup(t);
   const raw = report();
+  // A task from an older producer prompt is not kept: the report suggests none.
+  raw.recommendations[1].task = task;
   const path = await publishRun(root,"delivery",raw);
+  delete raw.recommendations[1].task;
+  assert.deepEqual(JSON.parse(await read(routineRecords("delivery")+"/run-first.json")).tasks,["",""]);
   const text = await read(path);
   const list = await catalog();
   const request = {...list[0].runs[0].items[0],action:"queue"};
+  // A receipt written while recommendations still took a task retries into that task, and only while it is open.
+  const legacy = list[0].runs[0].items[1];
+  await put(routineRecords("delivery")+"/decision-"+createHash("sha256").update(legacy.key).digest("hex")+".json",
+    JSON.stringify({key:legacy.key,digest:legacy.digest,decision:"queue",task,at:new Date()}));
   await put(taskFile(task),"---\nid: TASK-0101\nstatus: completed\n---");
-  await assert.rejects(decideRoutine(root,list,{...request,task}),/open task/);
+  await assert.rejects(decideRoutine(root,list,{...legacy,action:"queue"}),/task is not open/);
   await symlink(join(root,"tasks"),join(root,"reference/notes"));
   await assert.rejects(decideRoutine(root,list,request),/Unsafe path/);
   await put(path,text.slice(0,-20));
