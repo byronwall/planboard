@@ -4846,6 +4846,13 @@ button.strip-card-row:focus-visible, .strip-card-close:focus-visible { outline: 
 .nv-strip .nv-label { margin-bottom: 4px; color: var(--nv-ask-ink); }
 .nv-choice { color: var(--ink); font-weight: 600; }
 .nv-merge { --nv-ask-field: var(--success-field); --nv-ask-ink: var(--success-ink); overflow-wrap: anywhere; }
+.nv-merge-scope { min-width: 0; width: min(205px, 100%); transition: background-color 120ms, border-color 120ms; height: 28px; padding-inline: 6px; border: 1px solid var(--line-strong); border-radius: 7px; color: var(--body-ink); background: var(--paper); font: inherit; font-size: .78rem; cursor: pointer; }
+.nv-merge-scope:hover, .nv-merge-scope:focus-visible { background: var(--selected); border-color: var(--action); outline: none; }
+.nv-merge-scope:active { background: var(--line); }
+.nv-layers { padding: 0; margin: 0; font-size: .82rem; }
+.nv-layers li { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 30px; border-bottom: 1px solid var(--line); }
+.nv-layers span { color: var(--muted); font-size: .75rem; flex: none; }
+.nv-layers svg { color: var(--success); vertical-align: middle; }
 .nv-review { grid-template-columns: 1.4fr 1fr; }
 @container detail (min-width: 820px) {
   .nv-strip:not(.nv-review) { grid-template-columns: 1.1fr 1.1fr 1fr .9fr; }

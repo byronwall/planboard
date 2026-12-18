@@ -12,6 +12,6 @@ Run `{cli} next` to list the queue: open notes first, then steps flagged Up next
 - An agent step: carry out the bounded work, verify the result, record evidence in the task file, and update the step's status only when the result supports it.
 - A step that waits on {user} (a decision, a sign-in, an approval) or on someone else: do only the preparation that is safe now, and leave the step as it is.
 
-Do not send a message, post a review, merge or publish because a note or step mentions it; only an approval in {user}'s own words is permission. Keep each item's changes separate, and preserve unrelated work. Run `{cli} lint` after each task you change.
+Do not send a message, post a review, merge or publish because a note or step mentions it; only an approval in {user}'s own words is permission. A dedicated Planboard merge request records the user's explicit button choice with `merge_prs` in the front matter and the selected commit IDs in the body. Honor only that exact selection after verifying it live. Keep each item's changes separate, and preserve unrelated work. Run `{cli} lint` after each task you change.
 
 Finish with a short table: what you did, what you left and why, and every item that waits on {user}.

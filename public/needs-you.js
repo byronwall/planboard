@@ -16,7 +16,7 @@ const groups = { merge: "Ready to merge", waiting: "Waiting on you", others: "Fr
 const sections = { all: "All", ...groups };
 const g = name => glyph(name, "nvg");
 const md = value => inlineMarkdown(value || "", "", true);
-const time = s => s.number ? Date.parse(s.requestedAt || s.updatedAt) : s.state === "queued" ? s.sent.at : s.stoppedAt || s.startedAt;
+const time = s => s.mergeNote ? s.mergeNote.at : s.number ? Date.parse(s.requestedAt || s.updatedAt) : s.state === "queued" ? s.sent.at : s.stoppedAt || s.startedAt;
 const ciStates = { SUCCESS: ["pass", "Passing"], FAILURE: ["fail", "Failing"], ERROR: ["fail", "Error"], PENDING: ["pending", "Running"], EXPECTED: ["pending", "Expected"] };
 const ciDot = ci => ciStates[ci] ? `<i class="nv-ci is-${ciStates[ci][0]}" data-tip="CI ${ciStates[ci][1].toLowerCase()}"></i>` : "";
 
@@ -86,7 +86,8 @@ function age(s, detail = false) {
   const m = Math.max(0, Math.round((Date.now() - at) / 60000));
   const span = m < 60 ? m + "m" : m < 1440 ? Math.round(m / 60) + "h" : Math.round(m / 1440) + "d";
   if (s.sent?.pending) return "";
-  const label = s.state === "queued" ? "replied" : s.outbound ? "updated" : s.number ? (s.estimated ? "updated" : "requested") : s.question ? "asked" : "stopped";
+  if (s.mergeNote?.pending) return "";
+  const label = s.mergeNote ? "queued" : s.state === "queued" ? "replied" : s.outbound ? "updated" : s.number ? (s.estimated ? "updated" : "requested") : s.question ? "asked" : "stopped";
   return `<span class="nv-age" data-tip="${esc(formatDateTime(at, "en-US", { dateStyle: "medium", timeStyle: "short" }))}">${!detail ? span : s.state === "running" ? "running " + span : label + " " + span + " ago"}</span>`;
 }
 
@@ -123,6 +124,8 @@ function facts(pr) {
     <span class="nv-cistate is-${tone}">${ciDot(pr.ci)}${status}</span></span>`;
 }
 function why(pr) {
+  if (pr.mergeNote) return `${pr.mergeNote.pending ? "Queuing merge" : "Merge queued"} through #${pr.mergeNote.through} · ${esc(pr.base)}`;
+  if (pr.layers?.length > 1 || pr.forked) return `${pr.layers.length} PRs · ${pr.layers.some(l => l.blocker) || pr.forked ? "Choose a stopping point" : "Stack ready to merge"} · ${esc(pr.base)}`;
   if (pr.state === "merge") return `Approved · Ready to merge into ${esc(pr.base)}`;
   if (pr.reviewDraft) return {
     draft: "Review drafted · not ready to send", ready: "Review ready to send", failed: "Review failed to send",
@@ -141,7 +144,7 @@ export function streamRow(s) {
   const running = s.state === "running";
   const fields = s.outbound?.fields;
   const mark = fields ? outboundIcon(fields.outbound) || g("arrow-up-right")
-    : s.sent ? g(s.sent.pending ? "clock" : "check") : s.number ? g(s.state === "merge" ? "git-merge" : "git-pull-request") : running ? g("loader-circle") : s.question ? g("circle-help") : '<i class="nv-newdot"></i>';
+    : s.sent ? g(s.sent.pending ? "clock" : "check") : s.number ? g(s.layers ? "git-merge" : "git-pull-request") : running ? g("loader-circle") : s.question ? g("circle-help") : '<i class="nv-newdot"></i>';
   const meta = fields ? `<span class="nv-by">${esc(outboundKindLabel(fields.outbound))} · ${draftAction(fields)}</span>` + keys(s, true)
     : s.number ? facts(s) : lineage(s) + kids(s) + keys(s, true) + artifactCount(s);
   const parts = s.question?.parts;
@@ -298,18 +301,42 @@ function traceWorkflow(graph) {
 const reviewState = s => s.state === "running" ? "Review running" : "Review stopped";
 const progress = s => s.doing || s.question?.ask || s.recap || s.closing?.split("\n")[0] || s.name;
 
+const mergeChoices = new Map(), queuingMerges = new Map();
+function mergeRows() {
+  return (data.merges || []).map(pr => queuingMerges.has(pr.id)
+    ? { ...pr, state: "queued", mergeNote: queuingMerges.get(pr.id) } : pr);
+}
+
 function mergeDetail(pr) {
+  const { layers, mergeNote } = pr;
+  const stack = layers.length > 1 || pr.forked;
+  const firstBlocked = layers.findIndex(l => l.blocker);
+  const full = firstBlocked < 0 && !pr.forked;
+  const through = mergeNote?.through ?? (stack ? mergeChoices.get(pr.id) : undefined) ?? (full ? layers.at(-1).number : 0);
+  const end = layers.findIndex(l => l.number === through);
+  const approved = end >= 0 && (firstBlocked < 0 || end < firstBlocked);
+  const action = !stack ? "Merge with agent" : !approved ? "Merge through…" :
+    full && end === layers.length - 1 ? `Merge stack (${layers.length})` : `Merge through #${through}`;
+  const picker = !stack || mergeNote ? "" : `<select class="nv-merge-scope" aria-label="Merge through pull request">
+    ${approved ? "" : '<option value="" selected disabled>Choose stopping point</option>'}
+    ${layers.map((l, i) => `<option value="${l.number}"${i === end && approved ? " selected" : ""}${firstBlocked >= 0 && i >= firstBlocked ? " disabled" : ""}>${full && i === layers.length - 1 ? "Whole stack · " + layers.length + " PRs" : "Through #" + l.number + " · " + esc(l.title)}</option>`).reverse().join("")}</select>`;
+  const queue = mergeNote ? mergeNote.pending ? '<button class="nv-btn is-sent" disabled>Queuing merge…</button>' :
+    `<button class="nv-btn is-sent" data-task-peek="${esc(mergeNote.path)}">${g("clock")}Merge queued through #${through}</button>`
+    : `<button class="nv-btn is-primary" data-tip="Queue an agent to verify, merge and follow up on the selected work" data-merge-agent="${through}"${approved ? "" : " disabled"}>${g("git-merge")}${action}</button>`;
   const approvers = pr.approvers.map(login => esc(personName(login))).join(", ");
+  const list = stack ? `<ol class="nv-layers">${layers.map((l, i) =>
+    `<li><button class="nv-linkrow" data-pull="${esc(pr.slug)}" data-number="${l.number}">#${l.number} ${esc(l.title)}</button>
+    <span>${l.blocker ? esc(l.blocker) : i <= end && approved ? g("check") + " Included" : "Excluded"}</span></li>`).join("")}</ol>` : "";
   return header(pr, facts(pr), keys(pr)) + `<div class="nv-body">
     <div class="nv-strip nv-merge">
-      <div><p class="nv-label">Approved</p>${approvers || "Review approved"} · No conflicts</div>
+      <div><p class="nv-label">${stack ? "Stack" : "Approved"}</p>${stack ? (pr.forked ? "Multiple branches above this point" : `${firstBlocked < 0 ? layers.length : firstBlocked} of ${layers.length} ready · bottom first`) : (approvers || "Review approved") + " · No conflicts"}</div>
       <div><p class="nv-label">Merge target</p>${esc(pr.branch)} → <b>${esc(pr.base)}</b> · <code>${esc(pr.head.slice(0, 8))}</code></div>
     </div>
-    <div class="nv-actions">
-      <button class="nv-btn is-secondary" data-merge-preview data-pull="${esc(pr.slug)}" data-number="${pr.number}">${g("file-text")}Review changes <kbd>1</kbd></button>
-      <a class="nv-btn is-primary" data-external href="https://github.com/${esc(pr.slug)}/pull/${pr.number}" target="_blank" rel="noreferrer">${brandMark("github")}Merge on GitHub ${g("external-link")}</a>
+    <div class="nv-actions" role="status">
+      <button class="nv-btn is-secondary" data-merge-preview="${stack && !pr.forked ? "stack" : "description"}" data-pull="${esc(pr.slug)}" data-number="${pr.number}">${g("file-text")}${stack && !pr.forked ? "Review stack" : "Review changes"} <kbd>1</kbd></button>
+      ${picker}${queue}
     </div>
-    ${workflow(pr)}</div>`;
+    ${list || workflow(pr)}</div>`;
 }
 
 function reviewDetail(pr) {
@@ -361,7 +388,7 @@ function earlierSessions(s) {
 
 export function streamDetail(s) {
   if (s.outbound) return header(s, keys(s), "") + `<div class="nv-body">${draftReason(s.context)}${outboundPanel(s.outbound, { showBody: true, showStep: false })}</div>`;
-  if (s.state === "merge") return mergeDetail(s);
+  if (s.layers) return mergeDetail(s);
   if (s.number) return reviewDetail(s);
   const running = s.state === "running";
   const origin = s.rejoins ? `<span class="nv-by nv-rejoin">rejoins ${s.rejoins.map(esc).join(" and ")}</span>`
@@ -404,10 +431,10 @@ export function standaloneDrafts(drafts, streams) {
 }
 
 export function needsAttention(filtered) {
-  if (filtered && page?.items) return page.items.filter(s => s.state === "waiting" || s.number);
+  if (filtered && page?.items) return page.items.filter(s => s.state === "waiting" || s.state === "merge" || s.state === "others");
   if (!data) return data;
   const waiting = data.streams.filter(s => s.state === "waiting" && !pendingReply(s, sends));
-  return [...(data.merges || []), ...waiting, ...standaloneDrafts(data.drafts, waiting), ...data.reviews];
+  return [...mergeRows().filter(s => s.state === "merge"), ...waiting, ...standaloneDrafts(data.drafts, waiting), ...data.reviews];
 }
 export function needsChatItem() {
   const s = page?.item;
@@ -666,7 +693,7 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
   }
 
   function matches(s) {
-    const content = [s.sent?.label, s.context?.task, s.context?.purpose, s.context?.after, s.status, s.branch, s.base, s.state === "merge" && "approved ready to merge", s.review?.doing, s.suggestions, s.rejoins, s.earlier?.map(session => session.title), s.outbound?.fields.outbound, s.outbound?.fields.target, s.outbound && draftAction(s.outbound.fields), s.stale && "stale", s.stale?.reason, s.artifacts?.map(a => a.path || a.url), s.name, s.title, s.question?.ask, s.question?.actions, ...Object.values(s.question?.parts || {}), s.recap, s.doing, s.author, s.number && personName(s.author),
+    const content = [s.sent?.label, s.context?.task, s.context?.purpose, s.context?.after, s.status, s.branch, s.base, s.layers?.map(l => "#" + l.number + " " + l.title), s.state === "merge" && "approved ready to merge", s.review?.doing, s.suggestions, s.rejoins, s.earlier?.map(session => session.title), s.outbound?.fields.outbound, s.outbound?.fields.target, s.outbound && draftAction(s.outbound.fields), s.stale && "stale", s.stale?.reason, s.artifacts?.map(a => a.path || a.url), s.name, s.title, s.question?.ask, s.question?.actions, ...Object.values(s.question?.parts || {}), s.recap, s.doing, s.author, s.number && personName(s.author),
       s.slug, s.number && "#" + s.number, s.from?.name, s.fromPr?.title, s.fromPr && "#" + s.fromPr.number, ...s.keys.flatMap(k => [k.id, k.label])].join(" ").toLowerCase();
     return filter.value.toLowerCase().trim().split(/\s+/).every(word => content.includes(word));
   }
@@ -681,7 +708,7 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
     const offset = anchor ? anchor.offsetTop - scroll : 0;
     const before = Object.keys(sends).length;
     const streams = data.streams.map(s => withSent(s, sends));
-    const all = [...(data.merges || []), ...streams, ...standaloneDrafts(data.drafts, streams), ...data.reviews];
+    const all = [...mergeRows(), ...streams, ...standaloneDrafts(data.drafts, streams), ...data.reviews];
     if (Object.keys(sends).length !== before) saveSends();
     const rows = all.filter(s => s.state !== "new" || !seen[s.id] || seen[s.id] < s.stoppedAt);
     const filtered = rows.filter(matches).sort((a, b) => time(b) - time(a));
@@ -701,7 +728,8 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
       const n = section === "all" || key === section ? counts[key] : 0;
       return `<b>${n}</b>${noun ? " " + plural(n, noun) : ""}`;
     };
-    const queued = sending.size ? ` · <b>${sending.size}</b> queuing…` : "";
+    const saving = sending.size + [...queuingMerges.values()].filter(note => note.pending).length;
+    const queued = saving ? ` · <b>${saving}</b> queuing…` : "";
     const cutoff = Math.min(since, ...rows.filter(s => s.state === "new" && s.stoppedAt).map(time));
     const clock = formatDateTime(cutoff, "en-US", { ...(localTodayKey(new Date(cutoff)) !== localTodayKey() && { month: "short", day: "numeric" }), hour: "numeric", minute: "2-digit" });
     root.querySelector(".nv-sub").innerHTML = `${count("merge")} ready to merge · ${count("waiting")} waiting on you · ${count("queued")} waiting on agent · ${count("others", "review")} from others · ${count("new")} new since ${clock} · ${count("running")} running${queued}`;
@@ -749,6 +777,45 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
       else updateCounts();
     }
   }
+
+  async function queueMerge(pr, through) {
+    if (pr.mergeNote || queuingMerges.has(pr.id)) return;
+    const end = pr.layers.findIndex(l => l.number === through);
+    if (end < 0) return;
+    const selection = pr.layers.slice(0, end + 1).map(l => [l.number, l.head, l.branch, l.base]);
+    const note = { through, at: Date.now(), pending: true };
+    const previous = selected, previousSection = section;
+    queuingMerges.set(pr.id, note);
+    draw(true);
+    const fallback = selected;
+    try {
+      const response = await fetch("/api/streams/merge", {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: pr.id, selection, whole: !pr.forked && selection.length === pr.layers.length }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Could not queue the merge.");
+      if (result.dryRun) return notify("Dry run. No merge requested.");
+      mergeChoices.delete(pr.id);
+      queuingMerges.set(pr.id, { ...note, pending: false, path: result.note });
+      notify(`Merge through #${through} queued in Up next.`);
+      if (page?.root.isConnected) page.draw(true);
+      await refreshNeeds(updateCounts);
+    } catch (error) {
+      notify(error.message, true);
+    } finally {
+      if (queuingMerges.get(pr.id)?.pending && selected === fallback && previousSection === section) selected = previous;
+      queuingMerges.delete(pr.id);
+      if (page?.root.isConnected) page.draw(true);
+      else updateCounts();
+    }
+  }
+
+  pane.addEventListener("change", event => {
+    if (!event.target.matches(".nv-merge-scope")) return;
+    mergeChoices.set(view.item.id, Number(event.target.value));
+    select(view.item);
+    pane.querySelector(".nv-merge-scope")?.focus({ preventScroll: true });
+  });
 
   function key(action, key) {
     hideTip();
@@ -809,6 +876,7 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
     if (attrs.section && section !== attrs.section) { section = attrs.section; return draw(); }
     if ("nvClose" in attrs) return read("");
     if ("report" in attrs) return read(reading === "report" ? "" : "report");
+    if (attrs.mergeAgent) return queueMerge(s, Number(attrs.mergeAgent));
     if (attrs.needsDraft) return peek(attrs.needsDraft);
     if (attrs.nvPlan) return openPlan(attrs.nvPlan);
     if (attrs.nvFile) {
@@ -865,7 +933,7 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
     if (attrs.needsSkill) return skillNote(el, attrs.needsSkill, s.url, s.repo);
     if (attrs.needsIssue) return openIssue(attrs.needsIssue).then(ok => { if (!ok) notify("Issue unavailable in this workspace.", true); });
     if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-    if (attrs.pull) { event.preventDefault(); return openPrOverlay(attrs.pull, Number(attrs.number)); }
+    if (attrs.pull) { event.preventDefault(); return openPrOverlay(attrs.pull, Number(attrs.number), "", attrs.mergePreview); }
     if (attrs.parent) { event.preventDefault(); section = "all"; filter.value = ""; selected = attrs.parent; draw(); }
     const tr = event.target.closest("tr[data-stream]");
     if (tr && !el && tr.dataset.stream !== selected) select(items.find(item => item.id === tr.dataset.stream));

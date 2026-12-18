@@ -1,6 +1,7 @@
 import type { ReviewDraft } from "./code-dashboard.ts";
 import type { Thread, Inventory } from "./chat-threads.ts";
 import type { LinkMetadata } from "./link-metadata.ts";
+import { fillPrompt } from "./prompts.ts";
 import { config, referenceConfig, STREAM_HEADER_KEYS } from "./public/config.js";
 import { mkdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
@@ -101,12 +102,18 @@ function streamDraft(path: string, contents: string, modified: number) {
 }
 
 export function streamFiles(files: { path: string; contents: string; modified: number }[]) {
+  const mergeNotes = new Map<string, { path: string; through: number; at: number }>();
   const suggestions = new Map<string, string[]>(), drafts: OutboundDraft[] = [];
   const stepFiles = new Map<string, string[]>();
   for (const { path, contents, modified } of files) {
     if (!path.endsWith(".md") || !contents.startsWith("---")) continue;
     if (path.startsWith(notesFolder(taskOfPath(path)) + "/")) {
-      const { note, to, suggest, kind } = outboundFields(contents);
+      const { note, to, suggest, kind, merge_prs } = outboundFields(contents);
+      if (note === "open" && merge_prs) {
+        const refs = merge_prs.trim().split(/\s+/);
+        const through = Number(refs.at(-1)?.split("#")[1]);
+        for (const ref of refs) mergeNotes.set(ref, { path, through, at: modified });
+      }
       if (note !== "open" || kind === "agent-flag" || !to?.trim() || !suggest?.trim()) continue;
       if (!suggestions.has(to.trim())) suggestions.set(to.trim(), []);
       suggestions.get(to.trim())!.push(suggest.trim());
@@ -120,7 +127,7 @@ export function streamFiles(files: { path: string; contents: string; modified: n
       if (draft && ["draft", "ready", "failed"].includes(draft.fields.status)) drafts.push(draft);
     }
   }
-  return { suggestions, drafts, stepFiles };
+  return { suggestions, drafts, stepFiles, mergeNotes };
 }
 
 type Step = { id: string; title: string; status: string; deps?: string[]; ready?: boolean; parent?: string };
@@ -314,6 +321,7 @@ type Pr = {
 type Data = {
   cachedNames?: Map<string, string[]>;
   suggestions?: Map<string, string[]>;
+  mergeNotes?: ReturnType<typeof streamFiles>["mergeNotes"];
   drafts?: OutboundDraft[];
   now?: number;
   root?: string;
@@ -386,7 +394,7 @@ function sessionGroups(threads: Thread[], labels: (t: Thread) => string[]) {
   return [...groups];
 }
 
-export function buildStreams(inventory: Inventory, { cachedNames = new Map(), suggestions = new Map(), drafts = [], documents = [], prs = [], me = "", stepFiles = new Map(), metadata = {}, now = Date.now(), changes = [], runs = [], root = process.cwd() }: Data = {}) {
+export function buildStreams(inventory: Inventory, { cachedNames = new Map(), suggestions = new Map(), mergeNotes = new Map(), drafts = [], documents = [], prs = [], me = "", stepFiles = new Map(), metadata = {}, now = Date.now(), changes = [], runs = [], root = process.cwd() }: Data = {}) {
   const settings = config().streams;
   const cutoff = streamCutoff(now);
   const modified = new Map(documents.map(doc => [doc.path, doc.modified || 0]));
@@ -560,21 +568,50 @@ export function buildStreams(inventory: Inventory, { cachedNames = new Map(), su
     if (reasons.length) return { reason: new Intl.ListFormat("en").format(reasons) };
   }
   const streams = rows.map(row => ({ ...row, children: children.get(row.id) || [], stale: stale(row) }));
-  const stackParent = (pr: Pr) => pr.base ? prs.find(p => p !== pr && p.state === "OPEN" && p.slug === pr.slug && p.branch === pr.base && !p.isCrossRepository && !p.fromDefault) : undefined;
-  // Approval and CI come from separate caches. Never apply passing checks to a newer head.
-  const merges = prs.filter(pr => me && pr.author?.toLowerCase() === me.toLowerCase()
-    && pr.state === "OPEN" && !pr.draft && pr.reviewDecision === "APPROVED"
-    && pr.mergeable === "MERGEABLE" && pr.mergeStateStatus === "CLEAN"
-    && pr.head && pr.head === pr.checkedHead && (!pr.ci || pr.ci === "SUCCESS") && !stackParent(pr)
-  ).map(pr => {
+  const branches = new Map<string, Pr>();
+  for (const pr of prs) {
+    if (pr.state === "OPEN" && pr.branch && !pr.isCrossRepository && !pr.fromDefault) branches.set(pr.slug.toLowerCase() + ":" + pr.branch, pr);
+  }
+  function stackParent(pr: Pr) {
+    const parent = pr.base ? branches.get(pr.slug.toLowerCase() + ":" + pr.base) : undefined;
+    return parent === pr ? undefined : parent;
+  }
+  // Only a linear chain can be approved with one "through" target.
+  const stackChildren = new Map<Pr, Pr[]>();
+  for (const pr of prs) {
+    if (pr.state !== "OPEN") continue;
+    const parent = stackParent(pr);
+    if (parent) stackChildren.set(parent, [...(stackChildren.get(parent) || []), pr]);
+  }
+  function blocker(pr: Pr) {
+    if (!me || pr.author?.toLowerCase() !== me.toLowerCase()) return "Another author";
+    if (pr.draft) return "Draft";
+    if (pr.reviewDecision !== "APPROVED") return "Needs approval";
+    if (!pr.head || pr.head !== pr.checkedHead) return "Awaiting current checks";
+    if (pr.ci && pr.ci !== "SUCCESS") return words(pr.ci, "");
+    if (pr.mergeable !== "MERGEABLE" || pr.mergeStateStatus !== "CLEAN") return "Not mergeable";
+    return "";
+  }
+  const merges = prs.filter(pr => pr.state === "OPEN" && !blocker(pr) && !stackParent(pr)).map(pr => {
     const ref = prKey(pr);
-    const linked = documents.flatMap(doc => doc.task && doc.pullRequests?.includes(ref) ? [doc.task.id] : []);
+    const chain = [pr];
+    let next = stackChildren.get(pr) || [];
+    while (next.length === 1 && !chain.includes(next[0])) {
+      chain.push(next[0]);
+      next = stackChildren.get(next[0]) || [];
+    }
+    const layers = chain.map(layer => ({
+      number: layer.number, title: layer.title, branch: layer.branch, base: layer.base, head: layer.head,
+      blocker: blocker(layer), tasks: documents.flatMap(doc => doc.task && doc.pullRequests?.includes(prKey(layer)) ? [doc.task.id] : []),
+    }));
+    const mergeNote = mergeNotes.get(ref);
     return {
-      ...prRef(pr), id: "pr:" + ref, state: "merge", updatedAt: pr.updatedAt, estimated: true,
+      ...prRef(pr), id: "pr:" + ref, state: mergeNote ? "queued" : "merge", updatedAt: pr.updatedAt, estimated: true,
+      layers, forked: next.length > 1, mergeNote,
       repo: pr.repo, author: pr.author, url: pr.url, additions: pr.additions, deletions: pr.deletions, changedFiles: pr.changedFiles,
       ci: pr.ci, reviewDecision: pr.reviewDecision, branch: pr.branch, base: pr.base, head: pr.head,
       approvers: (pr.reviews || []).filter(r => r.state === "APPROVED" && r.login).map(r => r.login),
-      keys: keys([...linked, pr.title].join(" ")), steps: workflow(undefined, stepFiles, pr),
+      keys: keys(layers.flatMap(l => [...l.tasks, l.title]).join(" ")), steps: workflow(undefined, stepFiles, pr),
     };
   });
   const reviews = prs.filter(pr => pr.state === "OPEN" && pr.requestedOfMe).map(pr => {
@@ -593,4 +630,24 @@ export function buildStreams(inventory: Inventory, { cachedNames = new Map(), su
     };
   });
   return { streams, reviews, merges, hidden };
+}
+
+export function mergeRequest(root: string, row: ReturnType<typeof buildStreams>["merges"][number], selection: unknown) {
+  if (row.mergeNote) throw new Error("A merge is already queued.");
+  const layers = row.layers.slice(0, Array.isArray(selection) ? selection.length : 0);
+  const expected = layers.map(l => [l.number, l.head, l.branch, l.base]);
+  if (!layers.length || layers.some(l => l.blocker) || JSON.stringify(expected) !== JSON.stringify(selection)) {
+    throw new Error("The stack or its readiness changed. Refresh and review it again.");
+  }
+  const last = layers.at(-1)!;
+  const full = !row.forked && layers.length === row.layers.length;
+  const action = !full ? `Merge through #${last.number}` : layers.length > 1 ? `Merge stack (${layers.length})` : "Merge with agent";
+  const mergeRefs = layers.map(l => prKey({ slug: row.slug, number: l.number }));
+  const tasks = [...new Set(layers.flatMap(l => l.tasks))];
+  const prompt = fillPrompt(root, "merge-pr", {
+    user: config().user, action, repo: row.slug, base: row.base!, through: last.number,
+    layers: layers.map((l, i) => `${i + 1}. https://github.com/${row.slug}/pull/${l.number} — ${JSON.stringify(l.title)} · ${l.branch} → ${l.base} · head ${l.head}`).join("\n"),
+    tasks: tasks.map(id => `${id} (${taskFile(id)})`).join(", ") || "Check for an owning task.",
+  });
+  return { commentary: `Merge ${row.slug}#${last.number} ${last.title}`, prompt, newWork: true, mergeRefs };
 }

@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { appendFile, mkdir, mkdtemp, readFile, readdir, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import test from "node:test";
 import { conversationLine } from "./agent-session.ts";
-import { draftContext, buildStreams, emptyReport, readReportLine, reports, resolveArtifacts, draftRows, streamFiles, streamNames } from "./streams.ts";
+import { draftContext, buildStreams, mergeRequest, emptyReport, readReportLine, reports, resolveArtifacts, draftRows, streamFiles, streamNames } from "./streams.ts";
 import { createStreamThreads, openAgentFiles, sampleThreads, type Thread } from "./chat-threads.ts";
 import { prTiming, reviewDrafts } from "./code-dashboard.ts";
 import { outboundPreview } from "./public/outbound.js";
@@ -651,7 +651,7 @@ test("Ready to merge joins my approved PRs to tasks and requires clean checks on
   const html = streamDetail(merges[0]);
   assert.match(html, /Workspace invites/);
   assert.match(html, /data-merge-preview/);
-  assert.match(html, /data-external href="https:\/\/github.com\/Acme\/atlas\/pull\/412"[^>]*>.*Merge on GitHub/);
+  assert.match(html, /data-merge-agent="412"[^>]*>.*Merge with agent/);
   assert.doesNotMatch(html, /Start review|Remove me/);
   for (const patch of [{ author: "sam" }, { state: "MERGED" }, { state: "CLOSED" }, { draft: true },
     { reviewDecision: "REVIEW_REQUIRED" }, { mergeable: "CONFLICTING" }, { mergeStateStatus: "BLOCKED" },
@@ -661,4 +661,48 @@ test("Ready to merge joins my approved PRs to tasks and requires clean checks on
   assert.equal(build({}, "").merges.length, 0);
   assert.equal(build({ base: "foundation" }, "alex", [{ ...pr, number: 411, author: "sam", branch: "foundation" }]).merges.length, 0);
   assert.equal(build({ slug: "Acme/other", ci: "" }).merges[0].keys.length, 0);
+});
+
+test("one agent merge request covers exactly the selected bottom-up prefix and stays queued until the note closes", async t => {
+  const { saveNote } = await import("./steps.ts");
+  const root = await mkdtemp(join(tmpdir(), "planboard-merge-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const inventory = { active: [], completed: [], issues: [] };
+  const prs = [1, 2, 3].map(number => ({
+    slug: "acme/atlas", number, title: "Invite layer " + number, state: "OPEN", author: "alex",
+    head: "head" + number, checkedHead: "head" + number, base: number === 1 ? "main" : "layer" + (number - 1), branch: "layer" + number,
+    reviewDecision: "APPROVED", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", ci: "SUCCESS",
+  }));
+  const build = (notes = {}, pulls = prs) => buildStreams(inventory, { prs: pulls, me: "alex", ...notes }).merges;
+  const [row] = build({}, [...prs].reverse());
+  assert.equal(build().length, 1);
+  assert.match(streamDetail(row), /data-merge-agent="3"[^>]*>.*Merge stack \(3\)/);
+  const selection = prs.map(p => [p.number, p.head, p.branch, p.base]);
+  assert.match(mergeRequest(root, row, selection).prompt, /head1[\s\S]*head2[\s\S]*head3/);
+  assert.throws(() => mergeRequest(root, row, selection.slice(1)), /changed/);
+  assert.throws(() => mergeRequest(root, row, [[1, "different", "layer1", "main"]]), /changed/);
+  const partial = mergeRequest(root, row, selection.slice(0, 2));
+  assert.equal(partial.newWork, true);
+  assert.deepEqual(partial.mergeRefs, ["acme/atlas#1", "acme/atlas#2"]);
+  assert.match(partial.prompt, /Merge through #2[\s\S]*head1[\s\S]*head2/);
+  assert.doesNotMatch(partial.prompt, /head3|pull\/3|\{layers\}/);
+  const { path } = await saveNote(root, partial);
+  const contents = await readFile(join(root, path), "utf8");
+  assert.match(contents, /^new-work: true$/m);
+  const read = (text: string) => build(streamFiles([{ path, contents: text, modified: 100 }]))[0];
+  const queued = read(contents);
+  assert.equal(queued.state, "queued");
+  assert.match(streamDetail(queued), /Merge queued through #2/);
+  assert.doesNotMatch(streamDetail(queued), /data-merge-agent/);
+  assert.throws(() => mergeRequest(root, queued, selection), /already queued/);
+  assert.equal(read(contents.replace("note: open", "note: done")).state, "merge");
+  const [fork] = build({}, [...prs, { ...prs[1], branch: "other", number: 4 }]);
+  assert.equal(fork.forked, true);
+  assert.equal(fork.layers.length, 1);
+  assert.match(streamDetail(fork), /Choose stopping point/);
+  prs[1].ci = "FAILURE";
+  const [blocked] = build();
+  assert.match(streamDetail(blocked), /data-merge-agent="0" disabled/);
+  assert.throws(() => mergeRequest(root, blocked, selection), /changed/);
+  assert.equal(mergeRequest(root, blocked, selection.slice(0, 1)).mergeRefs.length, 1);
 });

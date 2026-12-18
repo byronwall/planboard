@@ -14,7 +14,7 @@ import { metadataKey } from "./public/dock.js";
 import { CodexDesktopClient, taskTitle, withImages } from "./codex-desktop.ts";
 import { createLinkMetadataStore, slackChannelNames } from "./link-metadata.ts";
 import { createCodeDashboard, githubImage } from "./code-dashboard.ts";
-import { buildStreams, resolveArtifacts, draftRows, streamFiles, streamNames } from "./streams.ts";
+import { buildStreams, mergeRequest, resolveArtifacts, draftRows, streamFiles, streamNames } from "./streams.ts";
 import { createChatThreads, createStreamThreads, sampleThreads } from "./chat-threads.ts";
 import { createSessionReader } from "./agent-session.ts";
 import { createSessionNotes } from "./session-notes.ts";
@@ -1260,12 +1260,13 @@ async function readSteps() {
 
 const chatThreads = createChatThreads();
 const streamThreads = createStreamThreads();
+const merging = new Set<string>();
 const removedReviews = new Map<string, number>();
 const streamsIndex = memo(readStreams, todayPath, 15_000);
 async function readStreams() {
   const sample = process.env.PLAN_VIEWER_SAMPLE_STREAMS;
-  const [{ documents, suggestions, drafts, stepFiles }, metadata] = await Promise.all([documentIndex(), lookupLinkMetadata.cached()]);
-  const context = { root: ROOT, documents, suggestions, drafts, stepFiles, metadata, changes: recentChanges, runs: codeDashboard.allRuns() };
+  const [{ documents, suggestions, drafts, stepFiles, mergeNotes }, metadata] = await Promise.all([documentIndex(), lookupLinkMetadata.cached()]);
+  const context = { root: ROOT, documents, suggestions, drafts, stepFiles, mergeNotes, metadata, changes: recentChanges, runs: codeDashboard.allRuns() };
   let result, initiatives;
   if (sample) {
     const { threads, prs, now, plans: samplePlans, me } = JSON.parse(await readFile(join(sample, "streams.json"), "utf8"));
@@ -1336,8 +1337,28 @@ export async function handleRequest(request: IncomingMessage, response: ServerRe
   try {
     const url = new URL(request.url || "/", "http://localhost");
     const reply = request.method === "POST" && /^\/api\/streams\/([\w-]+)\/reply$/.exec(url.pathname);
-    if (reply || (request.method === "GET" && ["/api/chat-threads", "/api/streams"].includes(url.pathname))) {
+    const merge = request.method === "POST" && url.pathname === "/api/streams/merge";
+    if (merge || reply || (request.method === "GET" && ["/api/chat-threads", "/api/streams"].includes(url.pathname))) {
       if (!/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(request.headers.host || "")) return json(response, 403, { error: "Chat Threads requires localhost." });
+      if (merge) {
+        if (request.headers.origin && request.headers.origin !== "http://" + request.headers.host) return json(response, 403, { error: "Merge requests require the local viewer." });
+        if (request.headers["content-type"]?.split(";")[0] !== "application/json") return json(response, 415, { error: "Expected JSON." });
+        const { id, selection, whole } = await readJson(request);
+        if (typeof id !== "string" || merging.has(id)) return json(response, 409, { error: "A merge request is already in progress." });
+        merging.add(id);
+        try {
+          const row = (await streamsIndex()).merges.find(pr => pr.id === id);
+          if (!row) return json(response, 409, { error: "This PR is no longer ready to merge." });
+          if (!Array.isArray(selection) || whole !== (!row.forked && row.layers.length === selection.length)) return json(response, 409, { error: "The stack changed. Review the new scope first." });
+          const requestNote = mergeRequest(ROOT, row, selection);
+          if (process.env.PLAN_VIEWER_DRY_RUN === "1" || process.env.PLAN_VIEWER_SAMPLE_STREAMS) return json(response, 200, { dryRun: true, prompt: requestNote.prompt });
+          const saved = await saveNote(ROOT, requestNote);
+          viewerWrites.add(saved.path);
+          return json(response, 200, { note: saved.path });
+        } finally {
+          merging.delete(id);
+        }
+      }
       if (reply) {
         if (config().streams.deliver !== "note") return json(response, 403, { error: "Stream replies are disabled." });
         if (request.headers.origin && request.headers.origin !== "http://" + request.headers.host) return json(response, 403, { error: "Replies require the local viewer." });
