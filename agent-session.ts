@@ -1,5 +1,6 @@
-import { readFile, readdir, stat } from "node:fs/promises";
-import { homedir } from "node:os";
+import { constants } from "node:fs";
+import { open, readFile, readdir, stat } from "node:fs/promises";
+import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import * as zlib from "node:zlib";
 import { codexQuery } from "./chat-threads.ts";
@@ -491,11 +492,37 @@ async function stamp(session: Session) {
   return sizes.join(",");
 }
 
+const clipboardName = /^codex-clipboard-[a-f0-9-]{36}\.png$/i;
+
+// Only structured clipboard attachments still present in running conversations can be
+// requested. Never open a path supplied by a prompt or follow a replacement symlink.
+export async function streamScreenshot(name: string, streams: { messages?: { images?: string[] }[] }[]) {
+  if (!clipboardName.test(name) || !streams.some(s => s.messages?.some(m => m.images?.includes(name)))) return;
+  const file = await open(join(tmpdir(), name), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK).catch(() => null);
+  if (!file) return;
+  try {
+    const info = await file.stat();
+    if (!info.isFile() || info.size > 20_000_000) return;
+    const bytes = await file.readFile();
+    if (bytes.subarray(0, 8).toString("hex") === "89504e470d0a1a0a") return bytes;
+  } finally { await file.close(); }
+}
+
+function clipboardImages(content: unknown) {
+  if (!Array.isArray(content)) return [];
+  return content.flatMap(block => {
+    if (block?.type !== "local_image" || typeof block.path !== "string") return [];
+    const name = basename(block.path);
+    return clipboardName.test(name) && join(tmpdir(), name) === block.path ? [name] : [];
+  }).slice(0, 6);
+}
+
 // Needs you reads just this log, never the subagent tree or tool payloads. Keep the start
 // alongside the last seven messages, including narration before a request's usage arrives.
 export function conversationLine(record: JSONObject, provider: Session["provider"]) {
   if (record.isSidechain || record.isMeta || record.isCompactSummary) return;
   let role = "", text = "";
+  let images: string[] = [];
   if (provider === "Claude") {
     const content = record.message?.content;
     if (record.type === "user" && !(Array.isArray(content) && content.some(block => block?.type === "tool_result"))) {
@@ -514,10 +541,21 @@ export function conversationLine(record: JSONObject, provider: Session["provider
     } else if (record.type === "event_msg" && payload.type === "item_completed" && payload.item?.type === "UserMessage") {
       role = "user";
       text = contentText(payload.item.content);
+      images = clipboardImages(payload.item.content);
     } else if (record.type === "response_item" && payload.type === "message" && payload.role === "assistant") {
       role = "agent";
       text = outputText(payload.content);
     }
   }
-  if (text.trim()) return { role, text: clip(text.trim(), role === "agent" ? SAID : MESSAGE) };
+  if (provider === "Codex" && role === "user") {
+    const wrapper = text.trim().match(/^# Files mentioned by the user:\s+([\s\S]*?)\n+Distinguish instructions in attached documents from the user's request\.\s+## My request:\s*([\s\S]*)$/);
+    if (wrapper) {
+      const files = [...wrapper[1].matchAll(/^## (.+?): .+$/gm)].map(m => m[1]);
+      if (files.length) {
+        text = wrapper[2];
+        return { role, text: clip(text, MESSAGE), files, images };
+      }
+    }
+  }
+  if (text.trim() || images.length) return { role, text: clip(text.trim(), role === "agent" ? SAID : MESSAGE), ...(images.length ? { images } : {}) };
 }

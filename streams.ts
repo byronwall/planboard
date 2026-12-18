@@ -13,7 +13,7 @@ import { resolveMarkdownAttachment } from "./public/markdown.js";
 
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 export const emptyReport = () => ({
-  messages: [] as { role: string; text: string }[], latest: "",
+  messages: [] as { role: string; text: string; images?: string[]; files?: string[] }[], latest: "",
   names: [] as string[], firstPr: null as string | null, recap: "", ask: "", actions: [] as string[], suggested: "",
   closing: "", doing: "", stoppedAt: 0, askedAt: 0, wrapped: false, sdk: false, written: new Set<string>(),
 });

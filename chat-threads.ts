@@ -623,7 +623,7 @@ const logPaths = new WeakMap<Thread, string>();
 // Separate from the latest-turn report. Read only active logs, incrementally, and
 // discard the private conversation as soon as the session stops.
 function conversationReader() {
-  const cache = new Map<string, { offset: number; messages: { role: string; text: string }[]; model?: string; effort?: string }>();
+  const cache = new Map<string, { offset: number; messages: NonNullable<ReturnType<typeof conversationLine>>[]; model?: string; effort?: string }>();
   return async (threads: Thread[]) => {
     const live = new Set<string>();
     for (const t of threads) {
@@ -649,7 +649,12 @@ function conversationReader() {
           const msg = conversationLine(event, t.provider);
           if (!msg) return;
           const last = entry.messages.at(-1);
-          if (t.provider === "Codex" && msg.role === "user" && last?.role === msg.role && last.text === msg.text) return;
+          if (t.provider === "Codex" && msg.role === "user" && last?.role === msg.role && last.text === msg.text &&
+              (!last.images?.length || JSON.stringify(last.images) === JSON.stringify(msg.images))) {
+            // The completion record can add structured attachments to the earlier text event.
+            if (msg.images?.length) entry.messages[entry.messages.length - 1] = msg;
+            return;
+          }
           entry.messages.push(msg);
           if (entry.messages.length > 8) entry.messages.splice(1, 1);
         } catch { /* malformed record */ }

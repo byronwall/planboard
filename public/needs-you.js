@@ -363,11 +363,26 @@ function reviewDetail(pr) {
     ${workflow(pr)}${review ? artifacts(review) : ""}</div>`;
 }
 
+function messageRow(m, i, stream) {
+  const user = m.role === "user";
+  const images = m.images || [];
+  const files = (m.files || []).filter(name => !images.includes(name));
+  const label = user ? "You" : esc(stream.provider);
+  const detail = !i && user ? "Initial request" : i === stream.messages.length - 1 ? "Latest" : "";
+  const thumbs = images.map((name, n) => `<button type="button" class="markdown-image-trigger nv-attachment" aria-label="Open screenshot ${n + 1}">
+    <img class="markdown-image" src="/api/streams/image?name=${encodeURIComponent(name)}" alt="Screenshot ${n + 1}"></button>`).join("");
+  return `<article class="nv-message${user ? " is-user" : ""}">
+    <div class="nv-speaker"><b>${label}</b>${detail ? `<span>${detail}</span>` : ""}</div>
+    <div class="markdown nv-report">${renderMarkdown(m.text, "")}</div>
+    ${files.length ? `<div class="nv-files">${files.map(name => /^codex-clipboard-/.test(name) ? "Screenshot unavailable" : esc(name)).join(" · ")}</div>` : ""}
+    ${thumbs ? `<div class="nv-thumbs">${thumbs}</div>` : ""}</article>`;
+}
+
 function conversation(s) {
   const facts = [s.provider, modelInfo(s.model)?.name || "Model unknown", s.effort && s.effort + " effort", s.subagent ? "Subagent" : "Main session", "Started by " + (s.startedBy || "unknown")];
-  return `<p class="nv-recap">${esc(facts.filter(Boolean).join(" · "))}</p>
+  return `<p class="nv-session-meta">${esc(facts.filter(Boolean).join(" · "))}</p>
     <div class="nv-subhead"><h3 class="nv-label">Recent messages</h3></div>
-    ${s.messages?.length ? s.messages.map((m, i) => `<div class="nv-message"><b>${!i && m.role === "user" ? "Start" : m.role === "user" ? "You" : esc(s.provider)}</b><div class="markdown nv-report">${renderMarkdown(m.text, "")}</div></div>`).join("") : `<p class="nv-recap">${esc(s.doing || "Waiting for the first message.")}</p>`}`;
+    ${s.messages?.length ? s.messages.map((m, i) => messageRow(m, i, s)).join("") : `<p class="nv-recap">${esc(s.doing || "Waiting for the first message.")}</p>`}`;
 }
 
 function question(q) {
@@ -842,6 +857,14 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
     table.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
   }
 
+  root.addEventListener("error", event => {
+    const button = event.target.closest?.(".nv-attachment");
+    if (!button) return;
+    const fallback = document.createElement("span");
+    fallback.className = "nv-files";
+    fallback.textContent = "Screenshot unavailable";
+    button.replaceWith(fallback);
+  }, true);
   const work = root.querySelector("[data-new-work]");
   work.addEventListener("click", () => openNotePopover(work, {
     heading: "New item", detail: "Saves to Up next", newWork: true, notify,

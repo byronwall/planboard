@@ -16,7 +16,7 @@ import { createLinkMetadataStore, slackChannelNames } from "./link-metadata.ts";
 import { createCodeDashboard, githubImage } from "./code-dashboard.ts";
 import { buildStreams, mergeRequest, resolveArtifacts, draftRows, streamFiles, streamNames } from "./streams.ts";
 import { createChatThreads, createStreamThreads, sampleThreads } from "./chat-threads.ts";
-import { createSessionReader } from "./agent-session.ts";
+import { createSessionReader, streamScreenshot } from "./agent-session.ts";
 import { createSessionNotes } from "./session-notes.ts";
 import { createPeople } from "./people.ts";
 import { createIssueTracker } from "./issues.ts";
@@ -1321,8 +1321,15 @@ export async function handleRequest(request: IncomingMessage, response: ServerRe
     const url = new URL(request.url || "/", "http://localhost");
     const reply = request.method === "POST" && /^\/api\/streams\/([\w-]+)\/reply$/.exec(url.pathname);
     const merge = request.method === "POST" && url.pathname === "/api/streams/merge";
-    if (merge || reply || (request.method === "GET" && ["/api/chat-threads", "/api/streams"].includes(url.pathname))) {
+    if (merge || reply || (request.method === "GET" && ["/api/chat-threads", "/api/streams", "/api/streams/image"].includes(url.pathname))) {
       if (!/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(request.headers.host || "")) return json(response, 403, { error: "Chat Threads requires localhost." });
+      if (url.pathname === "/api/streams/image") {
+        const name = url.searchParams.get("name") || "";
+        const bytes = await streamScreenshot(name, (await streamsIndex()).streams);
+        if (!bytes) return json(response, 404, { error: "Screenshot unavailable." });
+        response.writeHead(200, { "Content-Type": "image/png", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "same-origin" });
+        return response.end(bytes);
+      }
       if (merge) {
         if (request.headers.origin && request.headers.origin !== "http://" + request.headers.host) return json(response, 403, { error: "Merge requests require the local viewer." });
         if (request.headers["content-type"]?.split(";")[0] !== "application/json") return json(response, 415, { error: "Expected JSON." });

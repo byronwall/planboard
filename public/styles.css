@@ -5025,7 +5025,18 @@ button.strip-card-row:focus-visible, .strip-card-close:focus-visible { outline: 
 }
 .nv-steps .nv-more { font-size: .72rem; background: var(--hover-field); max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nv-steps .nv-more svg { vertical-align: middle; margin-right: 2px; }
-.nv-message { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 6px; align-items: baseline; font-size: .78rem; color: var(--muted); }
+.nv-session-meta, .nv-files, .nv-speaker { margin: 0; color: var(--muted); font-size: .76rem; line-height: 1.45; overflow-wrap: anywhere; }
+.nv-message { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; border-left: 2px solid var(--line); padding: 3px 10px; }
+.nv-message.is-user { border-color: var(--action); background: #f3f6ff; padding-block: 9px; border-radius: 0 6px 6px 0; }
+.nv-speaker { display: flex; gap: 8px; align-items: baseline; }
+.nv-speaker b { color: var(--ink); }
+.nv-message.is-user .nv-speaker b { color: var(--action-ink); }
+.nv-message .nv-report { line-height: 1.5; overflow-wrap: anywhere; }
+.nv-message .nv-report :is(h1,h2,h3,h4) { font-size: .9rem; margin: .6em 0 .25em; }
+.nv-message .nv-thumbs { margin-top: 3px; }
+.nv-message .nv-attachment { width: min(144px, 100%); border: 1px solid var(--line-strong); border-radius: 5px; overflow: hidden; background: var(--paper); }
+.nv-message .nv-attachment img { width: 100%; height: 82px; object-fit: contain; border: 0; }
+.nv-message .nv-attachment:is(:hover,:focus-visible) { outline: 2px solid var(--action); outline-offset: 1px; }
 .nv-message .markdown > :first-child { margin-top: 0; }
 .nv-message .markdown > :last-child { margin-bottom: 0; }
 .nv-confirm { border: 1px solid var(--line); border-radius: 8px; background: var(--paper); color: var(--ink); font-size: .82rem; padding: 12px; max-width: min(340px, 90vw); }
