@@ -318,7 +318,7 @@ function navSummary(view) {
     const rows = needsAttention(state.view === "needs");
     const count = rows ? `${rows.length} for you` : "";
     return { count, attention: !!rows?.length, card: tipHead("Needs you", count) + (rows?.slice(0, 8).map(s =>
-      tipRow(s.number ? "Review" : "Waiting", s.name || s.title, s.question?.ask || s.outbound?.fields.target || s.slug, "attention", `stream:${s.id}`)).join("") || tipEmpty(rows ? "Nothing waits on you." : "Loading streams…")) };
+      tipRow(s.state === "merge" ? "Merge" : s.number ? "Review" : "Waiting", s.name || s.title, s.question?.ask || s.outbound?.fields.target || s.slug, "attention", `stream:${s.id}`)).join("") || tipEmpty(rows ? "Nothing waits on you." : "Loading streams…")) };
   }
   if (view === "activity") {
     const midnight = new Date().setHours(0, 0, 0, 0);

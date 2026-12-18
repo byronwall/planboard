@@ -304,6 +304,8 @@ export async function resolveArtifacts(root: string, streams: Checked[], documen
 
 type Pr = {
   headAt?: string; ciFinishedAt?: string;
+  head?: string; checkedHead?: string; mergeable?: string; mergeStateStatus?: string;
+  reviews?: { login: string; state: string }[];
   slug: string; number: number; title: string; state: string; draft?: boolean; ci?: string; requestedOfMe?: boolean;
   requestedAt?: string; updatedAt?: string; author?: string; url?: string; repo?: string; reviewDecision?: string;
   additions?: number; deletions?: number; changedFiles?: number; myNotes?: unknown[]; myDrafts?: ReviewDraft[]; base?: string; branch?: string;
@@ -317,7 +319,7 @@ type Data = {
   root?: string;
   changes?: { path: string; at: number }[];
   runs?: { url: string; state: string }[];
-  documents?: { path?: string; modified?: number; task?: Task }[];
+  documents?: { path?: string; modified?: number; task?: Task; pullRequests?: string[] }[];
   prs?: Pr[];
   me?: string;
   stepFiles?: Map<string, string[]>;
@@ -558,10 +560,27 @@ export function buildStreams(inventory: Inventory, { cachedNames = new Map(), su
     if (reasons.length) return { reason: new Intl.ListFormat("en").format(reasons) };
   }
   const streams = rows.map(row => ({ ...row, children: children.get(row.id) || [], stale: stale(row) }));
+  const stackParent = (pr: Pr) => pr.base ? prs.find(p => p !== pr && p.state === "OPEN" && p.slug === pr.slug && p.branch === pr.base && !p.isCrossRepository && !p.fromDefault) : undefined;
+  // Approval and CI come from separate caches. Never apply passing checks to a newer head.
+  const merges = prs.filter(pr => me && pr.author?.toLowerCase() === me.toLowerCase()
+    && pr.state === "OPEN" && !pr.draft && pr.reviewDecision === "APPROVED"
+    && pr.mergeable === "MERGEABLE" && pr.mergeStateStatus === "CLEAN"
+    && pr.head && pr.head === pr.checkedHead && (!pr.ci || pr.ci === "SUCCESS") && !stackParent(pr)
+  ).map(pr => {
+    const ref = prKey(pr);
+    const linked = documents.flatMap(doc => doc.task && doc.pullRequests?.includes(ref) ? [doc.task.id] : []);
+    return {
+      ...prRef(pr), id: "pr:" + ref, state: "merge", updatedAt: pr.updatedAt, estimated: true,
+      repo: pr.repo, author: pr.author, url: pr.url, additions: pr.additions, deletions: pr.deletions, changedFiles: pr.changedFiles,
+      ci: pr.ci, reviewDecision: pr.reviewDecision, branch: pr.branch, base: pr.base, head: pr.head,
+      approvers: (pr.reviews || []).filter(r => r.state === "APPROVED" && r.login).map(r => r.login),
+      keys: keys([...linked, pr.title].join(" ")), steps: workflow(undefined, stepFiles, pr),
+    };
+  });
   const reviews = prs.filter(pr => pr.state === "OPEN" && pr.requestedOfMe).map(pr => {
     const review = streams.filter(s => s.fromPr && prKey(s.fromPr) === prKey(pr))
       .sort((a, b) => Number(b.state === "running") - Number(a.state === "running") || b.startedAt - a.startedAt)[0];
-    const parent = pr.base && prs.find(p => p !== pr && p.state === "OPEN" && p.slug === pr.slug && p.branch === pr.base && !p.isCrossRepository && !p.fromDefault);
+    const parent = stackParent(pr);
     return {
       ...prRef(pr), id: "pr:" + prKey(pr), state: "others", requestedAt: pr.requestedAt || pr.updatedAt, estimated: !pr.requestedAt, updatedAt: pr.updatedAt,
       repo: pr.repo, author: pr.author || "", url: pr.url, additions: pr.additions, deletions: pr.deletions, changedFiles: pr.changedFiles,
@@ -573,5 +592,5 @@ export function buildStreams(inventory: Inventory, { cachedNames = new Map(), su
       parentNumber: parent ? parent.number : undefined, keys: keys(pr.title),
     };
   });
-  return { streams, reviews, hidden };
+  return { streams, reviews, merges, hidden };
 }

@@ -205,7 +205,11 @@ export function createCodeDashboard(root: string) {
       for (const [repo, entry] of Object.entries<any>(saved.openPrs || {})) openPrs.set(repo, entry);
       for (const [slug, entry] of Object.entries<any>(saved.prHistory || {})) setHistory(slug, entry.at, entry.prs);
     }
-    for (const [slug, entry] of Object.entries<any>(saved.prExtras || {})) prExtras.set(slug, { at: entry.at, byNumber: new Map(entry.byNumber) });
+    for (const [slug, entry] of Object.entries<any>(saved.prExtras || {})) {
+      // Warm older caches without waiting for the next refresh interval.
+      const at = entry.byNumber.some(([, pr]) => !("mergeStateStatus" in pr)) ? 0 : entry.at;
+      prExtras.set(slug, { at, byNumber: new Map(entry.byNumber) });
+    }
   } catch {}
   let persistTimer: ReturnType<typeof setTimeout> | undefined;
   function persist() {
@@ -309,7 +313,7 @@ export function createCodeDashboard(root: string) {
   // for the rollup and check timestamps, 40 PRs a page in the background.
   async function loadPrExtras(slug: string) {
     const [owner, name] = slug.split("/");
-    const query = `query($owner:String!,$name:String!,$endCursor:String){repository(owner:$owner,name:$name){pullRequests(states:OPEN,first:40,after:$endCursor,orderBy:{field:UPDATED_AT,direction:DESC}){pageInfo{hasNextPage endCursor} nodes{number mergeable labels(first:6){nodes{name color}} comments{totalCount} latestReviews(first:10){nodes{author{login} state submittedAt commit{oid}}} commits(last:1){nodes{commit{oid committedDate statusCheckRollup{state contexts(first:100){pageInfo{hasNextPage} nodes{... on CheckRun{completedAt} ... on StatusContext{createdAt state}}}}}}}}}}}`;
+    const query = `query($owner:String!,$name:String!,$endCursor:String){repository(owner:$owner,name:$name){pullRequests(states:OPEN,first:40,after:$endCursor,orderBy:{field:UPDATED_AT,direction:DESC}){pageInfo{hasNextPage endCursor} nodes{number mergeable mergeStateStatus labels(first:6){nodes{name color}} comments{totalCount} latestReviews(first:10){nodes{author{login} state submittedAt commit{oid}}} commits(last:1){nodes{commit{oid committedDate statusCheckRollup{state contexts(first:100){pageInfo{hasNextPage} nodes{... on CheckRun{completedAt} ... on StatusContext{createdAt state}}}}}}}}}}}`;
     const { stdout } = await exec("gh", ["api", "graphql", "--paginate", "-F", `owner=${owner}`, "-F", `name=${name}`, "-f", `query=${query}`], { maxBuffer: 64 << 20 });
     const byNumber = new Map<number, any>();
     // --paginate concatenates one JSON document per page
@@ -319,7 +323,7 @@ export function createCodeDashboard(root: string) {
         byNumber.set(pr.number, {
           ...prTiming(commit, prExtras.get(slug)?.byNumber.get(pr.number)),
           ci: commit?.statusCheckRollup?.state || "",
-          mergeable: pr.mergeable,
+          mergeable: pr.mergeable, mergeStateStatus: pr.mergeStateStatus,
           labels: pr.labels.nodes,
           comments: pr.comments.totalCount,
           reviews: pr.latestReviews.nodes.map((review: any) => ({ login: review.author?.login || "", state: review.state, at: review.submittedAt || "", commit: review.commit?.oid || "" })),

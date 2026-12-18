@@ -4779,6 +4779,7 @@ button.strip-card-row:focus-visible, .strip-card-close:focus-visible { outline: 
 .nv-orch { color: var(--quiet-text); font-size: .74rem; }
 .nv-page svg.nvg { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .nv-mark { display: inline-grid; place-items: center; width: 18px; height: 18px; }
+.nv-mark.is-merge { color: var(--success); }
 .nv-mark.is-waiting { color: #b07a06; } .nv-mark.is-new { color: var(--action); } .nv-mark.is-running { color: var(--nv-run); }
 .nv-mark .nv-newdot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
 .nv-sub b, .nv-page .code-count { display: inline-block; min-width: 2ch; text-align: right; }
@@ -4844,6 +4845,7 @@ button.strip-card-row:focus-visible, .strip-card-close:focus-visible { outline: 
 .nv-strip > div { padding: 9px 11px; background: var(--nv-ask-field); color: var(--body-ink); font-size: .83rem; line-height: 1.45; }
 .nv-strip .nv-label { margin-bottom: 4px; color: var(--nv-ask-ink); }
 .nv-choice { color: var(--ink); font-weight: 600; }
+.nv-merge { --nv-ask-field: var(--success-field); --nv-ask-ink: var(--success-ink); overflow-wrap: anywhere; }
 .nv-review { grid-template-columns: 1.4fr 1fr; }
 @container detail (min-width: 820px) {
   .nv-strip:not(.nv-review) { grid-template-columns: 1.1fr 1.1fr 1fr .9fr; }
@@ -5060,7 +5062,7 @@ a.nv-btn .service-icon { margin: 0; width: 13px; height: 13px; }
   .nv-group a:hover { background: var(--quiet-field); color: var(--action-deep); }
   .nv-thumb:hover img { border-color: var(--action); }
   .nv-linkrow:hover, .nv-page button.nv-key:hover, .nv-from a:hover, .nv-repo a:hover, .nv-more:hover, .nv-btn.is-quiet:not(:disabled):hover, .nv-btn.is-sent:enabled:hover, .nv-btn.is-secondary:enabled:hover, .nv-btn.nv-refresh:enabled:hover { background: var(--quiet-field); color: var(--action-deep); }
-  .nv-btn.is-primary:enabled:hover { background: var(--action-deep); border-color: var(--action-deep); }
+  .nv-btn.is-primary:not(:disabled):hover { background: var(--action-deep); border-color: var(--action-deep); }
   .nv-inbox textarea:hover { border-color: var(--line-strong); }
   .nv-page .code-filter:hover { border-color: var(--line-strong); }
 }

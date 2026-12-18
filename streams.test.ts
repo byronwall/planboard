@@ -632,3 +632,33 @@ test("a saved review takes precedence over a queued note even without a matching
   assert.match(streamDetail(card("ready")), /Review ready to send[\s\S]*Read review/);
   assert.match(streamDetail(card("sent")), /Note queued/);
 });
+
+test("Ready to merge joins my approved PRs to tasks and requires clean checks on the listed head", () => {
+  const pr = {
+    number: 412, slug: "Acme/atlas", title: "Invite mailer", state: "OPEN", author: "Alex",
+    reviewDecision: "APPROVED", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", ci: "SUCCESS",
+    head: "abc123456", checkedHead: "abc123456", base: "main", branch: "mailer", additions: 8, deletions: 1, changedFiles: 2,
+    reviews: [{ login: "sam", state: "APPROVED" }],
+  };
+  const documents = [{ task: { id: "TASK-0101", title: "Workspace invites", status: "active" }, pullRequests: ["acme/atlas#412"] }];
+  const build = (patch = {}, me = "alex", base: typeof pr[] = []) =>
+    buildStreams({ active: [], completed: [], issues: [] }, { prs: [{ ...pr, ...patch }, ...base], documents, me });
+  const { merges, reviews } = build();
+  assert.equal(reviews.length, 0);
+  assert.equal(merges.length, 1);
+  assert.equal(merges[0].steps.at(-1)?.status, "current");
+  assert.match(streamRow(merges[0]), /Approved · Ready to merge into main/);
+  const html = streamDetail(merges[0]);
+  assert.match(html, /Workspace invites/);
+  assert.match(html, /data-merge-preview/);
+  assert.match(html, /data-external href="https:\/\/github.com\/Acme\/atlas\/pull\/412"[^>]*>.*Merge on GitHub/);
+  assert.doesNotMatch(html, /Start review|Remove me/);
+  for (const patch of [{ author: "sam" }, { state: "MERGED" }, { state: "CLOSED" }, { draft: true },
+    { reviewDecision: "REVIEW_REQUIRED" }, { mergeable: "CONFLICTING" }, { mergeStateStatus: "BLOCKED" },
+    { mergeStateStatus: undefined }, { ci: "PENDING" }, { ci: "FAILURE" }, { head: "new" }, { checkedHead: undefined }]) {
+    assert.equal(build(patch).merges.length, 0, JSON.stringify(patch));
+  }
+  assert.equal(build({}, "").merges.length, 0);
+  assert.equal(build({ base: "foundation" }, "alex", [{ ...pr, number: 411, author: "sam", branch: "foundation" }]).merges.length, 0);
+  assert.equal(build({ slug: "Acme/other", ci: "" }).merges[0].keys.length, 0);
+});

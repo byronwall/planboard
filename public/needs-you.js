@@ -12,11 +12,11 @@ import { openNotePopover, saveUpNextNote } from "./note-popover.js";
 import { pageAction } from "./shortcuts.js";
 import { whenNotSelecting } from "./selection-hold.js";
 
-const groups = { waiting: "Waiting on you", others: "From others", new: "New since you looked", running: "Running", queued: "Waiting on agent" };
+const groups = { merge: "Ready to merge", waiting: "Waiting on you", others: "From others", new: "New since you looked", running: "Running", queued: "Waiting on agent" };
 const sections = { all: "All", ...groups };
 const g = name => glyph(name, "nvg");
 const md = value => inlineMarkdown(value || "", "", true);
-const time = s => s.number ? Date.parse(s.requestedAt) : s.state === "queued" ? s.sent.at : s.stoppedAt || s.startedAt;
+const time = s => s.number ? Date.parse(s.requestedAt || s.updatedAt) : s.state === "queued" ? s.sent.at : s.stoppedAt || s.startedAt;
 const ciStates = { SUCCESS: ["pass", "Passing"], FAILURE: ["fail", "Failing"], ERROR: ["fail", "Error"], PENDING: ["pending", "Running"], EXPECTED: ["pending", "Expected"] };
 const ciDot = ci => ciStates[ci] ? `<i class="nv-ci is-${ciStates[ci][0]}" data-tip="CI ${ciStates[ci][1].toLowerCase()}"></i>` : "";
 
@@ -116,13 +116,14 @@ function kids(s) {
 }
 
 function facts(pr) {
-  const [tone, status] = ciStates[pr.ci] || ["", "No CI data"];
+  const [tone, status] = ciStates[pr.ci] || ["", pr.state === "merge" ? "No checks" : "No CI data"];
   return `${avatar(pr.author)}<span class="nv-by">${esc(personName(pr.author))}</span><span class="nv-prfacts">
     <span class="nv-repo">${prLink(pr, esc(pr.slug.split("/").pop()) + ` <b>#${pr.number}</b>`)}</span>
     <span class="nv-size"><i class="is-add">+${pr.additions}</i> <i class="is-del">−${pr.deletions}</i> · ${pr.changedFiles} ${plural(pr.changedFiles, "file")}</span>
     <span class="nv-cistate is-${tone}">${ciDot(pr.ci)}${status}</span></span>`;
 }
 function why(pr) {
+  if (pr.state === "merge") return `Approved · Ready to merge into ${esc(pr.base)}`;
   if (pr.reviewDraft) return {
     draft: "Review drafted · not ready to send", ready: "Review ready to send", failed: "Review failed to send",
     revise: "Review sent back for revision", approved: "Review approved · sending",
@@ -140,7 +141,7 @@ export function streamRow(s) {
   const running = s.state === "running";
   const fields = s.outbound?.fields;
   const mark = fields ? outboundIcon(fields.outbound) || g("arrow-up-right")
-    : s.sent ? g(s.sent.pending ? "clock" : "check") : s.number ? g("git-pull-request") : running ? g("loader-circle") : s.question ? g("circle-help") : '<i class="nv-newdot"></i>';
+    : s.sent ? g(s.sent.pending ? "clock" : "check") : s.number ? g(s.state === "merge" ? "git-merge" : "git-pull-request") : running ? g("loader-circle") : s.question ? g("circle-help") : '<i class="nv-newdot"></i>';
   const meta = fields ? `<span class="nv-by">${esc(outboundKindLabel(fields.outbound))} · ${draftAction(fields)}</span>` + keys(s, true)
     : s.number ? facts(s) : lineage(s) + kids(s) + keys(s, true) + artifactCount(s);
   const parts = s.question?.parts;
@@ -297,6 +298,20 @@ function traceWorkflow(graph) {
 const reviewState = s => s.state === "running" ? "Review running" : "Review stopped";
 const progress = s => s.doing || s.question?.ask || s.recap || s.closing?.split("\n")[0] || s.name;
 
+function mergeDetail(pr) {
+  const approvers = pr.approvers.map(login => esc(personName(login))).join(", ");
+  return header(pr, facts(pr), keys(pr)) + `<div class="nv-body">
+    <div class="nv-strip nv-merge">
+      <div><p class="nv-label">Approved</p>${approvers || "Review approved"} · No conflicts</div>
+      <div><p class="nv-label">Merge target</p>${esc(pr.branch)} → <b>${esc(pr.base)}</b> · <code>${esc(pr.head.slice(0, 8))}</code></div>
+    </div>
+    <div class="nv-actions">
+      <button class="nv-btn is-secondary" data-merge-preview data-pull="${esc(pr.slug)}" data-number="${pr.number}">${g("file-text")}Review changes <kbd>1</kbd></button>
+      <a class="nv-btn is-primary" data-external href="https://github.com/${esc(pr.slug)}/pull/${pr.number}" target="_blank" rel="noreferrer">${brandMark("github")}Merge on GitHub ${g("external-link")}</a>
+    </div>
+    ${workflow(pr)}</div>`;
+}
+
 function reviewDetail(pr) {
   const skills = [...config().code.prSkills, { id: "discuss", label: "Discuss" }];
   const review = pr.review;
@@ -346,6 +361,7 @@ function earlierSessions(s) {
 
 export function streamDetail(s) {
   if (s.outbound) return header(s, keys(s), "") + `<div class="nv-body">${draftReason(s.context)}${outboundPanel(s.outbound, { showBody: true, showStep: false })}</div>`;
+  if (s.state === "merge") return mergeDetail(s);
   if (s.number) return reviewDetail(s);
   const running = s.state === "running";
   const origin = s.rejoins ? `<span class="nv-by nv-rejoin">rejoins ${s.rejoins.map(esc).join(" and ")}</span>`
@@ -391,7 +407,7 @@ export function needsAttention(filtered) {
   if (filtered && page?.items) return page.items.filter(s => s.state === "waiting" || s.number);
   if (!data) return data;
   const waiting = data.streams.filter(s => s.state === "waiting" && !pendingReply(s, sends));
-  return [...waiting, ...standaloneDrafts(data.drafts, waiting), ...data.reviews];
+  return [...(data.merges || []), ...waiting, ...standaloneDrafts(data.drafts, waiting), ...data.reviews];
 }
 export function needsChatItem() {
   const s = page?.item;
@@ -650,7 +666,7 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
   }
 
   function matches(s) {
-    const content = [s.sent?.label, s.context?.task, s.context?.purpose, s.context?.after, s.status, s.review?.doing, s.suggestions, s.rejoins, s.earlier?.map(session => session.title), s.outbound?.fields.outbound, s.outbound?.fields.target, s.outbound && draftAction(s.outbound.fields), s.stale && "stale", s.stale?.reason, s.artifacts?.map(a => a.path || a.url), s.name, s.title, s.question?.ask, s.question?.actions, ...Object.values(s.question?.parts || {}), s.recap, s.doing, s.author, s.number && personName(s.author),
+    const content = [s.sent?.label, s.context?.task, s.context?.purpose, s.context?.after, s.status, s.branch, s.base, s.state === "merge" && "approved ready to merge", s.review?.doing, s.suggestions, s.rejoins, s.earlier?.map(session => session.title), s.outbound?.fields.outbound, s.outbound?.fields.target, s.outbound && draftAction(s.outbound.fields), s.stale && "stale", s.stale?.reason, s.artifacts?.map(a => a.path || a.url), s.name, s.title, s.question?.ask, s.question?.actions, ...Object.values(s.question?.parts || {}), s.recap, s.doing, s.author, s.number && personName(s.author),
       s.slug, s.number && "#" + s.number, s.from?.name, s.fromPr?.title, s.fromPr && "#" + s.fromPr.number, ...s.keys.flatMap(k => [k.id, k.label])].join(" ").toLowerCase();
     return filter.value.toLowerCase().trim().split(/\s+/).every(word => content.includes(word));
   }
@@ -665,7 +681,7 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
     const offset = anchor ? anchor.offsetTop - scroll : 0;
     const before = Object.keys(sends).length;
     const streams = data.streams.map(s => withSent(s, sends));
-    const all = [...streams, ...standaloneDrafts(data.drafts, streams), ...data.reviews];
+    const all = [...(data.merges || []), ...streams, ...standaloneDrafts(data.drafts, streams), ...data.reviews];
     if (Object.keys(sends).length !== before) saveSends();
     const rows = all.filter(s => s.state !== "new" || !seen[s.id] || seen[s.id] < s.stoppedAt);
     const filtered = rows.filter(matches).sort((a, b) => time(b) - time(a));
@@ -688,7 +704,7 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
     const queued = sending.size ? ` · <b>${sending.size}</b> queuing…` : "";
     const cutoff = Math.min(since, ...rows.filter(s => s.state === "new" && s.stoppedAt).map(time));
     const clock = formatDateTime(cutoff, "en-US", { ...(localTodayKey(new Date(cutoff)) !== localTodayKey() && { month: "short", day: "numeric" }), hour: "numeric", minute: "2-digit" });
-    root.querySelector(".nv-sub").innerHTML = `${count("waiting")} waiting on you · ${count("queued")} waiting on agent · ${count("others", "review")} from others · ${count("new")} new since ${clock} · ${count("running")} running${queued}`;
+    root.querySelector(".nv-sub").innerHTML = `${count("merge")} ready to merge · ${count("waiting")} waiting on you · ${count("queued")} waiting on agent · ${count("others", "review")} from others · ${count("new")} new since ${clock} · ${count("running")} running${queued}`;
     const note = root.querySelector(".nv-orch");
     const started = items.filter(s => s.from?.hidden).length;
     note.textContent = data.hidden.length ? `${data.hidden.join(", ")} hidden · showing the ${started} ${plural(started, "stream")} they started` : "";
@@ -739,7 +755,7 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
     if (action === "closeReader") return read("");
     if (action === "filter") return filter.focus();
     if (action === "open") return pane.querySelector("[data-thread-open]")?.click();
-    if (action === "review" && view.item?.number) return pane.querySelector("[data-needs-review], [data-needs-draft]")?.click();
+    if (action === "review" && view.item?.number) return pane.querySelector("[data-needs-review], [data-needs-draft], [data-merge-preview]")?.click();
     if (action === "review" || action === "reply") {
       if (view.item?.outbound) return;
       if (config().streams.deliver !== "note") return notify(replyTip);
