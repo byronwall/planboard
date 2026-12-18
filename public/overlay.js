@@ -8,7 +8,7 @@ export function createOverlay(className, { keepOpen = () => false } = {}) {
   const dialog = Object.assign(document.body.appendChild(document.createElement("dialog")), { className: `code-diff ${className}`.trim(), tabIndex: -1 });
   let pressedBackdrop = false;
   dialog.addEventListener("pointerdown", (event) => { pressedBackdrop = event.target === dialog; });
-  dialog.addEventListener("click", (event) => { if (event.target === dialog && pressedBackdrop && !keepOpen()) dialog.close(); });
+  dialog.addEventListener("click", (event) => { if (event.target === dialog && pressedBackdrop && !keepOpen() && !dialog.querySelector(".note-pop:popover-open textarea")?.value.trim()) dialog.close(); });
   return dialog;
 }
 

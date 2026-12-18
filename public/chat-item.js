@@ -53,3 +53,8 @@ export const sessionItem = (id, title = "") => id && { kind: "agent session", ti
 
 // A `.draft` diagram drafts through the diagram prompt, as its own Ask box does, with its task file as context.
 export const diagramItem = (path, title = "") => path && { kind: "diagram", title: title || path.split("/").pop(), diagram: path, ...(taskOfPath(path) ? { path: taskFile(taskOfPath(path)) } : {}) };
+
+// Document notes use the file itself. Other items may also carry a planning file as context.
+export const focusTarget = (item) => item.ref
+  ? { scope: "item", item, path: item.path || "" }
+  : { scope: "document", path: item.path };

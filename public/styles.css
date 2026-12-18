@@ -2044,6 +2044,10 @@ button.dock-doc-crumb:active { background: var(--selected); }
 .code-diff[data-wide] { width: 100%; max-width: none; height: 100%; margin: 0; border: 0; border-radius: 0; }
 .code-diff::backdrop { background: #18212f66; }
 .code-diff-head { display: flex; align-items: center; gap: 10px; padding: 10px 14px; border-bottom: 1px solid var(--line); }
+[data-overlay-note] { flex: none; height: 30px; cursor: pointer; }
+.code-diff-head .code-bar-button:focus-visible { outline: none; background: var(--hover-field); }
+.code-diff-head .code-bar-button.is-primary:focus-visible { background: var(--action-ink); }
+.code-bar-button[data-overlay-note]:active:not(:disabled) { background: var(--line); }
 .code-diff-head h3 { margin: 0; font-size: .95rem; }
 .code-diff-head p { margin: 2px 0 0; font-size: .74rem; }
 .code-diff-split { position: relative; display: grid; grid-template-columns: minmax(220px, 340px) minmax(0, 1fr); min-height: 0; }

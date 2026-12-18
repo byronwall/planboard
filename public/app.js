@@ -20,7 +20,7 @@ import { openSession, setSessionNotice } from "./session.js";
 import { activityChatItem, renderActivityPage } from "./activity.js";
 import { openSlackThread, refreshSlackStars, setSlackFavorites, setSlackNotice, slackThreadTitle } from "./slack.js";
 import { channelLabel, fresh as freshThread, lastActive, opener, permalink, refreshSlackPage, renderSlackPage, slackChatItem } from "./slack-page.js";
-import { chatThreadItem, diagramItem, docItem, issueItem, sessionItem, slackItem, stepItem, worktreeItem } from "./chat-item.js";
+import { chatThreadItem, diagramItem, docItem, focusTarget, issueItem, sessionItem, slackItem, stepItem, worktreeItem } from "./chat-item.js";
 import { announceClosed, createOverlay, setOverlayParams } from "./overlay.js";
 import { installBrief } from "./brief.js";
 import { openNotePopover } from "./note-popover.js";
@@ -2894,11 +2894,29 @@ function focusChatItem() {
   return dialog ? overlayChatItem(dialog) : PAGE_CHAT_ITEMS[state.view]?.() || null;
 }
 
+// Keep the compact note and C on the same document or item, even over another open overview.
+function openOverlayNote(event) {
+  const anchor = event.currentTarget;
+  const item = overlayChatItem(anchor);
+  if (!item) return showNotice("This item is no longer open.", true);
+  const existing = anchor.closest("dialog").querySelector(".note-pop:popover-open textarea");
+  if (existing?.value.trim()) return existing.focus();
+  openNotePopover(anchor, {
+    heading: "Add note", detail: item.title, placeholder: "Write a note for Up next…", required: true,
+    notify: showNotice,
+    save: async (commentary) => {
+      await requestDispatch({ ...focusTarget(item), commentary, note: true });
+      showNotice("Note saved to Up next.");
+    },
+  });
+}
+
 function openFocusComposer(item) {
   const trigger = document.querySelector("dialog[open]") ? null : elements.globalHandoff;
   if (item.diagram) return openComposer({ key: `diagram:${item.diagram}`, scope: "diagram", title: item.title, item, path: item.path || "" }, trigger);
-  if (!item.ref) return openComposer({ key: `document:${item.path}`, scope: "document", title: item.title, item: { kind: item.kind, ref: item.path }, path: item.path }, trigger);
-  openComposer({ key: `item:${item.kind}:${item.ref}`, scope: "item", title: item.title, item, path: item.path || "" }, trigger);
+  const target = focusTarget(item);
+  const key = item.ref ? `item:${item.kind}:${item.ref}` : `document:${item.path}`;
+  openComposer({ ...target, key, title: item.title, item: target.item || { kind: item.kind, ref: item.path } }, trigger);
 }
 
 function openGlobalComposer() {
@@ -5983,15 +6001,26 @@ favoritesNav.addEventListener("click", (event) => {
 // The star sits in the header of whatever is on top: the open overview (PR, worktree, issue, initiative), else the page.
 // Overview headers re-render often, so an observer puts it back before their close button.
 // ponytail: observes the whole body; scope it to the dialogs if it ever shows in a profile.
-function placeStar() {
-  const head = [...document.querySelectorAll("dialog.code-diff[open] .code-diff-head")].at(-1);
-  const close = head?.querySelector("[data-diff-close], [data-issue-close], [data-plan-close], [data-slack-close], [data-peek-close]");
+function placeOverviewActions() {
+  const heads = document.querySelectorAll("dialog.code-diff[open] .code-diff-head");
+  const closeSelector = "[data-diff-close], [data-issue-close], [data-plan-close], [data-slack-close], [data-peek-close]";
+  // A peek can be raised above a newer dialog. Give each header its own trigger.
+  for (const head of heads) {
+    if (head.querySelector("[data-overlay-note]")) continue;
+    const close = head.querySelector(closeSelector);
+    if (!close || !overlayChatItem(head)) continue;
+    const button = Object.assign(document.createElement("button"), { type: "button", className: "code-bar-button", textContent: "Add note" });
+    button.dataset.overlayNote = "";
+    button.addEventListener("click", openOverlayNote);
+    (head.querySelector("[data-peek-open], #favorite-star") || close).before(button);
+  }
+  const close = heads[heads.length - 1]?.querySelector(closeSelector);
   if (close && close.previousElementSibling !== favoriteStar) close.before(favoriteStar);
   else if (!close && favoriteStar.parentElement !== elements.count.parentElement) elements.count.before(favoriteStar);
 }
 // Hovering a link that opens an overlay mustn't leave its tooltip floating over the overlay.
 new MutationObserver((records) => { if (records.some((record) => record.attributeName === "open" && record.target.open)) { hideTip(); hideLinkTip(); closeRailCard(); } }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ["open"] });
-new MutationObserver(placeStar).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open"] });
+new MutationObserver(placeOverviewActions).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open"] });
 
 const prNumberLabel = (slug, number) => `${slug === referenceConfig().defaultSlug ? "" : slug.split("/")[1]}#${number}`;
 const findPr = (slug, number) => cachedPrIndex()?.prs.find((pr) => pr.slug === slug && pr.number === number);
