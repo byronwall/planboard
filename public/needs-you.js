@@ -9,7 +9,7 @@ import { chatThreadItem, docItem, prItem } from "./chat-item.js";
 import { ago, avatar, hideTip, icon, openPrOverlay, personName, showTip, skillNote } from "./code.js";
 import { modelInfo } from "./chat-threads.js";
 import { post, keepSavedNotes, queuedReviewButton, reviewMove, startReview } from "./pr-review.js";
-import { openNotePopover } from "./note-popover.js";
+import { openNewItem, openNotePopover } from "./note-popover.js";
 import { pageAction } from "./shortcuts.js";
 import { whenNotSelecting } from "./selection-hold.js";
 
@@ -951,14 +951,7 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
     button.replaceWith(fallback);
   }, true);
   const work = root.querySelector("[data-new-work]");
-  work.addEventListener("click", () => openNotePopover(work, {
-    heading: "New item", detail: "Saves to Up next", newWork: true, notify,
-    placeholder: "What needs doing? Paste screenshots here.",
-    onSaved(note) {
-      notify("Saved in Up next", false, { description: "Track it under Waiting on agent until pickup.", action: { label: "Open note", run: () => peek(note) } });
-      void refreshNeeds(updateCounts);
-    },
-  }));
+  work.addEventListener("click", () => openNewItem(work, { notify, peek, onSaved: () => void refreshNeeds(updateCounts) }));
   filter.addEventListener("input", () => draw());
   root.addEventListener("pointerover", event => {
     const target = event.target.closest("[data-tip]");

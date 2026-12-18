@@ -118,6 +118,11 @@ function editProgress(a) {
 }
 
 const openTasks = () => tasks.filter(t => ["active","open","waiting"].includes(t.status));
+const suggestedTask = a => openTasks().some(t => t.id === a.task) ? a.task : "";
+// Where a recommendation would go now: the section's picker when it is on the page, else the report's open suggestion.
+const destinationOf = a => document.querySelector(`[data-rt-key="${CSS.escape(a.key)}"]`)?.dataset.task ?? suggestedTask(a);
+// Queue all takes the recommendations still waiting for a first decision; a retry, a repair or an instruction edit stays one at a time.
+const queueable = run => run.items.filter(a => !a.receipt && !a.edit);
 const destText = id => { const t = id && tasks.find(t => t.id === id); return t ? `${t.id} · ${t.title}` : "No task"; };
 const destButton = id => `<button type="button" class="rt-dest-btn" data-rt-dest aria-haspopup="listbox" aria-expanded="false" aria-label="Destination task"><span>${esc(destText(id))}</span>${glyph("chevron-down")}</button>`;
 
@@ -159,6 +164,9 @@ function installDestMenu() {
   const pick = id => {
     panel.dataset.task = id;
     button.querySelector("span").textContent = destText(id);
+    // The report's list at the top says where each would go, so Queue all never surprises.
+    const row = document.querySelector(`[data-rt-roll="${CSS.escape(panel.dataset.rtKey)}"]`);
+    if (row) row.querySelector(".rt-rollup-detail").textContent = [row.dataset.label, id].filter(Boolean).join(" · ");
     pop.hidePopover();
     button.focus();
   };
@@ -201,7 +209,7 @@ export function decisionPanel(a, {hint = false} = {}) {
   const c = a.receipt;
   const button = (action, label, primary = false) => `<button type="button" class="rt-btn${primary ? " is-primary" : ""}" data-rt-action="${action}">${label}</button>`;
   // The destination is the task the Up next note is filed under: the report's suggestion when it is still open, else none.
-  const suggested = openTasks().some(t => t.id === a.task) ? a.task : "";
+  const suggested = suggestedTask(a);
   const select = `<span class="rt-dest"><span>Up next in</span>${destButton(suggested)}</span>`;
   const assigned = c?.task && tasks.find(t => t.id === c.task);
   const edit = a.edit;
@@ -250,16 +258,19 @@ function runState(run) {
 // each in report order, so a long report needs no scroll to find its findings. A title jumps to its section.
 const ROLLUP_SHOWN = 8;
 function rollupRow(path, a) {
-  const s = itemState(a), task = a.receipt?.task;
+  const s = itemState(a), task = a.receipt ? a.receipt.task : !a.edit && suggestedTask(a);
   const detail = [s.label, task].filter(Boolean).join(" · ");
-  return `<li class="rt-rollup-row" data-state="${s.key}"><span class="rt-state" data-state="${s.key}">${glyph(s.icon, "rt-glyph")}</span>${link(path, a.title, a.anchor)}<span class="rt-rollup-detail">${esc(detail)}</span></li>`;
+  return `<li class="rt-rollup-row" data-state="${s.key}" data-rt-roll="${esc(a.key)}" data-label="${esc(s.label)}"><span class="rt-state" data-state="${s.key}">${glyph(s.icon, "rt-glyph")}</span>${link(path, a.title, a.anchor)}<span class="rt-rollup-detail">${esc(detail)}</span></li>`;
 }
 function reportRollup(path, run) {
   if (!run.items.length) return "";
   const items = [...run.items.filter(open), ...run.items.filter(a => !open(a))];
   const shown = items.slice(0, ROLLUP_SHOWN), rest = items.slice(ROLLUP_SHOWN);
   const more = rest.length ? `<details class="rt-rollup-more"><summary>Show ${rest.length} more</summary><ol class="rt-rollup">${rest.map(a => rollupRow(path, a)).join("")}</ol></details>` : "";
-  return `<nav class="rt-rollup-wrap" aria-label="Recommendations in this report"><ol class="rt-rollup">${shown.map(a => rollupRow(path, a)).join("")}</ol>${more}</nav>`;
+  const ready = queueable(run), commentable = run.items.filter(a => !a.edit);
+  const bulk = (action, label, tip, primary = false) => `<button type="button" class="rt-btn${primary ? " is-primary" : ""}" data-rt-all="${action}" data-rt-report="${esc(path)}" title="${esc(tip)}">${label}</button>`;
+  const all = commentable.length > 1 ? `<div class="rt-rollup-head">${ready.length > 1 ? bulk("queue", `Queue all ${ready.length}`, "Queue every waiting recommendation in the task on its line", true) + bulk("disregard", `Disregard all ${ready.length}`, "Close every waiting recommendation in this report") : ""}${bulk("feedback", `Feedback on all ${commentable.length}`, "One comment saved on every recommendation in this report; decisions stay open")}${ready.length > 1 ? `<span>Queue sends each to the task on its line.</span>` : ""}</div>` : "";
+  return `<nav class="rt-rollup-wrap" aria-label="Recommendations in this report">${all}<ol class="rt-rollup">${shown.map(a => rollupRow(path, a)).join("")}</ol>${more}</nav>`;
 }
 
 export function reportHeader(path, {rollup = false} = {}) {
@@ -300,6 +311,33 @@ export function installRoutineActions(notify, refresh, tips = {}) {
         renderInspector(host, routineFor(host.dataset.routine));
         if (keyboard) host.querySelector(`[data-rt-more="${CSS.escape(key)}"]`)?.focus({preventScroll:true});
       }
+      return;
+    }
+    const all = e.target.closest("[data-rt-all]");
+    if (all) {
+      const run = reportFor(all.dataset.rtReport), action = all.dataset.rtAll;
+      const items = !run ? [] : action === "feedback" ? run.items.filter(a => !a.edit) : queueable(run);
+      // One request per recommendation, in report order; a failure stops there and says how far it got.
+      async function each(text) {
+        let done = 0;
+        try {
+          for (const a of items) {
+            const response = await fetch("/api/routines/decision", {method:"POST", headers:{"Content-Type":"application/json"},
+              body:JSON.stringify({key:a.key, digest:a.digest, action, text, task:action === "queue" ? destinationOf(a) : ""})});
+            const result = await response.json();
+            if (!response.ok) throw new Error(`${a.title}: ${result.error}`);
+            done++;
+          }
+        } catch (error) {
+          throw new Error(`${action === "feedback" ? "Saved" : action === "queue" ? "Queued" : "Disregarded"} ${done} of ${items.length}. ${error.message}`);
+        } finally {
+          await refresh();
+        }
+        notify(action === "feedback" ? `Feedback saved on ${plural(done, "recommendation")}` : `${action === "queue" ? "Queued" : "Disregarded"} ${plural(done, "recommendation")}`);
+      }
+      if (action === "feedback") return openNotePopover(all, {heading:`Feedback on all ${items.length}`, detail:"Saved on each; leaves decisions open", required:true, placeholder:"What should change in future runs?", notify, save:each});
+      all.disabled = true;
+      await each().catch(error => notify(error.message, true)).finally(() => { all.disabled = false; });
       return;
     }
     const button = e.target.closest("[data-rt-action]");

@@ -25,7 +25,7 @@ import { chatThreadItem, diagramItem, docItem, focusTarget, issueItem, sessionIt
 import { announceClosed, createOverlay, setOverlayParams } from "./overlay.js";
 import { installBrief } from "./brief.js";
 import { bindComposerImages } from "./composer-images.js";
-import { openNotePopover } from "./note-popover.js";
+import { openNewItem, openNotePopover } from "./note-popover.js";
 import { comparePanels, deckFrameOf, deckFrames, deckKind, gitFileKey, inlineSvg, isDiffDiagram, isReadOnlyDiagram, parseGitFileKey, sourceHtml } from "./diagram.js";
 import { deckBadge, diagramsPageHtml, filterDiagrams } from "./diagrams-page.js";
 import { renderSetupPage } from "./setup-page.js";
@@ -3732,6 +3732,9 @@ async function dispatch(form) {
 
 elements.searchButton.addEventListener("click", openSearch);
 elements.globalHandoff.addEventListener("click", openGlobalComposer);
+const newItemButton = document.querySelector("#new-item");
+newItemButton.insertAdjacentHTML("afterbegin", glyph("plus"));
+newItemButton.addEventListener("click", () => openNewItem(newItemButton, { notify: showNotice, peek: peekDocument, onSaved: () => void refreshNeeds(updateNeedsCount) }));
 function renderAgentPicker() {
   elements.agentPicker.innerHTML = Object.entries(AGENTS).map(([id, label]) => `<button type="button" data-agent="${id}" aria-pressed="${agentApp() === id}">${label}</button>`).join("");
   syncGlobalHandoff();

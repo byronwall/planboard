@@ -147,3 +147,15 @@ function install() {
   }, true);
   return form;
 }
+
+// New item: a blank Up next note, from the sidebar on every page or the Needs you toolbar. `peek` opens the saved note.
+export function openNewItem(anchor, { notify, peek, onSaved = () => {} }) {
+  openNotePopover(anchor, {
+    heading: "New item", detail: "Saves to Up next", newWork: true, notify,
+    placeholder: "What needs doing? Paste screenshots here.",
+    onSaved(note) {
+      notify("Saved in Up next", false, { description: "Track it under Waiting on agent until pickup.", action: { label: "Open note", run: () => peek(note) } });
+      onSaved(note);
+    },
+  });
+}
