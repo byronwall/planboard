@@ -1,39 +1,65 @@
 ---
-title: Reference and recurring work
+title: Reference, recurring reports and Needs you
 slug: reference-and-recurring-work
 phase: intent
-status: draft
+status: current
 last_updated: "2026-12-18"
 ---
 
-# Reference and recurring work
+# Reference, recurring reports and Needs you
 
-## What belongs where
+## My read
 
-A person opening Reference should be able to find the guidance that applies today. A person checking a daily audit wants to know what happened, what changed and what still needs attention. An agent recording a problem during a session needs somewhere to leave it for the next retrospective. Today all three can end up using the same shelf. Every day of successful operation makes that shelf harder to browse.
+Someone who opens only Needs you should be able to catch the important result of a morning audit, understand why it matters, and start work or deliberately disregard it. They should be able to do that even if they never open the daily plan, the report or the chat that produced it. Reading a report in full should be a choice they make to understand something better.
 
-Keep a place for shared knowledge that stands apart from Setup. A repository map, a convention and a verification procedure have value across tasks. Their usefulness depends on knowing which guidance to trust and being able to get back to it. Setup answers a different question about how the workspace is configured.
+Today a successful audit can produce a useful recommendation that nobody acts on. The reader has to remember which audits ran, open each report, spot the recommendation and restate it as a request. Tomorrow’s report can bury yesterday’s unresolved question. Filing the reports more neatly would leave that problem intact.
 
-The larger design problem starts when someone writes a file. The person or agent saving it needs to know who will use it next. Planboard then needs to show it in the right context while it matters and make older evidence retrievable once the work has moved on. A better Reference page is one result of getting that sequence right.
+Keep every layer available for inspection. Someone investigating a repeat problem may want the original evidence, the previous reports, the instructions the agent followed and the work that came out of an earlier finding. The common starting point for action is Needs you. The starting point for understanding a recurring activity is the activity itself.
 
-## Where the distinction breaks down
+## What matters most
 
-Planboard sends a note without a task to the shared notes folder under Reference. Steps distinguishes a request ready for an agent from a flag waiting for a retrospective. Closing either removes it from its active queue. Reference still lists the file alongside standing guidance. It groups by the first folder and shows every child, even when the folder already has an index.
+- **The routine** has a recognizable name and a place to inspect or change how it runs, including the skill or script behind it. Most routines start and continue indefinitely. Some run for a defined period or stop. A substantial change may warrant a new identity.
+- **A run** records what happened on one occasion. Lead with the latest result and make earlier reports easy to browse and read. Keep the commentary, evidence and supporting files together. Let the reader chat about that specific report, leave a note or start work from it.
+- **A finding** describes something worth calling out. Give findings an explicit place at the end of a report so a person or the daily planner can pick them up. A finding may support several recommendations, or simply explain a change.
+- **A suggested action** says what someone could do next. Show enough context to accept it directly or disregard it. When a task comes out of a report, show where it came from. Use the same recognizable visual treatment for a routine and its dated results wherever they appear, especially in the daily plan and related tasks.
 
-That leaves two separate decisions. Where a file lives determines which tools can find and update it. Where someone encounters it should depend on what they came to do. A different folder alone cannot tell a reader which findings are still open. Hiding a folder alone cannot tell an agent where to put tomorrow’s report.
+## A week in one finding
 
-## Three stories to test
+Consider a proposed behavior. Monday’s audit reports that a queue is growing and suggests investigating the slowest jobs. The reader misses Monday. Tuesday’s audit sees the same problem. Needs you still offers the investigation, now with two days of evidence. The reader starts it from there. The resulting task links back to the reports.
 
-- **Look something up.** A reader needs the current release verification procedure. A past audit might explain why the procedure changed. The reader should be able to find the procedure without knowing which run prompted the change.
-- **Check a recurring audit.** Monday’s run finds a problem. Tuesday sees it again while a fix is underway. Wednesday sees it disappear. The report for each day is complete, but the life of the finding spans all three. The design needs to establish what the reader follows across those days and what counts as resolved.
-- **Process a retrospective.** Several agents flag the same obstacle. A review groups the reports, suggests a change and leaves a decision for someone. The original reports, the proposal and the eventual fix have different audiences. Finishing the review may leave work outstanding.
+On Wednesday the queue doubles. The new decision might be whether to escalate the existing investigation. A second request to start the same investigation would obscure what changed. If the reader had dismissed Monday’s suggestion instead, Wednesday tests how far that dismissal should reach.
 
-## The decision to explore
+## Eight examples to test the distinction
 
-A standing task would give a routine a familiar address and a place for related files. If it behaves like ordinary unfinished work, it could stay near the top of Tasks forever. A fresh task for each run gives each occurrence a finish line but spreads a continuing finding across many completed tasks.
+These are illustrative outputs. The key distinction is what belongs in the record and what merits a decision.
 
-A third possibility is to let a routine own its history and link it to finite tasks when a result calls for action. This is the working hypothesis. It depends on how often people need to manage the routine itself, what they expect to see on a quiet day and who decides that a finding warrants work.
+| Routine | Keep with the run | Possible entry in Needs you |
+| --- | --- | --- |
+| Dashboard audit | Trends and affected systems | Investigate a new failure |
+| Agent retrospective | Individual flags and repeated obstacles | Approve a proposed workflow change |
+| Daily planning | Morning priorities and rationale | Start the highest-priority ready step |
+| Release verification | Expected and observed versions | Investigate a missing deployment |
+| Temporary rollout watch | Health readings through the end date | Decide whether to extend monitoring |
+| Weekly task review | Aging work and dependency changes | Close a task whose outcome already shipped |
+| Review request sweep | Outstanding requests and owners | Review a change that just became ready |
+| Weekly progress report | Summary and supporting links | Nothing when the report is purely informative |
 
-## Still open
+## Boundaries
 
-The next conversation should establish what deserves attention by default, what people return to later, and what starting or stopping a routine means. A dedicated page, scheduling controls, active dates and moving existing files all remain open. The same design should account for ordinary notes and one-off collections that have no recurring schedule.
+A built-in scheduler, a new folder layout and the retirement of Today remain undecided.
+
+## What seems settled
+
+**Reference** holds standing knowledge, separate from Setup. People usually arrive by following a link. Its index and count should describe the guidance available. A processed flag, an ordinary note and a historical report each have a purpose elsewhere. Agents need clear filing instructions for those materials even when no task owns them.
+
+**Today** can preserve what the day looked like when it began, possibly as a summary of recurring reports. Past days are worth revisiting. The live state of an action belongs in Needs you. Whether Today remains a separate page is open.
+
+**Tasks and Activity** help readers reconstruct what is underway and what happened. Steps already separates flags from ordinary requests. Keep those inputs inspectable without requiring a personal decision on each one.
+
+## Working recommendation
+
+Give the reader one decision per distinct proposed action in Needs you. A single report can contain unrelated decisions, and several reports can support one decision. Keep the decision connected to the evidence wherever it appears so that acting from the report and acting from Needs you have the same result.
+
+## Next step after confirmation
+
+The first test should cover a missed day, a repeat, a dismissal, and a material change after dismissal. The unresolved policy is when new evidence warrants asking again.

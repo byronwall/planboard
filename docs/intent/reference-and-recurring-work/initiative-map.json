@@ -1,19 +1,19 @@
 {
   "schema_version": "0.5.0",
   "initiative": {
-    "title": "Reference and recurring work",
+    "title": "Reference, recurring reports and Needs you",
     "slug": "reference-and-recurring-work",
     "scale": "capability",
     "current_phase": "intent",
     "last_updated": "2026-12-18",
-    "summary": "Separate durable guidance, routine history and actionable work throughout Planboard.",
+    "summary": "Surface relevant decisions in Needs you while keeping recurring reports and their evidence inspectable.",
     "status": "planned",
-    "next_action": "Incorporate the voiceover on ownership, attention and closure."
+    "next_action": "Test repeat findings and the scope of dismissal across runs before choosing storage or navigation."
   },
   "artifacts": {
     "intent_brief": {
       "path": "intent-brief.md",
-      "status": "draft",
+      "status": "current",
       "updated_at": "2026-12-18"
     },
     "brainstorm": {
@@ -46,6 +46,13 @@
       "location": "public/app.js, public/layout.js, steps.ts",
       "anchor": "renderLibraryPage, notesFolder, agent-flag handling",
       "authority": "repo"
+    },
+    {
+      "id": "qa-round-1",
+      "type": "question-round",
+      "location": "conversation",
+      "anchor": "Voiceover round 1, answers 1–8",
+      "authority": "user"
     }
   ],
   "intent": {
@@ -82,12 +89,13 @@
         "kind": "implementation hypothesis",
         "commitment": "tentative",
         "importance": "supporting",
-        "status": "active",
+        "status": "superseded",
         "time_horizon": "proof",
         "sources": [
           "S1"
         ],
-        "confidence": "low"
+        "confidence": "low",
+        "notes": "Routine identity confirmed by C6 and C7. Reusing ordinary tasks remains undecided."
       },
       {
         "id": "C4",
@@ -100,6 +108,118 @@
         "sources": [
           "S2"
         ],
+        "confidence": "high"
+      },
+      {
+        "id": "C5",
+        "statement": "Reference is usually reached through a link.",
+        "kind": "desired experience",
+        "commitment": "tentative",
+        "importance": "supporting",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "qa-round-1"
+        ],
+        "anchor": "Answer 1",
+        "confidence": "medium"
+      },
+      {
+        "id": "C6",
+        "statement": "Give each routine an inspectable and changeable definition, dated results, document actions and recognizable links in plans and tasks.",
+        "kind": "desired experience",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "qa-round-1"
+        ],
+        "anchor": "Answer 2",
+        "confidence": "high"
+      },
+      {
+        "id": "C7",
+        "statement": "Expect ongoing routines with optional end dates.",
+        "kind": "desired experience",
+        "commitment": "explicit",
+        "importance": "supporting",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "qa-round-1"
+        ],
+        "anchor": "Answer 3",
+        "confidence": "high"
+      },
+      {
+        "id": "C8",
+        "statement": "Expose findings and next actions for direct use and planner pickup.",
+        "kind": "desired experience",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "qa-round-1"
+        ],
+        "anchor": "Answer 4",
+        "confidence": "high"
+      },
+      {
+        "id": "C9",
+        "statement": "Surface relevant findings for explicit action or dismissal while retaining all supporting material.",
+        "kind": "desired experience",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "qa-round-1"
+        ],
+        "anchor": "Answer 5",
+        "confidence": "high"
+      },
+      {
+        "id": "C10",
+        "statement": "Test a range of possible routines.",
+        "kind": "example",
+        "commitment": "explicit",
+        "importance": "supporting",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "qa-round-1"
+        ],
+        "anchor": "Answer 6",
+        "confidence": "high"
+      },
+      {
+        "id": "C11",
+        "statement": "Make past reports readable for context and recognition of repeats.",
+        "kind": "desired experience",
+        "commitment": "explicit",
+        "importance": "supporting",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "qa-round-1"
+        ],
+        "anchor": "Answer 7",
+        "confidence": "high"
+      },
+      {
+        "id": "C12",
+        "statement": "Needs you is the primary action surface. Tasks and Activity explain ongoing work. Today may become a historical summary.",
+        "kind": "desired experience",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "qa-round-1"
+        ],
+        "anchor": "Answer 8",
         "confidence": "high"
       }
     ],
@@ -136,6 +256,37 @@
         ]
       },
       "assumption": "Readers value continuity across runs and do not want quiet runs in Tasks."
+    },
+    "routing_comparison": {
+      "scale": "0 absent to 10 direct support. Provisional product judgments.",
+      "dimensions": [
+        "Avoid missed decisions",
+        "Keep repeat reports from duplicating asks",
+        "Act independently on each recommendation"
+      ],
+      "options": {
+        "Report link": [
+          "3 requires reading",
+          "3 new link each run",
+          "2 whole document"
+        ],
+        "One card per finding per run": [
+          "8 explicit findings",
+          "2 repeated cards",
+          "5 one finding can imply several actions"
+        ],
+        "Create tasks automatically": [
+          "6 visible but mixed with accepted work",
+          "4 duplicate tasks possible",
+          "6 starts work before choice"
+        ],
+        "One decision with linked evidence": [
+          "9 persists past morning",
+          "8 depends on matching",
+          "10 individual acceptance"
+        ]
+      },
+      "assumption": "A material change can justify a fresh decision."
     }
   },
   "brainstorm": {
@@ -174,7 +325,74 @@
     {
       "date": "2026-12-18",
       "change": "Captured initial dictation. Awaiting one voiceover round before shaping."
+    },
+    {
+      "date": "2026-12-18",
+      "change": "Captured eight voiceover answers and compared four routing approaches against eight examples. No implementation selected."
     }
   ],
-  "closure": null
+  "closure": null,
+  "question_rounds": {
+    "focus": "Recurring work and attention",
+    "per_round": 8,
+    "planned_rounds": 1,
+    "status": "complete",
+    "rounds": [
+      {
+        "round": 1,
+        "theme": "Goals and roles across Planboard",
+        "source": "qa-round-1",
+        "questions": [
+          {
+            "n": 1,
+            "question": "When you go to Reference intentionally, what are you actually trying to accomplish?",
+            "answer": "Rarely browse it. Usually follow a link to standing information.",
+            "effect": "Prioritize linked guidance and accurate counts."
+          },
+          {
+            "n": 2,
+            "question": "Walk me through your ideal experience of the daily audit, from waking up through finishing whatever it requires of you.",
+            "answer": "Inspect or change the parent definition, read the latest or older instances, chat, leave notes and start work. Recognize the source on daily plans and tasks.",
+            "effect": "Make routines, runs and their visual identity first class."
+          },
+          {
+            "n": 3,
+            "question": "How do you think about the identity of recurring work over time?",
+            "answer": "Usually ongoing from a start date. Some stop or end on a date. A major change might introduce a new identity.",
+            "effect": "Keep ending optional and distinguish a completed run from a stopped routine."
+          },
+          {
+            "n": 4,
+            "question": "What should happen when a recurring activity discovers something that requires work?",
+            "answer": "End reports with explicit findings and recommendations that I can launch or a planner can collect.",
+            "effect": "Distinguish findings from proposed actions."
+          },
+          {
+            "n": 5,
+            "question": "How much of the machinery behind your planning system do you actually want to see?",
+            "answer": "Everything should be inspectable. Surface relevant findings together so I can act or deliberately disregard them.",
+            "effect": "Prevent accidental omission without surfacing every input."
+          },
+          {
+            "n": 6,
+            "question": "What recurring activities would you want the system to accommodate beyond the examples we have discussed?",
+            "answer": "Consider five to ten possibilities alongside the current examples.",
+            "effect": "Test eight example routines."
+          },
+          {
+            "n": 7,
+            "question": "When you return to historical material, what kinds of questions are you trying to answer?",
+            "answer": "Read for understanding, look something up or check for past occurrences.",
+            "effect": "Preserve readable reports and history."
+          },
+          {
+            "n": 8,
+            "question": "Imagine we fix this properly across Planboard. How would you describe the different places you go to understand your work?",
+            "answer": "Today can be a historical morning summary and may go away. Needs you is where I accept or ignore suggestions. Activity and Tasks show the wider picture.",
+            "effect": "Route suggestions directly to Needs you and leave the future of Today open."
+          }
+        ]
+      }
+    ]
+  }
 }
