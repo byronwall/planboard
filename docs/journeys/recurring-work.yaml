@@ -122,12 +122,16 @@ surfaces:
     - steps.ts
   history:
     title: Routines
-    summary: Definition · Run history · Instruction changes
+    summary: Definition · Waiting on you · Instruction changes · Reports
     group: read
     controls:
     - Definition
-    - Run history
+    - Latest report
+    - Waiting on you
+    - Open Needs you
     - Instruction changes
+    - Reports
+    - Show older
     files:
     - public/routines.js
     - routines.ts
@@ -135,12 +139,12 @@ surfaces:
     - public/layout.js
   edit:
     title: Instruction change
-    summary: Approve edit · Decline · First run using this edit
+    summary: Approve edit · Decline · First report using it
     group: read
     controls:
     - Approve edit
     - Decline
-    - First run using this edit
+    - First report using it
     files:
     - public/routines.js
     - routines.ts
@@ -195,6 +199,9 @@ transitions:
   to: history
   label: Routines
 - from: history
+  to: decision
+  label: a dated occurrence under Waiting on you
+- from: history
   to: doc
   label: a dated run
 - from: decision
@@ -205,7 +212,7 @@ transitions:
   label: the proposal under Instruction changes
 - from: edit
   to: doc
-  label: First run using this edit
+  label: First report using it
 scenarios:
 - id: delivery
   title: Catch a missed morning
@@ -452,7 +459,7 @@ scenarios:
       verbs:
       - Click
       do: Dashboard audit
-      see: Dated runs including Monday.
+      see: Dated rows under Reports including Monday.
       p: 0.95
       why: Visible control uses the reader’s words.
     - at: doc
@@ -520,7 +527,7 @@ scenarios:
       verbs:
       - Click
       do: Routines
-      see: Daily planning and run history after Wednesday.
+      see: Daily planning, Instruction changes and Reports after Wednesday.
       p: 0.85
       why: Sidebar control.
       via:
@@ -535,7 +542,7 @@ scenarios:
     - at: doc
       verbs:
       - Click
-      do: First run using this edit
+      do: First report using it
       see: Wednesday’s report and revision.
       p: 0.95
       why: Direct link.

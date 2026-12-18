@@ -3772,6 +3772,13 @@ document.querySelector("#open-routines").addEventListener("click", () => showLib
 installRoutineActions(showNotice, async () => {
   await Promise.all([refreshFromMarkdown(new Set([state.selectedPath || ""])), refreshNeeds(updateNeedsCount), loadSteps(true)]);
   if (peekDialog?.open) peekDocument(peekDialog.dataset.path, peekDialog.dataset.anchor);
+}, { show: showTip, hide: hideTip });
+// A routine's waiting decision opens in Needs you without a reload.
+document.addEventListener("click", (event) => {
+  const link = event.target.closest?.("a[data-needs-stream]");
+  if (!link || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  event.preventDefault();
+  showNeeds(link.dataset.needsStream);
 });
 elements.referenceButton.addEventListener("click", () => showLibrary("reference"));
 elements.setupButton.addEventListener("click", showSetup);

@@ -6,7 +6,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { applyEdit, decideRoutine, proposeEdit, publishRun, routineCatalog } from "./routines.ts";
 import { listNotes, closeNote } from "./steps.ts";
-import { inReference, recommendationRows, setRoutines, totals, taskOrigins } from "./public/routines.js";
+import { waitingSection, inReference, recommendationRows, setRoutines, totals, taskOrigins } from "./public/routines.js";
 import { routineIndex, routineRecords, routineReport, taskFile } from "./public/layout.js";
 import { parseChunks } from "./server.ts";
 import { outboundFields } from "./outbound.ts";
@@ -33,6 +33,21 @@ async function setup(t) {
   const cli = (args, body?) => execFileSync(process.execPath,["--experimental-strip-types","cli.ts",...args],{env:{...process.env,PLANNING_ROOT:root},input:JSON.stringify(body),encoding:"utf8"});
   return {root,read,put,files,catalog,register,cli};
 }
+
+test("repeated recommendations keep a separate Needs you link even within one minute", () => {
+  const items = Array.from({length:45}, (_,i) => ({
+    key:"delivery:run-"+i+":retry", run:"run-"+i, id:"retry", published:"2026-10-21T08:00:00Z", title:"Investigate retries"
+  }));
+  const routine = {id:"delivery"};
+  const compact = waitingSection(routine, items);
+  assert.match(compact, /Show 41 more/);
+  const key = compact.match(/data-rt-more="([^"]+)"/)?.[1];
+  const full = waitingSection(routine, items, new Set([key]));
+  for (const item of items) {
+    assert.ok(full.includes("stream=" + encodeURIComponent("routine:" + item.key)));
+    assert.ok(full.includes(item.run + " / retry"));
+  }
+});
 
 test("routine recommendations reconcile 45 distinct occurrences and independent producer IDs",async t => {
   const {root,register,catalog,cli,files} = await setup(t);

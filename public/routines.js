@@ -3,10 +3,14 @@ import { formatDateTime, localTodayKey } from "./dates.js";
 import { notesFolder, taskFile } from "./layout.js";
 import { openNotePopover } from "./note-popover.js";
 import { pageAction } from "./shortcuts.js";
+import { glyph } from "./icons.js";
 
 let catalog = [], tasks = [];
 const owners = new Map(), reports = new Map();
 const date = value => Number.isFinite(Date.parse(value)) ? formatDateTime(value, "en-US", {dateStyle:"medium", timeStyle:"short"}) : "Date unknown";
+const valid = value => Number.isFinite(Date.parse(value));
+const short = value => valid(value) ? formatDateTime(value, "en-US", {month:"short", day:"numeric", timeZone:value.length === 10 ? "UTC" : undefined}) : "Date unknown";
+const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const link = (path, title, anchor = "") => `<a class="rt-link markdown-document-link" href="${esc(documentHref(path,anchor))}" data-document-path="${esc(path)}" data-document-anchor="${esc(anchor)}">${esc(title)}</a>`;
 const open = a => !a.receipt || a.receipt.retry || a.receipt.broken;
 const actions = r => [...r.runs.flatMap(run => run.items), ...r.edits];
@@ -65,24 +69,70 @@ export function sourceLabel(a) {
   return [routineFor(a.routine)?.title, date(a.published), a.run].filter(Boolean).join(" · ");
 }
 
-function editText(edit) {
-  return `<div class="rt-change"><b>${esc(edit.prompt)} · Current when proposed</b><pre>${esc(edit.before)}</pre><b>Proposed replacement</b><pre>${esc(edit.after)}</pre></div>`;
+// A prompt is short prose, so show every line once: kept, removed or added. That is both complete versions.
+function lineDiff(before, after) {
+  const a = before.split("\n"), b = after.split("\n");
+  if (a.length * b.length > 250000) return [...a.map(t => ["-", t]), ...b.map(t => ["+", t])];
+  const dp = Array.from({length: a.length + 1}, () => new Int32Array(b.length + 1));
+  for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) dp[i][j] = a[i] === b[j] ? dp[i + 1][j + 1] + 1 : Math.max(dp[i + 1][j], dp[i][j + 1]);
+  const out = [];
+  let i = 0, j = 0;
+  while (i < a.length && j < b.length) {
+    if (a[i] === b[j]) { out.push([" ", a[i]]); i++; j++; }
+    else if (dp[i + 1][j] >= dp[i][j + 1]) out.push(["-", a[i++]]);
+    else out.push(["+", b[j++]]);
+  }
+  while (i < a.length) out.push(["-", a[i++]]);
+  while (j < b.length) out.push(["+", b[j++]]);
+  return out;
 }
 
-export function decisionPanel(a) {
+function editText(edit) {
+  const lines = lineDiff(edit.before, edit.after);
+  const added = lines.filter(l => l[0] === "+").length, removed = lines.filter(l => l[0] === "-").length;
+  return `<div class="rt-change"><div class="rt-change-head"><span>Prompt <code>${esc(edit.prompt)}</code></span><span class="rt-change-n"><b class="is-add">+${added}</b> <b class="is-del">−${removed}</b></span><span class="rt-change-note">against the version current when proposed</span></div>
+    <div class="rt-diff">${lines.map(([op, text]) => `<div class="rt-diff-line" data-op="${op === "+" ? "add" : op === "-" ? "del" : "same"}"><i aria-hidden="true">${op === " " ? "" : op === "+" ? "+" : "−"}</i><span>${esc(text) || "&nbsp;"}</span></div>`).join("")}</div></div>`;
+}
+
+// One reading of where an occurrence stands, shared by the routine page, its report and Needs you.
+function itemState(a) {
+  const c = a.receipt;
+  if (!c) return a.edit?.stale ? {key:"warn", icon:"triangle-alert", label:"Base changed"} : {key:"open", icon:"circle-dot", label:a.edit ? "Waiting for your review" : "Waiting on you"};
+  if (c.broken) return {key:"error", icon:"circle-alert", label:c.status};
+  if (c.retry) return {key:"warn", icon:"triangle-alert", label:c.status};
+  if (c.decision === "disregard") return {key:"closed", icon:"circle-x", label:a.edit ? "Declined" : c.status};
+  if (a.edit) return a.edit.applied ? {key:"done", icon:"circle-check", label:"Applied"} : {key:"wait", icon:"hourglass", label:"Approved · not applied yet"};
+  return c.status === "Picked up" ? {key:"done", icon:"circle-check", label:c.status} : {key:"wait", icon:"hourglass", label:c.status};
+}
+const stateMark = (s, text = s.label) => `<span class="rt-state" data-state="${s.key}">${glyph(s.icon, "rt-glyph")}<span>${esc(text)}</span></span>`;
+
+// Approval, application and first use are three separate facts; show which ones are proven.
+function editProgress(a) {
+  const c = a.receipt, e = a.edit, approved = c?.decision === "queue" && !c.retry && !c.broken;
+  const step = (done, label, detail) => `<li data-done="${done}">${glyph(done ? "circle-check" : "circle-dashed", "rt-glyph")}<span><b>${label}</b>${detail ? ` · ${detail}` : ""}</span></li>`;
+  return `<ol class="rt-progress" aria-label="Instruction change progress">
+    ${step(approved, "Approved", approved ? esc(date(c.at)) : "")}
+    ${step(!!e.applied, "Applied to the prompt", e.applied ? esc(date(e.applied)) : approved ? "waiting for the agent" : "")}
+    ${step(!!e.firstRun, "First report using it", e.firstRun ? link(e.firstRun, short(reportFor(e.firstRun)?.published || "")) : e.applied ? "no report has declared it yet" : "")}
+  </ol>`;
+}
+
+export function decisionPanel(a, {hint = false} = {}) {
   const c = a.receipt;
   const button = (action, label, primary = false) => `<button type="button" class="rt-btn${primary ? " is-primary" : ""}" data-rt-action="${action}">${label}</button>`;
   const target = c?.task || a.task;
   const choices = c || a.edit ? [] : tasks.filter(t => ["active","open","waiting"].includes(t.status));
-  const select = `<select aria-label="Destination task" class="rt-select"><option value="">Unassigned</option>${choices.map(t => `<option value="${esc(t.id)}"${target === t.id ? " selected" : ""}>${esc(t.id + " · " + t.title)}</option>`).join("")}</select>`;
+  const select = `<label class="rt-dest"><span>To</span><select aria-label="Destination task" class="rt-select"><option value="">Unassigned</option>${choices.map(t => `<option value="${esc(t.id)}"${target === t.id ? " selected" : ""}>${esc(t.id + " · " + t.title)}</option>`).join("")}</select></label>`;
   const assigned = c?.task && tasks.find(t => t.id === c.task);
-  const status = c && (a.edit && c.decision === "disregard" ? "Declined" : c.status);
   const edit = a.edit;
+  const decided = c ? `${stateMark(itemState(a))}${assigned ? link(taskFile(c.task), assigned.title) : c.task ? link(taskFile(c.task), c.task) : ""}${c.note ? link(c.note,"Open note") : ""}${c.retry ? button("queue","Retry",true) : ""}` : "";
+  const open = c ? "" : edit?.stale ? `${stateMark(itemState(a), "Base changed · request a fresh proposal")}${button("disregard","Decline")}` :
+    `${edit ? "" : select}${button("queue", edit ? "Approve edit" : "Queue work", true)}${button("disregard", edit ? "Decline" : "Disregard")}`;
+  const feedback = edit ? "" : `<span class="rt-feedback-slot">${button("feedback","Give feedback")}</span>`;
+  const note = !hint || c || edit ? "" : `<p class="rt-hint">Reading and feedback leave this open. Disregard closes only this occurrence.</p>`;
   return `<div class="rt-controls" data-rt-key="${esc(a.key)}" data-digest="${esc(a.digest)}">
-    ${c ? `<strong>${esc(status)}</strong>${assigned ? link(taskFile(c.task), assigned.title) : ""}${c.note ? link(c.note,"Open note") : ""}${c.retry ? button("queue","Retry",true) : ""}` :
-    `${edit ? "" : select}${edit?.stale ? "Base changed · request a fresh proposal" : button("queue", edit ? "Approve edit" : "Queue work",true)}${button("disregard",edit ? "Decline" : "Disregard")}`}
-    ${edit ? edit.applied ? `Applied ${date(edit.applied)} · ${edit.firstRun ? link(edit.firstRun,"First run using this edit") : "No verified run yet"}` : c?.decision === "queue" ? "Application unverified" : "" :
-      button("feedback","Give feedback") + (a.feedback.length ? `<details><summary>Feedback (${a.feedback.length})</summary>${a.feedback.map(t => `<p>${esc(t)}</p>`).join("")}</details>` : "")}
+    <div class="rt-actions">${decided || open}${feedback}</div>${note}
+    ${edit ? editProgress(a) : a.feedback.length ? `<details class="rt-feedback"><summary>Feedback <span>${a.feedback.length}</span></summary>${a.feedback.map(t => `<p>${esc(t)}</p>`).join("")}</details>` : ""}
   </div>`;
 }
 
@@ -90,7 +140,7 @@ export function recommendationDetail(s) {
   const a = s.recommendation;
   return `<header class="nv-detail-head"><h2>${esc(a.title)}</h2>
     <div class="nv-line">${link(a.path,a.digest ? sourceLabel(a) : s.recap,a.anchor)}</div></header>
-    <div class="nv-body">${a.digest ? `<div class="markdown">${renderMarkdown(a.evidence,a.path)}</div>${a.edit ? editText(a.edit) : ""}${decisionPanel(a)}` : "Check the publication record against the original report."}<div class="nv-inline" hidden></div></div>`;
+    <div class="nv-body">${a.digest ? `${decisionPanel(a, {hint:true})}<div class="markdown">${renderMarkdown(a.evidence,a.path)}</div>${a.edit ? editText(a.edit) : ""}` : "Check the publication record against the original report."}<div class="nv-inline" hidden></div></div>`;
 }
 
 export function sectionDecision(path, anchor) {
@@ -100,11 +150,20 @@ export function sectionDecision(path, anchor) {
 
 export function taskOrigins(id) {
   const items = catalog.flatMap(actions).filter(a => a.receipt?.task === id);
-  return items.length ? `<section class="rt-origins"><strong>From routines</strong>${items.map(a => `<div>${link(a.path,a.title,a.anchor)} · ${esc(sourceLabel(a))} · ${esc(a.receipt.status)}</div>`).join("")}</section>` : "";
+  return items.length ? `<section class="rt-origins"><h3 class="rt-label">From routines <span>${items.length}</span></h3>${items.map(a => `<div class="rt-origin">${stateMark(itemState(a))}${link(a.path,a.title,a.anchor)}<small>${esc(sourceLabel(a))}</small></div>`).join("")}</section>` : "";
 }
 
 export function routineOwner(path) {
   return owners.get(path);
+}
+
+function runState(run) {
+  if (run.error) return {key:"error", icon:"circle-alert", label:run.error};
+  if (run.history) return {key:"history", icon:"history", label:"History only"};
+  if (!run.items.length) return {key:"quiet", icon:"minus", label:"No recommendations"};
+  const waiting = run.items.filter(open);
+  if (waiting.some(a => a.receipt?.broken)) return {key:"error", icon:"circle-alert", label:`${waiting.length} of ${run.items.length} need repair or a decision`};
+  return waiting.length ? {key:"open", icon:"circle-dot", label:`${waiting.length} of ${run.items.length} waiting`} : {key:"done", icon:"circle-check", label:`${plural(run.items.length, "recommendation")} decided`};
 }
 
 export function reportHeader(path) {
@@ -112,10 +171,11 @@ export function reportHeader(path) {
   if (!run) return "";
   const owner = routineOwner(path);
   const change = owner.edits.find(a => a.edit.firstRun === path);
-  return `<div class="rt-meta"><a class="rt-link" href="?view=routines&routine=${owner.id}">${esc(owner.title)}</a> · ${date(run.published)} · ${esc(run.error || (run.history ? "History only" : run.expected.length + " recommendations"))} · Revision ${esc(run.revision || "unknown")}${change ? ` · <a class="rt-link" href="?view=routines&routine=${owner.id}&edit=${change.digest}">Approved edit</a>` : ""}</div>`;
+  const revision = run.revision ? `<span data-tip="${esc(run.revision)}">Revision ${esc(run.revision.slice(0, 7))}</span>` : "";
+  return `<div class="rt-meta"><a class="rt-link" href="?view=routines&routine=${esc(owner.id)}">${esc(owner.title)}</a><span>${esc(date(run.published))}</span>${stateMark(runState(run))}${revision}${change ? `<a class="rt-link" href="?view=routines&routine=${esc(owner.id)}&edit=${change.digest}">First report after an approved edit</a>` : ""}</div>`;
 }
 
-export function installRoutineActions(notify, refresh) {
+export function installRoutineActions(notify, refresh, tips = {}) {
   window.addEventListener("keydown", event => {
     const row = document.querySelector(".rt-page [aria-selected=true]");
     if (!row || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey ||
@@ -125,13 +185,32 @@ export function installRoutineActions(notify, refresh) {
     event.preventDefault();
     (action === "next" ? row.nextElementSibling : row.previousElementSibling)?.focus();
   });
+  if (tips.show) {
+    document.addEventListener("pointerover", event => {
+      if (!event.target.closest?.(".rt-page, .rt-meta")) return;
+      const target = event.target.closest("[data-tip]");
+      if (target) tips.show(target); else tips.hide();
+    });
+  }
   document.addEventListener("click", async e => {
+    const more = e.target.closest("[data-rt-more]");
+    if (more) {
+      const key = more.dataset.rtMore;
+      expanded.has(key) ? expanded.delete(key) : expanded.add(key);
+      const host = more.closest(".rt-inspector");
+      if (host) {
+        const keyboard = more.matches(":focus-visible");
+        renderInspector(host, routineFor(host.dataset.routine));
+        if (keyboard) host.querySelector(`[data-rt-more="${CSS.escape(key)}"]`)?.focus({preventScroll:true});
+      }
+      return;
+    }
     const button = e.target.closest("[data-rt-action]");
     if (!button) return;
     const panel = button.closest("[data-rt-key]");
     const action = button.dataset.rtAction;
     async function submit(text) {
-      button.disabled = true;
+      for (const b of panel.querySelectorAll("button")) b.disabled = true;
       try {
         const response = await fetch("/api/routines/decision", {method:"POST", headers:{"Content-Type":"application/json"},
           body:JSON.stringify({key:panel.dataset.rtKey,digest:panel.dataset.digest,action,text,task:panel.querySelector("select")?.value})});
@@ -139,33 +218,147 @@ export function installRoutineActions(notify, refresh) {
         if (!response.ok) throw new Error(result.error);
         notify(result.status);
         await refresh();
-      } finally { button.disabled = false; }
+      } finally { for (const b of panel.querySelectorAll("button")) b.disabled = false; }
     }
-    if (action === "feedback") return openNotePopover(button,{heading:"Routine feedback",detail:"Leaves this decision unchanged",required:true,placeholder:"What should change in future runs?",notify,save:submit});
+    if (action === "feedback") return openNotePopover(button,{heading:"Routine feedback",detail:"Leaves this decision open",required:true,placeholder:"What should change in future runs?",notify,save:submit});
     await submit().catch(error => notify(error.message,true));
   });
 }
 
+const expanded = new Set(), openEdits = new Set();
+const SHOWN = 8;
+const lifecycle = r => r.end && r.end < localTodayKey() ? "stopped" : r.start && r.start > localTodayKey() ? "upcoming" : "active";
+
+// A missing report or an unconfirmed trigger never reads as fine: no expectation means unknown, not ok.
 function coverage(r) {
-  if (r.expected && !r.runs.some(run => run.run === r.expected)) return `Expected ${r.expected} · unconfirmed`;
-  return r.expected ? (r.runs.find(run => run.run === r.expected)?.error || "Expected run recorded") : "Schedule coverage unknown";
+  if (!r.expected) return {key:"unknown", icon:"circle-help", label:"Schedule coverage unknown", detail:"No expected run is declared, so a missed trigger cannot show here"};
+  const run = r.runs.find(x => x.run === r.expected);
+  if (!run) return {key:"warn", icon:"clock", label:`Expected ${r.expected} · unconfirmed`, detail:"No report with that run ID has been published"};
+  if (run.error) return {key:"error", icon:"circle-alert", label:`Expected ${r.expected} · ${run.error}`};
+  return {key:"ok", icon:"calendar-clock", label:`Expected ${r.expected} · published ${short(run.published)}`};
+}
+
+function summary(r) {
+  const waiting = actions(r).filter(open);
+  const errors = [...r.errors.map(message => ({message})),
+    ...r.runs.filter(run => run.error).map(run => ({message:run.error, run})),
+    ...actions(r).filter(a => a.receipt?.broken).map(a => ({message:a.receipt.status, item:a}))];
+  const cover = coverage(r);
+  const mark = errors.length ? {key:"error", icon:"circle-alert", tip:plural(errors.length, "delivery error")} :
+    cover.key === "warn" ? {key:"warn", icon:"clock", tip:cover.label} :
+    lifecycle(r) === "stopped" ? {key:"quiet", icon:"circle-pause", tip:"Stopped " + r.end} :
+    lifecycle(r) === "upcoming" ? {key:"quiet", icon:"calendar", tip:"Starts " + r.start} :
+    {key:"quiet", icon:"calendar-clock", tip:cover.label};
+  return {waiting, errors, cover, mark};
+}
+
+const needsLink = (a, text) => `<a class="rt-link" href="?view=needs&stream=${encodeURIComponent("routine:" + a.key)}" data-needs-stream="routine:${esc(a.key)}">${esc(text)}</a>`;
+
+// Repeated wording stays one decision per occurrence; group them so a repeat reads as a repeat.
+export function waitingSection(r, waiting, expandedKeys = expanded) {
+  if (!waiting.length) return `<section class="rt-section"><h3 class="rt-label">Waiting on you <span>0</span></h3><p class="rt-none">No pending recommendations.</p></section>`;
+  const groups = new Map();
+  for (const a of [...waiting].sort((x,y) => (Date.parse(y.published) || 0) - (Date.parse(x.published) || 0))) {
+    const key = a.edit ? a.key : "title:" + a.title;
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(a);
+  }
+  const list = [...groups.values()], id = r.id + ":waiting", all = expandedKeys.has(id);
+  const row = items => {
+    const [first] = items, key = "dates:" + first.key, showAll = expandedKeys.has(key);
+    const counts = new Map();
+    for (const item of items) {
+      for (const label of [short(item.published), date(item.published)]) counts.set(label, (counts.get(label) || 0) + 1);
+    }
+    const dates = (showAll ? items : items.slice(0, 4)).map(a => {
+      const day = short(a.published), time = date(a.published);
+      const label = counts.get(day) === 1 ? day : counts.get(time) === 1 ? time : `${time} · ${a.run} / ${a.id}`;
+      return needsLink(a, label);
+    }).join(", ");
+    const more = items.length > 4 ? ` <button type="button" class="rt-more" aria-expanded="${showAll}" data-rt-more="${esc(key)}">${showAll ? "Show fewer" : `Show ${items.length - 4} more`}</button>` : "";
+    return `<div class="rt-wait">${glyph(itemState(first).icon, "rt-glyph")}<span class="rt-wait-text">${needsLink(first, first.title)}<small>${dates}${more}${first.edit ? " · instruction change" : ""}</small></span><span class="rt-wait-n" data-state="${itemState(first).key}">${items.length > 1 ? "×" + items.length : ""}</span></div>`;
+  };
+  return `<section class="rt-section"><h3 class="rt-label">Waiting on you <span>${waiting.length}</span><a class="rt-link rt-label-link" href="?view=needs" data-needs-stream="">Open Needs you</a></h3>
+    ${(all ? list : list.slice(0, SHOWN)).map(row).join("")}
+    ${list.length > SHOWN ? `<button type="button" class="rt-more" data-rt-more="${esc(id)}">${all ? "Show fewer" : `Show ${list.length - SHOWN} more`}</button>` : ""}</section>`;
+}
+
+function editsSection(r) {
+  if (!r.edits.length) return "";
+  const want = new URL(location.href).searchParams.get("edit");
+  return `<section class="rt-section"><h3 class="rt-label">Instruction changes <span>${r.edits.length}</span></h3>${r.edits.map(a => {
+    const s = itemState(a), isOpen = want === a.digest || openEdits.has(a.digest);
+    return `<details class="rt-edit" data-edit="${esc(a.digest)}"${isOpen ? " open" : ""}><summary>${glyph("chevron-right", "rt-chevron")}<span class="rt-edit-title"><b>${esc(a.edit.prompt)}</b> proposed ${esc(short(a.published))}</span>${stateMark(s)}</summary>
+      <div class="rt-edit-body"><div class="markdown rt-rationale">${renderMarkdown(a.evidence, r.path)}</div>${editText(a.edit)}${decisionPanel(a)}</div></details>`;
+  }).join("")}</section>`;
+}
+
+const strip = runs => {
+  const shown = runs.slice(0, 120).reverse();
+  return `<div class="rt-strip" aria-label="Reports, oldest to newest">${shown.map(run => {
+    const s = runState(run);
+    return `<a class="rt-cell markdown-document-link" data-state="${s.key}" href="${esc(documentHref(run.path, ""))}" data-document-path="${esc(run.path)}" data-document-anchor="" data-tip="${esc(short(run.published) + " · " + s.label)}" aria-label="${esc(short(run.published) + " · " + s.label)}"></a>`;
+  }).join("")}</div><div class="rt-strip-ends"><span>${esc(short(shown[0]?.published))}${runs.length > shown.length ? ` · last ${shown.length}` : ""}</span><span>${esc(short(runs[0]?.published))}</span></div>`;
+};
+
+function runRow(r, run) {
+  const s = runState(run);
+  const title = run.title.startsWith(r.title + " · ") ? run.title.slice(r.title.length + 3) : run.title;
+  // A title that only repeats the date says nothing the date column doesn't.
+  const sameAsDate = valid(run.published) && title === formatDateTime(run.published, "en-US", {month:"long", day:"numeric"});
+  const detail = run.items.length ? run.items.map(a => a.title).join(" · ") : sameAsDate ? "" : title;
+  const day = valid(run.published) ? formatDateTime(run.published, "en-US", {weekday:"short"}) : "";
+  return `<a class="rt-run markdown-document-link" href="${esc(documentHref(run.path, ""))}" data-document-path="${esc(run.path)}" data-document-anchor="" data-tip="${esc(date(run.published))}"><span class="rt-run-day"><b>${esc(short(run.published))}</b>${esc(day)}</span><span class="rt-run-text">${esc(detail)}</span>${stateMark(s)}</a>`;
+}
+
+function historySection(r) {
+  const runs = r.runs, id = r.id + ":history", all = expanded.has(id);
+  if (!runs.length) return `<section class="rt-section"><h3 class="rt-label">Reports <span>0</span></h3><p class="rt-none">No reports yet. The first published report appears here.</p></section>`;
+  const historyOnly = runs.filter(run => run.history && !run.error).length, failed = runs.filter(run => run.error).length;
+  const hint = [historyOnly && `${historyOnly} history only`, failed && `<b class="is-error">${plural(failed, "error")}</b>`].filter(Boolean).join(" · ");
+  const shown = all ? runs : runs.slice(0, SHOWN);
+  let month = "";
+  const rows = shown.map(run => {
+    const m = valid(run.published) ? formatDateTime(run.published, "en-US", {month:"long", year:"numeric"}) : "Date unknown";
+    const head = m !== month ? `<h4 class="rt-month">${esc(m)}</h4>` : "";
+    month = m;
+    return head + runRow(r, run);
+  }).join("");
+  return `<section class="rt-section"><h3 class="rt-label">Reports <span>${runs.length}</span>${hint ? `<span class="rt-label-hint">${hint}</span>` : ""}</h3>
+    ${runs.length > SHOWN ? strip(runs) : ""}<div class="rt-runs">${rows}</div>
+    ${runs.length > SHOWN ? `<button type="button" class="rt-more" data-rt-more="${esc(id)}">${all ? "Show fewer" : `Show ${runs.length - SHOWN} older`}</button>` : ""}</section>`;
+}
+
+function renderInspector(host, r) {
+  const {waiting, errors, cover} = summary(r);
+  const latest = r.runs[0];
+  const facts = [r.trigger || "No trigger", r.start && (lifecycle(r) === "upcoming" ? "Starts " : "Since ") + short(r.start), r.end && (lifecycle(r) === "stopped" ? "Stopped " : "Through ") + short(r.end), plural(r.runs.length, "report")].filter(Boolean);
+  const errorRows = errors.map(e => `<div class="rt-signal" data-state="error">${glyph("circle-alert", "rt-glyph")}<span>${e.run ? `${link(e.run.path, short(e.run.published))} · ` : e.item ? `${needsLink(e.item, e.item.title)} · ` : ""}${esc(e.message)}</span></div>`).join("");
+  host.dataset.routine = r.id;
+  host.innerHTML = `<header class="rt-head"><div class="rt-head-line"><h2>${esc(r.title)}</h2><span class="rt-head-tools">${link(r.path, "Definition")}${r.prompt ? `<a class="rt-link" href="?view=setup&tab=prompts&item=${encodeURIComponent(r.prompt)}">Setup prompt</a>` : ""}</span></div>
+      <div class="rt-facts">${facts.map(f => `<span>${esc(f)}</span>`).join("")}${latest && !latest.error ? `<span>${link(latest.path, "Latest report · " + short(latest.published))}</span>` : ""}</div></header>
+    <div class="rt-signals"><div class="rt-signal" data-state="${cover.key}"${cover.detail ? ` data-tip="${esc(cover.detail)}"` : ""}>${glyph(cover.icon, "rt-glyph")}<span>${esc(cover.label)}</span></div>${errorRows}</div>
+    ${waitingSection(r, waiting)}${editsSection(r)}${historySection(r)}`;
+  for (const d of host.querySelectorAll("details[data-edit]")) d.addEventListener("toggle", () => d.open ? openEdits.add(d.dataset.edit) : openEdits.delete(d.dataset.edit));
 }
 
 export function renderRoutines(root) {
   const selected = currentRoutine();
   if (!selected) {
-    root.innerHTML = '<div class="rt-empty">No routines yet. Register a routine in its reference folder to start collecting reports.</div>';
+    root.innerHTML = `<div class="rt-empty"><b>No routines yet</b><p>A routine is a folder under <code>reference/</code> whose README declares <code>routine:</code> and a trigger. Its published reports and decisions collect here.</p></div>`;
     return;
   }
-  const ordered = catalog;
-  root.innerHTML = `<div class="rt-page"><div class="rt-list" role="listbox" aria-label="Routines">${ordered.map(r => {
-    const pending = actions(r).filter(open).length;
+  const previous = root.querySelector(".rt-inspector");
+  const keep = previous?.dataset.routine === selected.id ? previous.scrollTop : 0;
+  const listTop = root.querySelector(".rt-list")?.scrollTop || 0;
+  root.innerHTML = `<div class="rt-page"><div class="rt-list" role="listbox" aria-label="Routines">${catalog.map(r => {
+    const {waiting, mark} = summary(r);
     const last = r.runs[0];
-    const status = r.end && r.end < localTodayKey() ? "Stopped" : r.start && r.start > localTodayKey() ? "Upcoming" : r.trigger;
-    return `<button role="option" class="rt-row" aria-selected="${selected === r}" tabindex="${selected === r ? 0 : -1}" data-routine="${r.id}"><b>${esc(r.title)}</b><span>${pending ? pending + " pending" : "—"}</span><small>${esc(status || "No trigger")} · ${last ? date(last.published) : "No runs"}</small></button>`;
-  }).join("")}</div><section class="rt-inspector"></section></div>`;
+    return `<button type="button" role="option" class="rt-row" aria-selected="${selected === r}" tabindex="${selected === r ? 0 : -1}" data-routine="${esc(r.id)}"><span class="rt-row-mark" data-state="${mark.key}" data-tip="${esc(mark.tip)}">${glyph(mark.icon, "rt-glyph")}</span><span class="rt-row-text"><b>${esc(r.title)}</b><small>${esc(r.trigger || "No trigger")} · ${last ? "last " + esc(short(last.published)) : "no reports"}</small></span><span class="rt-row-n"${waiting.length ? " data-waiting" : ""} data-tip="${waiting.length ? esc(plural(waiting.length, "decision") + " waiting on you") : "Nothing waiting"}">${waiting.length || "–"}</span></button>`;
+  }).join("")}</div><section class="rt-inspector" aria-live="polite"></section></div>`;
   const inspector = root.querySelector(".rt-inspector");
   const rows = [...root.querySelectorAll("[data-routine]")];
+  root.querySelector(".rt-list").scrollTop = listTop;
   function choose(r, change) {
     for (const row of rows) {
       const active = r.id === row.dataset.routine;
@@ -173,16 +366,14 @@ export function renderRoutines(root) {
       row.setAttribute("aria-selected",String(active));
     }
     if (change) history.replaceState(history.state,"","?view=routines&routine=" + r.id);
-    inspector.innerHTML = `<header><h2>${esc(r.title)}</h2>${link(r.path,"Definition")}${r.prompt ? '<a class="rt-link" href="?view=setup&tab=prompts&item=' + encodeURIComponent(r.prompt) + '">Setup prompt</a>' : ""}</header>
-      <p>${esc([r.trigger,r.start && "From " + r.start,r.end && "Through " + r.end].filter(Boolean).join(" · "))}</p>
-      <p>${esc(coverage(r))}</p><p>${esc(deliverySummary([r]))}</p>
-      ${r.errors.map(msg => `<p class="work-warning">${esc(msg)}</p>`).join("")}
-      <h3>Run history</h3>${r.runs.map(run => `<div class="rt-run">${link(run.path,run.title)}<small>${date(run.published)} · ${esc(run.error || (run.history ? "History only" : run.items.length ? run.items.filter(open).length + " pending of " + run.items.length : "No recommendations"))}</small></div>`).join("") || "<p>No published runs</p>"}
-      ${r.edits.length ? "<h3>Instruction changes</h3>" : ""}${r.edits.map(a => `<details${new URL(location.href).searchParams.get("edit") === a.digest ? " open" : ""}><summary>${date(a.published)} · ${esc(a.evidence)}</summary>${editText(a.edit)}${decisionPanel(a)}</details>`).join("")}`;
-    inspector.scrollTop = 0;
+    renderInspector(inspector, r);
+    inspector.scrollTop = change ? 0 : keep;
+    // A link to one instruction change lands on it, not on the top of the routine.
+    const target = !change && !keep && inspector.querySelector("details.rt-edit[open][data-edit=\"" + new URL(location.href).searchParams.get("edit") + "\"]");
+    if (target) inspector.scrollTop = target.offsetTop - inspector.querySelector(".rt-head").offsetHeight - 8;
   }
   choose(selected,false);
   for (const [i,row] of rows.entries()) {
-    row.onfocus = row.onclick = () => { if (row.tabIndex !== 0) choose(ordered[i],true); };
+    row.onfocus = row.onclick = () => { if (row.tabIndex !== 0) choose(catalog[i],true); };
   }
 }

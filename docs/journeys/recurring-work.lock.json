@@ -1,26 +1,26 @@
 {
   "map": "docs/journeys/recurring-work.yaml",
-  "stamped": "2026-12-18T15:30:52+00:00",
-  "map_hash": "90baf1fce927fdf660917f9d8992ec6a348e6d1b1994c74206d2e1ea828946c8",
-  "commit": "31c067170a55bbfd36a8d4d2567fe6ce60a0dbc9",
-  "reason": "Checked Needs you attention counts with blocked merges and independent recommendation rows.",
+  "stamped": "2026-12-18T15:55:34+00:00",
+  "map_hash": "5df5fc7d59c90312d52141f178e44a56bbab3d45c49de01c3056579964175183",
+  "commit": "cf462ebd30242d03b0c710728c9f0256892e903d",
+  "reason": "Reviewed direct links from Routines to Needs you, expanded repeats, report history and instruction reviews against the updated controls.",
   "files": {
-    "public/app.js": "d1d0aedbdb81d47d00f113c1715f4aa4537f922b3671bb0396bf70af5bc40249",
+    "public/app.js": "5338a6bf72d79e7b591a892668d9b4545bb48bf6d4df765530c6aa55cae900ef",
     "public/index.html": "1f136841f43a3896bcb9c3eac1f353af9babc5209f6b6ccc5002f3722ca05a60",
     "public/layout.js": "d3ce91da3978bb17206cdf658b19bf5a030d299611023f6e196334c58e2f79a2",
     "public/markdown.js": "da43e9949ab13074bef10446ada88f98cf368c9674c6d8975f4655323988a4cf",
-    "public/needs-you.js": "a06e25cb235ad33c588b8255a9fbd532cdde6aea6d5ff57c028b4218e0f2eb26",
+    "public/needs-you.js": "94e2f64f95b3da3ea3016838a2f1f3fc2ed905418471fd8d4f69694aa86be68c",
     "public/note-popover.js": "b7b645ef90730c05a8f5d3dd5c0d59c57ef57ed67c40b6ebabe5315b17a0c62d",
-    "public/routines.js": "426d710d182215cbe884d873c09030a7dea8878cbd2be24e1c2a63b972020b2f",
+    "public/routines.js": "ec7431fec13bf5e6bb9b9eb15f675089950aff1265e4b09893a5064afadb1ac1",
     "public/setup-page.js": "57e25bf81aa762d380624107871a7dac16f9a7c23b71f10a0424688aadd53c8b",
     "public/shortcuts.js": "3f97d8584dd1c4a7bb85a36836b6bf7538e25382f67ac78771f4b32fb7b18014",
     "public/steps-page.js": "f279b3aa7707b48868e32e76fa0ac7b4677df77cb8d8f178d88c549acde7a7be",
     "routine-cli.ts": "a84573a26c0dceeb0d78e8d1e76773b3cdbcb9da407a3cc583e8eae4aaf207d1",
     "routine-files.ts": "7b9e152e9fc0ba64cca59b8102afcd0da137ebeec5549b7be8dfb75a5dde420c",
     "routines.ts": "c568ac86e9c2f6984173fd23b44eaec02ac6c7e6f993cade615717cf4ebee6c5",
-    "server.ts": "6ce704c6d26843f7c1f7c907d532db8b4471a8530a7fa509e85d31f1ceb30b48",
+    "server.ts": "4dc80ff7fd8f77fc69bd5aa56823001d9c5903bb882a9b18b058c45ab76b2828",
     "setup.ts": "d384956f43dd934e5a576152bba62be0b84118d0bdc9d9faac1bbb5d4bf262fc",
     "steps.ts": "6b3e9a6241ba30876a4ee293eed33e102bbe5eddabb6bf6e1e91c1a9f718e022",
-    "streams.ts": "869522474fdcb0894aa74ea593694c0105a1cb1382145b540c30381b80097fb5"
+    "streams.ts": "da388d3596736cd82ba0b3c98761aa4b1ebbc2146056ced6e3081d1e63c93352"
   }
 }
