@@ -58,7 +58,7 @@ function buttons(draft, verdict) {
   const drop = `<button type="button" class="outbound-quiet" data-outbound-action="drop">Drop</button>`;
   if (status === "draft") {
     const finish = config().outbound.revise.length && draft.fields.dry_run !== "true" ? "Finish with agent" : "Send back";
-    return `<button type="button" class="outbound-primary" data-outbound-action="ready">Mark ready</button><button type="button" class="outbound-secondary" data-outbound-action="open-feedback">${finish}</button>`;
+    return `<button type="button" class="outbound-primary" data-outbound-action="ready">Mark ready</button><button type="button" class="outbound-secondary" data-outbound-action="open-feedback">${finish}</button>${drop}`;
   }
   if (status === "ready" && isManual(draft)) return `<button type="button" class="outbound-primary" data-outbound-action="copy">Copy text</button><button type="button" class="outbound-secondary" data-outbound-action="open-mark">Mark sent</button>${back}${drop}`;
   if (status === "ready") return send(verdict ? `Approve and post as ${verdict.actionLabel}` : "Approve and send") + back + drop;
@@ -189,7 +189,7 @@ export function bindOutbound(root, { notice, refresh, bodyOf }) {
         else if (result.draft.fields.status === "sent") notice(result.draft.fields.result === "dry-run" ? "Sent as a dry run; nothing left the machine." : "Sent.");
         else notice(result.draft.fields.error || "It didn't send.", true);
       } else if (action === "drop") {
-        await post("drop", { path });
+        await post("drop", { path, sha: panel.dataset.outboundSha });
         notice("Dropped.");
       }
     } catch (error) {

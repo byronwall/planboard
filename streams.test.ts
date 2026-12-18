@@ -482,10 +482,10 @@ test("open suggestions follow the current session and standalone drafts use the 
   await resolveArtifacts(root, streams, files);
   const drafts = standaloneDrafts(context.drafts, streams, now);
   assert.equal(drafts.length, 1);
-  assert.equal(drafts[0].state, "drafts");
+  assert.equal(drafts[0].state, "waiting");
   // Older than streams.days: the Outbox page still lists it, Needs you doesn't.
   assert.equal(standaloneDrafts(context.drafts, streams, (drafts[0].stoppedAt || now) + 4 * 86400000).length, 0);
-  assert.match(streamRow(drafts[0]), /support@acme.test[\s\S]*pilot group/);
+  assert.match(streamRow(drafts[0]), /Invite rollout heads-up[\s\S]*pilot group[\s\S]*Send by hand/);
   assert.doesNotMatch(streamRow(drafts[0]), /expired invitation/);
   assert.match(streamDetail(drafts[0]), /outbound-panel[\s\S]*data-outbound-action="copy"[\s\S]*expired invitation/);
   assert.doesNotMatch(streamDetail(drafts[0]), /data-needs-reply/);
@@ -527,8 +527,12 @@ test("status topics use the subject, steps follow dependencies and a draft can b
   assert.match(branch, /data-from="1" data-to="3"[^>]*>[\s\S]*?aria-label="Trace W2 to W4"/);
   assert.match(branch, /aria-current="step"[\s\S]*?aria-label="Trace W2 · Notify pilot"/);
   const [draft] = standaloneDrafts(context.drafts, [], asked, documents);
-  for (const render of [streamRow, streamDetail]) assert.match(render(draft), /Support[\s\S]*Workspace invites[\s\S]*W2 Notify pilot[\s\S]*W3 Enable flag/);
+  for (const render of [streamRow, streamDetail]) assert.match(render(draft), /Notify pilot[\s\S]*Workspace invites[\s\S]*W2 Notify pilot[\s\S]*W3 Enable flag/);
   assert.match(streamDetail(draft), /data-outbound-action="approve"/);
+  assert.match(streamRow(draft), /Ready for approval/);
+  draft.outbound.fields.status = "draft";
+  assert.match(streamRow(draft), /Needs review/);
+  assert.match(streamDetail(draft), /data-outbound-action="drop"/);
   assert.equal(draftContext(draft.outbound).after, "Nothing follows");
   draft.outbound.fields.after_send = "Watch replies";
   assert.equal(draftContext(draft.outbound, task).after, "Watch replies");

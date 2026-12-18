@@ -200,8 +200,10 @@ export async function sendBackOutbound(root: string, path: string, feedback: str
   return { started, draft: await refreshed(root, path) };
 }
 
-export async function dropOutbound(root: string, path: string) {
+export async function dropOutbound(root: string, path: string, sha: string) {
   const draft = await readDraft(root, path);
+  if (!["draft", "ready", "failed", "revise"].includes(outboundFields(draft.text).status)) throw new Error("This draft can no longer be dropped.");
+  if (sha !== outboundHash(draft.text)) throw new Error("The draft changed. Reopen it and read the new text.");
   await writeFile(draft.absolute, setOutboundFields(draft.text, { status: "dropped", approved: null }));
   return { draft: await refreshed(root, path) };
 }

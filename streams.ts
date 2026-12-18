@@ -123,8 +123,6 @@ export function streamFiles(files: { path: string; contents: string; modified: n
   return { suggestions, drafts, stepFiles };
 }
 
-// Drafts no stream names get their own group under the streams, and only recent ones: a workspace can hold
-// dozens of older drafts, which the Outbox page lists.
 type Step = { id: string; title: string; status: string; deps?: string[]; ready?: boolean; parent?: string };
 type Task = { id: string; title: string; status: string; work?: Step[] };
 
@@ -139,6 +137,7 @@ export function draftContext(draft: OutboundDraft, task?: Task) {
   };
 }
 
+// Recent drafts without a stream join the waiting list. Older drafts remain in Outbox.
 export function standaloneDrafts(drafts: OutboundDraft[], streams: { artifacts: Artifact[] }[], now = Date.now(), documents: Data["documents"] = [], root = process.cwd()) {
   const named = new Set(streams.flatMap(s => s.artifacts.flatMap(a => a.kind === "outbound" ? [a.path] : [])));
   const cutoff = streamCutoff(now);
@@ -146,7 +145,7 @@ export function standaloneDrafts(drafts: OutboundDraft[], streams: { artifacts: 
   return drafts.filter(d => !named.has(d.path) && (d.modified || 0) >= cutoff).map(draft => {
     const id = taskOfPath(draft.path), task = tasks.get(id);
     return {
-      id: "outbound:" + draft.path, state: "drafts", name: draft.fields.target || draft.title, title: draft.title,
+      id: "outbound:" + draft.path, state: "waiting", name: draft.title, title: draft.title,
       recap: draft.body.split("\n")[0] || draft.title, stoppedAt: draft.modified, outbound: draft,
       artifacts: draftPaths(draft, root), context: draftContext(draft, task), keys: [{ kind: "task", id, label: task?.title, state: task?.status }],
     };

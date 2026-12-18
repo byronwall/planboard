@@ -194,7 +194,9 @@ test("Send back keeps the feedback outside the markers; Drop and manual drafts",
   const text = await readFile(join(root, path), "utf8");
   assert.match(text, /\n## Pat's feedback, \d{4}-\d{2}-\d{2} \d{2}:\d{2}\n\nShorter, please\.\n$/);
   assert.equal(outboundHash(text), outboundHash(DRAFT.replace("status: ready", "status: revise")));
-  assert.equal((await dropOutbound(root, path)).draft.fields.status, "dropped");
+  await assert.rejects(dropOutbound(root, path, "stale"), /draft changed/);
+  assert.equal((await dropOutbound(root, path, back.draft.sha)).draft.fields.status, "dropped");
+  await assert.rejects(dropOutbound(root, path, back.draft.sha), /no longer be dropped/);
   assert.deepEqual((await listOutbound(root)).map((draft) => [draft.path, draft.title]), [[path, "Comment on ABC-1"]]);
   await writeFile(join(root, path), DRAFT.replace("send: comment", "send: manual"));
   setConfig({ outbound: { send: ["true"] } });

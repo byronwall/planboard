@@ -1290,7 +1290,7 @@ async function readStreams() {
   });
   const standalone = standaloneDrafts(drafts, result.streams, clock, documents, ROOT).sort((a, b) => b.stoppedAt - a.stoppedAt);
   await resolveArtifacts(ROOT, standalone, documents, initiatives);
-  return { ...result, reviews, drafts: standalone, draftTotal: drafts.length };
+  return { ...result, reviews, drafts: standalone };
 }
 
 // Code's normal open action accepts a worktree directory. A file must itself
@@ -1703,7 +1703,7 @@ export async function handleRequest(request: IncomingMessage, response: ServerRe
         return json(response, 200, sent);
       }
       if (action === "send-back") return json(response, 200, await sendBackOutbound(ROOT, path, String(body.feedback || "")));
-      if (action === "drop") return json(response, 200, await dropOutbound(ROOT, path));
+      if (action === "drop") return json(response, 200, await dropOutbound(ROOT, path, String(body.sha || "")));
       if (action === "mark-sent") {
         const marked = await markOutboundSent(ROOT, path, String(body.result || ""));
         await followThroughDraft(path, marked.draft.fields, `sent the ${marked.draft.fields.outbound} to ${marked.draft.fields.target} by hand`);

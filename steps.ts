@@ -175,6 +175,7 @@ function nextMove(step: Step, blockedBy: string[]): [Move, string, string?] | [n
     if (status === "ready") return ["you-decide", "approve"];
     if (status === "failed") return ["you-decide", "retry or send back"];
     if (status === "draft" && draft.fields.waits) return ["others", `waits: ${draft.fields.waits}`];
+    if (status === "draft") return ["you-decide", "needs review"];
     return ["agent", status === "revise" ? "revising" : status === "approved" ? "sending" : "drafting"];
   }
   if (step.machinery?.fields.apply) return ["you-decide", "apply a rule"];

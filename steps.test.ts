@@ -82,10 +82,17 @@ test("each open step gets one next move from its kind, status, prerequisites and
   assert.deepEqual([pr.move, pr.reason, pr.fix], ["you-act", "send by hand", undefined]);
   assert.equal(steps.find((s) => s.id === "W2")!.draft!.fields.outbound, "jira-comment");
   assert.equal(steps.find((s) => s.id === "W2")!.age, 2);
-  // A sent draft hides its step, even before the line is marked completed.
-  const sent = draft("TASK-0001 W2", "jira-comment");
-  sent.draft.fields.status = "sent";
-  assert.equal(deriveSteps([task], [sent]).some((s) => s.id === "W2"), false);
+  // Review an unblocked draft until it is sent or dropped.
+  const message = draft("TASK-0001 W2", "jira-comment");
+  message.draft.fields.status = "draft";
+  const review = () => deriveSteps([task], [message]).find(s => s.id === "W2");
+  assert.equal(review()?.move, "you-decide");
+  message.draft.fields.waits = "a reply";
+  assert.equal(review()?.move, "others");
+  message.draft.fields.status = "dropped";
+  assert.equal(review(), undefined);
+  message.draft.fields.status = "sent";
+  assert.equal(review(), undefined);
 });
 
 test("Up next adds and removes the next flag without touching kind, size or prerequisites, and sorts first", () => {

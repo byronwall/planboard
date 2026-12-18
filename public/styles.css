@@ -3704,6 +3704,8 @@ a.diagram-group-title:hover strong { color: var(--action-ink); }
 .outbound-panel .outbound-primary:focus-visible { outline: none; background: var(--action-deep); }
 .outbound-secondary:hover { border-color: #aeb8ca; background: var(--hover-field); }
 .outbound-quiet { border: 1px solid transparent; background: transparent; color: var(--muted); }
+.outbound-panel .outbound-quiet:active:enabled { background: var(--line); }
+.outbound-panel .outbound-quiet:focus-visible { outline: none; background: var(--hover-field); }
 .outbound-quiet:hover { background: var(--quiet-field); color: var(--ink); }
 .outbound-note { margin: 0; color: var(--muted); font-size: .78rem; }
 .outbound-note.is-error { color: var(--danger); }
