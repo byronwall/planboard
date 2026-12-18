@@ -4986,31 +4986,30 @@ button.strip-card-row:focus-visible, .strip-card-close:focus-visible { outline: 
 .nv-content .doc-peek-text { margin: 0; padding: 0; }
 .nv-content > .markdown-image-trigger, .nv-content > .markdown-image-trigger img { width: 100%; max-height: none; }
 .nv-inline .nv-content, .nv-inline > header { padding: 0; }
-.nv-steps { isolation: isolate; display: grid; position: relative; grid-template-columns: max-content max-content minmax(0, 1fr) auto; column-gap: 8px; --pitch: min(10px, calc(18cqw / max(1, var(--lanes)))); padding-left: calc(var(--lanes) * var(--pitch) + 14px); }
+.nv-steps { isolation: isolate; display: grid; position: relative; grid-template-columns: max-content minmax(0, 1fr) auto; column-gap: 8px; --pitch: min(10px, calc(18cqw / max(1, var(--lanes)))); padding-left: calc(var(--lanes) * var(--pitch) + 20px); }
 .nv-step { border-radius: 5px; position: relative; grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; align-items: start; padding: 6px 8px 6px 17px; color: var(--body-ink); font-size: .78rem; line-height: 18px; }
-.nv-step::before { content: ""; position: absolute; top: 11px; left: -9px; width: 8px; height: 8px; border-radius: 50%; background: var(--line-strong); }
+.nv-phase { position: absolute; z-index: 1; top: 7px; left: -17px; width: 16px; height: 16px; color: var(--muted); border-radius: 50%; }
+.nv-phase svg.nvg { display: block; width: 16px; height: 16px; stroke-width: 2.2; }
 .nv-step-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.nv-phase, .nv-after { font-size: .74rem; color: var(--muted); }
-.nv-after { max-width: 15ch; }
+.nv-after { font-size: .74rem; color: var(--muted); max-width: 15ch; }
 .nv-step.is-traced { background: var(--selected); color: var(--action-ink); }
-.nv-step.is-current .nv-phase { color: inherit; font-weight: 600; }
-.nv-step.is-current::before, .nv-step.is-active::before { background: var(--action); }
-.nv-step.is-done::before { background: var(--nv-run); }
-.nv-step.is-done :is(.nv-trace-button, .nv-phase) { color: var(--nv-run); }
+.nv-step:is(.is-current, .is-active) .nv-phase { color: var(--action); }
+.nv-step.is-current .nv-phase .nvg { stroke-width: 3; }
+.nv-step.is-done :is(.nv-trace-button, .nv-phase) { color: var(--success); }
+.nv-step.is-done .nv-phase circle { fill: currentColor; }
+.nv-step.is-done .nv-phase path { stroke: var(--paper); transform-origin: center; transform: scale(1.5); }
 .nv-trace { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0 10px; font-size: .76rem; color: var(--action-ink); }
 .nv-step.is-before { background: color-mix(in srgb, var(--success-field) 68%, var(--paper)); }
 .nv-step.is-after { background: color-mix(in srgb, var(--selected) 50%, var(--paper)); }
-.nv-step.is-before::before { background: var(--success); }
-.nv-step.is-after::before, .nv-step.is-traced::before { background: var(--action); }
 .nv-trace-button { background: transparent; padding: 0; border: none; font: inherit; font-weight: 600; color: inherit; text-align: left; align-self: start; cursor: pointer; }
 .nv-trace-button::after { content: ""; position: absolute; inset: 0 0 0 -10px; border-radius: 5px; }
 .nv-step .nv-more { position: relative; }
-.nv-step:has(.nv-trace-button[aria-pressed=true])::before { box-shadow: 0 0 0 3px var(--action-muted); }
+.nv-trace-button[aria-pressed=true] .nv-phase { box-shadow: 0 0 0 2px var(--action-muted); }
 .nv-step:has(.nv-trace-button:active) { background: var(--line); }
 @media (hover: hover) {
   .nv-trace-button:hover::after { background: rgb(49 87 213 / 7%); }
 }
-.nv-edge { position: absolute; grid-column: 1; top: 15px; right: calc(100% - 9px); width: calc((1 + var(--lane)) * var(--pitch) + 21px); height: 100%; overflow: visible; fill: none; stroke: var(--quiet-text); stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
+.nv-edge { position: absolute; grid-column: 1; top: 15px; right: calc(100% - 9px); width: calc((1 + var(--lane)) * var(--pitch) + 28px); height: 100%; overflow: visible; fill: none; stroke: var(--quiet-text); stroke-linecap: round; stroke-linejoin: round; pointer-events: none; }
 .nv-edge.is-up { transform: scaleY(-1); }
 .nv-edge.is-incoming, .nv-edge.is-outgoing { stroke-width: 2.25; stroke: var(--action); z-index: 1; }
 .nv-edge.is-incoming { stroke: var(--success); }
@@ -5019,9 +5018,9 @@ button.strip-card-row:focus-visible, .strip-card-close:focus-visible { outline: 
 .nv-edge path:last-child:focus-visible { outline: none; stroke: rgb(49 87 213 / 12%); }
 .nv-edge path:last-child { stroke: transparent; stroke-width: 9; pointer-events: stroke; cursor: pointer; }
 @container detail (max-width: 530px) {
-  .nv-steps { grid-template-columns: max-content max-content minmax(0, 1fr); }
+  .nv-steps { grid-template-columns: max-content minmax(0, 1fr); }
   .nv-step > div { grid-column: 1 / -1; grid-row: 2; }
-  .nv-after { grid-column: 3; grid-row: 1; max-width: none; }
+  .nv-after { grid-column: 2; grid-row: 1; max-width: none; }
 }
 .nv-steps .nv-more { font-size: .72rem; background: var(--hover-field); max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nv-steps .nv-more svg { vertical-align: middle; margin-right: 2px; }

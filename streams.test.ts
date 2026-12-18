@@ -76,6 +76,14 @@ test("the sample logs join titles, lineage, task, PR and issue status without se
   assert.deepEqual(parent.artifacts.map(a => a.kind).sort(), ["diagram", "image", "server"]);
   assert.match(streamDetail(parent), /src="\/api\/diagram\?path=tasks%2FTASK-0101%2Finvite-flow.draft&amp;v=\d+"/);
   assert.match(streamDetail(parent), /class="nv-strip"/);
+  const statuses = ["done", "current", "active", "next", "deferred", "unknown"];
+  const diagram = streamDetail({ ...parent, steps: statuses.map(status => ({ id: status.toUpperCase(), title: "Review invites", status, files: [] })) });
+  for (const status of statuses) {
+    assert.ok(diagram.includes(`data-tip="${status}"><svg`));
+    assert.ok(diagram.includes(`aria-label="Trace ${status.toUpperCase()} · ${status} · Review invites"`));
+    assert.ok(!diagram.includes(`>${status}</span>`));
+  }
+  assert.equal(new Set([...diagram.matchAll(/class="nv-phase"[^>]*>(.*?)<\/span>/g)].map(m => m[1])).size, statuses.length);
   assert.match(parent.question?.parts?.recommendation || "", /Update the email/);
   assert.equal(streams.find(s => s.fromPr)?.artifacts[0].kind, "outbound");
   assert.equal(parent.question?.actions[0], "Update the email");
@@ -560,7 +568,7 @@ test("status topics use the subject, steps follow dependencies and a draft can b
   assert.equal(branch.match(/After W2</g)?.length, 2);
   assert.match(branch, /data-from="1" data-to="2"[^>]*>[\s\S]*?aria-label="Trace W2 to W3"/);
   assert.match(branch, /data-from="1" data-to="3"[^>]*>[\s\S]*?aria-label="Trace W2 to W4"/);
-  assert.match(branch, /aria-current="step"[\s\S]*?aria-label="Trace W2 · Notify pilot"/);
+  assert.match(branch, /aria-current="step"[\s\S]*?aria-label="Trace W2 · current · Notify pilot"/);
   const [draft] = draftRows(context.drafts, documents);
   for (const render of [streamRow, streamDetail]) assert.match(render(draft), /Notify pilot[\s\S]*Workspace invites[\s\S]*W2 Notify pilot[\s\S]*W3 Enable flag/);
   assert.match(streamDetail(draft), /data-outbound-action="approve"/);

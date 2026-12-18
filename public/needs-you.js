@@ -199,6 +199,8 @@ function stepLinks(steps) {
   return links;
 }
 
+const stepIcons = { done: "circle-check", current: "circle-dot", next: "circle-dashed", active: "activity", deferred: "circle-pause", unknown: "circle-help" };
+
 function workflow(s) {
   if (!s.steps?.length) return "";
   const current = s.steps.findIndex(step => step.status === "current");
@@ -215,7 +217,8 @@ function workflow(s) {
       const after = step.deps?.length ? "After " + step.deps.join(", ") : "";
       const files = step.files.map(path => `<button class="nv-more" data-tip="${esc(path)}" data-task-peek="${esc(path)}">${g("file-text")}${esc(path.split("/").pop())}</button>`).join("");
       return `<div role="listitem" data-step-id="${esc(step.id)}" class="nv-step is-${step.status}" style="grid-row:${i + 1}"${step.status === "current" ? ' aria-current="step"' : ""}>
-        <button type="button" class="nv-trace-button" aria-label="Trace ${esc(step.id)} · ${esc(plainInline(step.title))}" aria-pressed="false">${esc(step.id)}</button><span class="nv-phase">${esc(step.status)}</span>
+        <button type="button" class="nv-trace-button" aria-label="Trace ${esc(step.id)} · ${esc(step.status)} · ${esc(plainInline(step.title))}" aria-pressed="false">
+          <span class="nv-phase" data-tip="${esc(step.status)}">${g(stepIcons[step.status] || stepIcons.unknown)}</span>${esc(step.id)}</button>
         <div><span class="nv-step-title">${esc(plainInline(step.title))}</span>${files}</div>
         ${after ? `<span class="nv-after">${esc(after)}</span>` : ""}</div>`;
     }).join("")}</div>`;
@@ -235,8 +238,9 @@ function traceWorkflow(graph) {
         target.closest(".nv-step").querySelector(".nv-trace-button").title = target.scrollHeight > target.clientHeight ? target.textContent : "";
         continue;
       }
-      const x = width - 21, y = height;
-      const d = `M${x + 11},0 h5 q5,0 5,5 v3 q0,5 -5,5 H6 Q1,13 1,18 V${y - 5} q0,5 5,5 H${x} m-4,-4 4,4 -4,4`;
+      // Leave the 16px status icon and a pixel on either side clear of both paths.
+      const x = width - 28, y = height;
+      const d = `M${x + 18},0 h5 q5,0 5,5 v3 q0,5 -5,5 H6 Q1,13 1,18 V${y - 5} q0,5 5,5 H${x} m-4,-4 4,4 -4,4`;
       for (const path of target.children) path.setAttribute("d", d);
     }
   });
