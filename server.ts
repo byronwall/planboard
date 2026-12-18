@@ -30,7 +30,7 @@ import { CONFIG_FILE, DOC_ROOTS, dailyFile, isTaskAsset, isTaskFile, taskDir, ta
 import { applyRule, closeNote, followUpNote, saveLaunchNote, loadSteps, markStepDone, pickChoice, planMentions, runStatement, saveNote, setStepNext, setTaskPriority, startStep } from "./steps.ts";
 import { editStep } from "./steps.ts"; // the Steps table's inline edits
 import { walkFiles } from "./task-files.ts";
-import { approveOutbound, draftFromText, dropOutbound, listOutbound, markOutboundSent, outboundFields, sendBackOutbound, stripFrontMatter } from "./outbound.ts";
+import { approveOutbound, draftFromText, dropOutbound, listOutbound, markOutboundSent, outboundFields, readyOutbound, sendBackOutbound, stripFrontMatter } from "./outbound.ts";
 import { enableMemo, invalidateMemo, memo } from "./memo.ts";
 import { activityExtras } from "./activity.ts";
 
@@ -1695,6 +1695,7 @@ export async function handleRequest(request: IncomingMessage, response: ServerRe
       const path = String(body.path || "");
       viewerWrites.add(path);
       const action = url.pathname.slice("/api/outbound/".length);
+      if (action === "ready") return json(response, 200, await readyOutbound(ROOT, path, String(body.sha || "")));
       if (action === "approve") {
         const sent = await approveOutbound(ROOT, path, String(body.sha || ""));
         const fields = sent.draft?.fields;

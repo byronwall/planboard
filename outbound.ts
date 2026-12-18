@@ -108,6 +108,31 @@ async function refreshed(root: string, path: string) {
   return draftFromText(path, text)!;
 }
 
+async function checkOutbound(root: string, path: string, sha: string, absolute: string, text: string) {
+  const check = config().outbound?.check || [];
+  if (check.length) {
+    const [file, ...args] = fill(check, { file: path, sha });
+    try {
+      await promisify(execFile)(file, args, { cwd: root, timeout: 60_000 });
+    } catch (error) {
+      const message = (error as { stderr?: string }).stderr?.trim().split("\n").pop();
+      throw new Error(message || "The workspace readiness check failed.");
+    }
+    if (await readFile(absolute, "utf8") !== text) throw new Error("The draft changed during the readiness check. Read it again.");
+  }
+}
+
+// Readiness never grants approval. The separate send action checks the text again.
+export async function readyOutbound(root: string, path: string, sha: string) {
+  const { absolute, text } = await readDraft(root, path);
+  if (outboundFields(text).status !== "draft") throw new Error("This draft is no longer in Drafting. Reopen it to see its status.");
+  if (sha !== outboundHash(text)) throw new Error("The draft changed. Reopen it and read the new text.");
+  if (!outboundBody(text)) throw new Error("The draft has no outgoing text.");
+  await checkOutbound(root, path, sha, absolute, text);
+  await writeFile(absolute, setOutboundFields(text, { status: "ready", approved: null, error: null }));
+  return { draft: await refreshed(root, path) };
+}
+
 // Approve and send: records the click on the exact text, then runs the configured sender, which checks the hash again.
 // With `outbound.approve` the workspace's one command does all of it (check, record, send, follow-through note), the
 // same command an agent runs when the user approves the draft in chat; `followedThrough` tells the server not to write
@@ -126,17 +151,7 @@ export async function approveOutbound(root: string, path: string, sha: string) {
     await writeFile(absolute, setOutboundFields(text, { status: "ready", approved: null, error: "Changed since you read it; read it again" }));
     return { changed: true, draft: await refreshed(root, path) };
   }
-  const check = config().outbound?.check || [];
-  if (check.length) {
-    const [file, ...args] = fill(check, { file: path, sha });
-    try {
-      await promisify(execFile)(file, args, { cwd: root, timeout: 60_000 });
-    } catch (error) {
-      const message = (error as { stderr?: string }).stderr?.trim().split("\n").pop();
-      throw new Error(message || "The workspace readiness check failed.");
-    }
-    if (await readFile(absolute, "utf8") !== text) throw new Error("The draft changed during the readiness check. Read it again.");
-  }
+  await checkOutbound(root, path, sha, absolute, text);
   await writeFile(absolute, setOutboundFields(text, { status: "approved", approved: `${stamp()} sha=${sha} by=viewer`, error: null }));
   let output = "";
   try {

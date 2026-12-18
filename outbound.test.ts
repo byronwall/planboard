@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { setConfig } from "./public/config.js";
 import { outboundPanel, reviewVerdict } from "./public/outbound.js";
-import { approveOutbound, draftFromText, dropOutbound, listOutbound, outboundBody, outboundFields, outboundHash, sendBackOutbound, setOutboundFields, stripFrontMatter } from "./outbound.ts";
+import { approveOutbound, draftFromText, dropOutbound, listOutbound, outboundBody, outboundFields, outboundHash, readyOutbound, sendBackOutbound, setOutboundFields, stripFrontMatter } from "./outbound.ts";
 
 const DRAFT = `---
 outbound: jira-comment
@@ -212,4 +212,38 @@ test("a failed workspace check prevents approval and sending", async (t) => {
   t.after(() => setConfig({}));
   await assert.rejects(approveOutbound(root, path, outboundHash(PR_DRAFT)), /missing proof for tasks/);
   assert.equal(await readFile(join(root, path), "utf8"), PR_DRAFT);
+});
+
+test("Mark ready checks a draft without approving or sending and shows revision controls", async t => {
+  const text = setOutboundFields(PR_DRAFT, { status: "draft", send: "--review request-changes" });
+  const root = await workspace(t, text);
+  const path = "tasks/TASK-0001/comment.md", sha = outboundHash(text);
+  t.after(() => setConfig({}));
+  setConfig({ outbound: {
+    approve: ["never-run-approve"], send: ["never-run-send"], revise: ["never-run-revise"],
+    check: [process.execPath, "-e", "console.error('missing review evidence'); process.exit(1)"],
+  } });
+  const html = outboundPanel(draftFromText(path, text));
+  assert.match(html, /Mark ready[\s\S]*Finish with agent/);
+  assert.doesNotMatch(html, /data-outbound-action="approve"/);
+  await assert.rejects(readyOutbound(root, path, "stale"), /draft changed/);
+  await assert.rejects(readyOutbound(root, path, sha), /missing review evidence/);
+  assert.equal(await readFile(join(root, path), "utf8"), text);
+  setConfig({ outbound: { approve: ["never-run-approve"], check: [process.execPath, "-e", "process.exit(process.argv[1] === '" + sha + "' ? 0 : 1)", "{sha}"] } });
+  const { draft } = await readyOutbound(root, path, sha);
+  assert.equal(draft.fields.status, "ready");
+  assert.equal(draft.fields.approved, undefined);
+  assert.equal(draft.sha, sha);
+  assert.match(outboundPanel(draft), /Approve and post as request changes/);
+  await assert.rejects(readyOutbound(root, path, sha), /no longer in Drafting/);
+});
+
+test("Mark ready preserves edits made during the check", async t => {
+  const text = setOutboundFields(PR_DRAFT, { status: "draft" });
+  const root = await workspace(t, text);
+  const path = "tasks/TASK-0001/comment.md";
+  t.after(() => setConfig({}));
+  setConfig({ outbound: { check: [process.execPath, "-e", "require('node:fs').appendFileSync(process.argv[1], 'More notes')", "{file}"] } });
+  await assert.rejects(readyOutbound(root, path, outboundHash(text)), /changed during/);
+  assert.equal(await readFile(join(root, path), "utf8"), text + "More notes");
 });

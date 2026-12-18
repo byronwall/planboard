@@ -3807,7 +3807,11 @@ async function peekDocument(path, anchor = "") {
     // and Drop, so a review can be read and dispatched without leaving the list.
     bindOutbound(peekDialog, {
       notice: (message, error = false) => showNotice(message, error),
-      refresh: () => { if (peekDialog.open && peekDialog.dataset.path) peekDocument(peekDialog.dataset.path); reloadCode(); },
+      refresh: () => {
+        if (peekDialog.open && peekDialog.dataset.path) peekDocument(peekDialog.dataset.path);
+        if (state.view === "needs") refreshNeeds(updateNeedsCount);
+        reloadCode();
+      },
       bodyOf: (path) => peekDialog.outbound?.path === path ? peekDialog.outbound.body : "",
     });
     peekDialog.addEventListener("keydown", (event) => {
