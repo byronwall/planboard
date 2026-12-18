@@ -523,6 +523,9 @@ test("status topics use the subject, steps follow dependencies and a draft can b
   const branch = streamDetail({ ...s, steps: [...s.steps, { id: "W4", title: "Audit flag", deps: ["W2"], status: "next", files: [] }] });
   assert.equal(branch.match(/class="nv-edge/g)?.length, 2);
   assert.equal(branch.match(/After W2</g)?.length, 2);
+  assert.match(branch, /data-from="1" data-to="2"[^>]*>[\s\S]*?aria-label="Trace W2 to W3"/);
+  assert.match(branch, /data-from="1" data-to="3"[^>]*>[\s\S]*?aria-label="Trace W2 to W4"/);
+  assert.match(branch, /aria-current="step"[\s\S]*?aria-label="Trace W2 · Notify pilot"/);
   const [draft] = standaloneDrafts(context.drafts, [], asked, documents);
   for (const render of [streamRow, streamDetail]) assert.match(render(draft), /Support[\s\S]*Workspace invites[\s\S]*W2 Notify pilot[\s\S]*W3 Enable flag/);
   assert.match(streamDetail(draft), /data-outbound-action="approve"/);

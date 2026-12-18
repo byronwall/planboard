@@ -195,17 +195,94 @@ function workflow(s) {
   const links = stepLinks(shown);
   const lanes = Math.max(-1, ...links.map(l => l.lane)) + 1;
   const toggle = s.steps.length > 8 ? `<button class="nv-more" data-nv-steps aria-expanded="${expanded}">${expanded ? "Show fewer" : "Show all " + s.steps.length + " steps"}</button>` : "";
-  return `<div class="nv-subhead"><h3 class="nv-label">How we got here</h3>${toggle}</div>
+  return `<div class="nv-subhead"><h3 class="nv-label">How we got here</h3><span class="nv-trace" aria-live="polite"></span>${toggle}</div>
     <div class="nv-steps" role="list" style="--lanes:${lanes}">
-    ${links.map(({ start, end, from, to, lane }) => `<i aria-hidden="true" class="nv-edge${from > to ? " is-up" : ""}${shown[from].status === "current" || shown[to].status === "current" ? " is-focus" : ""}" style="grid-row:${start + 1}/${end + 1};--lane:${lane}"></i>`).join("")}
+    ${links.map(({ start, end, from, to, lane }) => `<svg class="nv-edge${from > to ? " is-up" : ""}" data-from="${from}" data-to="${to}" style="grid-row:${start + 1}/${end + 1};--lane:${lane}"><path aria-hidden="true"/><path role="button" tabindex="0" aria-label="Trace ${esc(shown[from].id)} to ${esc(shown[to].id)}" aria-pressed="false"/></svg>`).join("")}
     ${shown.map((step, i) => {
       const after = step.deps?.length ? "After " + step.deps.join(", ") : "";
       const files = step.files.map(path => `<button class="nv-more" data-tip="${esc(path)}" data-task-peek="${esc(path)}">${g("file-text")}${esc(path.split("/").pop())}</button>`).join("");
-      return `<div role="listitem" class="nv-step is-${step.status}" style="grid-row:${i + 1}"${step.status === "current" ? ' aria-current="step"' : ""}>
-        <b>${esc(step.id)}</b><span class="nv-phase">${esc(step.status)}</span>
-        <div><span class="nv-step-title" data-tip="${esc(step.title)}">${esc(plainInline(step.title))}</span>${files}</div>
+      return `<div role="listitem" data-step-id="${esc(step.id)}" class="nv-step is-${step.status}" style="grid-row:${i + 1}"${step.status === "current" ? ' aria-current="step"' : ""}>
+        <button type="button" class="nv-trace-button" aria-label="Trace ${esc(step.id)} · ${esc(plainInline(step.title))}" aria-pressed="false">${esc(step.id)}</button><span class="nv-phase">${esc(step.status)}</span>
+        <div><span class="nv-step-title">${esc(plainInline(step.title))}</span>${files}</div>
         ${after ? `<span class="nv-after">${esc(after)}</span>` : ""}</div>`;
     }).join("")}</div>`;
+}
+
+// Paint connections in the gutter only. Grid rows follow wrapped text, so each
+// SVG gets its height from the rows it spans, including after a pane resize.
+function traceWorkflow(graph) {
+  if (!graph) return;
+  const rows = [...graph.querySelectorAll(".nv-step")];
+  const edges = [...graph.querySelectorAll(".nv-edge")];
+  const current = graph.querySelector('[aria-current="step"]');
+  const caption = graph.previousElementSibling.querySelector(".nv-trace");
+  const size = new ResizeObserver(entries => {
+    for (const { target, contentRect: { width, height } } of entries) {
+      if (target.matches(".nv-step-title")) {
+        target.closest(".nv-step").querySelector(".nv-trace-button").title = target.scrollHeight > target.clientHeight ? target.textContent : "";
+        continue;
+      }
+      const x = width - 21, y = height;
+      const d = `M${x + 11},0 h5 q5,0 5,5 v3 q0,5 -5,5 H6 Q1,13 1,18 V${y - 5} q0,5 5,5 H${x} m-4,-4 4,4 -4,4`;
+      for (const path of target.children) path.setAttribute("d", d);
+    }
+  });
+  for (const node of graph.querySelectorAll(".nv-edge, .nv-step-title")) size.observe(node);
+  let pinned, active;
+  function trace(target) {
+    if (target === active) return;
+    active = target;
+    const single = target?.matches(".nv-edge");
+    const before = new Set(), after = new Set();
+    for (const edge of edges) {
+      const from = rows[edge.dataset.from], to = rows[edge.dataset.to];
+      const incoming = single ? edge === target : to === target;
+      const outgoing = single ? edge === target : from === target;
+      if (incoming) before.add(from);
+      if (outgoing) after.add(to);
+      edge.classList.toggle("is-incoming", incoming && !single);
+      edge.classList.toggle("is-outgoing", outgoing);
+    }
+    for (const row of rows) {
+      row.classList.toggle("is-traced", row === target);
+      row.classList.toggle("is-before", before.has(row));
+      row.classList.toggle("is-after", after.has(row));
+    }
+    const names = set => [...set].map(row => row.dataset.stepId).join(", ");
+    const chain = [names(before), target?.dataset.stepId, names(after)].filter(Boolean).join(" → ");
+    caption.textContent = (target && target === pinned ? "Pinned · " : "") + chain;
+    caption.title = caption.textContent;
+  }
+  const part = el => el?.closest?.(".nv-step, .nv-edge");
+  const reset = () => trace(pinned || current);
+  graph.addEventListener("pointerover", e => {
+    if (e.pointerType !== "touch") trace(part(e.target) || pinned || current);
+  });
+  graph.addEventListener("pointerleave", reset);
+  graph.addEventListener("focusin", e => trace(part(e.target)));
+  graph.addEventListener("focusout", reset);
+  function pin(target) {
+    pinned = target === pinned ? null : target;
+    for (const control of graph.querySelectorAll("[aria-pressed]")) control.setAttribute("aria-pressed", part(control) === pinned);
+    active = null;
+    reset();
+  }
+  graph.addEventListener("click", e => {
+    if (e.target.closest("[data-task-peek]")) return;
+    const target = part(e.target);
+    if (target) pin(target);
+  });
+  graph.addEventListener("keydown", e => {
+    if (e.key === "Escape" && pinned) {
+      e.preventDefault();
+      pin(null);
+    } else if (e.target.matches("path[role=button]") && (e.key === "Enter" || e.key === " ")) {
+      e.preventDefault();
+      if (!e.repeat) pin(part(e.target));
+    }
+  });
+  reset();
+  return () => size.disconnect();
 }
 
 const reviewState = s => s.state === "running" ? "Review running" : "Review stopped";
@@ -517,7 +594,8 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
     wideBefore = wide();
     requestAnimationFrame(showReader);
   });
-  view.disconnect = () => resize.disconnect();
+  let stopTrace;
+  view.disconnect = () => { stopTrace?.(); resize.disconnect(); };
   resize.observe(root);
 
   function select(item, reveal = false, live = false) {
@@ -537,7 +615,9 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
       view.links = links;
       const y = pane.scrollTop;
       view.detail = html;
+      stopTrace?.();
       checkedMarkup(pane, html, item?.review || item);
+      stopTrace = traceWorkflow(pane.querySelector(".nv-steps"));
       pane.scrollTop = changed ? 0 : y;
     }
     showReader();

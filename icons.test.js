@@ -27,6 +27,7 @@ const drawings = {
   "actions.js": ['<svg width="${width}" height="${height}" aria-hidden="true"><defs><marker id="${marker}"'],
   "diff-map.js": ['<svg class="code-map-ribbons" width="${width}"', '<svg xmlns="http://www.w3.org/2000/svg" width="${width + 24}" height="${height + top + 24}"'],
   "dock.js": ['<svg class="dock-ring" viewBox="0 0 16 16"'],
+  "needs-you.js": ['<svg class="nv-edge${from > to ? " is-up" : ""}" data-from="${from}" data-to="${to}"'],
   "session.js": ['<svg width="${width}" height="${height}" role="img" aria-label="Tokens per request"'],
 };
 

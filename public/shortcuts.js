@@ -43,7 +43,7 @@ export const PAGE_SHORTCUTS = {
     { id: "previous", keys: ["K", "↑"], row: "move", shadows: "walks the inbox, which has no document sections" },
     { id: "filter", keys: ["F"], label: "Filter streams and reviews" },
     { id: "open", keys: ["O"], label: "Open the selected thread" },
-    { id: "closeReader", keys: ["Esc"], label: "Close the reader or full report" },
+    { id: "closeReader", keys: ["Esc"], label: "Unpin a focused step trace or close the reader" },
     { id: "review", keys: ["1"], label: "First reply, read a draft or start review" },
     { id: "reply", keys: ["2", "3", "4", "5", "6", "7", "8", "9", "E", "R"], label: "Replies, Explain more and Comment", hint: "Requires note delivery" },
   ] },
