@@ -4,7 +4,9 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import { codexProcesses, codexTasks, commandLabel, createChatThreads, openAgentFiles, processTable } from "./chat-threads.ts";
+import { buildStreams } from "./streams.ts";
+import { streamDetail, withSent } from "./public/needs-you.js";
+import { codexProcesses, createStreamThreads, codexTasks, commandLabel, createChatThreads, openAgentFiles, processTable } from "./chat-threads.ts";
 
 const id = (num: number) => `00000000-0000-4000-8000-${String(num).padStart(12, "0")}`;
 const stamp = "2026-01-01T13:00:00.000Z";
@@ -128,4 +130,41 @@ test("long Codex commands read as one short line", () => {
   const label = commandLabel(`node scripts/run.mjs ${"--flag ".repeat(20)}`);
   assert.equal(label.length, 60);
   assert.ok(label.endsWith("…"));
+});
+
+test("Needs you keeps final Codex decisions actionable with a background terminal or a closed log", { skip: process.platform !== "darwin" }, async t => {
+  const home = await mkdtemp(join(tmpdir(), "acme-decision-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const codexHome = join(home, ".codex");
+  const closing = "**Context:** The invite tests passed.\n\n**Choice:** Fix scaling first or ship now?\n\n**Implication:** Shipping now clips the form.\n\n**Recommend:** Fix scaling first.";
+  const decision = edge("task_complete", { last_agent_message: closing });
+  const terminal = line("response_item", { type: "function_call_output", output: '{"session_id":123}' });
+  const path = rollout(codexHome, 1);
+  await write(path, edge("task_started") + terminal + decision);
+  await write(rollout(codexHome, 2), decision + edge("task_complete", { last_agent_message: "Done." }));
+  await write(rollout(codexHome, 3), decision + edge("task_complete", { last_agent_message: "a".repeat(300000) }));
+  await write(rollout(codexHome, 4), decision);
+  execFileSync("/usr/bin/sqlite3", [join(codexHome, "state_5.sqlite"), `
+    CREATE TABLE threads (id TEXT, rollout_path TEXT, cwd TEXT, title TEXT, updated_at INTEGER, source TEXT, archived INTEGER);
+    ${[1,2,3,4].map(n => `INSERT INTO threads VALUES ('${id(n)}', '${rollout(codexHome,n)}', '/repo/acme', 'Invite scaling', 1767272400, '${n === 4 ? '{"subagent":{}}' : 'vscode'}', 0);`).join("\n")}
+  `]);
+  let live = true;
+  const scan = createStreamThreads({ home, codexHome, claudeConfig: join(home, ".claude"),
+    readLiveFiles: async () => openAgentFiles(live ? fileRecords(codexHome) : "") });
+  for (const open of [true, false]) {
+    live = open;
+    const { streams } = buildStreams(await scan());
+    assert.deepEqual(streams.map(s => s.id), [id(1)]);
+    const [s] = streams;
+    assert.equal(s.state, "waiting");
+    assert.equal(s.question?.parts?.choice, "Fix scaling first or ship now?");
+    assert.match(s.question?.follow || "", /Please follow[\s\S]*Fix scaling first\.$/);
+    assert.match(streamDetail(s), /data-reply-key="1"[^>]*><span>Follow recommendation/);
+    assert.equal(withSent(s, { [s.id]: { at: Date.now(), label: "Follow recommendation" } }).state, "queued");
+  }
+  await write(path, decision + edge("task_started"));
+  live = true;
+  const [next] = buildStreams(await scan()).streams;
+  assert.equal(next.state, "running");
+  assert.equal(next.question, undefined);
 });

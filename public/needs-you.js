@@ -939,7 +939,9 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
         placeholder: "Write a reply", notify, save: text => reply(s, kind, text, text),
       });
       const label = attrs.replyText ?? el.querySelector("span").textContent;
-      return reply(s, kind, label, kind === "button" ? label : s.question?.ask || s.recap || s.name).catch(error => notify(error.message, true));
+      const answer = label === s.suggested && s.question?.follow || label;
+      const text = kind === "button" ? answer : s.question?.ask || s.recap || s.name;
+      return reply(s, kind, label, text).catch(error => notify(error.message, true));
     }
     if (attrs.nvCopy) return navigator.clipboard.writeText(attrs.nvCopy).then(() => {
       el.innerHTML = g("check");

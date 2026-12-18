@@ -178,7 +178,7 @@ function pattern(source: string) {
   try { return source ? new RegExp(source, "u") : null; } catch { return null; }
 }
 
-function questionParts(closing: string) {
+export function questionParts(closing: string) {
   const parts: Record<string, string> = {};
   for (const [, label, value] of closing.matchAll(/^\*\*(Context|Choice|Implication|Recommend(?:ation)?):\*\*[ \t]*(.+)$/gim)) {
     const key = label.toLowerCase().replace(/^recommend$/, "recommendation");
@@ -461,7 +461,7 @@ export function buildStreams(inventory: Inventory, { cachedNames = new Map(), su
     return result;
   }
 
-  const threads = [...inventory.active, ...inventory.completed].filter(t => (t.provider === "Claude" && t.kind !== "subagent" || t.provider === "Codex" && (t.state === "active" || t.state === "background")) && !reports.get(t)?.sdk);
+  const threads = [...inventory.active, ...inventory.completed].filter(t => (t.provider === "Claude" && t.kind !== "subagent" || t.provider === "Codex" && (t.state === "active" || t.state === "background" || reports.get(t)?.ask)) && !reports.get(t)?.sdk);
   const names = new Map(threads.map(t => {
     const groups = titlePattern?.exec(t.title)?.groups;
     return [t.id, { id: t.id, name: groups?.topic || t.title, emoji: groups?.emoji, hidden: hide.some(re => re?.test(t.title)) }];
@@ -485,6 +485,8 @@ export function buildStreams(inventory: Inventory, { cachedNames = new Map(), su
     const earlier = group.slice(0, -1).sort((a, b) => sessionStart(b) - sessionStart(a));
     const suggestedNotes = [t, ...earlier].flatMap(member => suggestions.get(member.id) || []);
     const running = t.state === "active" || t.state === "background";
+    const parts = !running && report.ask ? questionParts(report.closing) : undefined;
+    const follow = parts && t.provider === "Codex" ? fillPrompt(root, "follow-recommendation", { recommendation: parts.recommendation }) : undefined;
     const source = [running ? report.messages.map(m => m.text).join("\n") || report.latest : [report.recap, report.closing, report.ask].join("\n"), ...suggestedNotes].join("\n");
     const parentId = t.parent && (current.get(t.parent) || t.parent);
     const parent = parentId && parentId !== id ? names.get(parentId) : undefined;
@@ -533,7 +535,7 @@ export function buildStreams(inventory: Inventory, { cachedNames = new Map(), su
       })),
       fromPr: pr ? prRef(pr) : key ? { slug, number: Number(number), title: "", unresolved: true } : undefined,
       doing: running ? currentText(latest?.text || report.latest) : undefined,
-      question: !running && report.ask ? { ask: report.ask, actions: report.actions, parts: questionParts(report.closing) } : undefined,
+      question: !running && report.ask ? { ask: report.ask, actions: report.actions, parts, ...(follow && { follow }) } : undefined,
       suggested: running ? "" : report.suggested, recap: running ? "" : report.recap,
       closing: running ? "" : report.closing, keys: chips,
     };
