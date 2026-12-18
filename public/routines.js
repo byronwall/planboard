@@ -51,7 +51,10 @@ export function totals(list) {
 export function deliverySummary(list) {
   if (!list?.length) return "";
   const t = totals(list);
-  return `Reports · ${t.published} published · ${t.pending} pending · ${t.queued} queued · ${t.dismissed} disregarded · ${t.errors} delivery error${t.errors === 1 ? "" : "s"}`;
+  // Zeros say nothing here; a delivery error always shows.
+  const parts = [[t.pending, "waiting"], [t.queued, "queued"], [t.dismissed, "disregarded"]].filter(([n]) => n).map(([n, label]) => `${n} ${label}`);
+  const errors = t.errors ? ` · <span class="nv-sub-error">${t.errors} delivery error${t.errors === 1 ? "" : "s"}</span>` : "";
+  return `Routine reports: ${[`${t.published} published`, ...parts].join(" · ")}${errors}`;
 }
 
 export function recommendationRows(list = []) {

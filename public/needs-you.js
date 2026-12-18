@@ -175,11 +175,14 @@ export function streamRow(s) {
   </td></tr>`;
 }
 
+// "After sending" is often a one-item list in the draft's context; drop the list marks so it reads as a sentence.
+const plainAfter = after => String(after || "").split("\n").map(line => line.replace(/^\s*(?:[-*+]|\d+[.)])\s+/, "").trim()).filter(Boolean).join(" ");
 function draftReason(context, short = false) {
   if (!context) return "";
-  const reason = esc([context.task, context.purpose].filter(Boolean).join(" · "));
-  if (short) return ` <span>· ${reason} · After sending — ${esc(context.after)}</span>`;
-  return `<span class="nv-reason">${reason} · After sending — ${esc(context.after)}</span>`;
+  if (short) return ` <span>· ${esc([context.task, context.purpose].filter(Boolean).join(" · "))} · After sending — ${esc(plainAfter(context.after))}</span>`;
+  // The detail header already names the task, so the pane says what the draft is for and what follows it.
+  const after = plainAfter(context.after);
+  return `<p class="nv-reason">${context.purpose ? `<span>${md(context.purpose)}</span>` : ""}${after ? `<span><b>After sending</b> ${md(after)}</span>` : ""}</p>`;
 }
 
 function plans(s) {
@@ -192,8 +195,9 @@ function header(s, middle, bottom) {
   const comment = thread && !s.number ? replyButton(s, "comment", "Comment", "is-quiet", "pen-line", "R") : "";
   const open = !thread ? "" : thread.url ? `<a class="nv-btn is-quiet" data-external data-thread-open href="${esc(thread.url)}">${g("external-link")}Open thread<kbd>O</kbd></a>` :
     '<button class="nv-btn is-quiet" disabled data-tip="Opens in Claude Desktop after the terminal session exits">Open thread<kbd>O</kbd></button>';
-  return `<header class="nv-detail-head"><div class="nv-line"><h2 data-tip="${title}">${title}</h2>${comment}${open}</div>
-    <div class="nv-line">${middle}</div><div class="nv-line">${s.status ? `<span class="nv-by">${esc(s.status)}</span>` : ""}${bottom}${plans(s.review || s)}${age(s, true)}</div>${staleMark(s)}</header>`;
+  // The age sits at the top right beside the title in every header, so it never floats on a line of its own.
+  return `<header class="nv-detail-head"><div class="nv-line"><h2 data-tip="${title}">${title}</h2>${age(s, true)}${comment}${open}</div>
+    <div class="nv-line">${middle}</div><div class="nv-line">${s.status ? `<span class="nv-by">${esc(s.status)}</span>` : ""}${bottom}${plans(s.review || s)}</div>${staleMark(s)}</header>`;
 }
 
 // Each connector spans grid rows up to (but excluding) its destination. The
@@ -525,7 +529,7 @@ function load(updateCounts, force = false) {
       else updateCounts();
     });
   }).catch(error => {
-    if (page?.root.isConnected) page.root.querySelector(".nv-orch").textContent = error.message;
+    if (page?.root.isConnected) page.root.querySelector(".nv-sub").textContent = error.message;
   }).finally(() => { pending = null; });
   return pending;
 }
@@ -656,7 +660,6 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
       <div class="code-segment" role="group" aria-label="Section">${Object.entries(sections).map(([key, name]) =>
         `<button data-section="${key}">${name} <span class="code-count"></span></button>`).join("")}</div>
       <label class="code-filter">${g("search")}<input type="search" aria-label="Filter streams, tasks, PRs" placeholder="Filter streams, tasks, PRs"></label>
-      <span class="nv-orch"></span>
     </div></div>
     <div class="nv-split">
       <div class="code-list"><table class="code-table" aria-label="Work streams"></table></div>
@@ -794,26 +797,27 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
     for (const button of root.querySelectorAll("[data-section]")) {
       const key = button.dataset.section;
       button.setAttribute("aria-pressed", key === section);
-      button.querySelector(".code-count").textContent = counts[key];
+      const count = button.querySelector(".code-count");
+      count.textContent = counts[key];
+      count.toggleAttribute("data-zero", !counts[key]);
     }
     const shown = lists.filter(([key,,list]) => list.length && (section === "all" || key === section));
     items = shown.flatMap(([, , list]) => list);
     view.items = items;
     updateCounts();
-    const count = (key, noun) => {
-      const n = section === "all" || key === section ? counts[key] : 0;
-      return `<b>${n}</b>${noun ? " " + plural(n, noun) : ""}`;
-    };
     const saving = sending.size + [...queuingMerges.values()].filter(note => note.pending).length;
-    const queued = saving ? ` · <b>${saving}</b> queuing…` : "";
+    const queued = saving ? `<b>${saving}</b> queuing…` : "";
     const cutoff = Math.min(since, ...rows.filter(s => s.state === "new" && s.stoppedAt).map(time));
     const clock = formatDateTime(cutoff, "en-US", { ...(localTodayKey(new Date(cutoff)) !== localTodayKey() && { month: "short", day: "numeric" }), hour: "numeric", minute: "2-digit" });
-    root.querySelector(".nv-sub").innerHTML = `${count("merge")} ready to merge · ${count("waiting")} waiting on you · ${count("queued")} waiting on agent · ${count("others", "review")} from others · ${count("new")} new since ${clock} · ${count("running")} running${queued}`;
-    const note = root.querySelector(".nv-orch");
+    // The section buttons carry the counts; the line under the title says only what they can't: routine reports,
+    // warnings, hidden threads and replies still saving.
+    root.querySelector('[data-section="new"]').dataset.tip = `Finished since you last looked, ${clock}`;
+    const note = root.querySelector(".nv-sub");
     const started = items.filter(s => s.from?.hidden).length;
-    note.textContent = data.hidden.length ? `${data.hidden.join(", ")} hidden · showing the ${started} ${plural(started, "stream")} they started` : "";
-    note.textContent = [deliverySummary(data.routines), data.chatWarning, note.textContent].filter(Boolean).join(" · ");
-    note.dataset.tip = note.textContent;
+    // Hidden threads (orchestrators) are counted here and named in the tip; their list would fill the line.
+    const hidden = data.hidden.length ? `${data.hidden.length} hidden ${plural(data.hidden.length, "thread")} · showing the ${started} ${plural(started, "stream")} they started` : "";
+    note.innerHTML = [deliverySummary(data.routines), esc(data.chatWarning || ""), esc(hidden), queued].filter(Boolean).join(" · ");
+    note.dataset.tip = [note.textContent, data.hidden.length ? "Hidden: " + data.hidden.join(", ") : ""].filter(Boolean).join("\n");
     table.innerHTML = shown.map(([group, name, list]) =>
       `<tbody><tr class="nv-group"><th scope="rowgroup">${name}<span>${list.length}</span></th></tr>${list.map(streamRow).join("")}</tbody>`
     ).join("") || '<tbody><tr><td>No matching streams</td></tr></tbody>';
