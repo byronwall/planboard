@@ -385,8 +385,8 @@ test("stream replies write addressed Up next notes verbatim, with a no-write dry
   process.env.PLANNING_ROOT = root;
   const { handleRequest, ROOT } = await import("./server.ts");
   assert.equal(ROOT, root);
-  async function post(kind: string, text: string, host = "localhost", newWork = false) {
-    const payload = newWork ? { newWork, title: "Check invites", prompt: text, to: "ignored" } : { text, kind };
+  async function post(kind: string, text: string, host = "localhost", newWork = false, images: string[] = []) {
+    const payload = newWork ? { newWork, title: "Check invites", prompt: text, to: "ignored", images } : { text, kind };
     const request = { url: newWork ? "/api/notes" : "/api/streams/local_acme-123/reply", method: "POST", headers: { host }, async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify(payload)); } };
     let status = 0, body;
     const response = { once() {}, writeHead(code: number) { status = code; }, end(content: string) { body = JSON.parse(content); } };
@@ -430,6 +430,16 @@ test("stream replies write addressed Up next notes verbatim, with a no-write dry
   assert.match(note, /note: open\ncreated: .*\nnew-work: true\n---/);
   assert.doesNotMatch(note, /^to:|^deliver:/m);
   assert.ok(note.endsWith(comment + "\n"));
+  const bytes = Buffer.alloc(75000, 42);
+  const shot = await post("", "See the error", "localhost", true, [`data:image/png;base64,${bytes.toString("base64")}`]);
+  assert.equal(shot.status, 200);
+  const shotNote = await readFile(join(root, shot.note), "utf8");
+  assert.match(shotNote, /new-work: true[\s\S]*See the error[\s\S]*Attached images/);
+  const image = shot.note.replace(/\.md$/, "-1.png");
+  assert.ok(shotNote.includes(image));
+  assert.deepEqual(await readFile(join(root, image)), bytes);
+  assert.equal((await post("", "bad", "localhost", true, ["/tmp/not-an-upload"])).status, 400);
+  assert.equal((await post("", "many", "localhost", true, Array(7).fill("data:image/png;base64,AA=="))).status, 400);
   assert.match(await readFile(join(root, choice.note), "utf8"), /kind: button[\s\S]*\n\nExtend expiry\n$/);
 });
 

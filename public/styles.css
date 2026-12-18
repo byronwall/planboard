@@ -989,7 +989,14 @@ button.task-list-id:hover { text-decoration: underline; }
 @media (hover: hover) { .note-pop-icon:hover, .note-pop-send:hover { background: var(--quiet-field); color: var(--ink); } .note-pop-save:hover { background: var(--action-deep); } }
 .note-pop-icon:active, .note-pop-send:active, .note-pop-save:active { scale: .97; }
 .note-pop-icon:disabled, .note-pop-send:disabled, .note-pop-save:disabled { opacity: .45; cursor: not-allowed; scale: 1; }
-.note-pop[aria-busy=true] :is(textarea, .note-pop-hint, .note-pop-icon, .note-pop-send) { display: none; }
+.note-pop.is-new-item { box-sizing: border-box; width: min(480px, calc(100vw - 32px)); max-height: calc(100dvh - 100px); overflow: auto; padding: 12px; }
+.note-pop.is-new-item textarea { min-height: 84px; max-height: 32vh; }
+.note-pop.is-new-item textarea:focus-visible { outline: none; border-color: var(--action); }
+.note-pop.is-new-item .composer-images { margin-top: 8px; }
+.note-pop.is-new-item .composer-images img { max-width: 130px; }
+.note-pop.is-new-item .composer-image-remove:active { background: var(--ink); }
+.note-pop.is-new-item button:focus-visible { outline: none; background: var(--action-deep); }
+.note-pop[aria-busy=true] :is(.composer-images, textarea, .note-pop-hint, .note-pop-icon, .note-pop-send) { display: none; }
 .note-pop[aria-busy=true] .note-pop-save:disabled { opacity: 1; background: var(--selected); color: var(--action-ink); cursor: progress; }
 .note-pop-icon:focus-visible, .note-pop-send:focus-visible, .note-pop-save:focus-visible { outline: 2px solid rgba(49, 87, 213, .4); outline-offset: 2px; }
 .step-notes { margin: 0 0 10px; }
@@ -4784,6 +4791,8 @@ button.strip-card-row:focus-visible, .strip-card-close:focus-visible { outline: 
 .nv-mark .nv-newdot { width: 8px; height: 8px; border-radius: 50%; background: currentColor; }
 .nv-sub b, .nv-page .code-count { display: inline-block; min-width: 2ch; text-align: right; }
 .nv-page .code-toolbar, .nv-page .code-toolbar-row, .nv-split, .nv-pane { min-width: 0; min-height: 0; }
+.nv-page [data-new-work] { height: 32px; padding-inline: 13px; font-size: .82rem; }
+.nv-page button[data-new-work]:focus-visible { color: var(--paper); background: var(--action-deep); }
 .nv-page .code-filter { height: 28px; }
 .nv-page .code-segment { flex: none; max-width: 100%; flex-wrap: wrap; height: auto; }
 .nv-page .code-filter input { min-width: 0; }
@@ -4796,10 +4805,6 @@ button.strip-card-row:focus-visible, .strip-card-close:focus-visible { outline: 
   .nv-page .nv-split { max-width: none; grid-template-columns: var(--nv-list-width) 860px minmax(0, 1fr); }
 }
 .nv-split { grid-template-rows: minmax(0, 1fr); display: grid; grid-template-columns: min(47%, var(--nv-list-width)) minmax(0, 1fr); gap: var(--nv-gap); }
-.nv-inbox { position: relative; display: grid; grid-template: minmax(0, 1fr) / minmax(0, 1fr); min-height: 0; padding-top: 36px; }
-.nv-inbox textarea { position: absolute; inset: 0 0 auto; z-index: 3; width: 100%; height: 30px; box-sizing: border-box; padding: 5px 10px; border: 1px solid var(--line); border-radius: 7px; background: var(--paper); color: var(--ink); font: inherit; font-size: .8rem; line-height: 18px; resize: none; overflow: hidden; }
-.nv-inbox textarea:focus:not(:placeholder-shown) { height: auto; min-height: 30px; max-height: min(36vh, 100%); overflow: auto; field-sizing: content; }
-.nv-inbox textarea:focus { border-color: var(--action); }
 .nv-page .code-list, .nv-pane, .nv-reader { overflow: hidden auto; scrollbar-gutter: stable; background: var(--paper); border: 1px solid var(--line); border-radius: 10px; }
 .nv-page .code-list { padding: 0; container: list / inline-size; }
 .nv-page .code-table { table-layout: fixed; width: 100%; }
@@ -5070,7 +5075,6 @@ a.nv-btn .service-icon { margin: 0; width: 13px; height: 13px; }
   .nv-thumb:hover img { border-color: var(--action); }
   .nv-linkrow:hover, .nv-page button.nv-key:hover, .nv-from a:hover, .nv-repo a:hover, .nv-more:hover, .nv-btn.is-quiet:not(:disabled):hover, .nv-btn.is-sent:enabled:hover, .nv-btn.is-secondary:enabled:hover, .nv-btn.nv-refresh:enabled:hover { background: var(--quiet-field); color: var(--action-deep); }
   .nv-btn.is-primary:not(:disabled):hover { background: var(--action-deep); border-color: var(--action-deep); }
-  .nv-inbox textarea:hover { border-color: var(--line-strong); }
   .nv-page .code-filter:hover { border-color: var(--line-strong); }
 }
 .nv-page .nv-thumb:focus-visible { outline: none; }
@@ -5093,9 +5097,12 @@ body:has(.nv-page) > .note-pop .note-pop-save:active:enabled { background-color:
   .nv-orch { font-size: .7rem; }
   .nv-page .code-segment button { padding-inline: 5px; }
 }
-@container needs (max-width: 1040px) {
+@container needs (max-width: 1140px) {
+  .nv-page .code-segment { order: 1; }
+  .nv-page .code-filter { flex: 1; }
+
   .nv-page .code-toolbar-row, .nv-head { flex-wrap: wrap; gap: 4px; }
-  .nv-page .code-toolbar-row > .nv-orch { flex-basis: 100%; }
+  .nv-page .code-toolbar-row > .nv-orch { order: 2; flex-basis: 100%; }
   .nv-head .nv-sub { flex-basis: 100%; }
 }
 @media (min-width: 821px) and (max-width: 980px), (max-width: 760px) {

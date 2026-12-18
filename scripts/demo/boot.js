@@ -20,7 +20,6 @@ function markWrites() {
     for (const control of document.querySelectorAll(WRITES)) {
       if (control.classList.contains("demo-off")) continue;
       control.classList.add("demo-off");
-      if (control.matches("[data-new-work]")) control.readOnly = true;
       control.setAttribute("aria-disabled", "true");
       control.title = "Read-only demo: nothing is saved or sent";
       control.removeAttribute("data-tip");

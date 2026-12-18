@@ -457,6 +457,25 @@ export const relinkFrom = (text: string, source: string, note: string) => !sourc
 // Only the stream reply route supplies delivery metadata. Ordinary /api/notes bodies cannot opt in.
 type Delivery = { to: string; kind: "button" | "comment" | "explain" | "refresh"; dryRun: boolean };
 
+const MAX_IMAGES = 6;
+
+// Pasted images arrive as data URLs and land in the workspace's ignored tmp/ so either agent can open them by path.
+export async function stageHandoffImages(root: string, images: unknown[]) {
+  if (images.length > MAX_IMAGES) throw new Error(`Attach at most ${MAX_IMAGES} images.`);
+  const folder = join(root, "tmp", "handoff-images");
+  const stamp = randomUUID();
+  const paths = [];
+  for (const [index, image] of images.entries()) {
+    const match = /^data:image\/(png|jpeg|gif|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(image));
+    if (!match) throw new Error("Only PNG, JPEG, GIF, and WebP images can be attached.");
+    await mkdir(folder, { recursive: true });
+    const file = join(folder, `${stamp}-${index + 1}.${match[1] === "jpeg" ? "jpg" : match[1]}`);
+    await writeFile(file, Buffer.from(match[2], "base64"));
+    paths.push(file);
+  }
+  return paths;
+}
+
 // A launch button's prompt (Shakedown, Discuss, a cleanup review…) saved as an Up next note instead of opened as an
 // agent chat (`/api/notes`). The comment typed in the popover goes on top (`withNote`); these notes aren't tied to a
 // task, so they land in reference/notes/. Steps, the composer and diagrams save through /api/dispatch, which ties them.
@@ -464,7 +483,9 @@ export async function saveLaunchNote(root: string, body: Record<string, unknown>
   const title = String(body.title || "").slice(0, 200), comment = String(body.comment || "").slice(0, 12_000);
   const prompt = withNote(String(body.prompt || "").slice(0, 60_000), comment, user);
   if (!prompt.trim()) throw new Error("Nothing to save.");
-  return saveNote(root, { commentary: title || comment || "Note", prompt, delivery, newWork: !delivery && body.newWork === true }, now);
+  const newWork = !delivery && body.newWork === true;
+  const images = newWork && Array.isArray(body.images) ? await stageHandoffImages(root, body.images) : [];
+  return saveNote(root, { commentary: title || comment || "Note", prompt, delivery, newWork, images }, now);
 }
 
 // A note's text, as one string copied from `source`, or as pieces each copied from its own document (`from`; "" for

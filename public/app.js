@@ -23,6 +23,7 @@ import { channelLabel, fresh as freshThread, lastActive, opener, permalink, refr
 import { chatThreadItem, diagramItem, docItem, focusTarget, issueItem, sessionItem, slackItem, stepItem, worktreeItem } from "./chat-item.js";
 import { announceClosed, createOverlay, setOverlayParams } from "./overlay.js";
 import { installBrief } from "./brief.js";
+import { bindComposerImages } from "./composer-images.js";
 import { openNotePopover } from "./note-popover.js";
 import { comparePanels, deckFrameOf, deckFrames, deckKind, gitFileKey, inlineSvg, isDiffDiagram, isReadOnlyDiagram, parseGitFileKey, sourceHtml } from "./diagram.js";
 import { deckBadge, diagramsPageHtml, filterDiagrams } from "./diagrams-page.js";
@@ -1491,20 +1492,6 @@ function resizeComposerTextarea(textarea) {
 
 function composerHasText() {
   return Boolean(elements.handoffPopover.querySelector("textarea")?.value.trim() || elements.handoffPopover.querySelector(".composer-images img"));
-}
-
-// Pasted or dropped images ride along as data URLs; the server saves them where the agent can open them.
-async function attachComposerImages(files) {
-  const strip = elements.handoffPopover.querySelector(".composer-images");
-  const images = [...files].filter((file) => /^image\/(png|jpeg|gif|webp)$/.test(file.type));
-  if (!strip || !images.length) return false;
-  for (const file of images) {
-    const url = await new Promise((resolve) => { const reader = new FileReader(); reader.onload = () => resolve(reader.result); reader.readAsDataURL(file); });
-    strip.insertAdjacentHTML("beforeend", `<figure><img src="${url}" alt="Attached image"><button type="button" class="composer-image-remove" aria-label="Remove image" title="Remove image">${glyph("x", "control-glyph")}</button></figure>`);
-  }
-  strip.hidden = false;
-  syncComposerDraftState();
-  return true;
 }
 
 function syncComposerDraftState() {
@@ -3671,15 +3658,15 @@ async function requestDispatch(body, copy = false) {
   if (!response.ok) throw new Error(result.error || `${agentName()} could not open the draft.`);
   return result;
 }
-function composerRequest(form) {
+async function composerRequest(form) {
   const commentary = new FormData(form).get("commentary");
   const path = "sourcePath" in form.dataset ? form.dataset.sourcePath : form.dataset.scope !== "global" || state.view === "document" ? state.selectedPath : "";
-  return { path, item: form.dataset.item ? JSON.parse(form.dataset.item) : undefined, diagram: form.dataset.diagram, scope: form.dataset.scope, chunkId: form.dataset.chunkId, actionId: form.dataset.actionId, expectedPrompt: form.dataset.expectedPrompt, workItem: form.dataset.workItem, mode: form.dataset.workMode, selection: form.dataset.selection, section: form.dataset.section, commentary, images: [...form.querySelectorAll(".composer-images img")].map((img) => img.src) };
+  return { path, item: form.dataset.item ? JSON.parse(form.dataset.item) : undefined, diagram: form.dataset.diagram, scope: form.dataset.scope, chunkId: form.dataset.chunkId, actionId: form.dataset.actionId, expectedPrompt: form.dataset.expectedPrompt, workItem: form.dataset.workItem, mode: form.dataset.workMode, selection: form.dataset.selection, section: form.dataset.section, commentary, images: await composerImages() };
 }
 // The composer closes once copied, as it does once a draft opens; the prompt carries anything typed into it.
 async function copyComposerPrompt(form) {
   try {
-    await copyPrompt(requestDispatch(composerRequest(form), true));
+    await copyPrompt(composerRequest(form).then(body => requestDispatch(body, true)));
     closeComposer();
     showNotice(`Copied the ${agentName()} prompt. Paste it into an open chat.`);
   } catch (error) {
@@ -3693,7 +3680,7 @@ async function saveComposerNote(form) {
   if (!button || button.disabled) return;
   button.disabled = true;
   try {
-    const { note } = await requestDispatch({ ...composerRequest(form), note: true });
+    const { note } = await requestDispatch({ ...await composerRequest(form), note: true });
     closeComposer();
     showNotice(`Saved a note for ${agentName()}; it waits under Up next.`, false, { action: { label: "Open", run: () => selectDocument(note, { historyMode: "push" }) } });
   } catch (error) {
@@ -3708,7 +3695,7 @@ async function dispatch(form) {
   button.disabled = true;
   button.textContent = "Opening draft…";
   try {
-    await requestDispatch(composerRequest(form));
+    await requestDispatch(await composerRequest(form));
     const chunkId = form.dataset.chunkId;
     const scope = form.dataset.scope;
     closeComposer();
@@ -5763,26 +5750,7 @@ elements.handoffPopover.addEventListener("input", (event) => {
     syncComposerDraftState();
   }
 });
-elements.handoffPopover.addEventListener("paste", (event) => {
-  if (event.clipboardData?.files.length && [...event.clipboardData.files].some((file) => file.type.startsWith("image/"))) {
-    event.preventDefault();
-    attachComposerImages(event.clipboardData.files);
-  }
-});
-elements.handoffPopover.addEventListener("dragover", (event) => { if (event.dataTransfer?.types.includes("Files")) event.preventDefault(); });
-elements.handoffPopover.addEventListener("drop", (event) => {
-  if (!event.dataTransfer?.files.length) return;
-  event.preventDefault();
-  attachComposerImages(event.dataTransfer.files);
-});
-elements.handoffPopover.addEventListener("click", (event) => {
-  const remove = event.target.closest(".composer-image-remove");
-  if (!remove) return;
-  const strip = remove.closest(".composer-images");
-  remove.closest("figure").remove();
-  strip.hidden = !strip.querySelector("img");
-  syncComposerDraftState();
-});
+const composerImages = bindComposerImages(elements.handoffPopover, syncComposerDraftState, message => showNotice(message, true));
 elements.handoffPopover.addEventListener("keydown", (event) => {
   // Inside an overview the composer's keys are its own, not the overview's (the Slack overview sends on Enter).
   if (elements.handoffPopover.parentElement?.matches("dialog")) event.stopPropagation();

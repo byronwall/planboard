@@ -8,7 +8,7 @@ import { chatThreadItem, docItem, prItem } from "./chat-item.js";
 import { ago, avatar, hideTip, icon, openPrOverlay, personName, showTip, skillNote } from "./code.js";
 import { modelInfo } from "./chat-threads.js";
 import { post, keepSavedNotes, queuedReviewButton, reviewMove, startReview } from "./pr-review.js";
-import { openNotePopover, saveUpNextNote } from "./note-popover.js";
+import { openNotePopover } from "./note-popover.js";
 import { pageAction } from "./shortcuts.js";
 import { whenNotSelecting } from "./selection-hold.js";
 
@@ -576,14 +576,14 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
   container.innerHTML = `<div class="nv-page" data-needs-state="loading">
     <header class="nv-head"><h1>Needs you</h1><span class="nv-sub"></span></header>
     <div class="code-toolbar"><div class="code-toolbar-row">
+      <button type="button" class="nv-btn is-primary" data-new-work>${g("plus")}New item</button>
       <div class="code-segment" role="group" aria-label="Section">${Object.entries(sections).map(([key, name]) =>
         `<button data-section="${key}">${name} <span class="code-count"></span></button>`).join("")}</div>
       <label class="code-filter">${g("search")}<input type="search" aria-label="Filter streams, tasks, PRs" placeholder="Filter streams, tasks, PRs"></label>
       <span class="nv-orch"></span>
     </div></div>
-    <div class="nv-split"><div class="nv-inbox">
-      <textarea data-new-work rows="1" maxlength="60000" aria-label="New work" placeholder="New work · Enter to save in Up next · Esc to clear"></textarea>
-      <div class="code-list"><table class="code-table" aria-label="Work streams"></table></div></div>
+    <div class="nv-split">
+      <div class="code-list"><table class="code-table" aria-label="Work streams"></table></div>
       <aside class="nv-pane" aria-label="Stream detail"></aside>
       <aside class="nv-reader" aria-label="Reader" hidden></aside></div>
   </div>`;
@@ -836,31 +836,10 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
   }
 
   const work = root.querySelector("[data-new-work]");
-  work.addEventListener("keydown", async event => {
-    if (event.isComposing || work.readOnly) return;
-    if (event.key === "Escape") {
-      event.preventDefault();
-      work.value = "";
-      return work.blur();
-    }
-    if (event.key !== "Enter" || event.shiftKey) return;
-    event.preventDefault();
-    if (!work.value.trim()) return;
-    const prompt = work.value;
-    work.readOnly = true;
-    work.value = "Saving new work…";
-    try {
-      await saveUpNextNote({ title: prompt.trim().split("\n")[0], prompt, newWork: true });
-      work.value = "";
-      work.blur();
-      notify("Saved new work in Up next.");
-    } catch (error) {
-      work.value = prompt;
-      notify(error.message, true);
-    } finally {
-      work.readOnly = false;
-    }
-  });
+  work.addEventListener("click", () => openNotePopover(work, {
+    heading: "New item", detail: "Saves to Up next", newWork: true, notify,
+    placeholder: "What needs doing? Paste screenshots here.",
+  }));
   filter.addEventListener("input", () => draw());
   root.addEventListener("pointerover", event => {
     const target = event.target.closest("[data-tip]");

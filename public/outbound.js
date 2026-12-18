@@ -123,7 +123,7 @@ export function outboundPanel(draft, { showBody = false, showStep = true } = {})
     ${note(draft)}
     <form class="outbound-form" data-outbound-form="feedback" hidden>
       <textarea rows="3" placeholder="What should change? An agent revises the draft and it comes back here."></textarea>
-      <div class="outbound-actions"><button type="submit" class="outbound-primary">Send back</button><button type="button" class="outbound-quiet" data-outbound-action="cancel">Cancel</button></div>
+      <div class="outbound-actions"><button type="submit" class="outbound-primary" aria-keyshortcuts="Meta+Enter Control+Enter">Send back <kbd>⌘Enter</kbd></button><button type="button" class="outbound-quiet" data-outbound-action="cancel">Cancel</button></div>
     </form>
     <form class="outbound-form" data-outbound-form="mark" hidden>
       <input type="url" placeholder="Link to the message you sent (optional)">
@@ -235,6 +235,13 @@ export function bindOutbound(root, { notice, refresh, bodyOf }) {
       return notice("Copied the message; paste it, then Mark sent.");
     }
     if (["ready", "approve", "drop"].includes(action)) return submit(panel, action, { sha: panel.dataset.outboundSha });
+  });
+  root.addEventListener("keydown", event => {
+    if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.isComposing) return;
+    if (!event.target.matches('[data-outbound-form="feedback"] textarea')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (!event.repeat) event.target.form.requestSubmit();
   });
   root.addEventListener("submit", (event) => {
     const form = event.target.closest("[data-outbound-form]");

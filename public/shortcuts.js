@@ -28,6 +28,7 @@ export const GLOBAL_SHORTCUTS = [
   { id: "draft-hovered", group: "Agent drafts", keys: ["C"], label: "Draft about what’s in focus", hint: "the hovered action or section, the selected text, else the selected row or open overview; a blank draft when there is none" },
   { id: "draft-document", group: "Agent drafts", keys: ["D"], label: "Draft about the current file" },
   { group: "Agent drafts", context: "draft", keys: ["Enter"], label: "In a draft: save it as a note", hint: "it waits under Up next" },
+  { group: "Agent drafts", context: "feedback", keys: ["⌘Enter", "Ctrl+Enter"], label: "In Send back: submit feedback", hint: "Enter adds a line" },
   { group: "Agent drafts", context: "draft", keys: ["⌘Enter", "Ctrl+Enter"], label: "In a draft: open it now" },
   { id: "guide", group: "General", keys: ["?"], label: "This guide", hint: "the open page’s or overview’s keys first; works over an overview" },
   { group: "General", keys: ["Esc"], label: "Close the dialog or popover" },

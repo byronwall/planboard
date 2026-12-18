@@ -27,7 +27,7 @@ import { config, setConfig, withNote } from "./public/config.js";
 import { customizePrompt, fillPrompt, listPrompts, resetPrompt } from "./prompts.ts";
 import { filePrompt, firstTaskPrompt, integrationPrompt, promptEditPrompt, routinePrompt, listConfigFiles, probeIntegrations, readConfigFile, readRawConfig, setupData, settingMeanings, listSettings, settingPrompt, writeSetting, CONFIG_DOC } from "./setup.ts";
 import { CONFIG_FILE, DOC_ROOTS, dailyFile, isTaskAsset, isTaskFile, taskDir, taskFile, taskOfPath } from "./public/layout.js";
-import { applyRule, closeNote, followUpNote, saveLaunchNote, loadSteps, markStepDone, pickChoice, planMentions, runStatement, saveNote, setStepNext, setTaskPriority, startStep } from "./steps.ts";
+import { applyRule, closeNote, followUpNote, stageHandoffImages, saveLaunchNote, loadSteps, markStepDone, pickChoice, planMentions, runStatement, saveNote, setStepNext, setTaskPriority, startStep } from "./steps.ts";
 import { editStep } from "./steps.ts"; // the Steps table's inline edits
 import { walkFiles } from "./task-files.ts";
 import { approveOutbound, draftFromText, dropOutbound, listOutbound, markOutboundSent, outboundFields, readyOutbound, sendBackOutbound, stripFrontMatter } from "./outbound.ts";
@@ -848,24 +848,7 @@ export function buildWorkItemPrompt(document: Awaited<ReturnType<typeof loadDocu
   return fill("work-run", { ...base, frontier, direction: directionFor(commentary, true), stored: action ? `Stored action prompt:\n${action.prompt}\n\n` : "" });
 }
 
-const MAX_IMAGES = 6;
-
-// Pasted images arrive as data URLs and land in the workspace's ignored tmp/ so either agent can open them by path.
-export async function saveHandoffImages(images: unknown[]) {
-  if (images.length > MAX_IMAGES) throw new Error(`Attach at most ${MAX_IMAGES} images.`);
-  const folder = join(ROOT, "tmp", "handoff-images");
-  const stamp = new Date().toISOString().replace(/[:.]/g, "-");
-  const paths = [];
-  for (const [index, image] of images.entries()) {
-    const match = /^data:image\/(png|jpeg|gif|webp);base64,([A-Za-z0-9+/=]+)$/.exec(String(image));
-    if (!match) throw new Error("Only PNG, JPEG, GIF, and WebP images can be attached.");
-    await mkdir(folder, { recursive: true });
-    const file = join(folder, `${stamp}-${index + 1}.${match[1] === "jpeg" ? "jpg" : match[1]}`);
-    await writeFile(file, Buffer.from(match[2], "base64"));
-    paths.push(file);
-  }
-  return paths;
-}
+export const saveHandoffImages = (images: unknown[]) => stageHandoffImages(ROOT, images);
 
 // `copy` hands the prompt back instead of opening the app (Copy prompt), so it can be pasted into a chat already open.
 // `note` saves the prompt as a note for an agent thread to pick up from Up next instead of opening it now.
@@ -1694,7 +1677,7 @@ export async function handleRequest(request: IncomingMessage, response: ServerRe
     }
     // Every launch button in the viewer saves its prompt here as an Up next note instead of opening an agent chat.
     if (request.method === "POST" && url.pathname === "/api/notes") {
-      const saved = await saveLaunchNote(ROOT, await readJson(request), config().user);
+      const saved = await saveLaunchNote(ROOT, await readJson(request, 50_000_000), config().user);
       viewerWrites.add(saved.path);
       return json(response, 200, { note: saved.path });
     }
