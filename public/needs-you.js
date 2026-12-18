@@ -16,7 +16,7 @@ const groups = { merge: "Ready to merge", waiting: "Waiting on you", others: "Fr
 const sections = { all: "All", ...groups };
 const g = name => glyph(name, "nvg");
 const md = value => inlineMarkdown(value || "", "", true);
-const time = s => s.mergeNote ? s.mergeNote.at : s.number ? Date.parse(s.requestedAt || s.updatedAt) : s.state === "queued" ? s.sent.at : s.stoppedAt || s.startedAt;
+const time = s => s.workNote ? s.stoppedAt : s.mergeNote ? s.mergeNote.at : s.number ? Date.parse(s.requestedAt || s.updatedAt) : s.state === "queued" ? s.sent.at : s.stoppedAt || s.startedAt;
 const ciStates = { SUCCESS: ["pass", "Passing"], FAILURE: ["fail", "Failing"], ERROR: ["fail", "Error"], PENDING: ["pending", "Running"], EXPECTED: ["pending", "Expected"] };
 const ciDot = ci => ciStates[ci] ? `<i class="nv-ci is-${ciStates[ci][0]}" data-tip="CI ${ciStates[ci][1].toLowerCase()}"></i>` : "";
 
@@ -87,7 +87,7 @@ function age(s, detail = false) {
   const span = m < 60 ? m + "m" : m < 1440 ? Math.round(m / 60) + "h" : Math.round(m / 1440) + "d";
   if (s.sent?.pending) return "";
   if (s.mergeNote?.pending) return "";
-  const label = s.mergeNote ? "queued" : s.state === "queued" ? "replied" : s.outbound ? "updated" : s.number ? (s.estimated ? "updated" : "requested") : s.question ? "asked" : "stopped";
+  const label = s.mergeNote || s.workNote ? "queued" : s.state === "queued" ? "replied" : s.outbound ? "updated" : s.number ? (s.estimated ? "updated" : "requested") : s.question ? "asked" : "stopped";
   return `<span class="nv-age" data-tip="${esc(formatDateTime(at, "en-US", { dateStyle: "medium", timeStyle: "short" }))}">${!detail ? span : s.state === "running" ? "running " + span : label + " " + span + " ago"}</span>`;
 }
 
@@ -143,12 +143,12 @@ function draftAction(fields) {
 export function streamRow(s) {
   const running = s.state === "running";
   const fields = s.outbound?.fields;
-  const mark = fields ? outboundIcon(fields.outbound) || g("arrow-up-right")
+  const mark = s.workNote ? g("clock") : fields ? outboundIcon(fields.outbound) || g("arrow-up-right")
     : s.sent ? g(s.sent.pending ? "clock" : "check") : s.number ? g(s.layers ? "git-merge" : "git-pull-request") : running ? g("loader-circle") : s.question ? g("circle-help") : '<i class="nv-newdot"></i>';
-  const meta = fields ? `<span class="nv-by">${esc(outboundKindLabel(fields.outbound))} · ${draftAction(fields)}</span>` + keys(s, true)
+  const meta = s.workNote ? '<span class="nv-by">Up next · Awaiting pickup</span>' + artifactCount(s) : fields ? `<span class="nv-by">${esc(outboundKindLabel(fields.outbound))} · ${draftAction(fields)}</span>` + keys(s, true)
     : s.number ? facts(s) : lineage(s) + kids(s) + keys(s, true) + artifactCount(s);
   const parts = s.question?.parts;
-  const summary = running ? esc(s.doing || "Running") : s.outbound ? esc(plainInline(s.recap)) + draftReason(s.context, true) : s.number ? (s.review && !s.reviewDraft ? esc(reviewState(s.review) + " · " + progress(s.review)) : why(s)) : parts ? `${esc(parts.choice)} <span>· ${esc(parts.recommendation)}</span>`
+  const summary = s.workNote ? esc(s.recap.startsWith(s.title) ? s.recap.slice(s.title.length).trim() || "Saved for the agent" : s.recap) : running ? esc(s.doing || "Running") : s.outbound ? esc(plainInline(s.recap)) + draftReason(s.context, true) : s.number ? (s.review && !s.reviewDraft ? esc(reviewState(s.review) + " · " + progress(s.review)) : why(s)) : parts ? `${esc(parts.choice)} <span>· ${esc(parts.recommendation)}</span>`
     : s.question ? esc(s.question.ask) : s.suggestions?.length ? esc(s.suggestions[0]) : esc(plainInline(s.recap || s.closing.split("\n")[0]));
   const sent = s.sent ? `<span class="nv-sent-row" data-tip="${esc(replyLabel(s.sent))}">${esc(replyLabel(s.sent))}</span>` : "";
   const title = s.name || s.title;
@@ -173,7 +173,7 @@ function plans(s) {
 
 function header(s, middle, bottom) {
   const title = esc(s.name || s.title);
-  const thread = s.number ? s.review : !s.outbound && s;
+  const thread = s.number ? s.review : !s.workNote && !s.outbound && s;
   const comment = thread && !s.number ? replyButton(s, "comment", "Comment", "is-quiet", "pen-line", "R") : "";
   const open = !thread ? "" : thread.url ? `<a class="nv-btn is-quiet" data-external data-thread-open href="${esc(thread.url)}">${g("external-link")}Open thread<kbd>O</kbd></a>` :
     '<button class="nv-btn is-quiet" disabled data-tip="Opens in Claude Desktop after the terminal session exits">Open thread<kbd>O</kbd></button>';
@@ -387,6 +387,8 @@ function earlierSessions(s) {
 }
 
 export function streamDetail(s) {
+  if (s.workNote) return header(s, "", `<button class="nv-more" data-task-peek="${esc(s.workNote)}">Open note</button>`) +
+    `<div class="nv-body"><div class="nv-status is-sent">${g("clock")}Awaiting pickup in Up next</div><p class="nv-recap nv-request">${esc(s.recap)}</p>${artifacts(s)}</div>`;
   if (s.outbound) return header(s, keys(s), "") + `<div class="nv-body">${draftReason(s.context)}${outboundPanel(s.outbound, { showBody: true, showStep: false })}</div>`;
   if (s.layers) return mergeDetail(s);
   if (s.number) return reviewDetail(s);
@@ -395,7 +397,7 @@ export function streamDetail(s) {
     : lineage(s) || (s.from?.hidden ? `<span class="nv-by">started by ${esc(s.from.name)}</span>` : "");
   const replies = (s.question?.actions || []).map((action, i) =>
     replyButton(s, "button", action, action === s.suggested ? "is-pick" : "is-secondary", "", i < 9 ? String(i + 1) : "")).join("");
-  const status = s.sent?.pending ? `${g("clock")}<span><b>${esc(replyLabel(s.sent))}</b></span>` : s.sent ? `${g("check")}<span data-tip="${esc(replyLabel(s.sent))}"><b>${esc(replyLabel(s.sent))}</b> · ${running ? "agent running" : "waiting on agent"} · updates at the next stop</span>`
+  const status = s.sent?.pending ? `${g("clock")}<span><b>${esc(replyLabel(s.sent))}</b></span>` : s.sent ? `${g("check")}<span data-tip="${esc(replyLabel(s.sent))}"><b>${esc(replyLabel(s.sent))}</b> · ${running ? "agent running" : "awaiting pickup in Up next"}${s.sent.path ? ` · <button class="nv-more" data-task-peek="${esc(s.sent.path)}">Open note</button>` : ""}</span>`
     : "";
   return header(s, keys(s), (running ? "" : origin) + kids(s)) + `<div class="nv-body">
     ${running ? "" : question(s.question)}
@@ -438,7 +440,7 @@ export function needsAttention(filtered) {
 }
 export function needsChatItem() {
   const s = page?.item;
-  if (!s) return null;
+  if (!s || s.workNote) return null;
   if (s.outbound) return docItem(s.outbound);
   if (s.number) return prItem({ ...s, state: "OPEN" });
   return { ...chatThreadItem({ title: s.title, link: s.url || "" }), facts: [s.question?.ask, s.recap, s.doing].filter(Boolean).join("\n") };
@@ -494,13 +496,18 @@ function saveSends() {
 
 function pendingReply(s, replies, inFlight = sending) {
   const sent = inFlight.get(s.id) || replies[s.id];
-  return sent && s.stoppedAt > sent.at ? undefined : sent;
+  if (!sent || s.stoppedAt > sent.at) return;
+  const note = s.replyNote;
+  if (!sent.pending && note && (sent.path ? sent.path === note.path : Math.abs(sent.at - note.at) < 2000)) {
+    return { ...sent, path: note.path, closed: note.status === "done" };
+  }
+  return sent;
 }
 
 export function withSent(s, replies, inFlight = sending) {
   const sent = pendingReply(s, replies, inFlight);
   if (!sent && replies[s.id]) delete replies[s.id];
-  const state = sent && s.state !== "running" ? "queued" : s.state === "stopped" ? "new" : s.state;
+  const state = sent && s.state !== "running" ? (sent.closed ? "resolved" : "queued") : s.state === "stopped" ? "new" : s.state;
   return { ...s, state, sent };
 }
 
@@ -708,7 +715,7 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
     const offset = anchor ? anchor.offsetTop - scroll : 0;
     const before = Object.keys(sends).length;
     const streams = data.streams.map(s => withSent(s, sends));
-    const all = [...mergeRows(), ...streams, ...standaloneDrafts(data.drafts, streams), ...data.reviews];
+    const all = [...mergeRows(), ...streams.filter(s => s.state !== "resolved"), ...(data.work || []), ...standaloneDrafts(data.drafts, streams), ...data.reviews];
     if (Object.keys(sends).length !== before) saveSends();
     const rows = all.filter(s => s.state !== "new" || !seen[s.id] || seen[s.id] < s.stoppedAt);
     const filtered = rows.filter(matches).sort((a, b) => time(b) - time(a));
@@ -767,7 +774,7 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Could not send reply.");
       if (result.dryRun) return notify("Dry run. No reply saved.");
-      sends[s.id] = entry;
+      sends[s.id] = { ...entry, path: result.note };
       saveSends();
       notify(`Queued in Up next for ${s.name}.`);
     } finally {
@@ -839,6 +846,10 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
   work.addEventListener("click", () => openNotePopover(work, {
     heading: "New item", detail: "Saves to Up next", newWork: true, notify,
     placeholder: "What needs doing? Paste screenshots here.",
+    onSaved(note) {
+      notify("Saved in Up next", false, { description: "Track it under Waiting on agent until pickup.", action: { label: "Open note", run: () => peek(note) } });
+      void refreshNeeds(updateCounts);
+    },
   }));
   filter.addEventListener("input", () => draw());
   root.addEventListener("pointerover", event => {

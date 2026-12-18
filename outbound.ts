@@ -27,7 +27,7 @@ const DRAFT_PATH = /^tasks\/(TASK-\d{4})\/(?!\1\.md$).+\.md$/;
 export function outboundFields(text: string): OutboundFields {
   const match = text.match(FRONT);
   if (!match) return {};
-  return Object.fromEntries([...match[1].matchAll(/^([a-z_]+):[ \t]*(.*)$/gm)].map((m) => [m[1], m[2]]));
+  return Object.fromEntries([...match[1].matchAll(/^([a-z_-]+):[ \t]*(.*)$/gm)].map((m) => [m[1], m[2]]));
 }
 
 const AFTER = /^## (?:After it's (?:sent|done)|Follow-through)\s*$([\s\S]*?)(?=^## |(?![\s\S]))/mi;

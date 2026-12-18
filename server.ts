@@ -1248,7 +1248,7 @@ const removedReviews = new Map<string, number>();
 const streamsIndex = memo(readStreams, todayPath, 15_000);
 async function readStreams() {
   const sample = process.env.PLAN_VIEWER_SAMPLE_STREAMS;
-  const [{ documents, suggestions, drafts, stepFiles, mergeNotes }, metadata] = await Promise.all([documentIndex(), lookupLinkMetadata.cached()]);
+  const [{ documents, suggestions, drafts, stepFiles, mergeNotes, work, replies }, metadata] = await Promise.all([documentIndex(), lookupLinkMetadata.cached()]);
   const context = { root: ROOT, documents, suggestions, drafts, stepFiles, mergeNotes, metadata, changes: recentChanges, runs: codeDashboard.allRuns() };
   let result, initiatives;
   if (sample) {
@@ -1273,7 +1273,7 @@ async function readStreams() {
   });
   const rows = draftRows(drafts, documents, ROOT);
   await resolveArtifacts(ROOT, rows, documents, initiatives);
-  return { ...result, reviews, drafts: rows };
+  return { ...result, reviews, drafts: rows, work, streams: result.streams.map(s => ({ ...s, replyNote: replies.get(s.id) })) };
 }
 
 // Code's normal open action accepts a worktree directory. A file must itself

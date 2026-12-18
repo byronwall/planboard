@@ -4969,6 +4969,7 @@ button.strip-card-row:focus-visible, .strip-card-close:focus-visible { outline: 
 .nv-status.is-sent, .nv-status.is-sent b { color: var(--action-ink); }
 .nv-status > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* report text */
+.nv-request { white-space: pre-wrap; }
 .nv-recap { margin: 0; color: var(--body-ink); font-size: .84rem; line-height: 1.5; }
 .nv-report.markdown { margin: 0; font-size: .84rem; }
 .nv-report.markdown ul { padding-left: 18px; }

@@ -14,7 +14,7 @@ const hintText = () => `<kbd>Enter</kbd> ${current?.reply ? "send" : "save"} · 
 
 /**
  * @param {Element} anchor the button that opened it; focus returns there on close
- * @param {{ heading: string, detail?: string, placeholder?: string, required?: boolean, reply?: boolean, newWork?: boolean,
+ * @param {{ heading: string, detail?: string, placeholder?: string, required?: boolean, reply?: boolean, newWork?: boolean, onSaved?: (path: string) => void,
  *   prompt?: (comment: string) => Promise<string>, save?: (comment: string) => Promise<unknown>,
  *   send?: { label: string, run: (comment: string) => Promise<unknown> }, notify: (message: string, error?: boolean) => void }} options
  *   `prompt(comment)` is the prompt the button would send, with the comment applied (the launch routes take it as `note`);
@@ -80,8 +80,8 @@ async function save(options, comment) {
   if (options.newWork) {
     const images = await readImages();
     const prompt = comment || (images.length === 1 ? "Screenshot" : "Screenshots");
-    await saveUpNextNote({ title: prompt.split("\n")[0], prompt, images, newWork: true });
-    return options.notify("Saved new item in Up next.");
+    const { note } = await saveUpNextNote({ title: prompt.split("\n")[0], prompt, images, newWork: true });
+    return options.onSaved(note);
   }
   if (options.save) return options.save(comment);
   const { note } = await saveUpNextNote({ title: options.heading, comment, prompt: await options.prompt("") });

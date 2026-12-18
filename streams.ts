@@ -102,13 +102,30 @@ function streamDraft(path: string, contents: string, modified: number) {
 }
 
 export function streamFiles(files: { path: string; contents: string; modified: number }[]) {
+  const work = [];
+  const replies = new Map<string, { path: string; at: number; status: string }>();
   const mergeNotes = new Map<string, { path: string; through: number; at: number }>();
   const suggestions = new Map<string, string[]>(), drafts: OutboundDraft[] = [];
   const stepFiles = new Map<string, string[]>();
   for (const { path, contents, modified } of files) {
     if (!path.endsWith(".md") || !contents.startsWith("---")) continue;
     if (path.startsWith(notesFolder(taskOfPath(path)) + "/")) {
-      const { note, to, suggest, kind, merge_prs } = outboundFields(contents);
+      const { note, to, suggest, kind, merge_prs, deliver, "new-work": newWork } = outboundFields(contents);
+      // Closing a note changes its mtime. Match older browser receipts by the original save time.
+      const stamp = path.match(/\/(\d{4}-\d\d-\d\d)-(\d\d)(\d\d)(\d\d)-/);
+      const at = stamp ? Date.parse(stamp[1] + "T" + stamp.slice(2).join(":")) : modified;
+      if (to && deliver === "verbatim" && at > (replies.get(to)?.at || 0)) replies.set(to, { path, at, status: note });
+      if (note === "open" && newWork === "true" && !merge_prs && kind !== "agent-flag") {
+        const body = contents.replace(/^---\n[\s\S]*?\n---\n/, "").trim();
+        const title = body.match(/^# (.+)/)?.[1] || "New item";
+        const [request, images] = body.replace(/^# .+\n/, "").split("\n\nAttached images (pasted with the note; open each file to view it):\n");
+        const artifacts = (images || "").split("\n").flatMap(line => {
+          const name = line.split("/").pop() || "";
+          if (!name.startsWith(path.split("/").pop()!.slice(0, -3) + "-") || !/-\d+\.(png|jpe?g|webp|gif)$/i.test(name)) return [];
+          return [{ kind: "image", path: path.slice(0, path.lastIndexOf("/") + 1) + name }];
+        });
+        work.push({ id: "work:" + path, workNote: path, state: "queued", title, stoppedAt: at, recap: request.trim() || title, keys: [], artifacts });
+      }
       if (note === "open" && merge_prs) {
         const refs = merge_prs.trim().split(/\s+/);
         const through = Number(refs.at(-1)?.split("#")[1]);
@@ -127,7 +144,7 @@ export function streamFiles(files: { path: string; contents: string; modified: n
       if (draft && ["draft", "ready", "failed"].includes(draft.fields.status)) drafts.push(draft);
     }
   }
-  return { suggestions, drafts, stepFiles, mergeNotes };
+  return { suggestions, drafts, stepFiles, mergeNotes, work, replies };
 }
 
 type Step = { id: string; title: string; status: string; deps?: string[]; ready?: boolean; parent?: string };

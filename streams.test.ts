@@ -716,3 +716,26 @@ test("one agent merge request covers exactly the selected bottom-up prefix and s
   assert.throws(() => mergeRequest(root, blocked, selection), /changed/);
   assert.equal(mergeRequest(root, blocked, selection.slice(0, 1)).mergeRefs.length, 1);
 });
+
+test("open new work survives a reload with its screenshots and excludes closed notes, flags and merges", () => {
+  const note = (id, fields) => ({ path: `reference/notes/${id}.md`, modified: 42,
+    contents: `---\nnote: open\nnew-work: true\n${fields}\n---\n\n# Check invitations\n\nCheck invitations\n\nAttached images (pasted with the note; open each file to view it):\n- /workspace/reference/notes/${id}-1.png\n` });
+  const { work } = streamFiles([note("invite", ""), note("merge", "merge_prs: acme/atlas#23"), note("flag", "kind: agent-flag"),
+    note("done", "note: done"), { ...note("other", ""), contents: "---\nnote: open\n---\nnew-work: true" }]);
+  assert.equal(work.length, 1);
+  assert.equal(work[0].state, "queued");
+  assert.match(streamRow(work[0]), /Awaiting pickup/);
+  assert.match(streamDetail(work[0]), /data-image-path="reference\/notes\/invite-1.png"/);
+  assert.doesNotMatch(streamDetail(work[0]), /Open thread|data-needs-reply|\/workspace/);
+});
+
+test("closing the matching reply retires the old question, including legacy receipts", () => {
+  const path = "reference/notes/2026-10-08-143012-reply.md";
+  const at = Date.parse("2026-10-08T14:30:12");
+  const { replies } = streamFiles([{ path, modified: at + 50000, contents: "---\nnote: done\nto: test\ndeliver: verbatim\n---\nContinue" }]);
+  const s = { id: "test", state: "waiting", stoppedAt: at - 5000, replyNote: replies.get("test") };
+  assert.equal(withSent(s, { test: { at: at + 700 } }).state, "resolved");
+  assert.equal(withSent(s, { test: { at, path } }).state, "resolved");
+  assert.equal(withSent(s, { test: { at, path: "different" } }).state, "queued");
+  assert.equal(withSent({ ...s, stoppedAt: at + 500 }, { test: { at, path } }).state, "waiting");
+});
