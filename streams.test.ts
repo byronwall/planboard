@@ -5,7 +5,7 @@ import { appendFile, mkdir, mkdtemp, readFile, readdir, rm, symlink, utimes, wri
 import test from "node:test";
 import { randomUUID } from "node:crypto";
 import { conversationLine, streamScreenshot } from "./agent-session.ts";
-import { draftContext, buildStreams, mergeRequest, emptyReport, readReportLine, reports, resolveArtifacts, draftRows, streamFiles, streamNames } from "./streams.ts";
+import { draftContext, buildStreams, mergeRequest, emptyReport, readReportLine, reports, resolveArtifacts, draftRows, draftPulls, streamFiles, streamNames } from "./streams.ts";
 import { createStreamThreads, openAgentFiles, sampleThreads, type Thread } from "./chat-threads.ts";
 import { prTiming, reviewDrafts } from "./code-dashboard.ts";
 import { outboundPreview } from "./public/outbound.js";
@@ -809,4 +809,17 @@ test("routine recommendations and chat questions with the same wording keep inde
   assert.doesNotMatch(streamDetail(row), /data-needs-reply/);
   assert.match(streamDetail(row), /#recommendation-batch/);
   assert.match(streamDetail(row), /data-rt-action="queue"/);
+});
+
+test("a draft names the pull request it goes to, so its number opens the PR overview", () => {
+  const draft = (title: string, target: string) => ({ path: "tasks/TASK-0101/comment.md", title, body: "Gate passed.", sha: "abc", modified: 0,
+    fields: { outbound: "github-pr-comment", target, status: "ready" } }) as any;
+  const prs = [{ slug: "acme/web", number: 41, title: "Invite expiry", state: "OPEN", ci: "SUCCESS" }, { slug: "acme/api", number: 7, title: "Rate limits", state: "OPEN", draft: true }] as any;
+  const [pr] = draftPulls(draft("Gate comment", "https://github.com/acme/web/pull/41#issuecomment-1"), prs);
+  assert.deepEqual([pr.slug, pr.number, pr.label, pr.ci], ["acme/web", 41, "Invite expiry", "SUCCESS"]);
+  assert.deepEqual(draftPulls(draft("Review notes for #7", "https://acme.slack.com/archives/C1/p2"), prs).map(k => [k.slug, k.state]), [["acme/api", "DRAFT"]]);
+  assert.deepEqual(draftPulls(draft("Ask about #99", ""), prs), []);
+  const [row] = draftRows([draft("Gate comment", "https://github.com/acme/web/pull/41")], [], process.cwd(), prs);
+  assert.deepEqual(row.keys.map(k => k.kind), ["pr", "task"]);
+  assert.match(streamDetail(row), /data-pull="acme\/web" data-number="41"[\s\S]*to <a[^>]*href="https:\/\/github.com\/acme\/web\/pull\/41"[^>]*>[\s\S]*#41/);
 });

@@ -162,14 +162,35 @@ export function draftContext(draft: OutboundDraft, task?: Task) {
 }
 
 // A draft's status determines whether it needs attention, independent of session age.
-export function draftRows(drafts: OutboundDraft[], documents: Data["documents"] = [], root = process.cwd()) {
+// The pull request a draft goes to (its target URL), or the one its title names when exactly one known PR has that
+// number. Shown first in the draft's keys, so its number opens the PR overview in one click.
+export function draftPulls(draft: OutboundDraft, prs: Pr[] = []): PullRef[] {
+  const found = new Map<string, { slug: string; number: number }>();
+  const target = String(draft.fields.target || "").match(/github\.com\/([\w.-]+\/[\w.-]+)\/(?:pull|issues)\/(\d+)/i);
+  if (target) found.set(target[1].toLowerCase() + "#" + target[2], { slug: target[1], number: Number(target[2]) });
+  const byNumber = new Map<number, Pr | null>();
+  for (const pr of prs) byNumber.set(pr.number, byNumber.has(pr.number) ? null : pr);
+  for (const [, n] of draft.title.matchAll(/(?:^|[^\w&/#-])#(\d+)\b/g)) {
+    const pr = byNumber.get(Number(n));
+    if (pr) found.set(pr.slug.toLowerCase() + "#" + pr.number, { slug: pr.slug, number: pr.number });
+  }
+  const defaultSlug = referenceConfig().defaultSlug.toLowerCase();
+  return [...found].map(([key, { slug, number }]) => {
+    const pr = prs.find(p => p.slug.toLowerCase() + "#" + p.number === key);
+    return { kind: "pr", id: slug.toLowerCase() === defaultSlug ? "#" + number : slug + "#" + number, slug, number,
+      label: pr?.title, state: pr?.draft && pr.state === "OPEN" ? "DRAFT" : pr?.state, ci: pr?.ci };
+  });
+}
+
+export function draftRows(drafts: OutboundDraft[], documents: Data["documents"] = [], root = process.cwd(), prs: Pr[] = []) {
   const tasks = new Map(documents.flatMap(d => d.task ? [[d.task.id, d.task] as const] : []));
   return drafts.map(draft => {
     const id = taskOfPath(draft.path), task = tasks.get(id);
     return {
       id: "outbound:" + draft.path, state: "waiting", name: draft.title, title: draft.title,
       recap: draft.body.split("\n")[0] || draft.title, stoppedAt: draft.modified, outbound: draft,
-      artifacts: draftPaths(draft, root), context: draftContext(draft, task), keys: [{ kind: "task", id, label: task?.title, state: task?.status }],
+      artifacts: draftPaths(draft, root), context: draftContext(draft, task),
+      keys: [...draftPulls(draft, prs), { kind: "task", id, label: task?.title, state: task?.status }],
     };
   });
 }

@@ -38,6 +38,9 @@ export function reviewVerdict(draft) {
 }
 
 function targetHtml(target = "", path = "") {
+  // A pull request or issue target reads as its number; a plain click opens the PR overview, like every GitHub PR link.
+  const github = target.match(/^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/(?:pull|issues)\/(\d+)/i);
+  if (github) return inlineMarkdown(`[#${github[1]}](${target})`, path);
   if (/^https?:\/\//.test(target)) return inlineMarkdown(`[${/slack\.com/.test(target) ? "the thread" : "link"}](${target})`, path);
   return inlineMarkdown(target, path);
 }

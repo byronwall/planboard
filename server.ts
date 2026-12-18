@@ -1261,18 +1261,20 @@ async function readStreams() {
   const sample = process.env.PLAN_VIEWER_SAMPLE_STREAMS;
   const [{ documents, routines, suggestions, drafts, stepFiles, mergeNotes, work, replies }, metadata] = await Promise.all([documentIndex(), lookupLinkMetadata.cached()]);
   const context = { root: ROOT, documents, suggestions, drafts, stepFiles, mergeNotes, metadata, changes: recentChanges, runs: codeDashboard.allRuns() };
-  let result, initiatives, chatWarning = "";
+  let result, initiatives, chatWarning = "", knownPrs = [];
   if (sample) {
     const { threads, prs, now, plans: samplePlans, me } = JSON.parse(await readFile(join(sample, "streams.json"), "utf8"));
     const inventory = await sampleThreads(join(sample, "claude"), threads);
     // Checkout mtimes aren't events in the fictional session timeline.
     initiatives = samplePlans || [];
-    result = buildStreams(inventory, { ...context, now, me, documents: documents.map(d => ({ ...d, modified: 0 })), prs: await codeDashboard.withReviews(prs) });
+    knownPrs = await codeDashboard.withReviews(prs);
+    result = buildStreams(inventory, { ...context, now, me, documents: documents.map(d => ({ ...d, modified: 0 })), prs: knownPrs });
   } else {
     const [inventory, index, cachedPlans] = await Promise.all([
       streamThreads().catch(() => { chatWarning = "Chat inventory unavailable"; return {active: [], completed: [], issues: []}; }), codeDashboard.prIndex({ cachedOnly: true }).catch(() => ({ prs: [], me: "" })), plans.streamPlans().catch(() => []),
     ]);
     initiatives = cachedPlans;
+    knownPrs = index.prs;
     result = buildStreams(inventory, { ...context, prs: index.prs, me: index.me, cachedNames: await streamNames(ROOT, inventory) });
   }
   await resolveArtifacts(ROOT, result.streams, documents, initiatives);
@@ -1282,7 +1284,7 @@ async function readStreams() {
   const reviews = result.reviews.filter(r => !removedReviews.has(r.id)).map(r => r.review ? r : {
     ...r, plans: initiatives.filter(plan => plan.pulls.includes(r.slug.toLowerCase() + "#" + r.number)).map(({ id, title, document }) => ({ id, title, document })),
   });
-  const rows = draftRows(drafts, documents, ROOT);
+  const rows = draftRows(drafts, documents, ROOT, knownPrs);
   await resolveArtifacts(ROOT, rows, documents, initiatives);
   return { ...result, directMerge: directMergeConfigured(), routines, chatWarning, reviews, drafts: rows, work, streams: result.streams.map(s => ({ ...s, replyNote: replies.get(s.id) })) };
 }
