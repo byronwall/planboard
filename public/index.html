@@ -24,10 +24,8 @@
           <strong>Planboard</strong>
           <button id="chat-library-toggle" type="button" aria-expanded="false">Library</button>
         </div>
-        <div class="agent-picker" role="group" aria-label="Agent for every draft"><span>Agent</span><div id="agent-picker" class="code-segment"></div></div>
         <div class="sidebar-actions">
-          <button id="open-search" class="search-launcher" type="button" aria-haspopup="dialog" aria-controls="search-dialog"><span>Search…</span><kbd>⌘K</kbd></button>
-          <button id="new-item" class="sidebar-new-item" type="button" aria-haspopup="dialog" title="New item: a note in Up next for an agent to pick up" aria-label="New item"><span>New</span></button>
+          <button id="new-item" class="sidebar-new-item" type="button" aria-haspopup="dialog" title="New item: a note in Up next for an agent to pick up" aria-label="New item"><span>New item</span></button>
           <button id="global-handoff" class="global-handoff" type="button" aria-haspopup="dialog" aria-controls="handoff-popover" aria-expanded="false">
             <span>Draft</span>
             <kbd aria-hidden="true">C</kbd>
@@ -76,6 +74,10 @@
           <button id="open-setup" class="view-navigation-link" data-view="setup" type="button" aria-current="false">
             <span>Setup</span>
           </button>
+          <button id="rail-more" class="rail-more" type="button" aria-haspopup="true" aria-expanded="false" aria-controls="rail-more-pop" hidden>
+            <span class="rail-more-label">More</span><span class="rail-more-chevron" aria-hidden="true"></span><span class="view-navigation-count rail-more-count"></span>
+          </button>
+          <div id="rail-more-pop" class="rail-more-pop" popover="auto" role="group" aria-label="More pages"></div>
         </nav>
         <nav id="favorites" class="favorites" aria-label="Favorites" hidden></nav>
         <nav id="documents" class="documents" aria-live="polite"></nav>

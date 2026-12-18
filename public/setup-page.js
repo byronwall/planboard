@@ -5,7 +5,7 @@
 // popover with a prompt that has an agent do the setup (Enter saves it as an Up next note; the quiet button drafts it
 // in the agent app now).
 import { escapeHtml, inlineMarkdown, renderMarkdown } from "./markdown.js";
-import { agentApp, agentName } from "./config.js";
+import { AGENTS, agentApp, agentName, setAgentApp } from "./config.js";
 import { openNotePopover } from "./note-popover.js";
 import { glyph } from "./icons.js";
 import { formatDateTime } from "./dates.js";
@@ -187,10 +187,13 @@ const usedBy = (key) => [
   ...data.configured.filter((row) => row.key === key).map((row) => goto("prompts", row.id, escapeHtml(row.title))),
 ].join(" ");
 
+// The agent every launch button opens in, kept per browser. It lived in the sidebar; it is set once, so it sits here.
+const agentChoice = () => `<span class="code-segment setup-agent" role="group" aria-label="Agent app">${Object.entries(AGENTS).map(([id, label]) => `<button type="button" data-setup-agent="${id}" aria-pressed="${agentApp() === id}">${label}</button>`).join("")}</span>`;
+
 function integrationInspector(row) {
   return head(intRail(row), escapeHtml(row.label), `<span class="setup-state" data-state="${row.state}">${escapeHtml(row.detail)}</span>`,
     helpButton("integration", row.id, row.state === "ok" ? "Ask for help…" : "Set up…", row.state !== "ok") + button("data-setup-recheck", "Recheck"))
-    + facts([["Status", STATE_LABEL[row.state]], ["Turns on", escapeHtml(row.enables)], ["Settings", settingLinks(row.docs.split(/,\s*/))], ["Check", `<code>${escapeHtml(row.check)}</code>`]])
+    + facts([["Status", STATE_LABEL[row.state]], ["Opens in", row.id === "agents" ? agentChoice() : ""], ["Turns on", escapeHtml(row.enables)], ["Settings", settingLinks(row.docs.split(/,\s*/))], ["Check", `<code>${escapeHtml(row.check)}</code>`]])
     + section("Setup steps", `<div class="step-prompt setup-prose">${markdown(row.how)}</div>`, "what the helper asks an agent to do");
 }
 
@@ -447,6 +450,13 @@ function install() {
   const inScope = (event) => event.target.closest?.(".setup-page .setup, dialog.setup-viewer");
   document.addEventListener("click", (event) => {
     if (!inScope(event)) return;
+    const agent = event.target.closest("[data-setup-agent]");
+    if (agent) {
+      if (agent.dataset.setupAgent === agentApp()) return;
+      setAgentApp(agent.dataset.setupAgent);
+      dispatchEvent(new Event("planboard:agent"));
+      return;
+    }
     const target = event.target.closest("[data-setup-help], [data-setup-reset], [data-setup-recheck], [data-setup-prompt-reset], [data-setup-goto], [data-setup-tab], [data-setup-only]");
     if (!target) {
       const row = event.target.closest(".setup-list [data-setup-row]");

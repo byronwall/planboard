@@ -53,8 +53,14 @@ try {
   await page.click(".day-row");
   await settle();
   await expect("open the day plan", `day:${today}`);
+  // A page outside `sidebarPages` sits in the More popover, which opens first.
+  const openPage = async (view) => {
+    const selector = `.library .view-navigation-link[data-view="${view}"]`;
+    if (await page.$eval(selector, (button) => Boolean(button.closest("#rail-more-pop")) && !button.closest("#rail-more-pop").matches(":popover-open"))) await page.click("#rail-more");
+    await page.click(selector);
+  };
   for (const view of views) {
-    await page.click(`.library .view-navigation-link[data-view="${view}"]`);
+    await openPage(view);
     await settle();
     await expect(`click ${view}`, `page:${view}`);
   }
@@ -80,7 +86,7 @@ try {
   await page.click("#favorite-star");
   await settle();
   await expect("favorite the day plan", `day:${today}`);
-  await page.click(`.library .view-navigation-link[data-view="${views[0]}"]`);
+  await openPage(views[0]);
   await settle();
   await page.click(`.favorite-link[href="${task}"]`);
   await settle();

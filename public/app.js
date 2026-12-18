@@ -33,7 +33,7 @@ import { bindOutbound, outboundPanel } from "./outbound.js";
 import { MOVE_FILTERS, SORTS, GROUPS, FACETS, facetMenuHtml, presetKinds, attachScorePopover, moveCounts, movePill, promptHtml, showStepLayer, stepActionsHtml, stepBodyHtml, stepInspectorHtml, stepKey, scheduledTasks, stepListHtml, stepRowHtml, stepTitleText, stepsTableHtml, stepsToolbarHtml, stepToggleHtml, taskStepsHtml, visibleSteps } from "./steps-page.js";
 import { TASK_DEFAULT_RANGE as DEFAULT_RANGE, TASK_RANGES, axisOf, blocksHtml, eventBlocks, rangeWindow, rangeWords, stripHtml, taskEvents, taskFileCounts, windowLabels } from "./task-activity.js";
 import { cachedPlans, loadPlans, openPlan, planChatItem, planForLink, planTitle, plansSummary, renderPlansPage, searchPlans, setPlanNotice, setPlanViewer } from "./plans.js";
-import { AGENTS, agentApp, agentName, config, issuesOn, referenceConfig, setConfig, setAgentApp, startView } from "./config.js";
+import { agentApp, agentName, config, issuesOn, referenceConfig, setConfig, startView } from "./config.js";
 import { addDays, dateKey, localTodayKey, parseDateKey, startOfWeek, formatDateTime, relativeTime } from "./dates.js";
 import { dailyFile, dateOfPath, isTaskAsset, isTaskFile, taskFile, taskOfPath, taskRelative } from "./layout.js";
 
@@ -50,7 +50,8 @@ const homePath = () => state.documents.find((doc) => doc.path === state.defaultP
 const elements = {
   library: document.querySelector(".library"),
   documents: document.querySelector("#documents"),
-  searchButton: document.querySelector("#open-search"),
+  // Where focus goes when a dialog closes and what opened it is gone.
+  dialogFallback: document.querySelector("#new-item"),
   searchDialog: document.querySelector("#search-dialog"),
   searchInput: document.querySelector("#document-search"),
   searchResults: document.querySelector("#search-results"),
@@ -70,7 +71,8 @@ const elements = {
   slackButton: document.querySelector("#open-slack"),
   chatThreadsButton: document.querySelector("#open-chat-threads"),
   globalHandoff: document.querySelector("#global-handoff"),
-  agentPicker: document.querySelector("#agent-picker"),
+  railMore: document.querySelector("#rail-more"),
+  railMorePop: document.querySelector("#rail-more-pop"),
   get documentHandoff() { return document.querySelector("[data-dock-draft]"); },
   title: document.querySelector("#document-title"),
   meta: document.querySelector("#document-meta"),
@@ -203,6 +205,12 @@ function syncRailCurrent() {
     current = [...rail.querySelectorAll(".favorite-link")].find((link) => visitKey(new URL(link.href)) === key);
   }
   for (const row of rail.querySelectorAll(".view-navigation-link, .day-row, .document-link")) row.setAttribute("aria-current", row === current ? "page" : "false");
+  // A page kept under More lights the More row with its name instead, since its own row is out of sight.
+  const more = rail.querySelector("#rail-more"), tucked = current?.closest("#rail-more-pop");
+  if (more) {
+    more.classList.toggle("is-current", Boolean(tucked));
+    more.querySelector(".rail-more-label").textContent = tucked ? current.querySelector("span").textContent : "More";
+  }
 }
 
 function renderLibrary() {
@@ -392,10 +400,12 @@ function updateNavCount(button) {
   if (!badge) badge = button.appendChild(Object.assign(document.createElement("span"), { className: "view-navigation-count" }));
   badge.textContent = count;
   badge.classList.toggle("is-attention", Boolean(attention));
+  if (button.closest("#rail-more-pop")) updateRailMore();
 }
 
 function updateNavCounts() {
   document.querySelectorAll(".view-navigation-link[data-view]").forEach(updateNavCount);
+  updateRailMore();
 }
 
 function updateNeedsCount() {
@@ -3730,24 +3740,60 @@ async function dispatch(form) {
   }
 }
 
-elements.searchButton.addEventListener("click", openSearch);
 elements.globalHandoff.addEventListener("click", openGlobalComposer);
 const newItemButton = document.querySelector("#new-item");
 newItemButton.insertAdjacentHTML("afterbegin", glyph("plus"));
 newItemButton.addEventListener("click", () => openNewItem(newItemButton, { notify: showNotice, peek: peekDocument, onSaved: () => void refreshNeeds(updateNeedsCount) }));
-function renderAgentPicker() {
-  elements.agentPicker.innerHTML = Object.entries(AGENTS).map(([id, label]) => `<button type="button" data-agent="${id}" aria-pressed="${agentApp() === id}">${label}</button>`).join("");
+// The agent is chosen on Setup (Agent apps). Pages build their agent labels while rendering, so re-run the current
+// route to pick up the new name.
+addEventListener("planboard:agent", () => {
   syncGlobalHandoff();
-}
-// Pages build their agent labels while rendering, so re-run the current route to pick up the new name.
-elements.agentPicker.addEventListener("click", (event) => {
-  const app = event.target.closest("[data-agent]")?.dataset.agent;
-  if (!app || app === agentApp()) return;
-  setAgentApp(app);
-  renderAgentPicker();
   dispatchEvent(new PopStateEvent("popstate"));
 });
-renderAgentPicker();
+syncGlobalHandoff();
+
+// The sidebar lists the pages in `sidebarPages`; the rest sit in the More popover, in the shell's order. The More row
+// counts tucked pages that need you, and names the open page when it is one of them (syncRailCurrent).
+function arrangeRail() {
+  elements.railMore.querySelector(".rail-more-chevron").innerHTML = glyph("chevron-right");
+  const core = new Set(config().sidebarPages);
+  const nav = document.querySelector(".view-navigation");
+  for (const button of [...document.querySelectorAll(".view-navigation-link[data-view]")]) {
+    if (core.has(button.dataset.view)) nav.insertBefore(button, elements.railMore); else elements.railMorePop.append(button);
+  }
+  elements.railMore.hidden = ![...elements.railMorePop.children].some((button) => !button.hidden);
+  updateRailMore();
+  syncRailCurrent();
+}
+function updateRailMore() {
+  const waiting = [...elements.railMorePop.querySelectorAll(".view-navigation-link:not([hidden]) .view-navigation-count.is-attention")].filter((badge) => badge.textContent).length;
+  const badge = elements.railMore.querySelector(".rail-more-count");
+  badge.textContent = waiting ? `${waiting} need${waiting === 1 ? "s" : ""} you` : "";
+  badge.classList.toggle("is-attention", waiting > 0);
+}
+function placeRailMore() {
+  const box = elements.railMore.getBoundingClientRect(), rail = document.querySelector(".library").getBoundingClientRect();
+  elements.railMorePop.style.left = `${rail.right + 6}px`;
+  elements.railMorePop.style.top = `${Math.max(8, Math.min(box.top - 4, innerHeight - elements.railMorePop.offsetHeight - 8))}px`;
+}
+elements.railMore.addEventListener("click", () => {
+  if (elements.railMorePop.matches(":popover-open")) return elements.railMorePop.hidePopover();
+  hideLinkTip();
+  elements.railMorePop.showPopover();
+  placeRailMore();
+  (elements.railMorePop.querySelector('[aria-current="page"]') || elements.railMorePop.querySelector(".view-navigation-link:not([hidden])"))?.focus();
+});
+elements.railMorePop.addEventListener("toggle", (event) => elements.railMore.setAttribute("aria-expanded", String(event.newState === "open")));
+elements.railMorePop.addEventListener("click", (event) => { if (event.target.closest(".view-navigation-link")) elements.railMorePop.hidePopover(); });
+elements.railMorePop.addEventListener("keydown", (event) => {
+  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+  event.preventDefault();
+  event.stopPropagation();
+  const rows = [...elements.railMorePop.querySelectorAll(".view-navigation-link:not([hidden])")];
+  const at = rows.indexOf(document.activeElement);
+  rows[(at + (event.key === "ArrowDown" ? 1 : rows.length - 1)) % rows.length]?.focus();
+});
+addEventListener("resize", () => elements.railMorePop.matches(":popover-open") && placeRailMore());
 elements.copyTaskPath.addEventListener("click", async () => {
   const path = elements.copyTaskPath.dataset.copyPath;
   if (!path) return;
@@ -4004,7 +4050,8 @@ railCard.setAttribute("role", "dialog");
 document.body.append(railCard);
 let railTimer = 0;
 let railAnchor = null;
-const railTarget = (node) => innerWidth > 820 ? node?.closest?.(".library .day-row, .library .view-navigation-link[data-view]") : null;
+// Rows inside the More popover show no card: the popover already lists them with their counts.
+const railTarget = (node) => innerWidth > 820 && !node?.closest?.("#rail-more-pop") ? node?.closest?.(".library .day-row, .library .view-navigation-link[data-view]") : null;
 function openRailCard(row) {
   clearTimeout(railTimer);
   railAnchor = row;
@@ -5050,7 +5097,7 @@ function openViewerDialog(dialog, { stack = false } = {}) {
   if (statusMenu.matches(":popover-open")) statusMenu.hidePopover();
   if (!dialog.open) {
     const focused = document.activeElement;
-    const fallback = elements.searchButton;
+    const fallback = elements.dialogFallback;
     dialogReturnFocus.set(dialog, focused !== document.body && focused?.isConnected && focused.getClientRects().length ? focused : fallback);
     dialog.showModal();
   }
@@ -5640,7 +5687,7 @@ for (const dialog of [elements.searchDialog, elements.shortcutsDialog, elements.
   });
   dialog.addEventListener("close", () => {
     const previous = dialogReturnFocus.get(dialog);
-    const fallback = elements.searchButton;
+    const fallback = elements.dialogFallback;
     (previous?.isConnected && previous.getClientRects().length ? previous : fallback).focus();
   });
   dialog.addEventListener("click", event => {
@@ -6251,6 +6298,7 @@ try {
   elements.issuesButton.hidden = !issuesOn();
   elements.slackButton.hidden = !config().slack.codex?.length;
 } catch {}
+arrangeRail();
 // Before the first render, so every avatar starts with the reconciled picture; answers from the server's cache.
 await fetch("/api/people").then((response) => response.json()).then((body) => setPeople(body.people)).catch(() => {});
 installCommitCards({ showNotice });

@@ -82,7 +82,7 @@ const task = "/?path=tasks%2FTASK-0101%2FTASK-0101.md";
 const shots = {
   today: async () => {
     await go("/");
-    await mark([[".agent-picker", 1], ["#open-search", 2], ["#global-handoff", 3], ["nav.view-navigation", 4], ["section.document-group", 5], [".document-header", 6], [".chunk-card", 7], [".doc-dock", 8, "tr"]]);
+    await mark([["#new-item", 1], ["#global-handoff", 2], ["nav.view-navigation", 3], ["section.document-group", 4], [".document-header", 5], [".chunk-card", 6], [".doc-dock", 7, "tr"]]);
   },
   task: async () => {
     await go(task);

@@ -4,6 +4,8 @@ export const DEFAULT_CONFIG = {
   // Browser tab and startup banner.
   title: "Planboard",
   startPage: "",
+  // Pages listed in the sidebar, by view name; every other page sits under More.
+  sidebarPages: ["needs", "activity", "tasks", "steps", "code"],
   // Name used in agent prompts ("<user>'s commentary").
   user: "User",
   port: 4173,
