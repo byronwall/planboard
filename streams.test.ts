@@ -711,6 +711,12 @@ test("one agent merge request covers exactly the selected bottom-up prefix and s
   const read = (text: string) => build(streamFiles([{ path, contents: text, modified: 100 }]))[0];
   const queued = read(contents);
   assert.equal(queued.state, "queued");
+  assert.match(streamDetail(queued), /Awaiting pickup/);
+  assert.match(streamDetail(read(contents.replace("note: open", "note: open\nclaimed: agent"))), /Claimed by agent/);
+  const held = read(contents.replace("note: open", "note: blocked\nblocked: Confirm the exact head"));
+  assert.equal(held.state, "waiting");
+  assert.match(streamDetail(held), /Confirm the exact head/);
+  assert.doesNotMatch(streamDetail(held), /data-merge-agent/);
   assert.match(streamDetail(queued), /Merge queued through #2/);
   assert.doesNotMatch(streamDetail(queued), /data-merge-agent/);
   assert.throws(() => mergeRequest(root, queued, selection), /already queued/);

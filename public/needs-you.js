@@ -125,6 +125,8 @@ function facts(pr) {
     <span class="nv-cistate is-${tone}">${ciDot(pr.ci)}${status}</span></span>`;
 }
 function why(pr) {
+  if (pr.mergeNote?.blocked) return "Merge blocked · " + esc(pr.mergeNote.blocked);
+  if (pr.mergeNote?.claimed) return "Merge claimed · " + esc(pr.base);
   if (pr.mergeNote) return `${pr.mergeNote.pending ? "Queuing merge" : "Merge queued"} through #${pr.mergeNote.through} · ${esc(pr.base)}`;
   if (pr.layers?.length > 1 || pr.forked) return `${pr.layers.length} PRs · ${pr.layers.some(l => l.blocker) || pr.forked ? "Choose a stopping point" : "Stack ready to merge"} · ${esc(pr.base)}`;
   if (pr.state === "merge") return `Approved · Ready to merge into ${esc(pr.base)}`;
@@ -334,7 +336,7 @@ function mergeDetail(pr) {
     ${approved ? "" : '<option value="" selected disabled>Choose stopping point</option>'}
     ${layers.map((l, i) => `<option value="${l.number}"${i === end && approved ? " selected" : ""}${firstBlocked >= 0 && i >= firstBlocked ? " disabled" : ""}>${full && i === layers.length - 1 ? "Whole stack · " + layers.length + " PRs" : "Through #" + l.number + " · " + esc(l.title)}</option>`).reverse().join("")}</select>`;
   const queue = mergeNote ? mergeNote.pending ? '<button class="nv-btn is-sent" disabled>Queuing merge…</button>' :
-    `<button class="nv-btn is-sent" data-task-peek="${esc(mergeNote.path)}">${g("clock")}Merge queued through #${through}</button>`
+    `<button class="nv-btn is-sent" data-task-peek="${esc(mergeNote.path)}">${g("clock")}${mergeNote.blocked ? "Merge blocked" : mergeNote.claimed ? "Merge claimed" : "Merge queued"} through #${through}</button>`
     : `<button class="nv-btn is-primary" data-tip="Queue an agent to verify, merge and follow up on the selected work" data-merge-agent="${through}"${approved ? "" : " disabled"}>${g("git-merge")}${action}</button>`;
   const approvers = pr.approvers.map(login => esc(personName(login))).join(", ");
   const list = stack ? `<ol class="nv-layers">${layers.map((l, i) =>
@@ -348,6 +350,7 @@ function mergeDetail(pr) {
     <div class="nv-actions" role="status">
       <button class="nv-btn is-secondary" data-merge-preview="${stack && !pr.forked ? "stack" : "description"}" data-pull="${esc(pr.slug)}" data-number="${pr.number}">${g("file-text")}${stack && !pr.forked ? "Review stack" : "Review changes"} <kbd>1</kbd></button>
       ${picker}${queue}
+      ${mergeNote?.blocked ? `<strong>${esc(mergeNote.blocked)}</strong>` : mergeNote && !mergeNote.pending ? `<span>${mergeNote.claimed ? "Claimed by " + esc(mergeNote.claimed) : "Awaiting pickup · no agent has claimed this request"}</span>` : ""}
     </div>
     ${list || workflow(pr)}</div>`;
 }
@@ -465,7 +468,7 @@ export function needsAttention(filtered) {
   if (filtered && page?.items) return page.items.filter(s => s.state === "waiting" || s.state === "merge" || s.state === "others");
   if (!data) return data;
   const waiting = data.streams.filter(s => s.state === "waiting" && !pendingReply(s, sends));
-  return [...mergeRows().filter(s => s.state === "merge"), ...waiting, ...recommendationRows(data.routines).filter(s => s.state === "waiting"), ...standaloneDrafts(data.drafts, waiting), ...data.reviews];
+  return [...mergeRows().filter(s => s.state === "merge" || s.state === "waiting"), ...waiting, ...recommendationRows(data.routines).filter(s => s.state === "waiting"), ...standaloneDrafts(data.drafts, waiting), ...data.reviews];
 }
 export function needsChatItem() {
   const s = page?.item;

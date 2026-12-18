@@ -104,13 +104,13 @@ function streamDraft(path: string, contents: string, modified: number) {
 export function streamFiles(files: { path: string; contents: string; modified: number }[]) {
   const work = [];
   const replies = new Map<string, { path: string; at: number; status: string }>();
-  const mergeNotes = new Map<string, { path: string; through: number; at: number }>();
+  const mergeNotes = new Map<string, { path: string; through: number; at: number; claimed?: string; blocked?: string }>();
   const suggestions = new Map<string, string[]>(), drafts: OutboundDraft[] = [];
   const stepFiles = new Map<string, string[]>();
   for (const { path, contents, modified } of files) {
     if (!path.endsWith(".md") || !contents.startsWith("---")) continue;
     if (path.startsWith(notesFolder(taskOfPath(path)) + "/")) {
-      const { note, to, suggest, kind, merge_prs, deliver, "new-work": newWork } = outboundFields(contents);
+      const { note, to, suggest, kind, merge_prs, claimed, blocked, deliver, "new-work": newWork } = outboundFields(contents);
       // Closing a note changes its mtime. Match older browser receipts by the original save time.
       const stamp = path.match(/\/(\d{4}-\d\d-\d\d)-(\d\d)(\d\d)(\d\d)-/);
       const at = stamp ? Date.parse(stamp[1] + "T" + stamp.slice(2).join(":")) : modified;
@@ -126,10 +126,10 @@ export function streamFiles(files: { path: string; contents: string; modified: n
         });
         work.push({ id: "work:" + path, workNote: path, state: "queued", title, stoppedAt: at, recap: request.trim() || title, keys: [], artifacts });
       }
-      if (note === "open" && merge_prs) {
+      if ((note === "open" || note === "blocked") && merge_prs) {
         const refs = merge_prs.trim().split(/\s+/);
         const through = Number(refs.at(-1)?.split("#")[1]);
-        for (const ref of refs) mergeNotes.set(ref, { path, through, at: modified });
+        for (const ref of refs) mergeNotes.set(ref, { path, through, at, claimed, blocked: note === "blocked" ? blocked || "Review the request" : undefined });
       }
       if (note !== "open" || kind === "agent-flag" || !to?.trim() || !suggest?.trim()) continue;
       if (!suggestions.has(to.trim())) suggestions.set(to.trim(), []);
@@ -625,7 +625,7 @@ export function buildStreams(inventory: Inventory, { cachedNames = new Map(), su
     }));
     const mergeNote = mergeNotes.get(ref);
     return {
-      ...prRef(pr), id: "pr:" + ref, state: mergeNote ? "queued" : "merge", updatedAt: pr.updatedAt, estimated: true,
+      ...prRef(pr), id: "pr:" + ref, state: mergeNote?.blocked ? "waiting" : mergeNote ? "queued" : "merge", updatedAt: pr.updatedAt, estimated: true,
       layers, forked: next.length > 1, mergeNote,
       repo: pr.repo, author: pr.author, url: pr.url, additions: pr.additions, deletions: pr.deletions, changedFiles: pr.changedFiles,
       ci: pr.ci, reviewDecision: pr.reviewDecision, branch: pr.branch, base: pr.base, head: pr.head,

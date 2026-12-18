@@ -1,15 +1,15 @@
 {
   "map": "docs/journeys/recurring-work.yaml",
-  "stamped": "2026-12-18T15:26:43+00:00",
+  "stamped": "2026-12-18T15:30:52+00:00",
   "map_hash": "90baf1fce927fdf660917f9d8992ec6a348e6d1b1994c74206d2e1ea828946c8",
-  "commit": "2dcef0da75c31ae3ac93aa633cfef738a3f261b2",
-  "reason": "Reviewed the new optional history manifest. It feeds existing history-only rows while preserving source documents and live decisions.",
+  "commit": "31c067170a55bbfd36a8d4d2567fe6ce60a0dbc9",
+  "reason": "Checked Needs you attention counts with blocked merges and independent recommendation rows.",
   "files": {
     "public/app.js": "d1d0aedbdb81d47d00f113c1715f4aa4537f922b3671bb0396bf70af5bc40249",
     "public/index.html": "1f136841f43a3896bcb9c3eac1f353af9babc5209f6b6ccc5002f3722ca05a60",
     "public/layout.js": "d3ce91da3978bb17206cdf658b19bf5a030d299611023f6e196334c58e2f79a2",
     "public/markdown.js": "da43e9949ab13074bef10446ada88f98cf368c9674c6d8975f4655323988a4cf",
-    "public/needs-you.js": "91faf23656195abb96d49490afee693a6818567f1e44bf80eb4a9b4cc6bc4982",
+    "public/needs-you.js": "a06e25cb235ad33c588b8255a9fbd532cdde6aea6d5ff57c028b4218e0f2eb26",
     "public/note-popover.js": "b7b645ef90730c05a8f5d3dd5c0d59c57ef57ed67c40b6ebabe5315b17a0c62d",
     "public/routines.js": "426d710d182215cbe884d873c09030a7dea8878cbd2be24e1c2a63b972020b2f",
     "public/setup-page.js": "57e25bf81aa762d380624107871a7dac16f9a7c23b71f10a0424688aadd53c8b",
@@ -21,6 +21,6 @@
     "server.ts": "6ce704c6d26843f7c1f7c907d532db8b4471a8530a7fa509e85d31f1ceb30b48",
     "setup.ts": "d384956f43dd934e5a576152bba62be0b84118d0bdc9d9faac1bbb5d4bf262fc",
     "steps.ts": "6b3e9a6241ba30876a4ee293eed33e102bbe5eddabb6bf6e1e91c1a9f718e022",
-    "streams.ts": "0c3c4f35a8b507e4e2e16db51eac8ef3ab1eaadb340a69af44ecfa5f371c1dd3"
+    "streams.ts": "869522474fdcb0894aa74ea593694c0105a1cb1382145b540c30381b80097fb5"
   }
 }
