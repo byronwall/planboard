@@ -154,7 +154,26 @@ export async function routineCatalog(root: string, files: File[]) {
           runs.push(run);
         } catch (e) { errors.push(`${name} · ${e.message}`); }
       }
+      // Register older reports without rewriting their text, changing modification times
+      // or sending historical findings into the decision queue.
       const known = new Set(runs.map(r => r.path));
+      if (entries.includes("history.json")) {
+        const history = await readRecord(root, record(id, "history")).catch(() => null);
+        if (!Array.isArray(history)) errors.push("Invalid history.json. Expected a list of reports.");
+        else for (const entry of history) {
+          const { file: relative, published, run } = entry || {};
+          const path = routineDir(id) + "/" + relative;
+          const text = sources.get(path);
+          if (!routineId(run) || typeof relative !== "string" || !/^(?:[a-z0-9_-]+\/)*[a-z0-9_-]+\.md$/i.test(relative) ||
+              !single(published) || !Number.isFinite(Date.parse(published)) || !text || path === file.path || known.has(path) ||
+              runs.some(r => r.run === run) || outboundFields(text).routine) {
+            errors.push("Missing or conflicting historical report: " + String(relative));
+            continue;
+          }
+          known.add(path);
+          runs.push({ path, run, published, title: text.match(/^# (.+)$/m)?.[1] || run, revision: "", items: [], expected: [], history: true });
+        }
+      }
       for (const [path, text] of sources) {
         if (!path.startsWith(routineDir(id) + "/runs/") || known.has(path)) continue;
         const f = outboundFields(text);

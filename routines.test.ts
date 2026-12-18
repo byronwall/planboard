@@ -165,3 +165,20 @@ test("routine recommendations keep feedback separate and verify the first use of
   const run=await publishRun(root,"delivery",{...report("updated",0),published:new Date().toISOString(),revision});
   assert.equal((await catalog())[0].edits.find(a=>a.digest===digest).edit.firstRun,run);
 });
+
+test("routine history catalog keeps original URLs and cannot shadow live reports", async t => {
+  const {root,put,catalog,read} = await setup(t);
+  await publishRun(root,"delivery",report());
+  const old = "reference/delivery/backlog.md";
+  await put(old,"# Older review\n\n## Findings\n");
+  const entry = {file:"backlog.md",run:"old",published:"2026-01-01T12:00:00Z"};
+  await put(routineRecords("delivery")+"/history.json", JSON.stringify([entry,entry,
+    {...entry,file:"runs/first.md"}, {...entry,file:"../other.md"}, {...entry,file:"missing.md"}]));
+  const [routine] = await catalog();
+  assert.equal(routine.runs.length,2);
+  assert.equal(routine.runs[1].path,old);
+  assert.equal(routine.runs[1].history,true);
+  assert.equal(routine.errors.length,4);
+  assert.equal(totals([routine]).pending,2);
+  assert.equal(await read(old),"# Older review\n\n## Findings\n");
+});

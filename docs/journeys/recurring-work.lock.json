@@ -1,9 +1,9 @@
 {
   "map": "docs/journeys/recurring-work.yaml",
-  "stamped": "2026-12-18T15:15:42+00:00",
+  "stamped": "2026-12-18T15:26:43+00:00",
   "map_hash": "90baf1fce927fdf660917f9d8992ec6a348e6d1b1994c74206d2e1ea828946c8",
-  "commit": "a4709caa1b8985066181c4b31c540a29fc47b97d",
-  "reason": "Reviewed report delivery, receipt recovery, dated evidence and prompt revisions against the implemented controls. External missed-trigger proof remains unavailable.",
+  "commit": "2dcef0da75c31ae3ac93aa633cfef738a3f261b2",
+  "reason": "Reviewed the new optional history manifest. It feeds existing history-only rows while preserving source documents and live decisions.",
   "files": {
     "public/app.js": "d1d0aedbdb81d47d00f113c1715f4aa4537f922b3671bb0396bf70af5bc40249",
     "public/index.html": "1f136841f43a3896bcb9c3eac1f353af9babc5209f6b6ccc5002f3722ca05a60",
@@ -17,7 +17,7 @@
     "public/steps-page.js": "f279b3aa7707b48868e32e76fa0ac7b4677df77cb8d8f178d88c549acde7a7be",
     "routine-cli.ts": "a84573a26c0dceeb0d78e8d1e76773b3cdbcb9da407a3cc583e8eae4aaf207d1",
     "routine-files.ts": "7b9e152e9fc0ba64cca59b8102afcd0da137ebeec5549b7be8dfb75a5dde420c",
-    "routines.ts": "7da13c30794c71e0375d4a57d2a6ecb7744cd786ea6dafd4257ac29363e7a285",
+    "routines.ts": "c568ac86e9c2f6984173fd23b44eaec02ac6c7e6f993cade615717cf4ebee6c5",
     "server.ts": "6ce704c6d26843f7c1f7c907d532db8b4471a8530a7fa509e85d31f1ceb30b48",
     "setup.ts": "d384956f43dd934e5a576152bba62be0b84118d0bdc9d9faac1bbb5d4bf262fc",
     "steps.ts": "6b3e9a6241ba30876a4ee293eed33e102bbe5eddabb6bf6e1e91c1a9f718e022",
