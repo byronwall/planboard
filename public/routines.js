@@ -162,11 +162,12 @@ function installDestMenu() {
     pop.style.top = `${below + height > innerHeight - 8 && r.top - height - 6 > 8 ? r.top - height - 6 : below}px`;
   };
   const pick = id => {
-    panel.dataset.task = id;
-    button.querySelector("span").textContent = destText(id);
-    // The report's list at the top says where each would go, so Queue all never surprises.
-    const row = document.querySelector(`[data-rt-roll="${CSS.escape(panel.dataset.rtKey)}"]`);
-    if (row) row.querySelector(".rt-rollup-detail").textContent = [row.dataset.label, id].filter(Boolean).join(" · ");
+    // The report's list at the top and the section below decide the same recommendation, so both follow one pick.
+    for (const other of document.querySelectorAll(`[data-rt-key="${CSS.escape(panel.dataset.rtKey)}"]`)) {
+      other.dataset.task = id;
+      const label = other.querySelector("[data-rt-dest] > span");
+      if (label) label.textContent = destText(id);
+    }
     pop.hidePopover();
     button.focus();
   };
@@ -257,20 +258,31 @@ function runState(run) {
 // Every recommendation in a report, one line each at the top of the page: what waits on you first, then what was decided,
 // each in report order, so a long report needs no scroll to find its findings. A title jumps to its section.
 const ROLLUP_SHOWN = 8;
+// One recommendation per line: its state, its full title (a click jumps to its section), where it goes, and what to do.
+// A recommendation waiting for its first decision carries the same picker, Queue and Disregard as its section (the row
+// is a decision panel of its own, kept in step with the section's), shown on hover or focus in space kept for them.
+// A decided one names where it went and how it stands.
 function rollupRow(path, a) {
-  const s = itemState(a), task = a.receipt ? a.receipt.task : !a.edit && suggestedTask(a);
-  const detail = [s.label, task].filter(Boolean).join(" · ");
-  return `<li class="rt-rollup-row" data-state="${s.key}" data-rt-roll="${esc(a.key)}" data-label="${esc(s.label)}"><span class="rt-state" data-state="${s.key}">${glyph(s.icon, "rt-glyph")}</span>${link(path, a.title, a.anchor)}<span class="rt-rollup-detail">${esc(detail)}</span></li>`;
+  const s = itemState(a), decide = !a.receipt && !a.edit, task = a.receipt?.task || "";
+  const panel = decide ? ` data-rt-key="${esc(a.key)}" data-digest="${esc(a.digest)}" data-task="${esc(suggestedTask(a))}" data-suggested="${esc(suggestedTask(a))}"` : "";
+  const button = (action, label, primary = false) => `<button type="button" class="rt-btn${primary ? " is-primary" : ""}" data-rt-action="${action}">${label}</button>`;
+  const dest = decide ? destButton(suggestedTask(a)) : `<span class="rt-rollup-task">${task ? link(taskFile(task), task) : ""}</span>`;
+  const tail = decide ? `<span class="rt-rollup-acts">${button("queue", "Queue", true)}${button("disregard", "Disregard")}</span>` : `<span class="rt-rollup-detail">${esc(s.label)}</span>`;
+  return `<li class="rt-rollup-row${decide ? " is-open" : ""}" data-state="${s.key}"${panel}><span class="rt-state" data-state="${s.key}">${glyph(s.icon, "rt-glyph")}</span>${link(path, a.title, a.anchor)}${dest}${tail}</li>`;
 }
 function reportRollup(path, run) {
   if (!run.items.length) return "";
   const items = [...run.items.filter(open), ...run.items.filter(a => !open(a))];
   const shown = items.slice(0, ROLLUP_SHOWN), rest = items.slice(ROLLUP_SHOWN);
   const more = rest.length ? `<details class="rt-rollup-more"><summary>Show ${rest.length} more</summary><ol class="rt-rollup">${rest.map(a => rollupRow(path, a)).join("")}</ol></details>` : "";
+  return `<nav class="rt-rollup-wrap" aria-label="Recommendations in this report"><ol class="rt-rollup">${shown.map(a => rollupRow(path, a)).join("")}</ol>${more}</nav>`;
+}
+// Report-wide actions sit at the right of the report's meta line, when there are two or more to act on.
+function bulkActions(path, run) {
   const ready = queueable(run), commentable = run.items.filter(a => !a.edit);
+  if (commentable.length < 2) return "";
   const bulk = (action, label, tip, primary = false) => `<button type="button" class="rt-btn${primary ? " is-primary" : ""}" data-rt-all="${action}" data-rt-report="${esc(path)}" title="${esc(tip)}">${label}</button>`;
-  const all = commentable.length > 1 ? `<div class="rt-rollup-head">${ready.length > 1 ? bulk("queue", `Queue all ${ready.length}`, "Queue every waiting recommendation in the task on its line", true) + bulk("disregard", `Disregard all ${ready.length}`, "Close every waiting recommendation in this report") : ""}${bulk("feedback", `Feedback on all ${commentable.length}`, "One comment saved on every recommendation in this report; decisions stay open")}${ready.length > 1 ? `<span>Queue sends each to the task on its line.</span>` : ""}</div>` : "";
-  return `<nav class="rt-rollup-wrap" aria-label="Recommendations in this report">${all}<ol class="rt-rollup">${shown.map(a => rollupRow(path, a)).join("")}</ol>${more}</nav>`;
+  return `<span class="rt-bulk">${ready.length > 1 ? bulk("queue", `Queue all ${ready.length}`, "Queue every waiting recommendation in the task on its line", true) + bulk("disregard", `Disregard all ${ready.length}`, "Close every waiting recommendation in this report") : ""}${bulk("feedback", `Feedback on all ${commentable.length}`, "One comment saved on every recommendation in this report; decisions stay open")}</span>`;
 }
 
 export function reportHeader(path, {rollup = false} = {}) {
@@ -279,7 +291,7 @@ export function reportHeader(path, {rollup = false} = {}) {
   const owner = routineOwner(path);
   const change = owner.edits.find(a => a.edit.firstRun === path);
   const revision = run.revision ? `<span data-tip="${esc(run.revision)}">Revision ${esc(run.revision.slice(0, 7))}</span>` : "";
-  return `<div class="rt-report-head"><div class="rt-meta"><a class="rt-link" href="?view=routines&routine=${esc(owner.id)}">${esc(owner.title)}</a><span>${esc(date(run.published))}</span>${stateMark(runState(run))}${revision}${change ? `<a class="rt-link" href="?view=routines&routine=${esc(owner.id)}&edit=${change.digest}">First report after an approved edit</a>` : ""}</div>${rollup ? reportRollup(path, run) : ""}</div>`;
+  return `<div class="rt-report-head${rollup ? " is-page" : ""}"><div class="rt-meta"><a class="rt-link" href="?view=routines&routine=${esc(owner.id)}">${esc(owner.title)}</a><span>${esc(date(run.published))}</span>${stateMark(runState(run))}${revision}${change ? `<a class="rt-link" href="?view=routines&routine=${esc(owner.id)}&edit=${change.digest}">First report after an approved edit</a>` : ""}${rollup ? bulkActions(path, run) : ""}</div>${rollup ? reportRollup(path, run) : ""}</div>`;
 }
 
 export function installRoutineActions(notify, refresh, tips = {}) {

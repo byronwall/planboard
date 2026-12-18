@@ -5287,16 +5287,33 @@ body:has(.nv-page) > .note-pop .note-pop-save:active:enabled { background-color:
 .rt-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 12px; padding: 8px 14px; background: var(--paper); color: var(--muted); font-size: .78rem; overflow-wrap: anywhere; font-variant-numeric: tabular-nums; }
 .rt-meta .rt-link { min-height: 0; line-height: 24px; }
 .rt-report-head { display: grid; }
-.rt-rollup-wrap { padding: 0 14px 8px; background: var(--paper); font-size: .8rem; }
-.rt-rollup-head { display: flex; align-items: center; gap: 10px; min-height: 30px; margin-bottom: 2px; color: var(--muted); font-size: .76rem; }
-.rt-rollup { display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; column-gap: 8px; margin: 0; padding: 0; list-style: none; }
-.rt-rollup-row { display: contents; }
-.rt-rollup-row > * { align-self: center; min-height: 24px; }
+/* On a report's own page the header is one card like the sections under it: the meta line with the report-wide
+   actions at its right, then one line per recommendation. */
+.rt-report-head.is-page { container-type: inline-size; border: 1px solid var(--line); border-radius: 10px; background: var(--paper); overflow: hidden; }
+.rt-report-head.is-page .rt-meta { padding: 8px 12px 6px 14px; }
+.rt-bulk { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.rt-rollup-wrap { padding: 0 8px 8px; font-size: .8rem; }
+.rt-rollup { display: grid; margin: 0; padding: 0; list-style: none; }
+.rt-rollup-row { display: grid; grid-template-columns: 16px minmax(0, 1fr) 210px 136px; align-items: center; column-gap: 10px; min-height: 32px; padding: 3px 6px; border-radius: 6px; }
+.rt-rollup-row + .rt-rollup-row { box-shadow: 0 -1px 0 var(--quiet-field); }
 .rt-rollup-row .rt-state { justify-content: center; }
-.rt-rollup-row .rt-link::after { content: none; }
-.rt-rollup-row .rt-link { display: flex; align-items: center; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rt-rollup-detail { display: flex; align-items: center; justify-content: flex-end; color: var(--muted); font-size: .76rem; white-space: nowrap; font-variant-numeric: tabular-nums; }
-.rt-rollup-row:not([data-state="open"]):not([data-state="warn"]):not([data-state="error"]) .rt-link { color: var(--muted); }
+.rt-rollup-row > .rt-link { min-width: 0; color: var(--action-ink); font-weight: 500; line-height: 1.4; }
+.rt-rollup-row > .rt-link::after { content: none; }
+.rt-rollup-row:not(.is-open) > .rt-link { color: var(--muted); font-weight: 400; }
+.rt-rollup-row .rt-dest-btn { width: 100%; }
+.rt-rollup-task { color: var(--muted); font-size: .76rem; font-variant-numeric: tabular-nums; }
+.rt-rollup-task .rt-link { color: inherit; }
+.rt-rollup-detail { color: var(--muted); font-size: .76rem; text-align: right; white-space: nowrap; }
+.rt-rollup-acts { display: flex; justify-content: flex-end; gap: 6px; opacity: 0; }
+.rt-rollup-row.is-open:is(:hover, :focus-within) .rt-rollup-acts { opacity: 1; }
+@media (hover: none) { .rt-rollup-acts { opacity: 1; } }
+@container (max-width: 620px) {
+  .rt-rollup-row { grid-template-columns: 16px minmax(0, 1fr); row-gap: 4px; padding: 6px; }
+  .rt-rollup-row > :nth-child(n + 3) { grid-column: 2; }
+  .rt-rollup-row .rt-dest-btn { width: min(100%, 280px); }
+  .rt-rollup-acts { opacity: 1; justify-content: flex-start; }
+  .rt-rollup-detail { text-align: left; }
+}
 .rt-rollup-more > summary { display: inline-flex; align-items: center; height: 24px; padding: 0 6px; margin-left: 18px; border-radius: 6px; color: var(--action-ink); font-size: .78rem; cursor: pointer; list-style: none; outline: none; }
 .rt-rollup-more > summary::-webkit-details-marker { display: none; }
 .rt-rollup-more[open] > summary { display: none; }
