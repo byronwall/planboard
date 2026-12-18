@@ -5130,8 +5130,15 @@ button.strip-card-row:focus-visible, .strip-card-close:focus-visible { outline: 
 .nv-reviewers { flex-wrap: wrap; font-size: .76rem; margin-top: 4px; }
 .nv-reviewers .nv-by { display: inline-flex; align-items: center; gap: 4px; }
 .nv-btn.is-pick { color: var(--nv-ask-ink); background: var(--nv-ask-field); border-color: var(--nv-ask-line); }
-.nv-reason { display: grid; gap: 2px; margin: 0; color: var(--muted); font-size: .8rem; line-height: 1.45; }
-.nv-reason b { color: var(--body-ink); font-weight: 600; }
+/* A draft's step and what follows it: two labelled one-line rows, so the panel below starts at the same place for
+   every draft, set a little apart from the header. */
+.nv-reason { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 3px 12px; margin: 2px 0 4px; font-size: .8rem; line-height: 1.45; }
+.nv-reason dt { color: var(--quiet-text); font-size: .69rem; font-weight: 600; letter-spacing: .04em; text-transform: uppercase; line-height: 1.7; }
+.nv-reason dd { min-width: 0; margin: 0; overflow: hidden; color: var(--muted); white-space: nowrap; text-overflow: ellipsis; }
+.nv-reason dd b { color: var(--body-ink); font-weight: 600; font-variant-numeric: tabular-nums; }
+.nv-reason dd { height: 19px; line-height: 19px; }
+/* A path or task chip in the line sits inline at text height, so it never makes one draft's line taller than another's. */
+.nv-reason dd :is(a, button) { white-space: nowrap; min-height: 0; height: auto; padding-block: 0; line-height: inherit; vertical-align: baseline; }
 .nv-more.nv-path { font: inherit; padding: 0; overflow-wrap: anywhere; }
 .nv-missing { color: var(--quiet-text); }
 .nv-group a { color: var(--action); text-decoration: none; display: inline-block; line-height: 24px; }

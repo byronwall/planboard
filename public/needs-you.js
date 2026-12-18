@@ -186,9 +186,12 @@ const plainAfter = after => String(after || "").split("\n").map(line => line.rep
 function draftReason(context, short = false) {
   if (!context) return "";
   if (short) return ` <span>· ${esc([context.task, context.purpose].filter(Boolean).join(" · "))} · After sending — ${esc(plainAfter(context.after))}</span>`;
-  // The detail header already names the task, so the pane says what the draft is for and what follows it.
+  // The detail header already names the task, so the pane says what the draft is for and what follows it: two labelled
+  // lines of one row each, so every draft's panel starts at the same height. A cut line shows its full text on hover.
   const after = plainAfter(context.after);
-  return `<p class="nv-reason">${context.purpose ? `<span>${md(context.purpose)}</span>` : ""}${after ? `<span><b>After sending</b> ${md(after)}</span>` : ""}</p>`;
+  const [, id, title] = /^(W[\d.]+)\s+([\s\S]*)$/.exec(context.purpose || "") || [, "", context.purpose || ""];
+  const line = (label, value, lead = "") => `<dt>${label}</dt><dd data-tip="${esc(plainInline([lead, value].filter(Boolean).join(" ")))}">${lead ? `<b>${esc(lead)}</b> ` : ""}${md(value)}</dd>`;
+  return `<dl class="nv-reason">${line("Step", title || "–", id)}${line("After", after || "Nothing follows")}</dl>`;
 }
 
 function plans(s) {
