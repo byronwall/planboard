@@ -69,7 +69,7 @@ The server is TypeScript run by `node --experimental-strip-types`. There is no `
 | Live updates keep the reader's place: `patchDocumentParts` in `app.js` redraws only the document sections (and dock) whose HTML changed and holds a changed section that has the selection; other pages' live redraws and polls wait for a selection to clear through `whenNotSelecting` | `public/selection-hold.js`, `patchDocumentParts` and `renderDocumentDock` in `public/app.js` |
 | Search and date helpers | `public/search.js`, `public/dates.js` |
 | Icons: Lucide glyphs, Simple Icons brand marks and OpenAI’s Codex mark | Add names to `scripts/icons.json` and run `npm run icons` (Node and tar). `scripts/icons.mjs` verifies pinned npm archives and `scripts/codex.svg`, regenerates `public/icons.js` and updates the manifest hash for offline tests |
-| Styles: tokens in the `:root` block at the top, including the elevation scale (`--desk`, `--elev-raised`, `--elev-pop`, `--elev-modal`, `--elev-stuck`); a new drop shadow uses one of those, never its own value | `public/styles.css` |
+| Styles: tokens in the `:root` block at the top: the elevation scale (`--desk`, `--elev-raised`, `--elev-pop`, `--elev-modal`, `--elev-stuck`), corners (`--radius-xs` 4, `-sm` 6, `-md` 8, `-lg` 10, `-xl` 12) and the side-panel padding `--pane-pad`. A new shadow, corner or inspector padding uses one of those, never its own value | `public/styles.css` |
 
 ## Commands
 
