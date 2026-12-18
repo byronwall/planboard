@@ -343,12 +343,17 @@ test("reply controls are opt-in, the stale reason has its own line and sent surv
   const sent = { label: "Continue", kind: "button", at: asked };
   const replies = { a: sent };
   const done = withSent(s, replies);
+  assert.equal(done.state, "queued");
+  assert.equal(withSent(s, JSON.parse(JSON.stringify(replies))).state, "queued");
+  assert.equal(withSent({ ...s, state: "stopped" }, replies).state, "queued");
+  assert.equal(withSent({ ...s, state: "running", stoppedAt: null }, replies).state, "running");
   assert.ok(controls(done).every(button => button.includes("disabled")));
   assert.equal(controls(done).filter(button => button.includes("is-sent")).length, 1);
   assert.match(streamDetail(done), /Sent: Continue/);
   assert.match(streamRow(done), /Sent: Continue/);
   assert.equal(withSent({ ...s, stoppedAt: null }, replies).sent, sent);
   assert.equal(withSent({ ...s, stoppedAt: asked + 1 }, replies).sent, undefined);
+  assert.equal(withSent({ ...s, stoppedAt: asked + 1 }, replies).state, "waiting");
   assert.deepEqual(replies, {});
 });
 

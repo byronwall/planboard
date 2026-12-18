@@ -12,11 +12,11 @@ import { openNotePopover, saveUpNextNote } from "./note-popover.js";
 import { pageAction } from "./shortcuts.js";
 import { whenNotSelecting } from "./selection-hold.js";
 
-const groups = { waiting: "Waiting on you", others: "From others", new: "New since you looked", running: "Running", drafts: "Drafts to send" };
+const groups = { waiting: "Waiting on you", others: "From others", new: "New since you looked", running: "Running", queued: "Waiting on agent", drafts: "Drafts to send" };
 const sections = { all: "All", ...groups };
 const g = name => glyph(name, "nvg");
 const md = value => inlineMarkdown(value || "", "", true);
-const time = s => s.number ? Date.parse(s.requestedAt) : s.stoppedAt || s.startedAt;
+const time = s => s.number ? Date.parse(s.requestedAt) : s.state === "queued" ? s.sent.at : s.stoppedAt || s.startedAt;
 const ciStates = { SUCCESS: ["pass", "Passing"], FAILURE: ["fail", "Failing"], ERROR: ["fail", "Error"], PENDING: ["pending", "Running"], EXPECTED: ["pending", "Expected"] };
 const ciDot = ci => ciStates[ci] ? `<i class="nv-ci is-${ciStates[ci][0]}" data-tip="CI ${ciStates[ci][1].toLowerCase()}"></i>` : "";
 
@@ -83,7 +83,7 @@ function age(s, detail = false) {
   if (!at) return "";
   const m = Math.max(0, Math.round((Date.now() - at) / 60000));
   const span = m < 60 ? m + "m" : m < 1440 ? Math.round(m / 60) + "h" : Math.round(m / 1440) + "d";
-  const label = s.outbound ? "updated" : s.number ? (s.estimated ? "updated" : "requested") : s.question ? "asked" : "stopped";
+  const label = s.state === "queued" ? "replied" : s.outbound ? "updated" : s.number ? (s.estimated ? "updated" : "requested") : s.question ? "asked" : "stopped";
   return `<span class="nv-age" data-tip="${esc(formatDateTime(at, "en-US", { dateStyle: "medium", timeStyle: "short" }))}">${!detail ? span : s.state === "running" ? "running " + span : label + " " + span + " ago"}</span>`;
 }
 
@@ -133,24 +133,25 @@ export function streamRow(s) {
   const mark = fields ? outboundIcon(fields.outbound) || g("arrow-up-right")
     : s.sent ? g("check") : s.number ? g("git-pull-request") : running ? g("loader-circle") : s.question ? g("circle-help") : '<i class="nv-newdot"></i>';
   const meta = fields ? `<span class="nv-by">${esc(outboundKindLabel(fields.outbound))} · ${esc(fields.status)}</span>` + keys(s, true)
-    : running ? "" : s.number ? facts(s) : lineage(s) + kids(s) + keys(s, true) + artifactCount(s);
+    : s.number ? facts(s) : lineage(s) + kids(s) + keys(s, true) + artifactCount(s);
   const parts = s.question?.parts;
-  const summary = running ? "" : s.outbound ? draftReason(s.context, true) + esc(s.recap) : s.number ? (s.review && !s.reviewDraft ? esc(reviewState(s.review) + " · " + progress(s.review)) : why(s)) : parts ? `${esc(parts.choice)} <span>· ${esc(parts.recommendation)}</span>`
+  const summary = running ? esc(s.doing || "Running") : s.outbound ? esc(plainInline(s.recap)) + draftReason(s.context, true) : s.number ? (s.review && !s.reviewDraft ? esc(reviewState(s.review) + " · " + progress(s.review)) : why(s)) : parts ? `${esc(parts.choice)} <span>· ${esc(parts.recommendation)}</span>`
     : s.question ? esc(s.question.ask) : s.suggestions?.length ? esc(s.suggestions[0]) : esc(plainInline(s.recap || s.closing.split("\n")[0]));
   const sent = s.sent ? `<span class="nv-sent-row" data-tip="Sent: ${esc(s.sent.label)}">Sent: ${esc(s.sent.label)}</span>` : "";
-  return `<tr class="code-row${running ? " is-run" : ""}" data-stream="${esc(s.id)}" tabindex="-1"><td>
-    <div class="nv-line"><span class="nv-mark is-${s.sent ? "new" : s.state}" data-tip="${esc(s.title)}">${mark}</span><span class="nv-name">${esc(s.name || s.title)}</span>
-    ${running && sent ? sent : running && s.doing ? `<span class="nv-doing">· ${esc(s.doing)}</span>` : ""}
-    ${staleMark(s, true)}${running ? artifactCount(s) : ""}${age(s)}</div>
-    ${running ? "" : `<div class="nv-summary${fields ? " nv-draft-summary" : ""}"><div>${summary}</div>${sent}</div>
-    <div class="nv-line nv-meta">${meta}</div>`}
+  const title = s.name || s.title;
+  return `<tr class="code-row" data-stream="${esc(s.id)}" tabindex="-1"><td>
+    <div class="nv-line"><span class="nv-mark is-${s.sent ? "new" : s.state}" data-tip="${esc(s.title)}">${mark}</span><span class="nv-name" title="${esc(title)}">${esc(title)}</span>
+    ${staleMark(s, true)}${age(s)}</div>
+    <div class="nv-summary">${sent || summary}</div>
+    <div class="nv-line nv-meta">${meta}</div>
   </td></tr>`;
 }
 
 function draftReason(context, short = false) {
   if (!context) return "";
   const reason = esc([context.task, context.purpose].filter(Boolean).join(" · "));
-  return `<span class="nv-reason">${reason} · After sending — ${esc(context.after)}</span>${short ? " " : ""}`;
+  if (short) return ` <span>· ${reason} · After sending — ${esc(context.after)}</span>`;
+  return `<span class="nv-reason">${reason} · After sending — ${esc(context.after)}</span>`;
 }
 
 function plans(s) {
@@ -237,7 +238,7 @@ export function streamDetail(s) {
     : lineage(s) || (s.from?.hidden ? `<span class="nv-by">started by ${esc(s.from.name)}</span>` : "");
   const replies = (s.question?.actions || []).map((action, i) =>
     replyButton(s, "button", action, action === s.suggested ? "is-pick" : "is-secondary", "", i < 9 ? String(i + 1) : "")).join("");
-  const status = s.sent ? `${g("check")}<span data-tip="Sent: ${esc(s.sent.label)}"><b>Sent: ${esc(s.sent.label)}</b> · queued in Up next · updates at the next stop</span>`
+  const status = s.sent ? `${g("check")}<span data-tip="Sent: ${esc(s.sent.label)}"><b>Sent: ${esc(s.sent.label)}</b> · ${running ? "agent running" : "waiting on agent"} · updates at the next stop</span>`
     : "";
   return header(s, keys(s), (running ? "" : origin) + kids(s)) + `<div class="nv-body">
     ${running ? "" : question(s.question)}
@@ -269,7 +270,7 @@ export async function refreshNeeds(updateCounts) {
 export function needsAttention(filtered) {
   // Drafts to send are counted by the Outbox, so the rail counts questions and review requests only.
   if (filtered && page?.items) return page.items.filter(s => s.state === "waiting" || s.number);
-  return data && [...data.streams.filter(s => s.state === "waiting"), ...data.reviews];
+  return data && [...data.streams.filter(s => s.state === "waiting" && !pendingReply(s, sends)), ...data.reviews];
 }
 export function needsChatItem() {
   const s = page?.item;
@@ -304,6 +305,7 @@ export function watchNeeds(updateCounts) {
     if (event.key !== "needs-sent") return;
     sends = readStored("needs-sent");
     if (page?.root.isConnected) page.draw(true);
+    else updateCounts();
   });
   load(updateCounts);
   setInterval(() => {
@@ -326,10 +328,16 @@ function saveSends() {
   try { localStorage.setItem("needs-sent", JSON.stringify(sends)); } catch {}
 }
 
-export function withSent(s, replies) {
+function pendingReply(s, replies) {
   const sent = replies[s.id];
-  if (sent && s.stoppedAt > sent.at) delete replies[s.id];
-  return { ...s, state: s.state === "stopped" ? "new" : s.state, sent: replies[s.id] };
+  return sent && s.stoppedAt > sent.at ? undefined : sent;
+}
+
+export function withSent(s, replies) {
+  const sent = pendingReply(s, replies);
+  if (!sent && replies[s.id]) delete replies[s.id];
+  const state = sent && s.state !== "running" ? "queued" : s.state === "stopped" ? "new" : s.state;
+  return { ...s, state, sent };
 }
 
 // Check the rendered links before attaching images or exposing click targets.
@@ -518,7 +526,7 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
   }
 
   function matches(s) {
-    const content = [s.context?.task, s.context?.purpose, s.context?.after, s.status, s.review?.doing, s.suggestions, s.rejoins, s.earlier?.map(session => session.title), s.outbound?.fields.outbound, s.stale && "stale", s.stale?.reason, s.artifacts?.map(a => a.path || a.url), s.name, s.title, s.question?.ask, s.question?.actions, ...Object.values(s.question?.parts || {}), s.recap, s.doing, s.author, s.number && personName(s.author),
+    const content = [s.sent?.label, s.context?.task, s.context?.purpose, s.context?.after, s.status, s.review?.doing, s.suggestions, s.rejoins, s.earlier?.map(session => session.title), s.outbound?.fields.outbound, s.stale && "stale", s.stale?.reason, s.artifacts?.map(a => a.path || a.url), s.name, s.title, s.question?.ask, s.question?.actions, ...Object.values(s.question?.parts || {}), s.recap, s.doing, s.author, s.number && personName(s.author),
       s.slug, s.number && "#" + s.number, s.from?.name, s.fromPr?.title, s.fromPr && "#" + s.fromPr.number, ...s.keys.flatMap(k => [k.id, k.label])].join(" ").toLowerCase();
     return filter.value.toLowerCase().trim().split(/\s+/).every(word => content.includes(word));
   }
@@ -534,7 +542,7 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
     const before = Object.keys(sends).length;
     const all = [...data.streams.map(s => withSent(s, sends)), ...data.drafts, ...data.reviews];
     if (Object.keys(sends).length !== before) saveSends();
-    const rows = all.filter(s => s.state !== "new" || s.sent || !seen[s.id] || seen[s.id] < s.stoppedAt);
+    const rows = all.filter(s => s.state !== "new" || !seen[s.id] || seen[s.id] < s.stoppedAt);
     const filtered = rows.filter(matches).sort((a, b) => time(b) - time(a));
     const lists = Object.entries(groups).map(([key, name]) => [key, name, filtered.filter(s => s.state === key)]);
     const draftList = lists.find(([key]) => key === "drafts");
@@ -557,7 +565,7 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
     };
     const cutoff = Math.min(since, ...rows.filter(s => s.state === "new" && s.stoppedAt).map(time));
     const clock = formatDateTime(cutoff, "en-US", { ...(localTodayKey(new Date(cutoff)) !== localTodayKey() && { month: "short", day: "numeric" }), hour: "numeric", minute: "2-digit" });
-    root.querySelector(".nv-sub").innerHTML = `${count("waiting")} waiting · ${count("others", "review")} from others · ${count("new")} new since ${clock} · ${count("running")} running · ${count("drafts", "draft")} to send`;
+    root.querySelector(".nv-sub").innerHTML = `${count("waiting")} waiting on you · ${count("queued")} waiting on agent · ${count("others", "review")} from others · ${count("new")} new since ${clock} · ${count("running")} running · ${count("drafts", "draft")} to send`;
     const note = root.querySelector(".nv-orch");
     const started = items.filter(s => s.from?.hidden).length;
     note.textContent = data.hidden.length ? `${data.hidden.join(", ")} hidden · showing the ${started} ${plural(started, "stream")} they started` : "";
