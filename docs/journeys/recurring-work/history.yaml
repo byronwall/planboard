@@ -1,0 +1,68 @@
+proposal: Browse routine history
+summary: Read existing reports in place. Index quiet runs and keep old links working while separating them from Reference.
+closes:
+- Scattered run history
+uses: []
+concepts:
+- public/app.js::renderLibraryPage
+- public/app.js::renderDocument
+surfaces:
+  p_history:
+    title: Routines
+    summary: Latest result · Run history
+    group: read
+    controls:
+    - Latest result
+    - Run history
+    effort:
+      size: M
+      reason: Index runs by identity and date, display the definition and preserve report links.
+transitions:
+- from: rail
+  to: p_history
+  label: Routines
+- from: p_history
+  to: doc
+  label: a dated run
+paths:
+  history:
+    name: Browse by routine
+    steps:
+    - at: p_history
+      verbs:
+      - Click
+      do: Routines
+      see: Audit and latest result.
+      p: 0.85
+      why: Sidebar control.
+      via:
+      - rail
+      adds: Add a sidebar entry labelled Routines.
+      uptake:
+        aware: 0.7
+        chooses: 0.6
+        source: estimate
+    - at: p_history
+      verbs:
+      - Click
+      do: Dashboard audit
+      see: Dated runs including Monday.
+      p: 0.95
+      why: Visible control uses the reader’s words.
+      adds: Include runs with no pending recommendations.
+    - at: doc
+      verbs:
+      - Click
+      do: Monday’s dated report
+      see: Checks and supporting links.
+      p: 0.95
+      why: Visible control uses the reader’s words.
+      adds: Link to the original file.
+    - at: doc
+      verbs:
+      - Read
+      do: the results
+      see: The audit finished with zero recommendations.
+      p: 0.97
+      why: Labelled value.
+      adds: Exists today

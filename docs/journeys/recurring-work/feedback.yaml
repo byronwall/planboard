@@ -1,0 +1,133 @@
+proposal: Trace an approved edit
+summary: Review feedback outside delivery. Save the approved revision separately from its application and stamp runs with the version used.
+closes:
+- Applied revision evidence
+- Feedback without disposition
+uses:
+- delivery
+- history
+concepts:
+- setup.ts::routinePrompt
+- public/setup-page.js::promptInspector
+surfaces:
+  p_edit:
+    title: Instruction change
+    summary: Approve edit · Applied revision
+    group: read
+    controls:
+    - Approve edit
+    - Applied revision
+    effort:
+      size: L
+      reason: Review exact diffs, detect stale approvals and capture the effective revision at execution.
+transitions:
+- from: p_decision
+  to: p_edit
+  label: Review edit
+- from: p_history
+  to: p_edit
+  label: Applied revision
+- from: p_edit
+  to: p_history
+  label: First run using this revision
+paths:
+  revision:
+    name: Follow the applied version
+    steps:
+    - at: needs
+      verbs:
+      - Click
+      do: Needs you
+      see: Waiting on you and other groups.
+      p: 0.85
+      why: Sidebar control.
+      via:
+      - rail
+      adds: Exists today
+    - at: p_decision
+      verbs:
+      - Click
+      do: the retrospective proposal
+      see: Rationale and affected instruction.
+      p: 0.95
+      why: Visible control uses the reader’s words.
+      adds: Surface a separate approval request.
+    - at: p_edit
+      verbs:
+      - Click
+      do: Review edit
+      see: Old and proposed text.
+      p: 0.95
+      why: Visible control uses the reader’s words.
+      adds: Show the diff against the original revision.
+    - at: p_edit
+      verbs:
+      - Click
+      do: Approve edit
+      see: Approved and awaiting application.
+      p: 0.95
+      why: Visible control uses the reader’s words.
+      adds: Queue only the reviewed change.
+    - at: p_history
+      verbs:
+      - Click
+      do: Routines
+      see: Daily planning and run history after Wednesday.
+      p: 0.85
+      why: Sidebar control.
+      via:
+      - rail
+      adds: Expose the actual revision used by each run.
+    - at: p_edit
+      verbs:
+      - Click
+      do: Applied revision
+      see: Wednesday used the approved revision.
+      p: 0.95
+      why: Visible control uses the reader’s words.
+      adds: Link from run to approval and application evidence.
+  feedback:
+    name: Leave feedback in context
+    steps:
+    - at: needs
+      verbs:
+      - Click
+      do: Needs you
+      see: Waiting on you and other groups.
+      p: 0.85
+      why: Sidebar control.
+      via:
+      - rail
+      adds: Exists today
+    - at: p_decision
+      verbs:
+      - Click
+      do: the export recommendation
+      see: The current suggestion.
+      p: 0.95
+      why: Visible control uses the reader’s words.
+      adds: Item-specific controls.
+    - at: p_decision
+      verbs:
+      - Click
+      do: Give feedback
+      see: A note addressed to the routine owner.
+      p: 0.95
+      why: Visible control uses the reader’s words.
+      adds: Offer feedback separately from disposition.
+    - at: p_decision
+      verbs:
+      - Type
+      do: Include the existing owner next time
+      see: The comment is tied to this run.
+      p: 0.9
+      why: Asking an agent in own words.
+      adds: Carry the source identity.
+    - at: p_decision
+      verbs:
+      - Click
+      do: Save feedback
+      see: Saved for retrospective. This item is still pending.
+      p: 0.95
+      why: Visible control uses the reader’s words.
+      adds: Store feedback independently and confirm the unchanged decision.

@@ -1,0 +1,557 @@
+map: recurring-work
+title: Planboard recurring work
+subtitle: Trace each recommendation from report to decision and task
+modalities:
+- click
+- proposed
+context: Fictional Acme workspace. Ten routines publish 45 recommendations across multiple days. Two runs use identical wording. Reports are ordinary Markdown
+  today. Estimates describe finding controls, never reliability or measured adoption.
+groups:
+  nav: Navigation
+  work: Decisions and work
+  read: Reports and guidance
+surfaces:
+  rail:
+    title: Sidebar
+    group: nav
+    summary: Pages and daily plans
+    controls:
+    - Needs you
+    - Reference
+    - Tasks
+    - Steps
+    - Setup
+    files:
+    - public/index.html
+    - public/app.js
+    global: true
+  needs:
+    title: Needs you
+    group: work
+    summary: Decisions and queued requests
+    controls:
+    - Waiting on you
+    - New item
+    - Waiting on agent
+    files:
+    - public/needs-you.js
+    - streams.ts
+    - server.ts
+    - public/shortcuts.js
+  item:
+    title: New item
+    group: work
+    summary: Request agent pickup
+    controls:
+    - Save item
+    files:
+    - public/note-popover.js
+    - steps.ts
+  reference:
+    title: Reference
+    group: read
+    summary: Guidance and dated reports
+    controls:
+    - a document row
+    files:
+    - public/app.js
+  doc:
+    title: Document
+    group: read
+    summary: Report text and links
+    controls:
+    - a linked document
+    files:
+    - public/app.js
+    - public/markdown.js
+  tasks:
+    title: Tasks
+    group: work
+    summary: Unfinished work and details
+    controls:
+    - a task row
+    files:
+    - public/app.js
+  steps:
+    title: Steps
+    group: work
+    summary: Agent queue and flags
+    controls:
+    - Up next
+    - Agent flags
+    files:
+    - public/steps-page.js
+    - steps.ts
+  setup:
+    title: Setup prompts
+    group: nav
+    summary: Start or edit a routine
+    controls:
+    - Prompts
+    - Routines
+    - Edit…
+    - Start…
+    files:
+    - public/setup-page.js
+    - setup.ts
+transitions:
+- from: rail
+  to: needs
+  label: Needs you
+- from: rail
+  to: reference
+  label: Reference
+- from: rail
+  to: tasks
+  label: Tasks
+- from: rail
+  to: steps
+  label: Steps
+- from: reference
+  to: doc
+  label: a document row
+- from: needs
+  to: item
+  label: New item
+- from: item
+  to: needs
+  label: Save item
+- from: doc
+  to: doc
+  label: a report link
+- from: rail
+  to: setup
+  label: Setup
+scenarios:
+- id: delivery
+  title: Catch a missed morning
+  who: Sam, the Acme lead triaging agent work before standup
+  question: Did all 45 recommendations reach me?
+  story: Ten routines published reports. No chat is available. Sam missed Monday and starts with no other waiting items.
+  expect:
+  - value: 45 open recommendations across all runs
+    where: Needs you
+    means: Each published item needs its own decision even without a session.
+  gaps:
+  - Report-only delivery
+  paths:
+  - kind: click
+    name: Today
+    steps:
+    - at: needs
+      verbs:
+      - Click
+      do: Needs you
+      see: Waiting on you and other groups.
+      p: 0.85
+      why: Sidebar control.
+      via:
+      - rail
+    - at: needs
+      verbs:
+      - Scan
+      do: Waiting on you for report rows
+      see: Ordinary reports produce no waiting items.
+      why: No control supplies this result.
+      outcome: blocked
+      cite:
+      - streams.ts::streamFiles
+      - server.ts::readStreams
+  wrong_turns:
+  - at: needs
+    turn: Treat an empty inbox as an all clear.
+    cost: Monday’s work goes unnoticed.
+- id: source
+  title: Check the exact source
+  who: Sam, the Acme lead triaging agent work before standup
+  question: Which run recommended investigating exports?
+  story: Two chat sessions in the same group mention slow exports. The earlier suggestion points to Monday’s evidence. The head closed Tuesday with a different
+    report.
+  expect:
+  - value: Monday’s export finding and supporting evidence
+    where: Dated report section
+    means: A chat summary can describe another run.
+  gaps:
+  - Exact report links
+  paths:
+  - kind: click
+    name: Today
+    steps:
+    - at: needs
+      verbs:
+      - Click
+      do: Needs you
+      see: Waiting on you and other groups.
+      p: 0.85
+      why: Sidebar control.
+      via:
+      - rail
+    - at: needs
+      verbs:
+      - Click
+      do: the grouped thread
+      see: An earlier suggestion beside Tuesday’s closing message.
+      p: 0.85
+      why: Secondary list control.
+    - at: needs
+      verbs:
+      - Click
+      do: Full report
+      see: The current thread’s closing text opens.
+      p: 0.95
+      why: Visible control uses the reader’s words.
+      outcome: wrong-result
+      cite:
+      - streams.ts::buildStreams
+      - public/needs-you.js::streamDetail
+  wrong_turns:
+  - at: needs
+    turn: Use the newest evidence for the older decision.
+    cost: The wrong incident gets investigated.
+- id: queue
+  title: Queue once across two tabs
+  who: Sam, the Acme lead triaging agent work before standup
+  question: Did my retry create another request?
+  story: Sam wants Tuesday’s investigation assigned to the existing performance task. The first save succeeded but the browser lost its response. Repeat
+    from a second tab and restart.
+  expect:
+  - value: One linked note awaiting pickup after retry
+    where: Steps and the performance task
+    means: A retry of the same recommendation must return its original receipt.
+  gaps:
+  - One task handoff
+  paths:
+  - kind: click
+    name: Today
+    steps:
+    - at: tasks
+      verbs:
+      - Click
+      do: Tasks
+      see: The performance task.
+      p: 0.85
+      why: Sidebar control.
+      via:
+      - rail
+    - at: needs
+      verbs:
+      - Click
+      do: Needs you
+      see: Waiting on you and other groups.
+      p: 0.85
+      why: Sidebar control.
+      via:
+      - rail
+    - at: item
+      verbs:
+      - Click
+      do: New item
+      see: An empty request.
+      p: 0.95
+      why: Visible control uses the reader’s words.
+    - at: item
+      verbs:
+      - Type
+      do: the investigation and task name
+      see: Free text without a task binding.
+      p: 0.9
+      why: Estimate for asking in own words.
+    - at: needs
+      verbs:
+      - Click
+      do: Save item
+      see: An Up next note.
+      p: 0.95
+      why: Visible control uses the reader’s words.
+    - at: item
+      verbs:
+      - Click
+      do: New item in the second tab
+      see: Another empty request.
+      p: 0.95
+      why: Visible control uses the reader’s words.
+    - at: item
+      verbs:
+      - Type
+      do: the same request
+      see: The same text.
+      p: 0.9
+      why: Estimate for asking in own words.
+    - at: needs
+      verbs:
+      - Click
+      do: Save item
+      see: A second unassigned note is created.
+      p: 0.95
+      why: Visible control uses the reader’s words.
+      outcome: wrong-result
+      cite: steps.ts::saveNote
+  wrong_turns:
+  - at: needs
+    turn: Assume the task name binds the note.
+    cost: Two agents may pick up identical work.
+- id: repeat
+  title: Disregard only one occurrence
+  who: Sam, the Acme lead triaging agent work before standup
+  question: Can I pass on monitoring without losing tomorrow’s reminder?
+  story: After one of 45 was queued, Sam passes on its sibling. A fresh report tomorrow uses identical wording.
+  expect:
+  - value: 43 pending after restart and 44 after tomorrow’s repeat
+    where: Waiting on you
+    means: Reading and dismissing have separate effects.
+  gaps:
+  - Independent dismissal
+  paths:
+  - kind: click
+    name: Today
+    steps:
+    - at: needs
+      verbs:
+      - Click
+      do: Needs you
+      see: Waiting on you and other groups.
+      p: 0.85
+      why: Sidebar control.
+      via:
+      - rail
+    - at: needs
+      verbs:
+      - Step
+      do: J to inspect the next thread
+      see: Selection moves within the list.
+      p: 0.9
+      why: Known keyboard shortcut.
+      hidden: shortcut
+      told: Sam learned J in the shortcut guide.
+    - at: needs
+      verbs:
+      - Scan
+      do: the inspector for a per-recommendation dismissal
+      see: Read state and replies apply to streams.
+      why: No control supplies this result.
+      outcome: blocked
+      cite: public/needs-you.js::needsAttention
+  wrong_turns:
+  - at: needs
+    turn: Treat read as disregarded.
+    cost: There is no record of the choice.
+- id: history
+  title: Read a quiet run
+  who: Sam, the Acme lead triaging agent work before standup
+  question: What did Monday’s audit check?
+  story: Monday found nothing actionable. The audit README and reports live under Reference today. The dated entry is below the fold.
+  expect:
+  - value: Monday’s checks and evidence
+    where: Monday’s report
+    means: A quiet run must stay readable without generating work.
+  gaps:
+  - Scattered run history
+  paths:
+  - kind: click
+    name: Today
+    steps:
+    - at: reference
+      verbs:
+      - Click
+      do: Reference
+      see: Loose files followed by folder groups.
+      p: 0.85
+      why: Sidebar control.
+      via:
+      - rail
+    - at: reference
+      verbs:
+      - Scroll
+      do: to the audit folder
+      see: Dated reports among unrelated files.
+      p: 0.85
+      why: Below the fold.
+      outcome: friction
+    - at: doc
+      verbs:
+      - Click
+      do: Monday’s dated report
+      see: Checks and supporting links.
+      p: 0.95
+      why: Visible control uses the reader’s words.
+    - at: doc
+      verbs:
+      - Read
+      do: the results
+      see: The audit finished with zero recommendations.
+      p: 0.97
+      why: Labelled value.
+  wrong_turns:
+  - at: doc
+    turn: Read the nearest date instead.
+    cost: A quiet run is confused with a missing one.
+- id: revision
+  title: Verify a changed instruction
+  who: Sam, the Acme lead triaging agent work before standup
+  question: Did Wednesday’s run use my approved change?
+  story: Sam gave feedback on redundant checks. A separate retro proposed a change. Sam wants to approve it and later verify the effective version.
+  expect:
+  - value: Approved edit and first run using that revision
+    where: Instruction history
+    means: Approval and application can happen on different days.
+  gaps:
+  - Applied revision evidence
+  paths:
+  - kind: click
+    name: Today
+    steps:
+    - at: setup
+      verbs:
+      - Click
+      do: Setup
+      see: Workspace configuration.
+      p: 0.85
+      why: Sidebar control.
+      via:
+      - rail
+    - at: setup
+      verbs:
+      - Click
+      do: Prompts
+      see: Routines with Start… and Edit…
+      p: 0.95
+      why: Visible control uses the reader’s words.
+    - at: setup
+      verbs:
+      - Click
+      do: the daily planning routine
+      see: Current template and Edit…
+      p: 0.95
+      why: Visible control uses the reader’s words.
+    - at: setup
+      verbs:
+      - Scan
+      do: the inspector for a revision linked to Wednesday
+      see: No per-run version history.
+      why: No control supplies this result.
+      outcome: blocked
+      cite:
+      - public/setup-page.js::promptInspector
+      - setup.ts::routinePrompt
+  wrong_turns:
+  - at: setup
+    turn: Assume the current template ran yesterday.
+    cost: The change gets credit for an earlier result.
+- id: missing
+  title: Detect a silent failure
+  who: Sam, the Acme lead triaging agent work before standup
+  question: Did the rollout watch fail to start?
+  story: A temporary external watch was expected at noon. Neither a report nor a failure record exists. The shape leaves scheduling external.
+  expect:
+  - value: Confirmed missed execution
+    where: Expected run log
+    means: Published reports alone cannot prove an expected trigger fired.
+  gaps:
+  - Missing trigger evidence
+  paths:
+  - kind: click
+    name: Today
+    steps:
+    - at: setup
+      verbs:
+      - Click
+      do: Setup
+      see: Workspace configuration.
+      p: 0.85
+      why: Sidebar control.
+      via:
+      - rail
+    - at: setup
+      verbs:
+      - Click
+      do: Prompts
+      see: Routines with Start… and Edit…
+      p: 0.95
+      why: Visible control uses the reader’s words.
+    - at: setup
+      verbs:
+      - Scan
+      do: for the external schedule and heartbeat
+      see: Start… prepares a prompt. No trigger receipt exists.
+      why: No control supplies this result.
+      outcome: blocked
+      cite: setup.ts::routinePrompt
+  wrong_turns:
+  - at: setup
+    turn: Infer success from silence.
+    cost: A failed watch looks like a quiet run.
+- id: feedback
+  title: Improve the routine without deciding
+  who: Sam, the Acme lead triaging agent work before standup
+  question: Can I explain the noise and still consider this recommendation?
+  story: Sam wants the audit to mention existing owners next time. The suggested investigation still needs a decision.
+  expect:
+  - value: One feedback record and an unchanged pending count
+    where: Recommendation inspector
+  gaps:
+  - Feedback without disposition
+  paths:
+  - name: Today
+    kind: click
+    steps:
+    - at: needs
+      verbs:
+      - Click
+      do: Needs you
+      see: Waiting on you and other groups.
+      p: 0.85
+      why: Sidebar control.
+      via:
+      - rail
+    - at: item
+      verbs:
+      - Click
+      do: New item
+      see: A request for work.
+      p: 0.95
+      why: Visible control uses the reader’s words.
+    - at: item
+      verbs:
+      - Scan
+      do: for feedback linked to this routine
+      see: Saving would queue generic work without a routine feedback record.
+      why: No control supplies this result.
+      outcome: blocked
+      cite: steps.ts::saveLaunchNote
+  wrong_turns:
+  - at: item
+    turn: Ask for an immediate prompt edit.
+    cost: Feedback bypasses the separate proposal review.
+gaps:
+- title: Report-only delivery
+  detail: Each published item needs its own decision even without a session.
+  scenarios:
+  - delivery
+- title: Exact report links
+  detail: A chat summary can describe another run.
+  scenarios:
+  - source
+- title: One task handoff
+  detail: A retry of the same recommendation must return its original receipt.
+  scenarios:
+  - queue
+- title: Independent dismissal
+  detail: Reading and dismissing have separate effects.
+  scenarios:
+  - repeat
+- title: Scattered run history
+  detail: A quiet run must stay readable without generating work.
+  scenarios:
+  - history
+- title: Applied revision evidence
+  detail: Approval and application can happen on different days.
+  scenarios:
+  - revision
+- title: Missing trigger evidence
+  detail: Published reports alone cannot prove an expected trigger fired.
+  scenarios:
+  - missing
+- title: Feedback without disposition
+  detail: Feedback on the routine must leave the original recommendation pending.
+  scenarios:
+  - feedback
