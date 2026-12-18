@@ -18,7 +18,7 @@ last_updated: "2026-12-18"
 Recurring work
 ├── Planned additions
 │   ├── Needs you · Waiting on you
-│   │   ├── One row per recommendation alongside existing decisions
+│   │   ├── Every recommendation plus published, pending and error counts
 │   │   ├── Routine name, run time, proposed action and exact report link
 │   │   └── Queue work, Disregard, Give feedback and inline report reader
 │   ├── Routines · one row per standing instruction
@@ -27,7 +27,7 @@ Recurring work
 │   │   └── Open any report to inspect evidence, chat, take notes or act
 │   ├── Tasks and Steps
 │   │   ├── Route accepted work to an existing task or an unassigned request
-│   │   └── Show the originating report and link back to resulting work
+│   │   └── Link each task to its exact finding and each finding to its task
 │   └── Feedback
 │       └── Review a proposed instruction change and approve or decline it
 ├── Evaluate before committing
@@ -38,33 +38,34 @@ Recurring work
 
 ## How it fits
 
-A proposed **Dashboard audit · Tuesday 08:00** report has two recommendations. Open “Investigate slow exports” in Needs you. The inspector shows the original recommendation, evidence and a suggested destination. Queue it against an existing performance task in one action. “Extend monitoring” stays pending. Disregard that one and leave feedback about why. The report now shows both outcomes.
+Tuesday’s dashboard audit recommends investigating slow exports and extending monitoring. Monday used identical wording. Open Tuesday’s evidence directly from Needs you, queue the investigation against the performance task and follow the task’s source link back to Tuesday’s finding. The same receipt appears in both places. Leave feedback on monitoring while that decision stays open.
 
 | Situation | Expected result |
 | --- | --- |
 | A report arrives without a chat, or yesterday’s report goes unread | Each open recommendation remains in Waiting on you and its count until acted on. Reading changes no decision. |
 | Two runs recommend the same action | Both appear. Reloading one run or linking it from Today adds no copies. |
 | No task fits | Queue an unassigned Up next request. The agent can create a finite task on pickup and link it to the source. |
-| Two tabs act on the same item | Both show the recorded outcome. A failed handoff stays visible and retryable. |
-| A run has no recommendations | Keep it in history. An unreadable recommendation section shows a delivery error with the report link. |
-| Feedback accumulates | Feedback leaves the decision open unless you also act. A separate retrospective proposes a specific edit in Needs you. Approval queues that edit. Show when it actually takes effect. |
+| Two tabs act on the same item | The first decision wins. Retrying returns the same receipt, even after restart. Incomplete handoffs stay visible. |
+| A run has no recommendations | Record a quiet run. An unreadable section gets a linked error instead. |
+| No report arrives | Show unknown coverage without trigger evidence. Only an expected occurrence and execution records can establish a missed run. |
+| Feedback accumulates | A retrospective proposes an exact edit in Needs you. Distinguish approval from application and link the first run using that revision. |
 
 Use the same routine name and dated link in Today, Activity and task history. Today records the morning plan. Reference lists standing guidance. Keep notes searchable and flags in Steps. Preserve old links and file locations. Setup continues to handle configuration.
 
 ## Decisions and boundaries
 
-**Why this split.** A standing task gives reports a familiar home but keeps reappearing among unfinished work. A task per run gives each audit a finish line but fills Tasks even on quiet days. Attaching suggestions to the producer’s chat works only when a thread exists and ties several decisions to one conversation. Give the routine its own history and let Tasks track the work someone took on.
+**Order.** Deliver decisions and task handoff together before building the Routines browser. Reference already opens older reports. A chat can combine suggestions from several runs and its Full report can show the wrong occurrence. Keep delivery independent of chat.
 
-**Ownership.** The published report supplies the recommendations. The daily planner links to those same items. Each has a stable identity within its run and one saved outcome shared by the report and Needs you. Queueing creates an Up next note. It means “awaiting pickup.” Existing task steps and approvals still govern execution.
+**Ownership.** Compare each producer’s declared item IDs with indexed outcomes independently of filters. Reading, feedback and daily plan links never consume a decision. Queueing means awaiting agent pickup. Task steps and existing approvals govern execution.
 
-**Appetite.** Start with one existing audit writing structured findings into its current Markdown reports. Read those files in place. Existing agents keep triggering runs. In the same trial, follow one proposed instruction edit through approval and verify its effect on the next report. Leave scheduling, bulk moves and automatic delegation outside this first slice.
+**Appetite.** Start with one audit publishing Markdown in place. Existing agents keep triggering runs. Leave scheduling, bulk moves and automatic delegation outside this release.
 
-**First proof:** Test the handoff before building the full Routines page.
+**First proof:** Verify the round trip with chat disconnected.
 
-**Try:** Load 45 recommendations from ten fictional routines over several days, including an event-triggered review and repeated wording. Disconnect chat history. Queue one from the report, retry from Needs you and disregard another.
+**Try:** Publish 45 recommendations across ten fictional routines including an event-triggered review and repeated wording. Queue one from a report, lose the response, retry from Needs you and disregard another.
 
-**Observe:** Verify 45 source links, 43 pending decisions, one queued note and one dismissal after restart. Check that tomorrow’s repeat still arrives.
+**Observe:** After restart require 45 exact links, 43 pending decisions, one linked note and one dismissal. Tomorrow’s repeat brings pending to 44.
 
-**Decide:** Expand only if those counts reconcile and the task links to the exact run. Otherwise fix identity and delivery before adding producers.
+**Decide:** Expand only if those counts reconcile and Tasks links back to the exact occurrence. Test quiet, malformed and missing runs separately. Journey scores estimate navigation. They cannot establish durable delivery.
 
-[Intent brief](intent-brief.md)
+[Intent](intent-brief.md) · [Journey findings](journey-findings.md) · [Implementation plan](implementation-plan.md)

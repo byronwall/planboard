@@ -4,11 +4,11 @@
     "title": "Standing instructions, recurring work and Needs you",
     "slug": "reference-and-recurring-work",
     "scale": "capability",
-    "current_phase": "shape",
+    "current_phase": "plan",
     "last_updated": "2026-12-18",
     "summary": "Deliver every recommendation with its source and improve standing instructions through separately approved feedback.",
     "status": "planned",
-    "next_action": "Prove complete delivery and task handoff with fictional reports before expanding producer coverage."
+    "next_action": "Start the first milestone with a two-action fixture and preserve the existing completed chat reply path."
   },
   "artifacts": {
     "intent_brief": {
@@ -28,8 +28,8 @@
     },
     "implementation_plan": {
       "path": "implementation-plan.md",
-      "status": "not-created",
-      "updated_at": null
+      "status": "current",
+      "updated_at": "2026-12-18"
     }
   },
   "sources": [
@@ -66,6 +66,13 @@
       "type": "repo",
       "location": "streams.ts, public/needs-you.js, server.ts, steps.ts, public/layout.js, prompts/up-next-sweep.md",
       "anchor": "streamFiles, needsAttention, readStreams, deriveSteps, saveNote, notesFolder and pickup rules",
+      "authority": "repo"
+    },
+    {
+      "id": "S4",
+      "type": "doc",
+      "location": "journey-findings.md",
+      "anchor": "Build delivery and the task handoff together, unresolved gap and acceptance exercise",
       "authority": "repo"
     }
   ],
@@ -383,20 +390,20 @@
   },
   "shape": {
     "status": "current",
-    "appetite": "One existing Markdown audit end to end before a full routine browser. Simulate scheduled and event runs locally.",
+    "appetite": "One producer through task handoff, followed by history and verified feedback. No scheduler.",
     "problem": "A report can finish without its recommendations reaching a person. Existing requests already enter the agent queue.",
     "recommended_shape": "Publish explicit recommendations with the run, display each as a standalone waiting item and route accepted work through existing notes to finite tasks.",
     "success_moves": [
-      "Opt in one producer using a routine index and dated Markdown reports in place. Show read-only links and reconcile delivery before enabling actions.",
+      "Prove delivery and task handoff together in temporary files, then reconcile declared IDs before enabling one producer.",
       "Parse stable routine/run/recommendation identifiers from explicit published findings. Never match on wording, date alone or thread. Show malformed or conflicting records as report errors.",
       "Join recommendations directly to the streams response alongside drafts. Exercise both Needs you count paths with no thread inventory and after the normal thread cutoff.",
       "Give the report and Needs you one decision handler. Persist a unique claim per recommendation and deterministic note path, recover interrupted writes before retry and keep failed handoffs visible.",
       "Retain source links and feedback across edits. Test an approved instruction revision against the next report separately from normal delivery."
     ],
     "first_proof": {
-      "question": "Can all 45 emitted recommendations be traced and independently triaged without queuing anything prematurely or twice?",
-      "artifact": "Temporary workspace with ten fictional producers, 45 recommendations, a task destination, report links, empty chat inventory and a restart. Include two runs on one day and an event-triggered review.",
-      "decision_rule": "Before action require 45 waiting, 45 exact links and zero queued. After one task acceptance, retry, dismissal and restart require 43 waiting, one linked note, one dismissal. An additional repeat adds one. Require approved feedback to affect only future reports. Hold rollout if any check fails."
+      "question": "Does accepting from one surface and retrying elsewhere return the same linked note?",
+      "artifact": "Two-action run, stale tab and interrupted writes followed by the 45-item reconciliation exercise.",
+      "decision_rule": "One outcome and exact task link after restart. Require 43 pending of 45 after one queue and one dismissal, then 44 after a repeat."
     },
     "rabbit_holes": [
       "Importing historical prose as live pending decisions",
@@ -454,19 +461,164 @@
     "rollback": "Disable ingestion per producer without hiding outstanding published decisions. Keep reports readable by original paths and existing queued notes actionable. Re-enable from durable identities without replay."
   },
   "implementation": {
-    "status": "not-started",
+    "status": "current",
     "repository_snapshot": {
-      "root": null,
-      "revision": null,
-      "worktree_status": null,
-      "subsystems": [],
-      "test_commands": [],
-      "deployment_surfaces": []
+      "root": "plan-viewer",
+      "revision": "148f49c592781280ff714a6004ee4938039fa111",
+      "worktree_status": "Reviewed completed chat decision handling. Preserve thread replies separately from report handoffs.",
+      "subsystems": [
+        "server.ts documentIndex and readStreams",
+        "streams.ts streamFiles",
+        "steps.ts saveNote and listNotes",
+        "public/needs-you.js",
+        "public/app.js",
+        "setup.ts routinePrompt"
+      ],
+      "test_commands": [
+        "PLANNING_ROOT=fixtures/planning node --experimental-strip-types --test --test-name-pattern='routine recommendations|drafts from years ago|open new work survives' streams.test.ts"
+      ],
+      "deployment_surfaces": [
+        "local CLI",
+        "npm package",
+        "read-only demo"
+      ],
+      "open_work": "Only #41 Version Packages was open. No application overlap."
     },
-    "dependencies": [],
-    "fast_local_loop": null,
-    "milestones": [],
-    "cut_line": [],
+    "dependencies": [
+      {
+        "id": "workspace",
+        "name": "Local Up next queue",
+        "material": true,
+        "application_seam": "Exclusive decision claim and deterministic note path",
+        "first_proof_role": {
+          "mode": "real",
+          "rationale": "Filesystem recovery needs actual disk writes."
+        },
+        "failure_modes": [
+          "conflicting tabs",
+          "lost reply",
+          "closed note"
+        ],
+        "proof_rungs": [
+          "Interrupt writes and restart in temporary files.",
+          "Observe pickup and verify the task source in an isolated workspace."
+        ],
+        "local_proof": "Interrupt writes and restart in temporary files.",
+        "live_proof": "Observe pickup and verify the task source in an isolated workspace.",
+        "rollout": "Enable marked fixtures first."
+      },
+      {
+        "id": "producer",
+        "name": "Scheduled and event-driven producers",
+        "material": true,
+        "application_seam": "Declared IDs and run revision in Markdown",
+        "first_proof_role": {
+          "mode": "local-substitute",
+          "rationale": "Fictional reports isolate reconciliation."
+        },
+        "failure_modes": [
+          "missing sections",
+          "silent trigger",
+          "duplicate keys"
+        ],
+        "proof_rungs": [
+          "Check exact ID sets and errors.",
+          "Compare the output of one real producer using fictional inputs."
+        ],
+        "local_proof": "Check exact ID sets and errors.",
+        "live_proof": "Compare the output of one real producer using fictional inputs.",
+        "rollout": "Enable new publications only after comparison."
+      },
+      {
+        "id": "agent",
+        "name": "Agent retrospective",
+        "material": true,
+        "application_seam": "Version-bound proposal and application receipt",
+        "first_proof_role": {
+          "mode": "absent",
+          "rationale": "No agent required for delivery."
+        },
+        "failure_modes": [
+          "stale base",
+          "unconfirmed application"
+        ],
+        "proof_rungs": [
+          "Replay approval and conflict.",
+          "Match an isolated prompt revision to its first run."
+        ],
+        "local_proof": "Replay approval and conflict.",
+        "live_proof": "Match an isolated prompt revision to its first run.",
+        "rollout": "Limit edits to one workspace prompt."
+      }
+    ],
+    "fast_local_loop": {
+      "command": "PLANNING_ROOT=fixtures/planning node --experimental-strip-types --test --test-name-pattern='routine recommendations|drafts from years ago|open new work survives' streams.test.ts",
+      "baseline": "Two existing controls passed. Add named routine cases in the first milestone.",
+      "network_required": false,
+      "shared_infrastructure_required": false,
+      "failure_injection": [
+        "Freeze run dates and change a declared ID.",
+        "Fail between claim and note creation.",
+        "Lose the response after publishing a note and retry from another tab."
+      ]
+    },
+    "milestones": [
+      {
+        "title": "Queue one recommendation once and return to its source",
+        "id": "m1",
+        "status": "planned",
+        "outcome": "One decision from either surface",
+        "proof": "Two tabs and restart yield one note with exact return link.",
+        "valid_intermediate_state": "Fixture-only actions",
+        "rollback": "Disable claims and retain receipt recovery",
+        "dependencies_introduced": [],
+        "evidence": []
+      },
+      {
+        "title": "Account for a whole morning and onboard one producer",
+        "id": "m2",
+        "status": "planned",
+        "outcome": "Account for all published IDs",
+        "proof": "45 links, 43 pending after two decisions, then 44 with one repeat",
+        "valid_intermediate_state": "One pilot with independent reconciliation",
+        "rollback": "Suspend new publications only",
+        "dependencies_introduced": [
+          "producer"
+        ],
+        "evidence": []
+      },
+      {
+        "title": "Browse runs and separate Reference from working records",
+        "id": "m3",
+        "status": "planned",
+        "outcome": "Read routine history and standing guidance separately",
+        "proof": "Verify Back, old links, search, counts and quiet runs",
+        "valid_intermediate_state": "Both workspace formats supported",
+        "rollback": "Restore old listing with links intact",
+        "dependencies_introduced": [],
+        "evidence": []
+      },
+      {
+        "title": "Trace feedback to the instruction that actually ran",
+        "id": "m4",
+        "status": "planned",
+        "outcome": "Trace a reviewed change to its first run",
+        "proof": "Prove decline, conflict, application and revision match",
+        "valid_intermediate_state": "One editable workspace prompt",
+        "rollback": "Disable new proposals and retain evidence",
+        "dependencies_introduced": [
+          "agent"
+        ],
+        "evidence": []
+      }
+    ],
+    "cut_line": [
+      "Scheduling",
+      "Bulk migration",
+      "Automatic delegation and suppression",
+      "Replacing Today",
+      "General external editor"
+    ],
     "open_decisions": []
   },
   "history": [
@@ -485,6 +637,10 @@
     {
       "date": "2026-12-18",
       "change": "Compared task, run, thread and independent report ownership. Probed existing note behavior and recommended standalone decisions before queueing."
+    },
+    {
+      "date": "2026-12-18",
+      "change": "Revised shape after journey modeling. Planned four milestones with independent counts, interrupted write recovery, task links, unknown coverage and first effective revision."
     }
   ],
   "closure": null,

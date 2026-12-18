@@ -1,13 +1,14 @@
 {
   "map": "docs/journeys/recurring-work.yaml",
-  "stamped": "2026-12-18T14:48:33+00:00",
+  "stamped": "2026-12-18T14:56:15+00:00",
   "map_hash": "043d3bb71671f1f056d307460db0c92233b0214c887be4b2bf4ae54140f62b78",
-  "commit": "2c2c385372c612e93f0d29870bda03c5c7e866bd",
+  "commit": "148f49c592781280ff714a6004ee4938039fa111",
+  "reason": "Completed chat decisions now support a follow-up reply. The mapped report-only, grouped suggestion and New item paths still have no independent report decisions.",
   "files": {
     "public/app.js": "73fa54b14c8b9ccb10f530f89a8a28930993a94d1c13d097913e28c5f9e51586",
     "public/index.html": "6befc5715b88e95fb47100aab42e6f9c83e89376c13e724c6d2ae8eb97f7ac42",
     "public/markdown.js": "1dec51adf676233560bc01418cfd99f12e9f208abc0e36731bea90f65e54d62e",
-    "public/needs-you.js": "326c12b8668516443c99ef718d5ef200d82691a6943cb23ec81f08d06ada585a",
+    "public/needs-you.js": "912fefc73b38a84ec41ea0bc8d07265b9e6a5cd26e5f8f0efcc49ec56a04e531",
     "public/note-popover.js": "b7b645ef90730c05a8f5d3dd5c0d59c57ef57ed67c40b6ebabe5315b17a0c62d",
     "public/setup-page.js": "57e25bf81aa762d380624107871a7dac16f9a7c23b71f10a0424688aadd53c8b",
     "public/shortcuts.js": "a84bc61216b105157ffd6e1d943b6ba69d3ece4cba50857eac1c9ea46e019b59",
@@ -15,6 +16,6 @@
     "server.ts": "8b1eb44459a9e4ed055d81b888d4474af136d4e90cf95b91b65fa74810de5173",
     "setup.ts": "d384956f43dd934e5a576152bba62be0b84118d0bdc9d9faac1bbb5d4bf262fc",
     "steps.ts": "8d1b7a06a881a9bcc1ddf20c293cb83ff9bbe166db07eae74f48c157e0bddbe7",
-    "streams.ts": "04ece31e26b96d46e15aa1fe44429ba4cd41cc6b29ac58cb52a239f2ee3456f2"
+    "streams.ts": "0c3c4f35a8b507e4e2e16db51eac8ef3ab1eaadb340a69af44ecfa5f371c1dd3"
   }
 }
