@@ -4,12 +4,12 @@ import { tmpdir } from "node:os";
 import { appendFile, mkdir, mkdtemp, readFile, readdir, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import test from "node:test";
 import { conversationLine } from "./agent-session.ts";
-import { draftContext, buildStreams, emptyReport, readReportLine, reports, resolveArtifacts, standaloneDrafts, streamFiles, streamNames } from "./streams.ts";
+import { draftContext, buildStreams, emptyReport, readReportLine, reports, resolveArtifacts, draftRows, streamFiles, streamNames } from "./streams.ts";
 import { createStreamThreads, openAgentFiles, sampleThreads, type Thread } from "./chat-threads.ts";
 import { prTiming, reviewDrafts } from "./code-dashboard.ts";
 import { outboundPreview } from "./public/outbound.js";
 import { setConfig } from "./public/config.js";
-import { streamDetail, streamRow, withSent } from "./public/needs-you.js";
+import { standaloneDrafts, streamDetail, streamRow, withSent } from "./public/needs-you.js";
 import { prReviewPrompt } from "./public/pr-review.js";
 
 const wrap = (ask: string) => ({ type: "tool_use", name: "mcp__ccd_turn__wrap_up", input: { ask, recap: "Recap", actions: ["Continue", "Pause"] } });
@@ -459,6 +459,16 @@ test("only the first prompt joins sessions, including after a rotation and a two
   assert.match(streamDetail(joined), /rejoins Mail and Links/);
 });
 
+test("drafts from years ago wait until resolved, independent of the session window", () => {
+  const files = ["draft", "ready", "failed", "sent", "dropped"].map(status => ({
+    path: `tasks/TASK-0101/${status}.md`, modified: Date.UTC(2001, 0, 1),
+    contents: `---\noutbound: email\nstatus: ${status}\n---\n# Pilot update`,
+  }));
+  const rows = standaloneDrafts(draftRows(streamFiles(files).drafts), []);
+  assert.deepEqual(rows.map(r => r.outbound.fields.status), ["draft", "ready", "failed"]);
+  assert.ok(rows.every(r => r.state === "waiting"));
+});
+
 test("open suggestions follow the current session and standalone drafts use the approval panel once", async () => {
   setConfig({ streams: { hideTitles: ["^🔀"] } });
   const root = resolve("examples/workspace");
@@ -480,11 +490,13 @@ test("open suggestions follow the current session and standalone drafts use the 
   const sent = { ...invites, sent: { kind: "button", label: invites.suggestions[0] } };
   assert.match(streamDetail(sent), /is-sent" data-needs-reply="button"[^>]*data-reply-text=[^>]*disabled/);
   await resolveArtifacts(root, streams, files);
-  const drafts = standaloneDrafts(context.drafts, streams, now);
+  const rows = draftRows(context.drafts);
+  const drafts = standaloneDrafts(rows, streams);
   assert.equal(drafts.length, 1);
   assert.equal(drafts[0].state, "waiting");
-  // Older than streams.days: the Outbox page still lists it, Needs you doesn't.
-  assert.equal(standaloneDrafts(context.drafts, streams, (drafts[0].stoppedAt || now) + 4 * 86400000).length, 0);
+  for (const state of ["queued", "new", "running"]) {
+    assert.equal(standaloneDrafts(rows, streams.map(s => ({ ...s, state }))).length, 2);
+  }
   assert.match(streamRow(drafts[0]), /Invite rollout heads-up[\s\S]*pilot group[\s\S]*Send by hand/);
   assert.doesNotMatch(streamRow(drafts[0]), /expired invitation/);
   assert.match(streamDetail(drafts[0]), /outbound-panel[\s\S]*data-outbound-action="copy"[\s\S]*expired invitation/);
@@ -526,7 +538,7 @@ test("status topics use the subject, steps follow dependencies and a draft can b
   assert.match(branch, /data-from="1" data-to="2"[^>]*>[\s\S]*?aria-label="Trace W2 to W3"/);
   assert.match(branch, /data-from="1" data-to="3"[^>]*>[\s\S]*?aria-label="Trace W2 to W4"/);
   assert.match(branch, /aria-current="step"[\s\S]*?aria-label="Trace W2 · Notify pilot"/);
-  const [draft] = standaloneDrafts(context.drafts, [], asked, documents);
+  const [draft] = draftRows(context.drafts, documents);
   for (const render of [streamRow, streamDetail]) assert.match(render(draft), /Notify pilot[\s\S]*Workspace invites[\s\S]*W2 Notify pilot[\s\S]*W3 Enable flag/);
   assert.match(streamDetail(draft), /data-outbound-action="approve"/);
   assert.match(streamRow(draft), /Ready for approval/);

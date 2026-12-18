@@ -376,9 +376,19 @@ export async function refreshNeeds(updateCounts) {
   return load(updateCounts, true);
 }
 
+// Only a question still waiting on you can stand in for its attached draft.
+// A read report or a queued reply must not hide a pending decision.
+export function standaloneDrafts(drafts, streams) {
+  const named = new Set(streams.filter(s => s.state === "waiting")
+    .flatMap(s => s.artifacts.filter(a => a.kind === "outbound").map(a => a.path)));
+  return drafts.filter(d => !named.has(d.outbound.path));
+}
+
 export function needsAttention(filtered) {
   if (filtered && page?.items) return page.items.filter(s => s.state === "waiting" || s.number);
-  return data && [...data.streams.filter(s => s.state === "waiting" && !pendingReply(s, sends)), ...data.drafts, ...data.reviews];
+  if (!data) return data;
+  const waiting = data.streams.filter(s => s.state === "waiting" && !pendingReply(s, sends));
+  return [...waiting, ...standaloneDrafts(data.drafts, waiting), ...data.reviews];
 }
 export function needsChatItem() {
   const s = page?.item;
@@ -651,7 +661,8 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
     const anchor = live && [...table.querySelectorAll("tr[data-stream]")].find(tr => tr.dataset.stream && tr.offsetTop >= scroll);
     const offset = anchor ? anchor.offsetTop - scroll : 0;
     const before = Object.keys(sends).length;
-    const all = [...data.streams.map(s => withSent(s, sends)), ...data.drafts, ...data.reviews];
+    const streams = data.streams.map(s => withSent(s, sends));
+    const all = [...streams, ...standaloneDrafts(data.drafts, streams), ...data.reviews];
     if (Object.keys(sends).length !== before) saveSends();
     const rows = all.filter(s => s.state !== "new" || !seen[s.id] || seen[s.id] < s.stoppedAt);
     const filtered = rows.filter(matches).sort((a, b) => time(b) - time(a));

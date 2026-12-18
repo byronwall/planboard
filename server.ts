@@ -14,7 +14,7 @@ import { metadataKey } from "./public/dock.js";
 import { CodexDesktopClient, taskTitle, withImages } from "./codex-desktop.ts";
 import { createLinkMetadataStore, slackChannelNames } from "./link-metadata.ts";
 import { createCodeDashboard, githubImage } from "./code-dashboard.ts";
-import { buildStreams, resolveArtifacts, standaloneDrafts, streamFiles, streamNames } from "./streams.ts";
+import { buildStreams, resolveArtifacts, draftRows, streamFiles, streamNames } from "./streams.ts";
 import { createChatThreads, createStreamThreads, sampleThreads } from "./chat-threads.ts";
 import { createSessionReader } from "./agent-session.ts";
 import { createSessionNotes } from "./session-notes.ts";
@@ -1266,12 +1266,11 @@ async function readStreams() {
   const sample = process.env.PLAN_VIEWER_SAMPLE_STREAMS;
   const [{ documents, suggestions, drafts, stepFiles }, metadata] = await Promise.all([documentIndex(), lookupLinkMetadata.cached()]);
   const context = { root: ROOT, documents, suggestions, drafts, stepFiles, metadata, changes: recentChanges, runs: codeDashboard.allRuns() };
-  let result, clock, initiatives;
+  let result, initiatives;
   if (sample) {
     const { threads, prs, now, plans: samplePlans, me } = JSON.parse(await readFile(join(sample, "streams.json"), "utf8"));
     const inventory = await sampleThreads(join(sample, "claude"), threads);
     // Checkout mtimes aren't events in the fictional session timeline.
-    clock = now;
     initiatives = samplePlans || [];
     result = buildStreams(inventory, { ...context, now, me, documents: documents.map(d => ({ ...d, modified: 0 })), prs: await codeDashboard.withReviews(prs) });
   } else {
@@ -1288,9 +1287,9 @@ async function readStreams() {
   const reviews = result.reviews.filter(r => !removedReviews.has(r.id)).map(r => r.review ? r : {
     ...r, plans: initiatives.filter(plan => plan.pulls.includes(r.slug.toLowerCase() + "#" + r.number)).map(({ id, title, document }) => ({ id, title, document })),
   });
-  const standalone = standaloneDrafts(drafts, result.streams, clock, documents, ROOT).sort((a, b) => b.stoppedAt - a.stoppedAt);
-  await resolveArtifacts(ROOT, standalone, documents, initiatives);
-  return { ...result, reviews, drafts: standalone };
+  const rows = draftRows(drafts, documents, ROOT);
+  await resolveArtifacts(ROOT, rows, documents, initiatives);
+  return { ...result, reviews, drafts: rows };
 }
 
 // Code's normal open action accepts a worktree directory. A file must itself

@@ -137,12 +137,10 @@ export function draftContext(draft: OutboundDraft, task?: Task) {
   };
 }
 
-// Recent drafts without a stream join the waiting list. Older drafts remain in Outbox.
-export function standaloneDrafts(drafts: OutboundDraft[], streams: { artifacts: Artifact[] }[], now = Date.now(), documents: Data["documents"] = [], root = process.cwd()) {
-  const named = new Set(streams.flatMap(s => s.artifacts.flatMap(a => a.kind === "outbound" ? [a.path] : [])));
-  const cutoff = streamCutoff(now);
+// A draft's status determines whether it needs attention, independent of session age.
+export function draftRows(drafts: OutboundDraft[], documents: Data["documents"] = [], root = process.cwd()) {
   const tasks = new Map(documents.flatMap(d => d.task ? [[d.task.id, d.task] as const] : []));
-  return drafts.filter(d => !named.has(d.path) && (d.modified || 0) >= cutoff).map(draft => {
+  return drafts.map(draft => {
     const id = taskOfPath(draft.path), task = tasks.get(id);
     return {
       id: "outbound:" + draft.path, state: "waiting", name: draft.title, title: draft.title,
