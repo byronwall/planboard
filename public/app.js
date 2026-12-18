@@ -2707,7 +2707,7 @@ function renderDocument() {
     }
   }
   patchDocumentParts(doc.path, [
-    (reportHeader(doc.path) || doc.task && taskOrigins(doc.task.id)) && { key: "report-meta", html: reportHeader(doc.path) || taskOrigins(doc.task.id) },
+    (reportHeader(doc.path) || doc.task && taskOrigins(doc.task.id)) && { key: "report-meta", html: reportHeader(doc.path, { rollup: true }) || taskOrigins(doc.task.id) },
     doc.outbound && { key: "outbound", html: outboundPanel(doc.outbound, { showBody: true }) },
     doc.path === state.defaultPath && { key: "today", html: todayLeadHtml() },
     ...pageChunks(doc).map((chunk, index) => ({ key: chunk.id, html: `<article class="chunk-card" id="${chunk.id}" data-source-anchor="${escapeHtml(chunk.anchor)}">

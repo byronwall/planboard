@@ -246,13 +246,29 @@ function runState(run) {
   return waiting.length ? {key:"open", icon:"circle-dot", label:`${waiting.length} of ${run.items.length} waiting`} : {key:"done", icon:"circle-check", label:`${plural(run.items.length, "recommendation")} decided`};
 }
 
-export function reportHeader(path) {
+// Every recommendation in a report, one line each at the top of the page: what waits on you first, then what was decided,
+// each in report order, so a long report needs no scroll to find its findings. A title jumps to its section.
+const ROLLUP_SHOWN = 8;
+function rollupRow(path, a) {
+  const s = itemState(a), task = a.receipt?.task;
+  const detail = [s.label, task].filter(Boolean).join(" · ");
+  return `<li class="rt-rollup-row" data-state="${s.key}"><span class="rt-state" data-state="${s.key}">${glyph(s.icon, "rt-glyph")}</span>${link(path, a.title, a.anchor)}<span class="rt-rollup-detail">${esc(detail)}</span></li>`;
+}
+function reportRollup(path, run) {
+  if (!run.items.length) return "";
+  const items = [...run.items.filter(open), ...run.items.filter(a => !open(a))];
+  const shown = items.slice(0, ROLLUP_SHOWN), rest = items.slice(ROLLUP_SHOWN);
+  const more = rest.length ? `<details class="rt-rollup-more"><summary>Show ${rest.length} more</summary><ol class="rt-rollup">${rest.map(a => rollupRow(path, a)).join("")}</ol></details>` : "";
+  return `<nav class="rt-rollup-wrap" aria-label="Recommendations in this report"><ol class="rt-rollup">${shown.map(a => rollupRow(path, a)).join("")}</ol>${more}</nav>`;
+}
+
+export function reportHeader(path, {rollup = false} = {}) {
   const run = reportFor(path);
   if (!run) return "";
   const owner = routineOwner(path);
   const change = owner.edits.find(a => a.edit.firstRun === path);
   const revision = run.revision ? `<span data-tip="${esc(run.revision)}">Revision ${esc(run.revision.slice(0, 7))}</span>` : "";
-  return `<div class="rt-meta"><a class="rt-link" href="?view=routines&routine=${esc(owner.id)}">${esc(owner.title)}</a><span>${esc(date(run.published))}</span>${stateMark(runState(run))}${revision}${change ? `<a class="rt-link" href="?view=routines&routine=${esc(owner.id)}&edit=${change.digest}">First report after an approved edit</a>` : ""}</div>`;
+  return `<div class="rt-report-head"><div class="rt-meta"><a class="rt-link" href="?view=routines&routine=${esc(owner.id)}">${esc(owner.title)}</a><span>${esc(date(run.published))}</span>${stateMark(runState(run))}${revision}${change ? `<a class="rt-link" href="?view=routines&routine=${esc(owner.id)}&edit=${change.digest}">First report after an approved edit</a>` : ""}</div>${rollup ? reportRollup(path, run) : ""}</div>`;
 }
 
 export function installRoutineActions(notify, refresh, tips = {}) {
