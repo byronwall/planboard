@@ -576,6 +576,8 @@ test("status topics use the subject, steps follow dependencies and a draft can b
   const [draft] = draftRows(context.drafts, documents);
   for (const render of [streamRow, streamDetail]) assert.match(render(draft), /Notify pilot[\s\S]*Workspace invites[\s\S]*W2 Notify pilot[\s\S]*W3 Enable flag/);
   assert.match(streamDetail(draft), /data-outbound-action="approve"/);
+  // The step line opens the step dialog, and How we got here titles do too, so neither is a dead end.
+  assert.match(streamDetail(draft), /<dd class="is-step" data-open-step="TASK-\d+:W2"/);
   assert.match(streamRow(draft), /Ready for approval/);
   draft.outbound.fields.status = "draft";
   assert.match(streamRow(draft), /Needs review/);

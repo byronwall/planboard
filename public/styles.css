@@ -5055,6 +5055,9 @@ button.strip-card-row:focus-visible, .strip-card-close:focus-visible { outline: 
 .nv-phase { position: absolute; z-index: 1; top: 7px; left: -17px; width: 16px; height: 16px; color: var(--muted); border-radius: 50%; }
 .nv-phase svg.nvg { display: block; width: 16px; height: 16px; stroke-width: 2.2; }
 .nv-step-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.nv-step-title.is-open { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+@media (hover: hover) { .nv-step-title.is-open:hover { color: var(--action-ink); text-decoration: underline; } }
+.nv-step-title.is-open:active { opacity: .75; }
 .nv-after { font-size: .74rem; color: var(--muted); max-width: 15ch; }
 .nv-step.is-traced { background: var(--selected); color: var(--action-ink); }
 .nv-step:is(.is-current, .is-active) .nv-phase { color: var(--action); }
@@ -5143,6 +5146,11 @@ button.strip-card-row:focus-visible, .strip-card-close:focus-visible { outline: 
 .nv-reason dd { min-width: 0; margin: 0; overflow: hidden; color: var(--muted); white-space: nowrap; text-overflow: ellipsis; }
 .nv-reason dd b { color: var(--body-ink); font-weight: 600; font-variant-numeric: tabular-nums; }
 .nv-reason dd { height: 19px; line-height: 19px; }
+/* A line that names a step opens it: the whole line is the target, with the row hover every list uses. */
+.nv-reason dd.is-step { margin: 0 -6px; padding: 0 6px; border-radius: var(--radius-xs); cursor: pointer; }
+.nv-reason dd.is-step b { color: var(--action-ink); }
+@media (hover: hover) { .nv-reason dd.is-step:hover { background: var(--hover-field); color: var(--body-ink); } }
+.nv-reason dd.is-step:active { background: var(--selected); }
 /* A path or task chip in the line sits inline at text height, so it never makes one draft's line taller than another's. */
 .nv-reason dd :is(a, button) { white-space: nowrap; min-height: 0; height: auto; padding-block: 0; line-height: inherit; vertical-align: baseline; }
 .nv-more.nv-path { font: inherit; padding: 0; overflow-wrap: anywhere; }

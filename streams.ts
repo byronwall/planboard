@@ -155,6 +155,8 @@ export function draftContext(draft: OutboundDraft, task?: Task) {
   const step = task?.work?.find(item => item.id === id);
   const next = task?.work?.filter(item => id && item.deps?.includes(id) && item.status !== "completed");
   return {
+    // The task ID lets the pane link the step and any step named in what follows to the step dialog.
+    taskId: task?.id || taskOfPath(draft.path),
     task: task?.title || taskOfPath(draft.path),
     purpose: step ? step.id + " " + step.title : f.section || f.step || draft.title,
     after: f.after_send || f.after || f.next || f.follows || next?.map(item => item.id + " " + item.title).join(", ") || "Nothing follows",

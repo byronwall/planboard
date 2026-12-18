@@ -202,8 +202,16 @@ function draftReason(context, short = false) {
   // lines of one row each, so every draft's panel starts at the same height. A cut line shows its full text on hover.
   const after = plainAfter(context.after);
   const [, id, title] = /^(W[\d.]+)\s+([\s\S]*)$/.exec(context.purpose || "") || [, "", context.purpose || ""];
-  const line = (label, value, lead = "") => `<dt>${label}</dt><dd data-tip="${esc(plainInline([lead, value].filter(Boolean).join(" ")))}">${lead ? `<b>${esc(lead)}</b> ` : ""}${md(value)}</dd>`;
-  return `<dl class="nv-reason">${line("Step", title || "–", id)}${line("After", after || "Nothing follows")}</dl>`;
+  // Each line opens the step it names in the step dialog; a link inside the line still follows its own target.
+  const task = /^TASK-\d+$/.test(context.taskId || "") ? context.taskId : "";
+  const stepOf = value => task && /^(W[\d.]+)\b/.exec(value)?.[1];
+  const line = (label, value, lead = "", fallback = "") => {
+    const step = task && (lead || stepOf(value) || fallback);
+    const open = step ? ` class="is-step" data-open-step="${esc(task + ":" + step)}"` : "";
+    const tip = plainInline([lead, value].filter(Boolean).join(" ")) + (step ? ` · Open ${step} in ${task}` : "");
+    return `<dt>${label}</dt><dd${open} data-tip="${esc(tip)}">${lead ? `<b>${esc(lead)}</b> ` : ""}${md(value)}</dd>`;
+  };
+  return `<dl class="nv-reason">${line("Step", title || "–", id)}${line("After", after || "Nothing follows", "", after && after !== "Nothing follows" ? id : "")}</dl>`;
 }
 
 function plans(s) {
@@ -251,6 +259,8 @@ function workflow(s) {
   const expanded = expandedSteps.has(s.id);
   const shown = expanded ? s.steps : s.steps.slice(start, start + 8);
   const links = stepLinks(shown);
+  // The step's title opens it in the step dialog; the ID beside it traces its connections.
+  const task = (s.keys || []).find(k => k.kind === "task")?.id || "";
   const lanes = Math.max(-1, ...links.map(l => l.lane)) + 1;
   const toggle = s.steps.length > 8 ? `<button class="nv-more" data-nv-steps aria-expanded="${expanded}">${expanded ? "Show fewer" : "Show all " + s.steps.length + " steps"}</button>` : "";
   return `<div class="nv-subhead"><h3 class="nv-label">How we got here</h3><span class="nv-trace" aria-live="polite"></span>${toggle}</div>
@@ -262,7 +272,7 @@ function workflow(s) {
       return `<div role="listitem" data-step-id="${esc(step.id)}" class="nv-step is-${step.status}" style="grid-row:${i + 1}"${step.status === "current" ? ' aria-current="step"' : ""}>
         <button type="button" class="nv-trace-button" aria-label="Trace ${esc(step.id)} · ${esc(step.status)} · ${esc(plainInline(step.title))}" aria-pressed="false">
           <span class="nv-phase" data-tip="${esc(step.status)}">${g(stepIcons[step.status] || stepIcons.unknown)}</span>${esc(step.id)}</button>
-        <div><span class="nv-step-title">${esc(plainInline(step.title))}</span>${files}</div>
+        <div>${task ? `<button type="button" class="nv-step-title is-open" data-open-step="${esc(task + ":" + step.id)}" data-tip="Open ${esc(step.id)} in ${esc(task)}">${esc(plainInline(step.title))}</button>` : `<span class="nv-step-title">${esc(plainInline(step.title))}</span>`}${files}</div>
         ${after ? `<span class="nv-after">${esc(after)}</span>` : ""}</div>`;
     }).join("")}</div>`;
 }
