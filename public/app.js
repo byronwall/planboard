@@ -1366,7 +1366,7 @@ function renderNeedsPage() {
   elements.chunkNav.hidden = true;
   elements.chunkNav.replaceChildren();
   document.querySelector("#chat-library-toggle").setAttribute("aria-expanded", "false");
-  renderNeeds(elements.chunks, { updateCounts: updateNeedsCount, notify: showNotice, openIssue, openPlan, documentArticle, peek: peekDocument });
+  renderNeeds(elements.chunks, { updateCounts: updateNeedsCount, notify: showNotice, openIssue, openPlan, documentArticle, peek: peekDocument, openDiagram: (path) => openDiagram(path) });
 }
 
 function showChatThreads() {

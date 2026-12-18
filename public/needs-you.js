@@ -692,7 +692,7 @@ function checkedMarkup(host, html, s) {
 }
 
 // Snapshot seen times on entry. Reading a row never pulls it out from under the cursor during this visit.
-export function renderNeeds(container, { updateCounts, notify, openIssue, openPlan, documentArticle, peek }) {
+export function renderNeeds(container, { updateCounts, notify, openIssue, openPlan, documentArticle, peek, openDiagram }) {
   const params = new URLSearchParams(location.search);
   const seen = readStored();
   // Keep the requested report in its section across refreshes, even after
@@ -1050,7 +1050,8 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
       });
     }
     const path = attrs.nvAsset || attrs.taskPeek || attrs.documentPath || attrs.imagePath || attrs.imageLink || attrs.diagram || attrs.diagramLink || attrs.codeReview;
-    if (path && wide() && !(reader.contains(el) && el.matches(".markdown-image-trigger") && reading === path) &&
+    // A diagram always opens full-viewport in the image viewer, like a PR in its overview, never in the side reader.
+    if (path && wide() && !/\.draft$/i.test(path) && !(reader.contains(el) && el.matches(".markdown-image-trigger") && reading === path) &&
         !(event.metaKey || event.ctrlKey || event.shiftKey || event.altKey)) {
       event.preventDefault();
       event.stopPropagation();
@@ -1060,6 +1061,7 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
     if (attrs.nvAsset) {
       const trigger = [...pane.querySelectorAll(".nv-thumb")].find(el => (el.dataset.imagePath || el.dataset.diagram) === path);
       if (trigger) return trigger.click();
+      if (/\.draft$/i.test(path)) return openDiagram(path);
       return window.open(/\.draft$/i.test(path) ? diagramHref(path) : assetHref(path), "_blank", "noreferrer");
     }
     if ("nvSteps" in attrs) { if (expandedSteps.has(s.id)) expandedSteps.delete(s.id); else expandedSteps.add(s.id); return select(s); }
