@@ -4,11 +4,11 @@
     "title": "Standing instructions, recurring work and Needs you",
     "slug": "reference-and-recurring-work",
     "scale": "capability",
-    "current_phase": "intent",
+    "current_phase": "shape",
     "last_updated": "2026-12-18",
     "summary": "Deliver every recommendation with its source and improve standing instructions through separately approved feedback.",
     "status": "planned",
-    "next_action": "Shape a multi-day walkthrough of complete delivery, source inspection and approved changes to a routine."
+    "next_action": "Prove complete delivery and task handoff with fictional reports before expanding producer coverage."
   },
   "artifacts": {
     "intent_brief": {
@@ -23,8 +23,8 @@
     },
     "shape_brief": {
       "path": "shape-brief.md",
-      "status": "not-created",
-      "updated_at": null
+      "status": "current",
+      "updated_at": "2026-12-18"
     },
     "implementation_plan": {
       "path": "implementation-plan.md",
@@ -60,6 +60,13 @@
       "location": "conversation",
       "anchor": "Final voiceover, answers 9–12",
       "authority": "user"
+    },
+    {
+      "id": "S3",
+      "type": "repo",
+      "location": "streams.ts, public/needs-you.js, server.ts, steps.ts, public/layout.js, prompts/up-next-sweep.md",
+      "anchor": "streamFiles, needsAttention, readStreams, deriveSteps, saveNote, notesFolder and pickup rules",
+      "authority": "repo"
     }
   ],
   "intent": {
@@ -375,14 +382,76 @@
     "selected_option": null
   },
   "shape": {
-    "status": "not-started",
-    "appetite": null,
-    "problem": null,
-    "recommended_shape": null,
-    "success_moves": [],
-    "first_proof": null,
-    "rabbit_holes": [],
-    "open_decisions": []
+    "status": "current",
+    "appetite": "One existing Markdown audit end to end before a full routine browser. Simulate scheduled and event runs locally.",
+    "problem": "A report can finish without its recommendations reaching a person. Existing requests already enter the agent queue.",
+    "recommended_shape": "Publish explicit recommendations with the run, display each as a standalone waiting item and route accepted work through existing notes to finite tasks.",
+    "success_moves": [
+      "Opt in one producer using a routine index and dated Markdown reports in place. Show read-only links and reconcile delivery before enabling actions.",
+      "Parse stable routine/run/recommendation identifiers from explicit published findings. Never match on wording, date alone or thread. Show malformed or conflicting records as report errors.",
+      "Join recommendations directly to the streams response alongside drafts. Exercise both Needs you count paths with no thread inventory and after the normal thread cutoff.",
+      "Give the report and Needs you one decision handler. Persist a unique claim per recommendation and deterministic note path, recover interrupted writes before retry and keep failed handoffs visible.",
+      "Retain source links and feedback across edits. Test an approved instruction revision against the next report separately from normal delivery."
+    ],
+    "first_proof": {
+      "question": "Can all 45 emitted recommendations be traced and independently triaged without queuing anything prematurely or twice?",
+      "artifact": "Temporary workspace with ten fictional producers, 45 recommendations, a task destination, report links, empty chat inventory and a restart. Include two runs on one day and an event-triggered review.",
+      "decision_rule": "Before action require 45 waiting, 45 exact links and zero queued. After one task acceptance, retry, dismissal and restart require 43 waiting, one linked note, one dismissal. An additional repeat adds one. Require approved feedback to affect only future reports. Hold rollout if any check fails."
+    },
+    "rabbit_holes": [
+      "Importing historical prose as live pending decisions",
+      "Replacing scheduling and event sources",
+      "Using thread visibility or browser read receipts as decision state",
+      "Treating existing task step notes as neutral metadata",
+      "Moving all workspace files at once"
+    ],
+    "open_decisions": [],
+    "comparison": {
+      "scale": "0 unsupported to 10 direct fit. Qualitative design judgments. Complete delivery and human choice are required.",
+      "dimensions": [
+        "Independent decisions without a live chat",
+        "Keep Tasks focused on finite work",
+        "Inspect a routine and compare runs",
+        "Protect Up next until acceptance"
+      ],
+      "options": {
+        "Existing thread suggestions": [
+          "1 require a target",
+          "10 no task writes",
+          "3 history spread across chats",
+          "2 ordinary open notes enter Up next"
+        ],
+        "Standing task with decision steps": [
+          "7 steps independent of chat but require live parent",
+          "2 parent stays active",
+          "8 one folder for all runs",
+          "8 separate decision steps possible"
+        ],
+        "Task per run with decision steps": [
+          "7 completion hides outstanding steps",
+          "4 quiet runs add tasks",
+          "5 history spans tasks",
+          "8 decision steps can wait"
+        ],
+        "Routine reports with standalone waiting items": [
+          "10 independent records",
+          "10 only accepted work flows to tasks",
+          "10 single history",
+          "10 no open note before acceptance"
+        ]
+      }
+    },
+    "evidence": [
+      "Temporary local probe with saveNote, listNotes and streamFiles on Node 24. All 45 fictional new-work notes appeared queued and Up next. Replacing new-work with to and suggest produced 45 texts under one target. This tests existing behavior only."
+    ],
+    "seams": [
+      "public/layout.js and server.ts documentIndex: recognize opted-in routine index and reports within reference using explicit metadata, keep paths readable, exclude classified files and notes from Reference listing and count. Leave unrelated folders alone. Register existing historical runs as history only unless explicitly published for triage.",
+      "streams.ts streamFiles, server.ts readStreams, public/needs-you.js needsAttention and public/app.js rail count: parallel standalone collection like draftRows. Do not inherit standaloneDrafts suppression by thread, reply routing or read cutoff. Keep routine reads available if chat discovery fails.",
+      "steps.ts saveNote and listNotes, prompts/up-next-sweep.md: add stable origin to accepted note, task and source when known. Avoid step assignment unless expressly targeting a step because tied notes change its move. Validate destination on save. Link created task back on pickup.",
+      "Proposed workspace decision files beside runs, keyed by stable IDs. Preserve publication content and reject stale decisions. Atomically claim, publish note once and retain decision after note closure. Feedback is separate. Never infer authorization for external actions from acceptance.",
+      "setup.ts routinePrompt and prompts with routine: true remain possible definition links. Keep trigger ownership external. Approval refers to the exact proposed revision, requiring a refreshed proposal if the definition changed."
+    ],
+    "rollback": "Disable ingestion per producer without hiding outstanding published decisions. Keep reports readable by original paths and existing queued notes actionable. Re-enable from durable identities without replay."
   },
   "implementation": {
     "status": "not-started",
@@ -412,6 +481,10 @@
     {
       "date": "2026-12-18",
       "change": "Completed final four questions. Replaced cross-run consolidation with faithful delivery, separate review and explicit delegation over time."
+    },
+    {
+      "date": "2026-12-18",
+      "change": "Compared task, run, thread and independent report ownership. Probed existing note behavior and recommended standalone decisions before queueing."
     }
   ],
   "closure": null,
