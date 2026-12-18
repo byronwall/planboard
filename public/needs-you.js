@@ -120,6 +120,10 @@ function facts(pr) {
     <span class="nv-cistate is-${tone}">${ciDot(pr.ci)}${status}</span></span>`;
 }
 function why(pr) {
+  if (pr.reviewDraft) return {
+    draft: "Review drafted · not ready to send", ready: "Review ready to send", failed: "Review failed to send",
+    revise: "Review sent back for revision", approved: "Review approved · sending",
+  }[pr.reviewDraft.status];
   const decision = { APPROVED: "Approved", CHANGES_REQUESTED: "Changes requested", REVIEW_REQUIRED: "Review required" }[pr.reviewDecision];
   return ["Your review was requested", pr.draft && "Draft", decision].filter(Boolean).join(" · ");
 }
@@ -131,7 +135,7 @@ export function streamRow(s) {
   const meta = fields ? `<span class="nv-by">${esc(outboundKindLabel(fields.outbound))} · ${esc(fields.status)}</span>` + keys(s, true)
     : running ? "" : s.number ? facts(s) : lineage(s) + kids(s) + keys(s, true) + artifactCount(s);
   const parts = s.question?.parts;
-  const summary = running ? "" : s.outbound ? draftReason(s.context, true) + esc(s.recap) : s.number ? (s.review ? esc(reviewState(s.review) + " · " + progress(s.review)) : why(s)) : parts ? `${esc(parts.choice)} <span>· ${esc(parts.recommendation)}</span>`
+  const summary = running ? "" : s.outbound ? draftReason(s.context, true) + esc(s.recap) : s.number ? (s.review && !s.reviewDraft ? esc(reviewState(s.review) + " · " + progress(s.review)) : why(s)) : parts ? `${esc(parts.choice)} <span>· ${esc(parts.recommendation)}</span>`
     : s.question ? esc(s.question.ask) : s.suggestions?.length ? esc(s.suggestions[0]) : esc(plainInline(s.recap || s.closing.split("\n")[0]));
   const sent = s.sent ? `<span class="nv-sent-row" data-tip="Sent: ${esc(s.sent.label)}">Sent: ${esc(s.sent.label)}</span>` : "";
   return `<tr class="code-row${running ? " is-run" : ""}" data-stream="${esc(s.id)}" tabindex="-1"><td>
@@ -181,15 +185,19 @@ const progress = s => s.doing || s.question?.ask || s.recap || s.closing?.split(
 function reviewDetail(pr) {
   const skills = [...config().code.prSkills, { id: "discuss", label: "Discuss" }];
   const review = pr.review;
-  const start = review ? `<button class="nv-btn is-secondary" data-parent="${esc(review.id)}">${reviewState(review)}</button>` :
-    pr.myNotes?.length ? queuedReviewButton(pr, "nv-btn is-sent", icon, ago) :
+  const draft = pr.reviewDraft;
+  const open = draft ? `<button class="nv-btn is-primary" data-needs-draft="${esc(draft.path)}">${g("file-text")}Read review <kbd>1</kbd></button>` : "";
+  const session = review ? `<button class="nv-btn is-secondary" data-parent="${esc(review.id)}">${reviewState(review)}</button>` :
+    draft ? "" : pr.myNotes?.length ? queuedReviewButton(pr, "nv-btn is-sent", icon, ago) :
     `<button class="nv-btn is-primary" data-needs-review>${g("workflow")}Start review <kbd>1</kbd></button>`;
+  const step = draft ? esc(draft.title) : review ? esc(progress(review)) :
+    `Save the ${esc(reviewMove().label || "review")} prompt as an Up next note, or draft it in ${agentName()}.`;
   const skillButtons = skills.map(skill => `<button class="code-icon-button nv-skill" data-needs-skill="${esc(skill.id)}" aria-label="${esc(skill.label)}" data-tip="${esc(skill.label)} · save a note or draft in ${agentName()}">${icon(skill.icon || skill.id)}</button>`).join("");
   const others = (pr.reviewers || []).map(login => `<span class="nv-by">${avatar(login)} ${esc(personName(login))}</span>`).join("");
   return header(pr, facts(pr), keys(pr, true)) + `<div class="nv-body"><div class="nv-strip nv-review">
     <div><p class="nv-label">Why it needs you</p>${why(pr)}${others ? `<div class="nv-line nv-reviewers">Also requested ${others}</div>` : ""}</div>
-    <div><p class="nv-label">${review ? "Current step" : "Start review"}</p>${review ? esc(progress(review)) : `Save the ${esc(reviewMove().label || "review")} prompt as an Up next note, or draft it in ${agentName()}.`}</div></div>
-    <div class="nv-actions" data-review>${start}<span class="nv-skillset">${skillButtons}</span>
+    <div><p class="nv-label">${draft ? "Your review" : review ? "Current step" : "Start review"}</p>${step}</div></div>
+    <div class="nv-actions" data-review>${open}${session}<span class="nv-skillset">${skillButtons}</span>
     <button class="nv-btn is-quiet" data-remove-reviewer popovertarget="nv-remove">Remove me</button>
     <a class="nv-btn is-quiet" data-external href="https://github.com/${esc(pr.slug)}/pull/${pr.number}" target="_blank" rel="noreferrer">${brandMark("github")}Open on GitHub</a></div>
     <div class="nv-confirm" id="nv-remove" popover><p>Remove yourself as a reviewer on ${esc(pr.slug)}#${pr.number}?</p>
@@ -594,7 +602,7 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
     if (action === "closeReader") return read("");
     if (action === "filter") return filter.focus();
     if (action === "open") return pane.querySelector("[data-thread-open]")?.click();
-    if (action === "review" && view.item?.number) return pane.querySelector("[data-needs-review]")?.click();
+    if (action === "review" && view.item?.number) return pane.querySelector("[data-needs-review], [data-needs-draft]")?.click();
     if (action === "review" || action === "reply") {
       if (view.item?.outbound) return;
       if (config().streams.deliver !== "note") return notify(replyTip);
@@ -645,6 +653,7 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
     if (attrs.section && section !== attrs.section) { section = attrs.section; return draw(); }
     if ("nvClose" in attrs) return read("");
     if ("report" in attrs) return read(reading === "report" ? "" : "report");
+    if (attrs.needsDraft) return peek(attrs.needsDraft);
     if (attrs.nvPlan) return openPlan(attrs.nvPlan);
     if (attrs.nvFile) return post("open", { kind: "vscode", file: true, path: attrs.nvFile })
       .then(result => notify(result.dryRun ? "Dry run. No file opened." : "Opened in editor.")).catch(error => notify(error.message, true));

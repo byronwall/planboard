@@ -68,7 +68,9 @@ export const reviewVerdict = (send = "") => {
 export function reviewDrafts(drafts: OutboundDraft[]) {
   const byPr = new Map<string, ReviewDraft[]>();
   for (const draft of drafts) {
-    const target = draft.fields.outbound === "pr-comment" && draft.fields.target?.trim().match(/^([\w.-]+\/[\w.-]+)#(\d+)$/);
+    if (draft.fields.outbound !== "pr-comment") continue;
+    const value = draft.fields.target?.trim();
+    const target = value?.match(/^([\w.-]+\/[\w.-]+)#(\d+)$/) || value?.match(/^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)\/?$/i);
     if (!target) continue;
     const key = `${target[1].toLowerCase()}#${target[2]}`;
     const entry = { path: draft.path, title: draft.title, status: draft.fields.status || "draft", verdict: reviewVerdict(draft.fields.send), head: draft.fields.review_head || "", modified: draft.modified, sent: draft.fields.sent || "" };

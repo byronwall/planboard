@@ -1,3 +1,4 @@
+import type { ReviewDraft } from "./code-dashboard.ts";
 import type { Thread, Inventory } from "./chat-threads.ts";
 import type { LinkMetadata } from "./link-metadata.ts";
 import { config, referenceConfig, STREAM_HEADER_KEYS } from "./public/config.js";
@@ -308,7 +309,7 @@ type Pr = {
   headAt?: string; ciFinishedAt?: string;
   slug: string; number: number; title: string; state: string; draft?: boolean; ci?: string; requestedOfMe?: boolean;
   requestedAt?: string; updatedAt?: string; author?: string; url?: string; repo?: string; reviewDecision?: string;
-  additions?: number; deletions?: number; changedFiles?: number; myNotes?: unknown[]; base?: string; branch?: string;
+  additions?: number; deletions?: number; changedFiles?: number; myNotes?: unknown[]; myDrafts?: ReviewDraft[]; base?: string; branch?: string;
   reviewers?: string[]; fromDefault?: boolean; isCrossRepository?: boolean;
 };
 type Data = {
@@ -568,6 +569,8 @@ export function buildStreams(inventory: Inventory, { cachedNames = new Map(), su
       ...prRef(pr), id: "pr:" + prKey(pr), state: "others", requestedAt: pr.requestedAt || pr.updatedAt, estimated: !pr.requestedAt, updatedAt: pr.updatedAt,
       repo: pr.repo, author: pr.author || "", url: pr.url, additions: pr.additions, deletions: pr.deletions, changedFiles: pr.changedFiles,
       ci: pr.ci, reviewDecision: pr.reviewDecision, draft: pr.draft, branch: pr.branch, myNotes: pr.myNotes,
+      // The draft outlives its session and can come from a different entry point than Start review.
+      reviewDraft: pr.myDrafts?.find(d => ["draft", "ready", "failed", "revise", "approved"].includes(d.status)),
       review, steps: review?.steps?.length ? review.steps : workflow(undefined, stepFiles, pr),
       reviewers: (pr.reviewers || []).filter(login => !["@me", me.toLowerCase()].includes(login.toLowerCase())),
       parentNumber: parent ? parent.number : undefined, keys: keys(pr.title),

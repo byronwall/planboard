@@ -201,9 +201,10 @@ test("review drafts join PRs by target, case-insensitively, newest first, with t
     draft("tasks/TASK-0001/review-12.md", { outbound: "pr-comment", target: "Acme/Widgets#12", status: "sent", send: "--review approve" }, 1),
     draft("tasks/TASK-0001/review-12-r2.md", { outbound: "pr-comment", target: "acme/widgets#12", status: "draft", send: '""', review_head: "abc1234" }, 2),
     draft("tasks/TASK-0002/jira.md", { outbound: "jira-comment", target: "acme/widgets#12" }, 3),
+    draft("tasks/TASK-0002/url.md", { outbound: "pr-comment", target: "https://github.com/Acme/Widgets/pull/13" }, 3),
     draft("tasks/TASK-0002/bad.md", { outbound: "pr-comment", target: "not a pr" }, 4),
   ]);
-  assert.deepEqual([...index.keys()], ["acme/widgets#12"]);
+  assert.deepEqual([...index.keys()], ["acme/widgets#12", "acme/widgets#13"]);
   assert.deepEqual(index.get("acme/widgets#12")!.map((entry) => [entry.path, entry.verdict, entry.head]), [["tasks/TASK-0001/review-12-r2.md", "", "abc1234"], ["tasks/TASK-0001/review-12.md", "approve", ""]]);
   assert.deepEqual(["--review request-changes", "--review comment", "comment", "manual", ""].map(reviewVerdict), ["changes", "comment", "comment", "manual", ""]);
 });

@@ -44,7 +44,7 @@ export const PAGE_SHORTCUTS = {
     { id: "filter", keys: ["F"], label: "Filter streams and reviews" },
     { id: "open", keys: ["O"], label: "Open the selected thread" },
     { id: "closeReader", keys: ["Esc"], label: "Close the reader or full report" },
-    { id: "review", keys: ["1"], label: "First reply or Start review" },
+    { id: "review", keys: ["1"], label: "First reply, read a draft or start review" },
     { id: "reply", keys: ["2", "3", "4", "5", "6", "7", "8", "9", "E", "R"], label: "Replies, Explain more and Comment", hint: "Requires note delivery" },
   ] },
   activity: { title: "Activity", keys: [

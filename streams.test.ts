@@ -6,7 +6,7 @@ import test from "node:test";
 import { conversationLine } from "./agent-session.ts";
 import { draftContext, buildStreams, emptyReport, readReportLine, reports, resolveArtifacts, standaloneDrafts, streamFiles, streamNames } from "./streams.ts";
 import { createStreamThreads, openAgentFiles, sampleThreads, type Thread } from "./chat-threads.ts";
-import { prTiming } from "./code-dashboard.ts";
+import { prTiming, reviewDrafts } from "./code-dashboard.ts";
 import { outboundPreview } from "./public/outbound.js";
 import { setConfig } from "./public/config.js";
 import { streamDetail, streamRow, withSent } from "./public/needs-you.js";
@@ -569,4 +569,22 @@ test("conversation projection omits tools, preserves the start and prefers agent
   assert.doesNotMatch(streamDetail(running), /unwanted|echo no/);
   assert.equal(conversationLine({ type: "response_item", payload: { type: "function_call_output", output: "ignored" } }, "Codex"), undefined);
   assert.deepEqual(conversationLine({ type: "response_item", payload: { type: "message", role: "assistant", content: [{ text: "Reading" }] } }, "Codex"), { role: "agent", text: "Reading" });
+});
+
+test("a saved review takes precedence over a queued note even without a matching session", () => {
+  const path = "tasks/TASK-0101/gate-412/review.md";
+  const pr = { slug: "acme/atlas", number: 412, title: "Invite retry", state: "OPEN", requestedOfMe: true, myNotes: [{ path: "note.md" }] };
+  const { drafts } = streamFiles([{ path, modified: 1, contents: "---\noutbound: pr-comment\ntarget: Acme/Atlas#412\nstatus: draft\nsend: --review approve\n---\n# Check retry" }]);
+  const draft = reviewDrafts(drafts).get("acme/atlas#412")![0];
+  function card(status: string) {
+    return buildStreams({ active: [], completed: [], issues: [] }, { prs: [{ ...pr, myDrafts: [
+      { ...draft, status: "dropped", path: "old.md" }, { ...draft, status },
+    ] }] }).reviews[0];
+  }
+  assert.match(streamRow(card("draft")), /Review drafted · not ready to send/);
+  assert.match(streamDetail(card("draft")), /data-needs-draft="tasks\/TASK-0101\/gate-412\/review.md"/);
+  assert.doesNotMatch(streamDetail(card("draft")), /Note queued|Start review/);
+  assert.match(streamRow(card("ready")), /Review ready to send/);
+  assert.match(streamDetail(card("ready")), /Review ready to send[\s\S]*Read review/);
+  assert.match(streamDetail(card("sent")), /Note queued/);
 });
