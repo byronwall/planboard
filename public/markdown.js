@@ -228,7 +228,7 @@ function externalLink(href, label) {
 }
 
 function documentLink(link, label, className = "") {
-  const icon = isTaskFile(link.path) ? SERVICE_ICONS.task : "";
+  const icon = isTaskFile(link.path) ? SERVICE_ICONS.task : link.anchor?.startsWith("recommendation-") ? glyph("workflow", "inline-glyph") : "";
   const [shown, tip] = clipLabel(label);
   return `<a class="markdown-document-link${className}" href="${escapeHtml(documentHref(link.path, link.anchor))}" data-document-path="${escapeHtml(link.path)}" data-document-anchor="${escapeHtml(link.anchor)}"${tip}>${withIcon(icon, shown)}&#8288;</a>&#8288;`;
 }

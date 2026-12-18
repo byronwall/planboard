@@ -1,3 +1,4 @@
+import { recommendationRows, recommendationDetail, deliverySummary, sourceLabel, sectionDecision, setRoutines } from "./routines.js";
 import { outboundIcon, outboundKindLabel, outboundPanel } from "./outbound.js";
 import { assetHref, diagramHref, escapeHtml as esc, inlineMarkdown, plainInline, renderMarkdown } from "./markdown.js";
 import { brandMark, glyph } from "./icons.js";
@@ -16,7 +17,7 @@ const groups = { merge: "Ready to merge", waiting: "Waiting on you", others: "Fr
 const sections = { all: "All", ...groups };
 const g = name => glyph(name, "nvg");
 const md = value => inlineMarkdown(value || "", "", true);
-const time = s => s.workNote ? s.stoppedAt : s.mergeNote ? s.mergeNote.at : s.number ? Date.parse(s.requestedAt || s.updatedAt) : s.state === "queued" ? s.sent.at : s.stoppedAt || s.startedAt;
+const time = s => s.recommendation || s.workNote ? s.stoppedAt : s.mergeNote ? s.mergeNote.at : s.number ? Date.parse(s.requestedAt || s.updatedAt) : s.state === "queued" ? s.sent.at : s.stoppedAt || s.startedAt;
 const ciStates = { SUCCESS: ["pass", "Passing"], FAILURE: ["fail", "Failing"], ERROR: ["fail", "Error"], PENDING: ["pending", "Running"], EXPECTED: ["pending", "Expected"] };
 const ciDot = ci => ciStates[ci] ? `<i class="nv-ci is-${ciStates[ci][0]}" data-tip="CI ${ciStates[ci][1].toLowerCase()}"></i>` : "";
 
@@ -141,6 +142,14 @@ function draftAction(fields) {
 }
 
 export function streamRow(s) {
+  if (s.recommendation) {
+    const a = s.recommendation;
+    return `<tr class="code-row" data-stream="${esc(s.id)}" tabindex="-1"><td>
+      <div class="nv-line"><span class="nv-mark is-${s.state}">${g("workflow")}</span><span class="nv-name">${esc(s.name)}</span>${a.published ? age(s) : ""}</div>
+      <div class="nv-summary">${esc(a.digest ? sourceLabel(a) : s.recap)}</div>
+      <div class="nv-line nv-meta">${esc(a.receipt?.status || (a.edit ? "Instruction change" : a.digest ? "Recommendation" : "Delivery error"))}</div>
+    </td></tr>`;
+  }
   const running = s.state === "running";
   const fields = s.outbound?.fields;
   const mark = s.workNote ? g("clock") : fields ? outboundIcon(fields.outbound) || g("arrow-up-right")
@@ -406,6 +415,7 @@ function earlierSessions(s) {
 }
 
 export function streamDetail(s) {
+  if (s.recommendation) return recommendationDetail(s);
   if (s.workNote) return header(s, "", `<button class="nv-more" data-task-peek="${esc(s.workNote)}">Open note</button>`) +
     `<div class="nv-body"><div class="nv-status is-sent">${g("clock")}Awaiting pickup in Up next</div><p class="nv-recap nv-request">${esc(s.recap)}</p>${artifacts(s)}</div>`;
   if (s.outbound) return header(s, keys(s), "") + `<div class="nv-body">${draftReason(s.context)}${outboundPanel(s.outbound, { showBody: true, showStep: false })}</div>`;
@@ -455,11 +465,12 @@ export function needsAttention(filtered) {
   if (filtered && page?.items) return page.items.filter(s => s.state === "waiting" || s.state === "merge" || s.state === "others");
   if (!data) return data;
   const waiting = data.streams.filter(s => s.state === "waiting" && !pendingReply(s, sends));
-  return [...mergeRows().filter(s => s.state === "merge"), ...waiting, ...standaloneDrafts(data.drafts, waiting), ...data.reviews];
+  return [...mergeRows().filter(s => s.state === "merge"), ...waiting, ...recommendationRows(data.routines).filter(s => s.state === "waiting"), ...standaloneDrafts(data.drafts, waiting), ...data.reviews];
 }
 export function needsChatItem() {
   const s = page?.item;
   if (!s || s.workNote) return null;
+  if (s.recommendation) return docItem({path:s.recommendation.path, title:s.name});
   if (s.outbound) return docItem(s.outbound);
   if (s.number) return prItem({ ...s, state: "OPEN" });
   return { ...chatThreadItem({ title: s.title, link: s.url || "" }), facts: [s.question?.ask, s.recap, s.doing].filter(Boolean).join("\n") };
@@ -475,6 +486,7 @@ function load(updateCounts, force = false) {
       if (!force && page?.root.isConnected && document.querySelector(".note-pop:popover-open, .nv-confirm:popover-open, .nv-page .outbound-form:not([hidden])")) return;
       keepSavedNotes(body.reviews, requested);
       data = body;
+      setRoutines(body.routines);
       if (page?.root.isConnected) page.draw(true);
       else updateCounts();
     });
@@ -556,6 +568,10 @@ function checkedMarkup(host, html, s) {
   for (const link of fragment.querySelectorAll(".markdown-document-link, .markdown-asset-link, .markdown-image-trigger, [data-unavailable-path]")) {
     const d = link.dataset;
     const raw = d.documentPath || d.imageLink || d.diagramLink || d.imagePath || d.diagram || d.unavailablePath;
+    if (d.documentAnchor?.startsWith("recommendation-") && sectionDecision(raw,d.documentAnchor)) {
+      link.classList.add("rt-link");
+      continue;
+    }
     if (!raw || files.has(raw) && !d.unavailablePath || s.keys.some(k => k.kind === "task" && k.label && taskFile(k.id) === raw)) continue;
     link.replaceWith(target(raw, link.textContent || link.querySelector("img")?.alt || raw));
   }
@@ -648,7 +664,7 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
       inline?.replaceChildren();
       return;
     }
-    const key = JSON.stringify([side, item.id, reading, report && item.closing, item.paths]);
+    const key = JSON.stringify([side, item.id, reading, report && item.closing, item.paths, item.recommendation]);
     if (rendered === key && host.childElementCount) return;
     rendered = key;
     host.innerHTML = `<header><strong>${report ? "Full report" : esc(path.split("/").pop())}</strong>
@@ -734,7 +750,7 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
     const offset = anchor ? anchor.offsetTop - scroll : 0;
     const before = Object.keys(sends).length;
     const streams = data.streams.map(s => withSent(s, sends));
-    const all = [...mergeRows(), ...streams.filter(s => s.state !== "resolved"), ...(data.work || []), ...standaloneDrafts(data.drafts, streams), ...data.reviews];
+    const all = [...mergeRows(), ...recommendationRows(data.routines), ...streams.filter(s => s.state !== "resolved"), ...(data.work || []), ...standaloneDrafts(data.drafts, streams), ...data.reviews];
     if (Object.keys(sends).length !== before) saveSends();
     const rows = all.filter(s => s.state !== "new" || !seen[s.id] || seen[s.id] < s.stoppedAt);
     const filtered = rows.filter(matches).sort((a, b) => time(b) - time(a));
@@ -762,6 +778,7 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
     const note = root.querySelector(".nv-orch");
     const started = items.filter(s => s.from?.hidden).length;
     note.textContent = data.hidden.length ? `${data.hidden.join(", ")} hidden · showing the ${started} ${plural(started, "stream")} they started` : "";
+    note.textContent = [deliverySummary(data.routines), data.chatWarning, note.textContent].filter(Boolean).join(" · ");
     note.dataset.tip = note.textContent;
     table.innerHTML = shown.map(([group, name, list]) =>
       `<tbody><tr class="nv-group"><th scope="rowgroup">${name}<span>${list.length}</span></th></tr>${list.map(streamRow).join("")}</tbody>`
@@ -850,7 +867,7 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
     if (action === "open") return pane.querySelector("[data-thread-open]")?.click();
     if (action === "review" && view.item?.number) return pane.querySelector("[data-needs-review], [data-needs-draft], [data-merge-preview]")?.click();
     if (action === "review" || action === "reply") {
-      if (view.item?.outbound) return;
+      if (view.item?.outbound || view.item?.recommendation) return;
       if (config().streams.deliver !== "note") return notify(replyTip);
       return pane.querySelector(`[data-reply-key="${key}"]`)?.click();
     }
@@ -925,6 +942,7 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
       event.stopPropagation();
       return read(path + (attrs.documentAnchor ? "#" + attrs.documentAnchor : ""));
     }
+    if (attrs.documentPath && el.matches(".rt-link") && !event.metaKey && !event.ctrlKey) { event.preventDefault(); event.stopPropagation(); return peek(path, attrs.documentAnchor); }
     if (attrs.nvAsset) {
       const trigger = [...pane.querySelectorAll(".nv-thumb")].find(el => (el.dataset.imagePath || el.dataset.diagram) === path);
       if (trigger) return trigger.click();

@@ -778,3 +778,20 @@ test("running conversations preview structured Codex clipboard images only while
   assert.match(html, /Initial request[\s\S]+Check invitations[\s\S]+notes.md[\s\S]+Open screenshot/);
   assert.doesNotMatch(html, /Image attachment|Files mentioned|\/tmp\//);
 });
+
+test("routine recommendations and chat questions with the same wording keep independent actions", async () => {
+  const root = "examples/agent-logs";
+  const { threads, prs, now } = JSON.parse(await readFile(root + "/streams.json", "utf8"));
+  const inventory = await sampleThreads(root + "/claude", threads);
+  const chat = buildStreams(inventory, { prs, now, documents:[], metadata:{} }).streams.find(s => s.question)!;
+  const { recommendationRows } = await import("./public/routines.js");
+  const [row] = recommendationRows([{id:"delivery",title:"Delivery",errors:[],edits:[],runs:[{items:[{
+    key:"delivery:first:batch", title:chat.question.ask, routine:"delivery", run:"first", digest:"abc", evidence:"Retry logs",
+    path:"reference/delivery/runs/first.md",anchor:"recommendation-batch",published:"2026-10-21T08:00:00Z",feedback:[],
+  }]}]}]);
+  assert.match(streamRow(row), /routine:delivery:first:batch/);
+  assert.match(streamDetail(chat), /data-needs-reply/);
+  assert.doesNotMatch(streamDetail(row), /data-needs-reply/);
+  assert.match(streamDetail(row), /#recommendation-batch/);
+  assert.match(streamDetail(row), /data-rt-action="queue"/);
+});

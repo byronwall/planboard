@@ -18,3 +18,5 @@ Build the plan from these sources, in this order:
 List the day's tasks under `## Scheduled tasks`, one per line, linked relative to the plan, each with what to do on it today. Keep the list to what fits in one day; name what you left out and why.
 
 Then show {user} the proposed order and ask them to confirm or reorder it before you treat the plan as final. Run `{cli} lint` on the plan and fix what it reports.
+
+For registered routines, link to the published report or its exact `#recommendation-<id>` section with a dated label. Leave decisions in Needs you. Do not copy them into new notes, steps or chat questions.

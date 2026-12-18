@@ -32,6 +32,7 @@
       <li><a href="#steps">Steps</a></li>
       <li><a href="#outbox">Outbox</a></li>
       <li><a href="#activity">Activity</a></li>
+      <li><a href="#routines">Routines</a></li>
       <li><a href="#reference">Reference</a></li>
       <li><a href="#diagrams">Diagrams</a></li>
     </ol>
@@ -167,7 +168,7 @@ cd planboard &amp;&amp; npm run dev:demo</code></pre>
     <dt><span class="n">1</span>Agent picker</dt><dd><strong>Codex</strong> or <strong>Claude</strong>. Every draft and launch button opens in the app you pick here.</dd>
     <dt><span class="n">2</span>Search</dt><dd>Opens the <a href="#find">⌘K palette</a>. <kbd>/</kbd> also opens it.</dd>
     <dt><span class="n">3</span>Draft</dt><dd>A free-form agent draft (<kbd>C</kbd>). It names the open document, or the selected text and the section it starts under.</dd>
-    <dt><span class="n">4</span>Page links</dt><dd>Activity, Tasks, Steps, Outbox, Diagrams, Plans, Code, Issues, Slack, Chat Threads, Reference and Setup. Each link shows the one number worth knowing, amber when it needs you: documents changed today, due check-ins, steps for you, PRs waiting on your review, issues in progress. Hover a link for a card of what sits behind it; <kbd>→</kbd> moves into the card and <kbd>Enter</kbd> opens a row in an overlay.</dd>
+    <dt><span class="n">4</span>Page links</dt><dd>Activity, Tasks, Steps, Outbox, Diagrams, Plans, Code, Issues, Slack, Chat Threads, Routines, Reference and Setup. Each link shows the one number worth knowing, amber when it needs you: documents changed today, due check-ins, steps for you, PRs waiting on your review, issues in progress. Hover a link for a card of what sits behind it; <kbd>→</kbd> moves into the card and <kbd>Enter</kbd> opens a row in an overlay.</dd>
     <dt><span class="n">5</span>Day list</dt><dd>One row per daily plan, newest first, led by the plan's note for its first task and a count of the rest. Hover for every scheduled task with its status. <kbd>[</kbd> and <kbd>]</kbd> step between days.</dd>
     <dt><span class="n">6</span>Breadcrumb and title</dt><dd>The date or task, the copyable file path, and a favorite star (<kbd>⌘D</kbd>). Every overlay has the same star.</dd>
     <dt><span class="n">7</span>Work cards</dt><dd>Each section of a document is a card with <strong>Copy</strong>, <strong>Copy prompt</strong> and <strong>Open in Codex</strong>. Hover a card and press <kbd>C</kbd> to draft it. <kbd>J</kbd> and <kbd>K</kbd> move between cards.</dd>
@@ -278,9 +279,15 @@ cd planboard &amp;&amp; npm run dev:demo</code></pre>
   </dl>
 </section>
 
+<section class="page" id="routines">
+  <h2>Routines <span class="route">?view=routines</span></h2>
+  <p class="intro">Choose a standing instruction to see its trigger, definition and dated reports. Quiet runs stay in history. Every published recommendation appears in Needs you, where you can inspect its evidence, queue work, disregard it or leave feedback.</p>
+  <figure><a href="images/routines.webp"><img src="images/routines.webp" loading="lazy" width="2160" height="1350" alt="Delivery audit with two pending recommendations and a quiet earlier run"></a></figure>
+</section>
+
 <section class="page" id="reference">
   <h2>Reference <span class="route">?view=reference</span></h2>
-  <p class="intro">Everything under <code>reference/</code>: conventions, standing notes and facts that outlive a day. A folder groups its files under its README. Files in <code>config/</code> stay out of the library; the <a href="#setup">Setup page</a> lists them.</p>
+  <p class="intro">Conventions, standing notes and facts that outlive a day. Registered reports live in Routines. Operational notes and flags have their own queues in Steps. A folder groups its files under its README. Files in <code>config/</code> stay out of the library; the <a href="#setup">Setup page</a> lists them.</p>
   <figure><a href="images/reference.webp"><img src="images/reference.webp" loading="lazy" width="2160" height="1350" alt="The Reference page"></a></figure>
 </section>
 

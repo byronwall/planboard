@@ -1,3 +1,4 @@
+import { routineErrors } from "./routines.ts";
 import { execFile } from "node:child_process";
 import { access, readFile } from "node:fs/promises";
 import { relative, resolve } from "node:path";
@@ -155,7 +156,7 @@ export function planningErrors(path: string, markdown: string): string[] {
     const body = parsed ? parsed.body : markdown;
     const chunks = parseChunks(body);
     const work = parseWorkBreakdown(chunks.find(chunk => /^work breakdown$/i.test(chunk.title))?.markdown || "");
-    const errors = [...work.warnings, ...markdownFenceWarnings(markdown)];
+    const errors = [...routineErrors(path, markdown), ...work.warnings, ...markdownFenceWarnings(markdown)];
     const actions = chunks.filter(chunk => /^(next actions|next steps)$/i.test(chunk.title)).flatMap(chunk => parseActions(chunk.markdown, path));
     for (const action of actions) {
       if (action.workItem && !work.nodes.some(node => node.id === action.workItem)) {

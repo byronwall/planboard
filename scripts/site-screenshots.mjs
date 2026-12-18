@@ -106,6 +106,7 @@ const shots = {
   outbox: async () => { await go("/?view=steps&kind=outbound&move=all"); await click("tbody tr td:nth-child(2)"); },
   outbound: async () => { await go("/?path=tasks%2FTASK-0105%2Fflaky-spec-comment.md"); },
   activity: async () => { await go("/?view=activity&range=all"); await page.keyboard.press("j"); await settle(); },
+  routines: async () => { await go("/?view=routines&routine=delivery-audit"); await page.waitForSelector(".rt-run"); },
   reference: async () => { await go("/?view=reference"); },
   diagrams: async () => { await go("/?view=diagrams"); await settle(6000); },
   diagram: async () => { await go("/?path=tasks%2FTASK-0101%2FTASK-0101.md&diagram=tasks%2FTASK-0101%2Finvite-flow.draft"); await settle(6000); await page.keyboard.press("s"); await settle(1500); },

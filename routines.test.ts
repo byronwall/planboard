@@ -1,0 +1,167 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { applyEdit, decideRoutine, proposeEdit, publishRun, routineCatalog } from "./routines.ts";
+import { listNotes, closeNote } from "./steps.ts";
+import { inReference, recommendationRows, setRoutines, totals, taskOrigins } from "./public/routines.js";
+import { routineIndex, routineRecords, routineReport, taskFile } from "./public/layout.js";
+import { parseChunks } from "./server.ts";
+import { outboundFields } from "./outbound.ts";
+import { streamFiles } from "./streams.ts";
+
+const task = "TASK-0101";
+const report = (run = "first", count = 2) => ({
+  run, title:"Delivery", published:"2026-10-21T08:00:00Z", revision:"original", summary:"Delivery timings",
+  recommendations:Array.from({length:count}, (_,i) => ({id:"batch-"+i, title:"Investigate batch "+i, evidence:"A retry timed out."}))
+});
+async function setup(t) {
+  const root = await mkdtemp(join(tmpdir(), "pb-routines-"));
+  t.after(() => rm(root, { recursive:true, force:true }));
+  async function put(path, text) {
+    await mkdir(dirname(join(root,path)), { recursive:true });
+    await writeFile(join(root,path),text);
+  }
+  const read = path => readFile(join(root,path),"utf8");
+  const files = async () => Promise.all((await readdir(root,{recursive:true})).filter(p => p.endsWith(".md")).map(async path => ({path,contents:await read(path),modified:1})));
+  const catalog = async () => routineCatalog(root,await files());
+  const register = (id, extra="") => put(routineIndex(id), `---\nroutine: ${id}\ntrigger: On deployment\n${extra}---\n# Delivery\n`);
+  await register("delivery");
+  await put(taskFile(task),`---\nid: ${task}\nstatus: active\n---\n# Delivery`);
+  const cli = (args, body?) => execFileSync(process.execPath,["--experimental-strip-types","cli.ts",...args],{env:{...process.env,PLANNING_ROOT:root},input:JSON.stringify(body),encoding:"utf8"});
+  return {root,read,put,files,catalog,register,cli};
+}
+
+test("routine recommendations reconcile 45 distinct occurrences and independent producer IDs",async t => {
+  const {root,register,catalog,cli,files} = await setup(t);
+  const keys = new Set();
+  for (let i=0;i<10;i++) {
+    const id = "source-"+i;
+    await register(id);
+    const raw = report("first",i<5?5:4);
+    for (const a of raw.recommendations) keys.add(id+":first:"+a.id);
+    if (!i) cli(["routine","publish",id],raw);
+    else await publishRun(root,id,raw);
+  }
+  cli(["routine","publish","source-0"],report("quiet",0));
+  const list = await catalog();
+  const items = recommendationRows(list).map(s=>s.recommendation);
+  assert.deepEqual(new Set(items.map(a=>a.key)),keys);
+  assert.equal(new Set(items.map(a=>a.path+"#"+a.anchor)).size,45);
+  const fragments = new Set();
+  for (const {path,contents} of await files()) {
+    const ids = outboundFields(contents).recommendations;
+    if (!ids) continue;
+    for (const section of parseChunks(contents,ids.split(" "))) if (section.kind === "section") fragments.add(path+"#"+section.anchor);
+  }
+  assert.deepEqual(fragments,new Set(items.map(a=>a.path+"#"+a.anchor)));
+  assert.equal(totals(await catalog()).pending,45);
+  const request = {...items[0],action:"queue",task};
+  await Promise.all([decideRoutine(root,list,request),decideRoutine(root,list,request)]);
+  await decideRoutine(root,list,{...items[1],action:"disregard"});
+  assert.deepEqual(totals(await catalog()),{published:45,queued:1,pending:43,dismissed:1,errors:0});
+  const notes = await listNotes(root);
+  assert.equal(notes.length,1);
+  assert.match(notes[0].prompt,/#recommendation-batch-0/);
+  assert.ok(cli(["next","--json"]).includes(notes[0].path));
+  const {work,replies} = streamFiles(await files());
+  assert.equal(work.length+replies.size,0);
+  await publishRun(root,"source-0",{...report("next",1),published:"2026-10-22T08:00:00Z"});
+  assert.equal(totals(await catalog()).pending,44);
+});
+
+for (const stop of ["claimed","published","response"]) test("routine recommendations recover after "+stop,async t => {
+  const {root,catalog,read,put} = await setup(t);
+  await publishRun(root,"delivery",report());
+  const list = await catalog();
+  const [one,two] = list[0].runs[0].items;
+  const request = {...one,task,action:"queue"};
+  const attempt = decideRoutine(root,list,request,stage=>{ if(stage===stop) throw Error("interrupted"); });
+  if (stop==="response") await attempt;
+  else await assert.rejects(attempt,/interrupted/);
+  const before = await listNotes(root);
+  if (before.length) await closeNote(root,before[0].path,"viewer","2026-10-21");
+  const c = await decideRoutine(root,await catalog(),{...request,task:""});
+  assert.equal(c.task,task);
+  assert.match(await read(c.note),/origin: delivery:first:batch-0/);
+  assert.equal((await listNotes(root)).length,before.length?0:1);
+  setRoutines(await catalog());
+  assert.match(taskOrigins(task),/recommendation-batch-0/);
+  const results = await Promise.all(["queue","disregard"].map(action=>decideRoutine(root,list,{...two,action})));
+  assert.equal(results[0].decision,results[1].decision);
+  await rm(join(root,c.note));
+  assert.equal((await decideRoutine(root,list,request)).status,"Queued note missing");
+  await put(c.note,"Do not replace");
+  assert.equal((await decideRoutine(root,list,request)).status,"Note conflict");
+  assert.equal(await read(c.note),"Do not replace");
+});
+
+test("routine recommendations reject changed or missing reports, unsafe destinations and duplicate IDs", async t => {
+  const {root,catalog,put,read} = await setup(t);
+  const raw = report();
+  const path = await publishRun(root,"delivery",raw);
+  const text = await read(path);
+  const list = await catalog();
+  const request = {...list[0].runs[0].items[0],action:"queue"};
+  await put(taskFile(task),"---\nid: TASK-0101\nstatus: completed\n---");
+  await assert.rejects(decideRoutine(root,list,{...request,task}),/open task/);
+  await symlink(join(root,"tasks"),join(root,"reference/notes"));
+  await assert.rejects(decideRoutine(root,list,request),/Unsafe path/);
+  await put(path,text.slice(0,-20));
+  await assert.rejects(decideRoutine(root,list,request),/Source changed/);
+  assert.equal(totals(await catalog()).errors,1);
+  await rm(join(root,path));
+  assert.match((await catalog())[0].runs[0].error,/missing/);
+  await publishRun(root,"delivery",raw);
+  assert.equal(await read(path),text);
+  await assert.rejects(publishRun(root,"delivery",{...raw,title:"New"}),/already used/);
+  raw.recommendations[1].id = raw.recommendations[0].id;
+  await assert.rejects(publishRun(root,"delivery",raw),/Duplicate/);
+  await put(routineRecords("delivery")+"/run-first.json","{}");
+  assert.equal(totals(await catalog()).pending,0);
+});
+
+test("routine recommendations keep history readable and leave unrelated collections alone",async t=>{
+  const {put,catalog} = await setup(t);
+  const path = routineReport("delivery","old");
+  await put(path,"---\nroutine: delivery\nrun: old\nhistory: true\n---\n# Earlier");
+  const list = await catalog();
+  assert.equal(list[0].runs[0].history,true);
+  assert.equal(recommendationRows(list).length,0);
+  const visible = path=>inReference({path,group:"Reference"});
+  setRoutines([]);
+  assert.ok(visible(path));
+  setRoutines(list);
+  assert.ok(!visible(path) && !visible("reference/notes/flag.md") && visible("reference/other/old.md"));
+});
+
+test("routine recommendations keep feedback separate and verify the first use of an approved prompt",async t=>{
+  const {root,catalog,put,register,read,cli} = await setup(t);
+  await publishRun(root,"delivery",report());
+  const list = await catalog();
+  await decideRoutine(root,list,{...list[0].runs[0].items[0],action:"feedback",text:"Include timings"});
+  assert.equal(totals(await catalog()).pending,2);
+  assert.equal((await listNotes(root)).length,0);
+  await register("delivery","prompt: daily-plan\n");
+  const target="config/prompts/daily-plan.md";
+  await put(target,"Original");
+  async function propose(after,action) {
+    const digest = await proposeEdit(root,"delivery",after,"Add timings");
+    const fresh = await catalog();
+    await decideRoutine(root,fresh,{key:"delivery:edit:"+digest,digest,action});
+    return digest;
+  }
+  const declined=await propose("Bad","disregard");
+  await assert.rejects(applyEdit(root,"delivery",declined),/Approval/);
+  const stale=await propose("Good","queue");
+  await put(target,"Concurrent");
+  await assert.rejects(applyEdit(root,"delivery",stale),/Stale/);
+  const digest=await propose("Better","queue");
+  assert.equal(await read(target),"Concurrent");
+  const revision=cli(["routine","apply","delivery",digest]).trim();
+  assert.equal(await read(target),"Better");
+  const run=await publishRun(root,"delivery",{...report("updated",0),published:new Date().toISOString(),revision});
+  assert.equal((await catalog())[0].edits.find(a=>a.digest===digest).edit.firstRun,run);
+});

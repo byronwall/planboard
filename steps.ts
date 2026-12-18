@@ -1,6 +1,7 @@
 // Steps: every open work-breakdown line across the workspace's tasks, with who makes the next move. A step stores its
 // status, prerequisites and an optional `{kind, size}`; everything else here is derived. Outbound drafts and other
 // machinery files (task assets whose front matter names a `step:`) supply the kind when the line doesn't.
+import { createOnce } from "./routine-files.ts";
 import { randomUUID } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
 import { mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
@@ -495,13 +496,13 @@ export type NoteText = string | { text: string; from: string }[];
 
 // `step` (`TASK-0101 W2.1`) ties the note to a step: a decision voiced over, or direction for one step. While the note
 // is open it stands in for that step, so the step leaves its mover's list.
-export async function saveNote(root: string, { commentary, prompt: text, source = "", task = "", step = "", images = [] as string[], delivery, newWork, mergeRefs }: { commentary: string; prompt: NoteText; mergeRefs?: string[]; delivery?: Delivery; newWork?: boolean; source?: string; task?: string; step?: string; images?: string[] }, now = new Date()) {
+export async function saveNote(root: string, { commentary, prompt: text, source = "", task = "", step = "", images = [] as string[], delivery, newWork, mergeRefs, routine }: { routine?: { stem: string; key: string }; commentary: string; prompt: NoteText; mergeRefs?: string[]; delivery?: Delivery; newWork?: boolean; source?: string; task?: string; step?: string; images?: string[] }, now = new Date()) {
   // The heading keeps link labels only: a link cut off at 90 characters would leave half a target behind.
   const title = commentary.trim().split("\n")[0].replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\s+/g, " ").slice(0, 90) || "Note";
   const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "note";
   const folder = notesFolder(task);
-  const stem = `${stamp(now)}-${slug}` + (delivery || newWork ? "-" + randomUUID().slice(0, 8) : "");
-  if (!delivery?.dryRun) await mkdir(join(root, folder), { recursive: true });
+  const stem = routine?.stem || `${stamp(now)}-${slug}` + (delivery || newWork ? "-" + randomUUID().slice(0, 8) : "");
+  if (!delivery?.dryRun && !routine) await mkdir(join(root, folder), { recursive: true });
   // Pasted images move beside the note, so they last as long as it does (they arrive in the ignored tmp/).
   const kept: string[] = [];
   for (const [index, image] of images.entries()) {
@@ -511,12 +512,13 @@ export async function saveNote(root: string, { commentary, prompt: text, source 
   }
   const path = `${folder}/${stem}.md`;
   const front = [`note: open`, `created: ${now.toLocaleString("sv-SE").slice(0, 16)}`, source && `source: ${source}`, task && `task: ${task}`, step && `step: ${step}`,
-    newWork && "new-work: true", mergeRefs && `merge_prs: ${mergeRefs.join(" ")}`, delivery && `to: ${delivery.to}\ndeliver: verbatim\nkind: ${delivery.kind}`].filter(Boolean).join("\n");
+    routine && `origin: ${routine.key}`, newWork && "new-work: true", mergeRefs && `merge_prs: ${mergeRefs.join(" ")}`, delivery && `to: ${delivery.to}\ndeliver: verbatim\nkind: ${delivery.kind}`].filter(Boolean).join("\n");
   const prompt = (typeof text === "string" ? [{ text, from: source }] : text).map((piece) => relinkFrom(piece.text, piece.from, path)).join("\n");
   const body = kept.length ? `${prompt}\n\nAttached images (pasted with the note; open each file to view it):\n${kept.map((file) => `- ${file}`).join("\n")}` : prompt;
   const content = `---\n${front}\n---\n\n# ${title}\n\n${body}\n`;
   if (delivery?.dryRun) return { path, title, content };
-  await writeFile(join(root, path), content);
+  if (routine) await createOnce(root, path, content);
+  else await writeFile(join(root, path), content);
   return { path, title };
 }
 

@@ -51,6 +51,8 @@ The agent creates your workspace (`../planning` beside a clone), starts the view
 
 ## What you get
 
+**Recurring work.** [Routines](docs/guide.md#routines) keeps dated reports together. Each recommendation appears in Needs you with its evidence. Queue it for a task, disregard this occurrence or leave feedback for the next review.
+
 **Plans that read as work.** The viewer opens today's plan. Each milestone or section is a card, and scheduled tasks show how many of their steps wait on you, an agent or someone else. Tasks, PRs, commits, and Linear or Jira keys become links that show live titles and states.
 
 **Hand any piece of work to an agent.** Every card, step and agent button saves its prompt, with the source context and a note you add, to an Up next queue that an orchestrating agent thread works through. Opening it as a draft in Codex or Claude Desktop is one click further, and nothing runs until you send it.

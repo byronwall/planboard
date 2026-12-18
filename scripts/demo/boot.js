@@ -10,7 +10,7 @@ const WRITES = [
   "[data-step-action]", "[data-step-done]", "[data-step-next]", "[data-task-priority]", ".step-choice [type=submit]",
   "[data-set-status]", "[data-outbound-action]", "[data-setting]", "[data-setup-reset]", "[data-setup-prompt-reset]",
   "[data-code-run]", "[data-code-stop-run]", "[data-code-checkout]", "[data-code-remove]", "[data-code-add-repo]",
-  "[data-new-work]", "[data-needs-reply]", "[data-needs-review]", "[data-merge-agent]", "[data-needs-skill]", "[data-remove-reviewer]", "[data-nv-file]",
+  "[data-rt-action]", "[data-new-work]", "[data-needs-reply]", "[data-needs-review]", "[data-merge-agent]", "[data-needs-skill]", "[data-remove-reviewer]", "[data-nv-file]",
   "[data-slack-sync]", "[data-issue-refresh]",
   "[data-image-action=copy-prompt]", "[data-image-action=diagram-open]", "[data-image-action=edit-diagram]", "[data-image-action=report-diagram]",
 ].join(",");

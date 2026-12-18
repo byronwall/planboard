@@ -78,3 +78,9 @@ When `links` names a Slack channel or DM that `config/slack-channels.md` does no
 Use `../planboard/cli.ts move <from> <to>` to rename or move a file; it repairs every link to it. `../planboard/cli.ts task TASK-0101` prints a task's context in compact form. `../planboard/cli.ts migrate` checks a workspace from the old folder layout and lists the moves (a dry run); add `--write` to make them.
 
 Start the viewer with `../planboard/cli.ts` (it serves http://127.0.0.1:4173). `../planboard/cli.ts help` lists every command.
+
+## Routine reports
+
+Keep a routine's definition in `reference/<id>/README.md` with `routine` and `trigger` front matter. Use `planboard routine publish <id>` with original JSON on stdin containing `run`, `published`, `revision`, `title`, `summary` and `recommendations`. Each recommendation needs `id`, `title` and `evidence`, with an optional task ID in `task`. Send an empty list on quiet runs. Preserve generated reports and records together. Link to the dated report and `#recommendation-<id>` in daily plans and chats. Never copy a recommendation into a second request.
+
+Keep `origin` and the path of a queued note intact. For an unassigned note, record the selected task in `task` before closing the note. Review feedback separately. Only apply an approved prompt proposal using its exact pickup command.

@@ -39,6 +39,10 @@ export const GLOBAL_SHORTCUTS = [
 // page takes only some of the time (one tab): the page's handler decides, and the app-wide key runs otherwise.
 // Every page also leaves typing in its filter box to the box.
 export const PAGE_SHORTCUTS = {
+  routines: { title: "Routines", keys: [
+    { id: "next", keys: ["J", "↓"], label: "Next / previous routine", row: "move", shadows: "moves through routines instead of document sections" },
+    { id: "previous", keys: ["K", "↑"], row: "move", shadows: "moves through routines instead of document sections" },
+  ] },
   needs: { title: "Needs you", keys: [
     { id: "next", keys: ["J", "↓"], label: "Next / previous stream or review", row: "move", shadows: "walks the inbox, which has no document sections" },
     { id: "previous", keys: ["K", "↑"], row: "move", shadows: "walks the inbox, which has no document sections" },

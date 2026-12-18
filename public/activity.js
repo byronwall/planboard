@@ -1,3 +1,4 @@
+import { reportHeader } from "./routines.js";
 // Activity page: one newest-first feed of what happened across every task, one row per entity: each document once
 // ("edited 4×"), each diagram, each chat request ("You asked"), each PR, plus issues and Slack threads where configured.
 // An agent's working files (anything in a task subfolder, or not Markdown) fold into one "Agent working" row per task
@@ -425,7 +426,7 @@ function renderInspector() {
 }
 
 // The panel a row shows in the inspector; the hover card previews the same panel.
-const panelHtml = (row) => row.type === "diagrams" ? diagramPanel(row) : row.slack ? threadDetail(row.slack) : row.type === "asked" ? chatPanel(row) : row.type === "fold" || row.type === "tasks" ? taskPanel(row.task, ui.model, row) : row.doc ? docPanel(row) : row.pr ? prPanel(row) : issueInspector(row.issue.key) || `<p class="code-muted">Loading issue…</p>`;
+const panelHtml = (row) => row.type === "diagrams" ? diagramPanel(row) : row.slack ? threadDetail(row.slack) : row.type === "asked" ? chatPanel(row) : row.type === "fold" || row.type === "tasks" ? taskPanel(row.task, ui.model, row) : row.doc ? reportHeader(row.doc.path) + docPanel(row) : row.pr ? prPanel(row) : issueInspector(row.issue.key) || `<p class="code-muted">Loading issue…</p>`;
 // What a panel reads beyond the list; `again` redraws it as each read lands.
 function loadPanel(row, again) {
   if (row.issue) loadIssues().then(() => { again(); return loadIssueDetail(row.issue.key); }).then(again).catch(() => {});

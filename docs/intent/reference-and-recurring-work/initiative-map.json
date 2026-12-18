@@ -4,11 +4,11 @@
     "title": "Standing instructions, recurring work and Needs you",
     "slug": "reference-and-recurring-work",
     "scale": "capability",
-    "current_phase": "plan",
+    "current_phase": "execution",
     "last_updated": "2026-12-18",
     "summary": "Deliver every recommendation with its source and improve standing instructions through separately approved feedback.",
-    "status": "planned",
-    "next_action": "Start the first milestone with a two-action fixture and preserve the existing completed chat reply path."
+    "status": "active",
+    "next_action": "Reconcile after the implementation commit passes the repository checks."
   },
   "artifacts": {
     "intent_brief": {
@@ -566,18 +566,20 @@
       {
         "title": "Queue one recommendation once and return to its source",
         "id": "m1",
-        "status": "planned",
+        "status": "completed",
         "outcome": "One decision from either surface",
         "proof": "Two tabs and restart yield one note with exact return link.",
         "valid_intermediate_state": "Fixture-only actions",
         "rollback": "Disable claims and retain receipt recovery",
         "dependencies_introduced": [],
-        "evidence": []
+        "evidence": [
+          "Two Chrome tabs and interruption/restart tests in routines.test.ts produced one linked note."
+        ]
       },
       {
         "title": "Account for a whole morning and onboard one producer",
         "id": "m2",
-        "status": "planned",
+        "status": "completed",
         "outcome": "Account for all published IDs",
         "proof": "45 links, 43 pending after two decisions, then 44 with one repeat",
         "valid_intermediate_state": "One pilot with independent reconciliation",
@@ -585,23 +587,27 @@
         "dependencies_introduced": [
           "producer"
         ],
-        "evidence": []
+        "evidence": [
+          "Fictional CLI pilot and next --json pickup, 45 distinct recommendations over ten producers, independent totals after retry, dismissal and next run."
+        ]
       },
       {
         "title": "Browse runs and separate Reference from working records",
         "id": "m3",
-        "status": "planned",
+        "status": "completed",
         "outcome": "Read routine history and standing guidance separately",
         "proof": "Verify Back, old links, search, counts and quiet runs",
         "valid_intermediate_state": "Both workspace formats supported",
         "rollback": "Restore old listing with links intact",
         "dependencies_introduced": [],
-        "evidence": []
+        "evidence": [
+          "Chrome J/K, history, Back, exact task origin, mobile width and cross-tab updates passed. Rail, page, shortcut, Steps and memo checks passed. Recorded demo and strict journey check passed."
+        ]
       },
       {
         "title": "Trace feedback to the instruction that actually ran",
         "id": "m4",
-        "status": "planned",
+        "status": "completed",
         "outcome": "Trace a reviewed change to its first run",
         "proof": "Prove decline, conflict, application and revision match",
         "valid_intermediate_state": "One editable workspace prompt",
@@ -609,7 +615,9 @@
         "dependencies_introduced": [
           "agent"
         ],
-        "evidence": []
+        "evidence": [
+          "Fictional prompt approved through the decision handler and applied through CLI. Tests cover declines, stale edits, verified revision and first use."
+        ]
       }
     ],
     "cut_line": [

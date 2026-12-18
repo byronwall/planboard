@@ -1,3 +1,4 @@
+import { setRoutines, routineOwner, sectionDecision, reportHeader, currentRoutine, renderRoutines, inReference, installRoutineActions, taskOrigins } from "./routines.js";
 import { waitsOnMyReview } from "./review-scope.js";
 import { contextScore, fuzzyChunks, searchDocuments, searchPrs, termMatch, textScore } from "./search.js";
 import { isSettled, renderActions, renderWorkGraph, workDiagnostics, workStatusIcon, workStatusLabel } from "./actions.js";
@@ -350,7 +351,7 @@ function navSummary(view) {
       + (diagrams.slice(0, 6).map((diagram) => tipRow(ago(diagram.modified), diagram.title, diagram.task || diagram.path, "", `diagram:${diagram.path}`)).join("") || tipEmpty(state.diagrams ? "No diagrams yet." : "Loading diagrams…")) };
   }
   if (view in LIBRARY_VIEWS) {
-    const group = docs.filter((doc) => doc.group === LIBRARY_VIEWS[view].group);
+    const group = view === "routines" ? docs.filter(d => routineOwner(d.path)?.path === d.path) : docs.filter(inReference);
     return { count: group.length ? String(group.length) : "", card: tipHead(LIBRARY_VIEWS[view].title, group.length ? `${plural(group.length, "document")} · newest first` : "") + docRows(group) };
   }
   if (view === "plans") {
@@ -768,7 +769,7 @@ function renderTaskDetail() {
     <p class="task-detail-meta">${meta}</p>`;
   // Chat links written in the task file are the lowest-value links here, so they wait behind a disclosure at the end.
   const chats = task.chatLinks?.length ? `<details class="task-detail-chats"><summary>${glyph("chevron-right", "inline-glyph")}Chat links in the task file <span>${task.chatLinks.length}</span></summary>${renderChatLinks(task.chatLinks)}</details>` : "";
-  const html = `${head}${waitingSection(task, summary.path)}${taskDetailSteps(task)}${taskActivitySection(task)}${taskFilesSection(task, summary.path)}${taskReferencesSection(task)}${chats}`;
+  const html = `${head}${taskOrigins(task.id)}${waitingSection(task, summary.path)}${taskDetailSteps(task)}${taskActivitySection(task)}${taskFilesSection(task, summary.path)}${taskReferencesSection(task)}${chats}`;
   if (taskDetailShown.path === summary.path && taskDetailShown.html === html && pane.firstChild) return;
   const same = taskDetailShown.path === summary.path;
   const top = pane.scrollTop;
@@ -1091,6 +1092,7 @@ function showTasks({ historyMode = "push" } = {}) {
 
 // Reference gets its own page instead of a sidebar list. A folder under reference/ groups its files under its README.
 const LIBRARY_VIEWS = {
+  routines: { title: "Routines", intro: "Standing instructions and dated reports" },
   reference: { group: "Reference", title: "Reference", intro: "Conventions, standing notes and other cross-day facts." },
 };
 
@@ -1113,7 +1115,7 @@ function showLibrary(view, { historyMode = "push" } = {}) {
 
 function renderLibraryPage(view) {
   const config = LIBRARY_VIEWS[view];
-  const docs = state.documents.filter((doc) => doc.group === config.group);
+  const docs = state.documents.filter(view === "routines" ? d => routineOwner(d.path)?.path === d.path : inReference);
   state.view = view;
   resetPageNavigation();
   elements.title.textContent = config.title;
@@ -1121,6 +1123,10 @@ function renderLibraryPage(view) {
   elements.chunkNav.hidden = true;
   elements.chunkNav.replaceChildren();
   elements.chunks.classList.add("library-page");
+  if (view === "routines") {
+    elements.count.textContent = plural(docs.length, "routine");
+    return renderRoutines(elements.chunks);
+  }
   const folders = new Map();
   for (const doc of docs) {
     const folder = doc.path.split("/").length > 2 ? doc.path.split("/")[1] : "";
@@ -2516,6 +2522,7 @@ workItemDialog.addEventListener("close", () => {
 });
 
 function chunkBody(doc, chunk) {
+  if (chunk.anchor.startsWith("recommendation-") && routineOwner(doc.path)) return `<div class="markdown">${renderMarkdownSource(chunk.markdown, doc.path)}</div>`;
   return actionGroups.has(chunk.id)
     ? `${(doc.actionWarnings || []).map(w => `<p class="work-warning">${escapeHtml(w)}</p>`).join("")}${renderActions(actionGroups.get(chunk.id), chunk.id)}`
     : doc.kind === "Plan" && /^scheduled tasks$/i.test(chunk.title)
@@ -2653,6 +2660,8 @@ function documentBreadcrumb(doc) {
     }
     return [docCrumb(parent.path, parentLabel), copyCrumb(doc.path, doc.path.slice(dirname(parent.path).length + 1))].join(crumbSeparator);
   }
+  const owner = routineOwner(doc.path);
+  if (owner) return `<a class="crumb" href="?view=routines&routine=${owner.id}">${escapeHtml(owner.title)}</a>${crumbSeparator}${copyCrumb(doc.path, doc.path.split("/").pop())}`;
   const root = doc.path.startsWith("reference/") ? viewCrumb("reference", "Reference") : "";
   return [root, copyCrumb(doc.path, doc.path.replace(/^reference\//, ""))].filter(Boolean).join(crumbSeparator);
 }
@@ -2698,6 +2707,7 @@ function renderDocument() {
     }
   }
   patchDocumentParts(doc.path, [
+    (reportHeader(doc.path) || doc.task && taskOrigins(doc.task.id)) && { key: "report-meta", html: reportHeader(doc.path) || taskOrigins(doc.task.id) },
     doc.outbound && { key: "outbound", html: outboundPanel(doc.outbound, { showBody: true }) },
     doc.path === state.defaultPath && { key: "today", html: todayLeadHtml() },
     ...pageChunks(doc).map((chunk, index) => ({ key: chunk.id, html: `<article class="chunk-card" id="${chunk.id}" data-source-anchor="${escapeHtml(chunk.anchor)}">
@@ -2706,7 +2716,7 @@ function renderDocument() {
       <h2>${escapeHtml(chunkTitle(doc, chunk))}</h2>
       <span class="chunk-actions"><button class="handoff-button" type="button" data-chunk-copy="${chunk.id}" aria-label="Copy section as Markdown">Copy</button><button class="handoff-button" type="button" data-chunk-copy="${chunk.id}" data-copy-as="prompt" aria-label="Copy the ${escapeHtml(agentName())} prompt for this section">Copy prompt</button><button class="handoff-button" type="button" data-chunk-id="${chunk.id}" aria-haspopup="dialog" aria-controls="handoff-popover" aria-expanded="${state.openComposer === `chunk:${chunk.id}`}">Open in ${agentName()}</button></span>
     </div>
-    ${chunkBody(doc, chunk)}
+    ${sectionDecision(doc.path, chunk.anchor)}${chunkBody(doc, chunk)}
   </article>` })),
   ].filter(Boolean));
   markDocumentChanges();
@@ -2850,6 +2860,7 @@ function syncGlobalHandoff() {
 // the page, else the page's selected row (chat-item.js). Lists with no selection (Chat Threads, Diagrams) use the row
 // under the pointer or with focus. A document page has none: its draft is about the document.
 const PAGE_CHAT_ITEMS = {
+  routines: () => docItem(currentRoutine()),
   needs: needsChatItem,
   tasks: () => elements.chunks.querySelector(`tr[data-select-task][aria-selected="true"]`) && docItem(state.documents.find((doc) => doc.path === selectedTaskPath)),
   activity: activityChatItem,
@@ -3395,7 +3406,7 @@ elements.chunks.addEventListener("submit", async (event) => {
 // Approve and send, Send back and Drop on outbound drafts, on a draft's page and in the Steps inspector.
 bindOutbound(elements.chunks, {
   notice: (message, error = false) => showNotice(message, error),
-  refresh: () => state.view === "needs" ? refreshNeeds(updateNeedsCount) : state.view === "steps" ? refreshSteps() : state.selectedPath && refreshFromMarkdown(new Set([state.selectedPath])),
+  refresh: () => state.view === "needs" ? refreshNeeds(updateNeedsCount) : state.view === "steps" ? refreshSteps() : state.selectedPath && refreshFromMarkdown(new Set([state.selectedPath || ""])),
   bodyOf: (path) => state.view === "needs" ? needsOutboundBody(path) : state.view === "steps" ? stepsOutboundBody(path) : state.document?.outbound?.path === path ? state.document.outbound.body : "",
 });
 
@@ -3464,6 +3475,7 @@ async function refreshFromMarkdown(changedPaths) {
     const libraryBody = await libraryResponse.json();
     if (!libraryResponse.ok) throw new Error(libraryBody.error || "Could not refresh the document list.");
     state.documents = libraryBody.documents;
+    setRoutines(libraryBody.routines, state.documents);
     updateNavCounts();
     loadWaiting();
     if (moved()) return renderLibrary(); // the page the reader opened draws itself from fresh data
@@ -3620,7 +3632,16 @@ function announceChange(change) {
 
 let diagramListTimer = 0;
 let pendingDiagram = "";
+let routineTimer;
 const LIVE_HANDLERS = {
+  routine: () => {
+    clearTimeout(routineTimer);
+    routineTimer = setTimeout(() => whenNotSelecting("routine", async () => {
+      await refreshFromMarkdown(new Set([state.selectedPath || ""]));
+      await refreshNeeds(updateNeedsCount);
+      if (peekDialog?.open && peekDialog.dataset.path) peekDocument(peekDialog.dataset.path, peekDialog.dataset.anchor);
+    }), 180);
+  },
   asset: (update) => refreshDiagram(update.path),
   diagram: (update) => {
     refreshDiagram(update.path);
@@ -3747,6 +3768,11 @@ elements.copyTaskPath.addEventListener("animationend", () => {
   elements.copyTaskPath.classList.remove("is-copied");
 });
 elements.tasksButton.addEventListener("click", () => showTasks());
+document.querySelector("#open-routines").addEventListener("click", () => showLibrary("routines"));
+installRoutineActions(showNotice, async () => {
+  await Promise.all([refreshFromMarkdown(new Set([state.selectedPath || ""])), refreshNeeds(updateNeedsCount), loadSteps(true)]);
+  if (peekDialog?.open) peekDocument(peekDialog.dataset.path, peekDialog.dataset.anchor);
+});
 elements.referenceButton.addEventListener("click", () => showLibrary("reference"));
 elements.setupButton.addEventListener("click", showSetup);
 elements.diagramsButton.addEventListener("click", () => showDiagrams());
@@ -3768,8 +3794,8 @@ connectPlanning({ documents: () => state.documents, open: (path, anchor = "") =>
 let peekDialog = null;
 // `anchor` scrolls the peek to that section; Open then opens the document at whichever section is in view.
 function documentArticle(doc, path, prefix = "peek") {
-  return `<article class="issue-overview-text doc-peek-text">${doc.chunks.map((chunk, index) => doc.format === "text" ? `<pre class="plain-text">${escapeHtml(chunk.markdown)}</pre>`
-      : `${index || chunk.kind !== "overview" ? `<h${Math.min(chunk.level + 1, 4)} id="${prefix}-${escapeHtml(chunk.anchor)}">${escapeHtml(chunk.title)}</h${Math.min(chunk.level + 1, 4)}>` : ""}<div class="markdown">${renderMarkdownSource(chunk.markdown, path)}</div>`).join("")}</article>`;
+  return `<article class="issue-overview-text doc-peek-text">${reportHeader(path)}${doc.chunks.map((chunk, index) => doc.format === "text" ? `<pre class="plain-text">${escapeHtml(chunk.markdown)}</pre>`
+      : `${index || chunk.kind !== "overview" ? `<h${Math.min(chunk.level + 1, 4)} id="${prefix}-${escapeHtml(chunk.anchor)}">${escapeHtml(chunk.title)}</h${Math.min(chunk.level + 1, 4)}>` : ""}${sectionDecision(path, chunk.anchor)}<div class="markdown">${renderMarkdownSource(chunk.markdown, path)}</div>`).join("")}</article>`;
 }
 
 async function peekDocument(path, anchor = "") {
@@ -3786,7 +3812,7 @@ async function peekDocument(path, anchor = "") {
       if (event.target === peekDialog) return;
       const plain = !(event.metaKey || event.ctrlKey || event.shiftKey);
       const other = event.target.closest("a[data-document-path], a[data-planning-path]");
-      if (other && plain) { event.preventDefault(); return peekDocument(other.dataset.documentPath || other.dataset.planningPath); }
+      if (other && plain) { event.preventDefault(); return peekDocument(other.dataset.documentPath || other.dataset.planningPath, other.dataset.documentAnchor); }
       if (event.target.closest("[data-peek-close]")) peekDialog.close();
       else if (event.target.closest("[data-peek-open]") && plain) { event.preventDefault(); openPeeked(); }
     });
@@ -3795,7 +3821,7 @@ async function peekDocument(path, anchor = "") {
     bindOutbound(peekDialog, {
       notice: (message, error = false) => showNotice(message, error),
       refresh: () => {
-        if (peekDialog.open && peekDialog.dataset.path) peekDocument(peekDialog.dataset.path);
+        if (peekDialog.open && peekDialog.dataset.path) peekDocument(peekDialog.dataset.path, peekDialog.dataset.anchor);
         if (state.view === "needs") refreshNeeds(updateNeedsCount);
         reloadCode();
       },
@@ -3807,6 +3833,7 @@ async function peekDocument(path, anchor = "") {
   }
   const summary = state.documents.find((doc) => doc.path === path) || { path, title: path };
   peekDialog.dataset.path = path;
+  peekDialog.dataset.anchor = anchor;
   setOverlayParams({ peek: path });
   peekDialog.querySelector('[data-o="head"]').innerHTML = `<span class="slack-overview-mark">${summary.task ? SERVICE_ICONS.task : icon("doc")}</span><div class="issue-overview-title"><h3>${summary.task ? `<code>${escapeHtml(summary.task.id)}</code>` : ""}${escapeHtml(summary.task?.title || summary.title)}</h3><p class="code-muted">${[summary.task?.status, summary.date && formatDate(summary.date), path].filter(Boolean).map(escapeHtml).join(" · ")}</p></div><span class="code-spacer"></span><a class="code-bar-button is-primary" href="${escapeHtml(documentHref(path, ""))}" data-peek-open>Open <kbd>Enter</kbd></a><button type="button" class="code-icon-button" data-peek-close aria-label="Close (Esc)">${icon("fail")}</button>`;
   const main = peekDialog.querySelector('[data-o="main"]');
@@ -3836,7 +3863,7 @@ function openPeeked() {
   const main = peekDialog.querySelector('[data-o="main"]');
   const line = main.getBoundingClientRect().top + 40;
   const heading = main.scrollTop > 0 && [...main.querySelectorAll('[id^="peek-"]')].filter((node) => node.getBoundingClientRect().top <= line).pop();
-  const anchor = heading ? heading.id.slice(5) : ""; // read before closing: a closed dialog scrolls to 0
+  const anchor = heading ? heading.id.slice(5) : peekDialog.dataset.anchor || ""; // read before closing: a closed dialog scrolls to 0
   peekDialog.dataset.path = "";
   closeOverview();
   selectDocument(path, { historyMode: "push", anchor });
@@ -6165,6 +6192,7 @@ async function boot() {
     const body = await response.json();
     if (!response.ok) throw new Error(body.error || "Could not load the document list.");
     state.documents = body.documents;
+    setRoutines(body.routines, state.documents);
     state.defaultPath = body.defaultPath;
     updateNavCounts();
     loadWaiting();

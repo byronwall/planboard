@@ -1,0 +1,15 @@
+{
+  "run": "oct-21",
+  "title": "Invitation deliveries · October 21",
+  "published": "2026-10-21T08:00:00Z",
+  "revision": "v2",
+  "expected": [
+    "latency",
+    "watch"
+  ],
+  "digest": "c934be6bc1e9f394040203eb72668ad24d1f04cc26c6f7ee6a208b959b99035b",
+  "tasks": [
+    "TASK-0101",
+    ""
+  ]
+}

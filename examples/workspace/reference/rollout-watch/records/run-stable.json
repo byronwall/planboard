@@ -1,0 +1,9 @@
+{
+  "run": "stable",
+  "title": "Rollout verified",
+  "published": "2026-10-19T12:00:00Z",
+  "revision": "v1",
+  "expected": [],
+  "digest": "1e714b481a2e1bcb1a7afc50f62f23627402a9c53771da7420bc9b3ff6f1c10d",
+  "tasks": []
+}

@@ -27,3 +27,16 @@ export const dailyFile = (date) => `daily/${date}.md`;
 export const dateOfPath = (path) => path.match(/^daily\/(\d{4}-\d{2}-\d{2})\.md$/)?.[1] || "";
 
 export const notesFolder = (task) => task ? `${taskDir(task)}/notes` : "reference/notes";
+
+// Opt-in routines live beside existing reference documents. Validate IDs before joining paths.
+export const routineId = value => typeof value === "string" && /^[a-z0-9][a-z0-9-]{0,63}$/.test(value);
+export function routineDir(id) {
+  if (!routineId(id) || id === "notes") throw new Error("Invalid routine ID.");
+  return `reference/${id}`;
+}
+export const routineIndex = id => `${routineDir(id)}/README.md`;
+export const routineReport = (id, run) => {
+  if (!routineId(run)) throw new Error("Invalid run ID.");
+  return `${routineDir(id)}/runs/${run}.md`;
+};
+export const routineRecords = id => `${routineDir(id)}/records`;

@@ -68,3 +68,42 @@ Ask the person to reload the viewer. It opens today's plan, with the task as a c
 - To add work, they ask you (or any agent in the workspace) to write tasks and plans. The viewer never edits files.
 - The optional integrations (GitHub pull requests, Jira, Linear, Slack, and agent handoffs from the viewer) are in the README's "Optional integrations" table. Each one is off until it is set up.
 - The command `init` printed (`../planboard/cli.ts` or `npx planboard`) starts the viewer again later. Pulling the checkout updates a clone; `npx planboard@latest` updates an npm install.
+
+## Publishing reports
+
+An existing scheduler, script or agent owns execution. Start with one producer in a disposable workspace. Create `reference/delivery-audit/README.md` with the following content and put instructions or a link to them below the title.
+
+```markdown
+---
+routine: delivery-audit
+trigger: After every deployment
+start: 2026-10-01
+---
+
+# Delivery audit
+
+Compare invitation latency with the previous release.
+```
+
+The folder matches `routine`. IDs use lowercase letters, digits and hyphens, start with a letter or digit and take at most 64 characters. Reserve `notes` for workspace notes and the run IDs `edit` and `error` for system records. Optional fields include `start` and `end` (inclusive ISO dates), `expected` (one run ID to check) and `prompt` (an existing workspace prompt name such as `daily-plan`, without its extension). A trigger describes when the external producer runs. Planboard does not start a schedule.
+
+Pipe the producer’s original JSON into `planboard routine publish delivery-audit` from the workspace. A minimal example follows.
+
+```json
+{
+  "run": "release-7",
+  "published": "2026-10-21T08:00:00Z",
+  "revision": "v2",
+  "title": "Invitation delivery after release 7",
+  "summary": "Two batches were slow.",
+  "recommendations": [
+    {"id":"retry","title":"Inspect retry timing","evidence":"18 messages took over ten minutes."}
+  ]
+}
+```
+
+Put observations without actions in `summary`. Each proposed action gets its own ID, title, Markdown evidence and optional `task` containing an open task ID. Use an empty array for a quiet run. Avoid second-level headings, numbered priorities, reserved planning headings and unclosed fences inside content. Include a timezone. Record the revision actually used, using the lowercase SHA-256 of the exact prompt bytes when `prompt` is set.
+
+The publisher reserves the inventory and digest in `records/run-<run>.json` before creating `runs/<run>.md`. Keep both in version control together with all other records, including receipt markers. Retry the identical input after interruption. Corrections require a fresh run ID. Compare original IDs with each `#recommendation-<id>` section and the Needs you count across several runs before enabling a producer. If they disagree, pause publication, preserve existing records and investigate the source. An inventory cannot reveal an omission upstream. Older files can opt into history at the same run path with `routine`, `run`, `published` and `history: true` in front matter. Unmarked collections keep their URLs and stay in Reference.
+
+Review `records/feedback-*.json` and decisions outside publication. For a workspace prompt, pipe JSON with `after` (complete replacement) and `rationale` to `planboard routine propose delivery-audit`. On approval, the Up next agent runs `planboard routine apply` with the exact ID and digest from the note. It checks the approved bytes, base and prompt path before replacement. Request a fresh proposal on conflict. If an interrupted application leaves a `.routine-lock` beside the prompt, verify no writer remains and inspect the current bytes before clearing that lock and retrying. Keep external scripts under their own review process. Only an actual run can attest which revision it used.

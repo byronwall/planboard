@@ -2,7 +2,7 @@
 // `planboard [serve|init|lint|links|move|task|next|refs|follow-up|migrate] …`, run from a planning workspace (or with PLANNING_ROOT set).
 import { fileURLToPath } from "node:url";
 
-const COMMANDS: Record<string, string> = { serve: "server.ts", lint: "check-planning.ts", links: "check-links.ts", move: "move-doc.ts", task: "task-context.ts", init: "init-workspace.ts", next: "next-steps.ts", migrate: "migrate.ts", refs: "task-refs.ts", "follow-up": "follow-up.ts" };
+const COMMANDS: Record<string, string> = { routine: "routine-cli.ts", serve: "server.ts", lint: "check-planning.ts", links: "check-links.ts", move: "move-doc.ts", task: "task-context.ts", init: "init-workspace.ts", next: "next-steps.ts", migrate: "migrate.ts", refs: "task-refs.ts", "follow-up": "follow-up.ts" };
 const HELP = `Usage: planboard <command> [args], run from a planning workspace (or with PLANNING_ROOT set)
 
   serve                                     open the viewer (the default)
@@ -14,6 +14,7 @@ const HELP = `Usage: planboard <command> [args], run from a planning workspace (
   next [--json]                             print the steps flagged Up next, for an agent thread
   refs [TASK-NNNN … | --all]                list PRs and issues missing from tasks' tracks:/resolves: lines
   follow-up "<TASK-NNNN W1.2>" --did "…"    save a finished step's follow-through note (--source, --result, --by viewer|chat)
+  routine publish|propose|apply <id>        publish a run, propose an edit (JSON stdin) or apply an approved digest
   migrate [--write]                         move this workspace to the current folder layout (dry run without --write)`;
 const [command = "serve", ...args] = process.argv.slice(2);
 if (["help", "--help", "-h"].includes(command)) {

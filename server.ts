@@ -32,6 +32,7 @@ import { editStep } from "./steps.ts"; // the Steps table's inline edits
 import { walkFiles } from "./task-files.ts";
 import { approveOutbound, draftFromText, dropOutbound, listOutbound, markOutboundSent, outboundFields, readyOutbound, sendBackOutbound, stripFrontMatter } from "./outbound.ts";
 import { enableMemo, invalidateMemo, memo } from "./memo.ts";
+import { routineCatalog, decideRoutine } from "./routines.ts";
 import { activityExtras } from "./activity.ts";
 
 // The planning workspace is the current directory (npm scripts run from the content repository); PLANNING_ROOT
@@ -382,7 +383,7 @@ export function isViewableDocumentPath(path: string) {
     || /^tasks\/TASK-\d{4}\/.+\.(md|txt)$/.test(normalized);
 }
 
-export function watchMarkdownSources(onChange: (path: string) => void, root = ROOT, onDiagram?: (path: string) => void, onAsset?: (path: string) => void) {
+export function watchMarkdownSources(onChange: (path: string) => void, root = ROOT, onDiagram?: (path: string) => void, onAsset?: (path: string) => void, onRoutine?: (path: string) => void) {
   const watchers: FSWatcher[] = [];
   const pending = new Map<string, NodeJS.Timeout>();
 
@@ -397,6 +398,7 @@ export function watchMarkdownSources(onChange: (path: string) => void, root = RO
           pending.set(changedPath, setTimeout(() => { pending.delete(changedPath); onAsset(changedPath); }, 90));
           return;
         }
+        if (onRoutine && changedPath.includes("/records/") && /\.json(?:\.done|\.applied)?$/.test(changedPath)) return onRoutine(changedPath);
         if (!isViewableDocumentPath(changedPath)) return;
         clearTimeout(pending.get(changedPath));
         pending.set(changedPath, setTimeout(() => {
@@ -652,10 +654,10 @@ async function readDocuments() {
     if (a.group === "Tasks" && b.group === "Tasks") return (b.task?.updated || "").localeCompare(a.task?.updated || "") || a.title.localeCompare(b.title);
     return a.path.localeCompare(b.path);
   });
-  return { documents: docs, ...streamFiles(files) };
+  return { documents: docs, routines: await routineCatalog(ROOT, files), ...streamFiles(files) };
 }
 
-export function parseChunks(markdown: string): Chunk[] {
+export function parseChunks(markdown: string, recommendations: string[] = []): Chunk[] {
   const lines = markdown.split(/\r?\n/);
   let fence = "";
   const headings = lines.flatMap((line, index) => {
@@ -684,7 +686,7 @@ export function parseChunks(markdown: string): Chunk[] {
     const body = lines.slice(heading.index + 1, end).join("\n").trim();
     chunks.push({
       id: `chunk-${position + 1}`,
-      anchor: markdownHeadingId(heading.title),
+      anchor: recommendations[position] ? "recommendation-" + recommendations[position] : markdownHeadingId(heading.title),
       title: heading.title,
       markdown: body,
       level: heading.level,
@@ -727,9 +729,10 @@ export async function loadDocument(requested: string) {
   const contents = await readFile(path.absolute, "utf8");
   const summary = summarize(path.relative, contents);
   const outbound = summary.kind === "Task" ? null : draftFromText(path.relative, contents);
-  const renderedContents = summary.kind === "Task" ? parseTaskDocument(path.relative, contents).body : stripFrontMatter(contents);
+  const routine = outboundFields(contents);
+  const renderedContents = routine.routine && path.relative.startsWith("reference/") ? contents.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "") : summary.kind === "Task" ? parseTaskDocument(path.relative, contents).body : stripFrontMatter(contents);
   const chunks = summary.format === "markdown"
-    ? parseChunks(renderedContents)
+    ? parseChunks(renderedContents, routine.routine && path.relative.startsWith("reference/") ? routine.recommendations?.split(" ") : [])
     : [{ id: "document", anchor: "document", title: summary.title, markdown: contents, level: 1, kind: "overview" as const }];
   const nextActions = chunks.filter(chunk => /^(next actions|next steps)$/i.test(chunk.title)).flatMap(chunk => parseActions(chunk.markdown, path.relative));
   const breakdown = chunks.find(chunk => /^work breakdown$/i.test(chunk.title));
@@ -1248,9 +1251,9 @@ const removedReviews = new Map<string, number>();
 const streamsIndex = memo(readStreams, todayPath, 15_000);
 async function readStreams() {
   const sample = process.env.PLAN_VIEWER_SAMPLE_STREAMS;
-  const [{ documents, suggestions, drafts, stepFiles, mergeNotes, work, replies }, metadata] = await Promise.all([documentIndex(), lookupLinkMetadata.cached()]);
+  const [{ documents, routines, suggestions, drafts, stepFiles, mergeNotes, work, replies }, metadata] = await Promise.all([documentIndex(), lookupLinkMetadata.cached()]);
   const context = { root: ROOT, documents, suggestions, drafts, stepFiles, mergeNotes, metadata, changes: recentChanges, runs: codeDashboard.allRuns() };
-  let result, initiatives;
+  let result, initiatives, chatWarning = "";
   if (sample) {
     const { threads, prs, now, plans: samplePlans, me } = JSON.parse(await readFile(join(sample, "streams.json"), "utf8"));
     const inventory = await sampleThreads(join(sample, "claude"), threads);
@@ -1259,7 +1262,7 @@ async function readStreams() {
     result = buildStreams(inventory, { ...context, now, me, documents: documents.map(d => ({ ...d, modified: 0 })), prs: await codeDashboard.withReviews(prs) });
   } else {
     const [inventory, index, cachedPlans] = await Promise.all([
-      streamThreads(), codeDashboard.prIndex({ cachedOnly: true }).catch(() => ({ prs: [], me: "" })), plans.streamPlans().catch(() => []),
+      streamThreads().catch(() => { chatWarning = "Chat inventory unavailable"; return {active: [], completed: [], issues: []}; }), codeDashboard.prIndex({ cachedOnly: true }).catch(() => ({ prs: [], me: "" })), plans.streamPlans().catch(() => []),
     ]);
     initiatives = cachedPlans;
     result = buildStreams(inventory, { ...context, prs: index.prs, me: index.me, cachedNames: await streamNames(ROOT, inventory) });
@@ -1273,7 +1276,7 @@ async function readStreams() {
   });
   const rows = draftRows(drafts, documents, ROOT);
   await resolveArtifacts(ROOT, rows, documents, initiatives);
-  return { ...result, reviews, drafts: rows, work, streams: result.streams.map(s => ({ ...s, replyNote: replies.get(s.id) })) };
+  return { ...result, routines, chatWarning, reviews, drafts: rows, work, streams: result.streams.map(s => ({ ...s, replyNote: replies.get(s.id) })) };
 }
 
 // Code's normal open action accepts a worktree directory. A file must itself
@@ -1319,6 +1322,14 @@ export async function handleRequest(request: IncomingMessage, response: ServerRe
   }
   try {
     const url = new URL(request.url || "/", "http://localhost");
+    if (request.method === "POST" && url.pathname === "/api/routines/decision") {
+      const host = request.headers.host || "";
+      if (!/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host) ||
+          request.headers.origin && request.headers.origin !== "http://" + host ||
+          request.headers["content-type"]?.split(";")[0] !== "application/json") return json(response, 403, {error: "Use the local viewer."});
+      const body = await readJson(request);
+      return json(response, 200, await decideRoutine(ROOT, (await readDocuments()).routines, body));
+    }
     const reply = request.method === "POST" && /^\/api\/streams\/([\w-]+)\/reply$/.exec(url.pathname);
     const merge = request.method === "POST" && url.pathname === "/api/streams/merge";
     if (merge || reply || (request.method === "GET" && ["/api/chat-threads", "/api/streams", "/api/streams/image"].includes(url.pathname))) {
@@ -1398,7 +1409,7 @@ export async function handleRequest(request: IncomingMessage, response: ServerRe
         findings: String(body.findings || "").trim() || "The overlay found no problems.",
         notes: notes.length ? `My notes, also in \`${path}\`:\n\n${listed}` : "I left no notes on this session." }) });
     }
-    if (request.method === "GET" && url.pathname === "/api/documents") return json(response, 200, { documents: await listDocuments(), defaultPath: todayPath() });
+    if (request.method === "GET" && url.pathname === "/api/documents") return json(response, 200, { documents: await listDocuments(), routines: (await documentIndex()).routines, defaultPath: todayPath() });
     if (request.method === "GET" && url.pathname === "/api/document") return json(response, 200, await withReferenceMetadata(await loadDocument(url.searchParams.get("path") || "")));
     if (request.method === "GET" && (url.pathname === "/api/linear-image" || url.pathname === "/api/github-image")) {
       const image = url.pathname === "/api/linear-image" ? await linearImage(ROOT, url.searchParams.get("url") || "")
@@ -1760,7 +1771,7 @@ export function startServer(port = PORT) {
     for (const client of liveClients) client.write(message);
   };
   // An image saved under a source folder redraws its pictures in open tabs, as a saved `.draft` does.
-  const closeWatchers = watchMarkdownSources(broadcastMarkdownChange, ROOT, send("diagram"), send("asset"));
+  const closeWatchers = watchMarkdownSources(broadcastMarkdownChange, ROOT, send("diagram"), send("asset"), send("routine"));
   // Cached document and step indexes last until anything under the workspace folders changes (memo.ts).
   enableMemo();
   const memoWatchers = [...DOC_ROOTS, "config"].flatMap((folder) => { try { return [watch(join(ROOT, folder), { recursive: true }, invalidateMemo)]; } catch { return []; } });
