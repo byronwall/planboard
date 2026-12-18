@@ -16,6 +16,7 @@ import { whenNotSelecting } from "./selection-hold.js";
 const groups = { merge: "Ready to merge", waiting: "Waiting on you", others: "From others", new: "New since you looked", running: "Running", queued: "Waiting on agent" };
 const sections = { all: "All", ...groups };
 const g = name => glyph(name, "nvg");
+const compactTokens = new Intl.NumberFormat("en-US", { notation: "compact", maximumFractionDigits: 1 });
 // The agent app's own mark, as on Chat Threads; a running session adds a small live dot.
 const agentMark = (provider = "", running = false) => {
   const app = /claude/i.test(provider) ? "claude" : /codex/i.test(provider) ? "codex" : "";
@@ -200,8 +201,11 @@ function header(s, middle, bottom) {
   const comment = thread && !s.number ? replyButton(s, "comment", "Comment", "is-quiet", "pen-line", "R") : "";
   const open = !thread ? "" : thread.url ? `<a class="nv-btn is-quiet" data-external data-thread-open href="${esc(thread.url)}">${g("external-link")}Open thread<kbd>O</kbd></a>` :
     '<button class="nv-btn is-quiet" disabled data-tip="Opens in Claude Desktop after the terminal session exits">Open thread<kbd>O</kbd></button>';
+  // The session analysis (token use, tool calls, findings) is one click or U from any agent session's header.
+  const tokens = Number.isSafeInteger(thread?.tokens) && thread.tokens > 0 ? compactTokens.format(thread.tokens) : "";
+  const usage = thread?.session ? `<button type="button" class="nv-btn is-quiet nv-usage" data-session-key="${esc(thread.session)}" data-tip="${tokens ? esc(thread.tokens.toLocaleString("en-US")) + " tokens. " : ""}Open token use and tool calls">${g("chart-column")}${tokens ? tokens + " tokens" : "Usage"}<kbd>U</kbd></button>` : "";
   // The age sits at the top right beside the title in every header, so it never floats on a line of its own.
-  return `<header class="nv-detail-head"><div class="nv-line"><h2 data-tip="${title}">${title}</h2>${age(s, true)}${comment}${open}</div>
+  return `<header class="nv-detail-head"><div class="nv-line"><h2 data-tip="${title}">${title}</h2>${age(s, true)}${comment}${usage}${open}</div>
     <div class="nv-line">${middle}</div><div class="nv-line">${s.status ? `<span class="nv-by">${esc(s.status)}</span>` : ""}${bottom}${plans(s.review || s)}</div>${staleMark(s)}</header>`;
 }
 
@@ -434,10 +438,19 @@ function messageRow(m, i, stream) {
     ${thumbs ? `<div class="nv-thumbs">${thumbs}</div>` : ""}</div></article>`;
 }
 
+// Who started this session, as a link wherever there is somewhere to go: the parent stream in this list, else the
+// parent's session analysis, else the PR it works on. "You" and automations have no page of their own and stay text.
+function origin(s) {
+  const label = s.subagent ? "Subagent of " : "Main session · started by ";
+  if (s.from && !s.from.hidden) return label + `<a href="?view=needs&stream=${encodeURIComponent(s.from.id)}" data-parent="${esc(s.from.id)}" data-tip="Show this stream">${esc(s.from.name)}</a>`;
+  if (s.parentSession) return label + `<button type="button" class="nv-inline-link" data-session-key="${esc(s.parentSession)}" data-tip="Open its token use and tool calls">${esc(s.from?.name || s.startedBy || "Parent session")}</button>`;
+  if (s.fromPr && !s.fromPr.unresolved) return label + prLink(s.fromPr, esc(`#${s.fromPr.number}`));
+  return s.startedBy ? esc(label + s.startedBy) : esc(s.subagent ? "Subagent" : "Main session");
+}
+
 function conversation(s) {
   const model = s.model ? modelCell({ model: s.model, effort: s.effort }) : "";
-  const facts = [s.subagent ? "Subagent" : "Main session", s.startedBy && "started by " + s.startedBy].filter(Boolean).join(" · ");
-  return `<div class="nv-session-meta">${agentMark(s.provider)}<b>${esc(s.provider || "Agent")}</b>${model}<span>${esc(facts)}</span></div>
+  return `<div class="nv-session-meta">${agentMark(s.provider)}<b>${esc(s.provider || "Agent")}</b>${model}<span>${origin(s)}</span></div>
     <div class="nv-subhead"><h3 class="nv-label">Recent messages <span>${s.messages?.length || 0} · oldest first</span></h3></div>
     ${s.messages?.length ? `<div class="nv-thread">${s.messages.map((m, i) => messageRow(m, i, s)).join("")}</div>` : `<p class="nv-recap">${esc(s.doing || "Waiting for the first message.")}</p>`}`;
 }
@@ -455,6 +468,7 @@ function earlierSessions(s) {
   return `<div class="nv-subhead"><h3 class="nv-label">Earlier sessions</h3></div>` + s.earlier.map(session =>
     `<div class="nv-line nv-earlier"><span>${esc(session.title)}</span>
       <span class="nv-by">${session.stoppedAt ? "Stopped " + esc(formatDateTime(session.stoppedAt, "en-US", { dateStyle: "medium", timeStyle: "short" })) : "Running"}</span>
+      ${session.session ? `<button type="button" class="nv-btn is-quiet" data-session-key="${esc(session.session)}" data-tip="Open token use and tool calls">${g("chart-column")}Usage</button>` : ""}
       ${session.url ? `<a class="nv-btn is-quiet" data-external href="${esc(session.url)}">${g("external-link")}Open thread</a>` : ""}</div>`).join("");
 }
 
@@ -942,6 +956,7 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
     if (action === "closeReader") return read("");
     if (action === "filter") return filter.focus();
     if (action === "open") return pane.querySelector("[data-thread-open]")?.click();
+    if (action === "usage") return pane.querySelector(".nv-detail-head [data-session-key]")?.click();
     if (action === "review" && view.item?.number) return pane.querySelector("[data-needs-review], [data-needs-draft], [data-merge-preview]")?.click();
     if (action === "review" || action === "reply") {
       if (view.item?.outbound || view.item?.recommendation) return;

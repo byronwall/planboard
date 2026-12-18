@@ -5090,6 +5090,11 @@ button.strip-card-row:focus-visible, .strip-card-close:focus-visible { outline: 
 @media (prefers-reduced-motion: no-preference) { .nv-live { animation: nv-live 1.6s ease-in-out infinite; } }
 @keyframes nv-live { 50% { opacity: .35; } }
 .nv-session-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0; color: var(--muted); font-size: .76rem; }
+/* A link drawn as a button (it opens an overlay, not a page) reads like every other link. */
+.nv-inline-link { padding: 0; border: 0; background: none; color: var(--action-ink); font: inherit; cursor: pointer; }
+@media (hover: hover) { .nv-inline-link:hover { text-decoration: underline; } }
+.nv-inline-link:active { opacity: .75; }
+.nv-usage { font-variant-numeric: tabular-nums; }
 .nv-session-meta > b { margin-left: -4px; color: var(--ink); font-weight: 600; }
 .nv-session-meta .chat-model-line { display: inline-flex; justify-content: start; }
 .nv-session-meta .chat-model { font-size: .76rem; }

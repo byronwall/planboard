@@ -97,7 +97,10 @@ test("the sample logs join titles, lineage, task, PR and issue status without se
   assert.equal(running.doing, "Running the invite acceptance tests");
   assert.deepEqual(running.messages?.map(m => m.role), ["user", "agent"]);
   // The session line reads like Chat Threads: the app mark, the model chip with its effort, then how it started.
-  assert.match(streamDetail(running), /nv-agent is-claude[\s\S]*<b>Claude<\/b>[\s\S]*Opus 5.5[\s\S]*Reasoning effort: medium[\s\S]*Main session · started by Invite expiry/);
+  assert.match(streamDetail(running), /nv-agent is-claude[\s\S]*<b>Claude<\/b>[\s\S]*Opus 5.5[\s\S]*Reasoning effort: medium[\s\S]*Main session · started by <a [^>]*data-parent="[^"]+"[^>]*>Invite expiry<\/a>/);
+  // A session started by one the list does not show still leads somewhere: its parent's session analysis.
+  assert.match(streamDetail({ ...running, from: { ...running.from, hidden: true }, parentSession: "codex:p1" }), /started by <button[^>]*data-session-key="codex:p1"[^>]*>Invite expiry<\/button>/);
+  assert.match(streamDetail({ ...running, session: "claude:s1", tokens: 1250000 }), /data-session-key="claude:s1"[^>]*>[\s\S]*?1.3M tokens<kbd>U<\/kbd>/);
   assert.doesNotMatch(streamDetail(running), /npm run test:invites/);
   assert.ok(streams.find(s => s.state === "stopped")?.stoppedAt);
   assert.deepEqual(reviews.map(r => r.number), [412, 413]);

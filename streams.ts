@@ -485,7 +485,7 @@ export function buildStreams(inventory: Inventory, { cachedNames = new Map(), su
   const threads = [...inventory.active, ...inventory.completed].filter(t => (t.provider === "Claude" && t.kind !== "subagent" || t.provider === "Codex" && (t.state === "active" || t.state === "background" || reports.get(t)?.ask)) && !reports.get(t)?.sdk);
   const names = new Map(threads.map(t => {
     const groups = titlePattern?.exec(t.title)?.groups;
-    return [t.id, { id: t.id, name: groups?.topic || t.title, emoji: groups?.emoji, hidden: hide.some(re => re?.test(t.title)) }];
+    return [t.id, { id: t.id, name: groups?.topic || t.title, emoji: groups?.emoji, hidden: hide.some(re => re?.test(t.title)), session: t.session }];
   }));
   const hidden = threads.filter(t => visible(t, cutoff) && names.get(t.id)!.hidden).map(t => names.get(t.id)!.name);
   const labels = (t: Thread): string[] => cachedNames.get(t.id) || reports.get(t)?.names || [];
@@ -543,15 +543,17 @@ export function buildStreams(inventory: Inventory, { cachedNames = new Map(), su
     return {
       id, name: (status || refsOnly) && subjectName ? subjectName : name, status, emoji, title: t.title, url: t.url, state,
       steps: workflow(task, stepFiles, pr || (pull && pulls.get(prKey(pull)))),
-      provider: t.provider, model: t.model, effort: t.effort, subagent: t.kind === "subagent",
-      startedBy: parent?.name || (pr && "#" + pr.number) || t.parent || (t.kind === "automation" ? "Automation" : t.kind === "agent" || t.kind === "subagent" ? "Parent session" : "You · " + t.source),
+      provider: t.provider, model: t.model, effort: t.effort, subagent: t.kind === "subagent", session: t.session, tokens: t.tokens,
+      // The parent's session analysis, so "started by" leads somewhere even when the parent is not listed here.
+      parentSession: parent?.session || (t.parent && t.provider === "Codex" ? "codex:" + t.parent : undefined),
+      startedBy: parent?.name || (pr && "#" + pr.number) || (t.parent ? "Parent session" : "") || (t.kind === "automation" ? "Automation" : t.kind === "agent" || t.kind === "subagent" ? "another agent (Codex did not record which)" : "You · " + t.source),
       messages: running ? messages : undefined,
       startedAt: sessionStart(t), stoppedAt: running ? null : report.stoppedAt || t.updatedAt,
       from: parent && !listed.has(parent.id) ? { ...parent, hidden: true } : parent, askedAt: report.askedAt,
       paths: {} as Record<string, string | null>, plans: [] as Pick<StreamPlan, "id" | "title" | "document">[],
       artifacts, suggestions: suggestedNotes, rejoins: [t, ...earlier].map(labels).find(pair => pair.length === 2),
       earlier: earlier.map(member => ({
-        id: member.id, title: member.title, url: member.url,
+        id: member.id, title: member.title, url: member.url, session: member.session,
         stoppedAt: member.state === "active" || member.state === "background" ? null : reports.get(member)?.stoppedAt || member.updatedAt,
       })),
       fromPr: pr ? prRef(pr) : key ? { slug, number: Number(number), title: "", unresolved: true } : undefined,
