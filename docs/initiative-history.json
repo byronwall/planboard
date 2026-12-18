@@ -16,5 +16,25 @@
       "Make browser-built prompts (Stacks review moves) templates too",
       "Edit string lists in place on the Setup page"
     ]
+  },
+  {
+    "title": "Standing instructions, recurring work and Needs you",
+    "slug": "reference-and-recurring-work",
+    "outcome": "completed",
+    "retired_at": "2026-12-18",
+    "summary": "Routines groups opt-in reports and preserves quiet runs. Needs you tracks each published recommendation through dismissal or one source-linked task note. Separate feedback can lead to an approved workspace prompt change and the first report declaring its revision. Verification used fictional data, CLI pickup and two Chrome tabs. Live schedules and historical reports were left intact.",
+    "reason": "All four milestones landed on main. The repository tests, strict journey map check and retirement validation passed.",
+    "documentation": [
+      "docs/guide.md",
+      "docs/setup.md",
+      "docs/journeys/recurring-work.yaml",
+      "examples/workspace/AGENTS.md",
+      "AGENTS.md"
+    ],
+    "revision": "8a63a8f",
+    "follow_ups": [
+      "Opt individual real producers in after comparing their raw results with published sections. Scheduling and proof of missed triggers remain external.",
+      "Revisit explicit delegation after sustained human review. Keep external script edits under their own approval process."
+    ]
   }
 ]
