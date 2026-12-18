@@ -40,7 +40,8 @@ export function modelInfo(id) {
 const hueOf = (text) => [...text].reduce((hash, char) => (hash * 31 + char.charCodeAt(0)) % 360, 7);
 const EFFORT = { minimal: 0, low: 1, medium: 2, high: 3, xhigh: 4, max: 5, ultra: 5 };
 
-function modelCell(thread) {
+// Shared with Needs you, so a session shows its model and effort the same way in both places.
+export function modelCell(thread) {
   const model = modelInfo(thread.model);
   if (!model) return '<span class="chat-none">—</span>';
   const hue = FAMILY_HUES[model.family] ?? hueOf(model.family);

@@ -7,7 +7,7 @@ import { taskFile } from "./layout.js";
 import { formatDateTime, localTodayKey } from "./dates.js";
 import { chatThreadItem, docItem, prItem } from "./chat-item.js";
 import { ago, avatar, hideTip, icon, openPrOverlay, personName, showTip, skillNote } from "./code.js";
-import { modelInfo } from "./chat-threads.js";
+import { modelCell, modelInfo } from "./chat-threads.js";
 import { post, keepSavedNotes, queuedReviewButton, reviewMove, startReview } from "./pr-review.js";
 import { openNewItem, openNotePopover } from "./note-popover.js";
 import { pageAction } from "./shortcuts.js";
@@ -16,6 +16,11 @@ import { whenNotSelecting } from "./selection-hold.js";
 const groups = { merge: "Ready to merge", waiting: "Waiting on you", others: "From others", new: "New since you looked", running: "Running", queued: "Waiting on agent" };
 const sections = { all: "All", ...groups };
 const g = name => glyph(name, "nvg");
+// The agent app's own mark, as on Chat Threads; a running session adds a small live dot.
+const agentMark = (provider = "", running = false) => {
+  const app = /claude/i.test(provider) ? "claude" : /codex/i.test(provider) ? "codex" : "";
+  return app ? `<span class="nv-agent is-${app}${running ? " is-running" : ""}">${brandMark(app, "chat-app-mark")}${running ? '<i class="nv-live"></i>' : ""}</span>` : "";
+};
 const md = value => inlineMarkdown(value || "", "", true);
 const time = s => s.recommendation || s.workNote ? s.stoppedAt : s.mergeNote ? s.mergeNote.at : s.number ? Date.parse(s.requestedAt || s.updatedAt) : s.state === "queued" ? s.sent.at : s.stoppedAt || s.startedAt;
 const ciStates = { SUCCESS: ["pass", "Passing"], FAILURE: ["fail", "Failing"], ERROR: ["fail", "Error"], PENDING: ["pending", "Running"], EXPECTED: ["pending", "Expected"] };
@@ -159,11 +164,11 @@ export function streamRow(s) {
   const running = s.state === "running";
   const fields = s.outbound?.fields;
   const mark = s.workNote ? g("clock") : fields ? outboundIcon(fields.outbound) || g("arrow-up-right")
-    : s.sent ? g(s.sent.pending ? "clock" : "check") : s.number ? g(s.layers ? "git-merge" : "git-pull-request") : running ? g("loader-circle") : s.question ? g("circle-help") : '<i class="nv-newdot"></i>';
+    : s.sent ? g(s.sent.pending ? "clock" : "check") : s.number ? g(s.layers ? "git-merge" : "git-pull-request") : running ? agentMark(s.provider, true) || g("loader-circle") : s.question ? g("circle-help") : '<i class="nv-newdot"></i>';
   const meta = s.workNote ? '<span class="nv-by">Up next · Awaiting pickup</span>' + artifactCount(s) : fields ? `<span class="nv-by">${esc(outboundKindLabel(fields.outbound))} · ${draftAction(fields)}</span>` + keys(s, true)
     : s.number ? facts(s) : lineage(s) + kids(s) + keys(s, true) + artifactCount(s);
   const parts = s.question?.parts;
-  const summary = s.workNote ? esc(s.recap.startsWith(s.title) ? s.recap.slice(s.title.length).trim() || "Saved for the agent" : s.recap) : running ? esc(s.doing || "Running") : s.outbound ? esc(plainInline(s.recap)) + draftReason(s.context, true) : s.number ? (s.review && !s.reviewDraft ? esc(reviewState(s.review) + " · " + progress(s.review)) : why(s)) : parts ? `${esc(parts.choice)} <span>· ${esc(parts.recommendation)}</span>`
+  const summary = s.workNote ? esc(s.recap.startsWith(s.title) ? s.recap.slice(s.title.length).trim() || "Saved for the agent" : s.recap) : running ? esc(plainInline(s.doing || "Running")) : s.outbound ? esc(plainInline(s.recap)) + draftReason(s.context, true) : s.number ? (s.review && !s.reviewDraft ? esc(reviewState(s.review) + " · " + progress(s.review)) : why(s)) : parts ? `${esc(parts.choice)} <span>· ${esc(parts.recommendation)}</span>`
     : s.question ? esc(s.question.ask) : s.suggestions?.length ? esc(s.suggestions[0]) : esc(plainInline(s.recap || s.closing.split("\n")[0]));
   const sent = s.sent ? `<span class="nv-sent-row" data-tip="${esc(replyLabel(s.sent))}">${esc(replyLabel(s.sent))}</span>` : "";
   const title = s.name || s.title;
@@ -411,26 +416,30 @@ function reviewDetail(pr) {
     ${workflow(pr)}${review ? artifacts(review) : ""}</div>`;
 }
 
+// One message in the thread. The speaker's mark sits in a narrow gutter on the first of a run of messages from the
+// same speaker, so a run of agent updates reads as one block and a turn change is easy to spot.
 function messageRow(m, i, stream) {
   const user = m.role === "user";
+  const first = !i || stream.messages[i - 1].role !== m.role;
   const images = m.images || [];
   const files = (m.files || []).filter(name => !images.includes(name));
-  const label = user ? "You" : esc(stream.provider);
-  const detail = !i && user ? "Initial request" : i === stream.messages.length - 1 ? "Latest" : "";
+  const mark = user ? `<span class="nv-you" aria-label="You">${g("user")}</span>` : agentMark(stream.provider) || `<span class="nv-you">${g("bot")}</span>`;
   const thumbs = images.map((name, n) => `<button type="button" class="markdown-image-trigger nv-attachment" aria-label="Open screenshot ${n + 1}">
     <img class="markdown-image" src="/api/streams/image?name=${encodeURIComponent(name)}" alt="Screenshot ${n + 1}"></button>`).join("");
-  return `<article class="nv-message${user ? " is-user" : ""}">
-    <div class="nv-speaker"><b>${label}</b>${detail ? `<span>${detail}</span>` : ""}</div>
+  return `<article class="nv-message${user ? " is-user" : ""}${first ? " is-first" : ""}">
+    <span class="nv-gutter">${first ? mark : ""}</span>
+    <div class="nv-message-body">${first && user ? `<p class="nv-speaker">You${!i ? " · initial request" : ""}</p>` : ""}
     <div class="markdown nv-report">${renderMarkdown(m.text, "")}</div>
     ${files.length ? `<div class="nv-files">${files.map(name => /^codex-clipboard-/.test(name) ? "Screenshot unavailable" : esc(name)).join(" · ")}</div>` : ""}
-    ${thumbs ? `<div class="nv-thumbs">${thumbs}</div>` : ""}</article>`;
+    ${thumbs ? `<div class="nv-thumbs">${thumbs}</div>` : ""}</div></article>`;
 }
 
 function conversation(s) {
-  const facts = [s.provider, modelInfo(s.model)?.name || "Model unknown", s.effort && s.effort + " effort", s.subagent ? "Subagent" : "Main session", "Started by " + (s.startedBy || "unknown")];
-  return `<p class="nv-session-meta">${esc(facts.filter(Boolean).join(" · "))}</p>
-    <div class="nv-subhead"><h3 class="nv-label">Recent messages</h3></div>
-    ${s.messages?.length ? s.messages.map((m, i) => messageRow(m, i, s)).join("") : `<p class="nv-recap">${esc(s.doing || "Waiting for the first message.")}</p>`}`;
+  const model = s.model ? modelCell({ model: s.model, effort: s.effort }) : "";
+  const facts = [s.subagent ? "Subagent" : "Main session", s.startedBy && "started by " + s.startedBy].filter(Boolean).join(" · ");
+  return `<div class="nv-session-meta">${agentMark(s.provider)}<b>${esc(s.provider || "Agent")}</b>${model}<span>${esc(facts)}</span></div>
+    <div class="nv-subhead"><h3 class="nv-label">Recent messages <span>${s.messages?.length || 0} · oldest first</span></h3></div>
+    ${s.messages?.length ? `<div class="nv-thread">${s.messages.map((m, i) => messageRow(m, i, s)).join("")}</div>` : `<p class="nv-recap">${esc(s.doing || "Waiting for the first message.")}</p>`}`;
 }
 
 function question(q) {

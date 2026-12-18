@@ -28,6 +28,9 @@
      a small control lifted off its surface) < pop (menus, popovers, hover cards, toasts) < modal (dialogs and full
      viewers). A sticky bar that has content under it takes --elev-stuck. Borders are --line at every level. */
   --desk: #f6f7f9;
+  /* The agent apps' brand colors, wherever their marks appear. */
+  --claude: #d97757;
+  --codex: #3941ff;
   --elev-raised: 0 1px 2px rgba(24, 33, 47, .06), 0 3px 8px -2px rgba(24, 33, 47, .08);
   --elev-pop: 0 1px 3px rgba(24, 33, 47, .08), 0 10px 28px rgba(24, 33, 47, .14);
   --elev-modal: 0 2px 8px rgba(24, 33, 47, .08), 0 24px 72px rgba(24, 33, 47, .24);
@@ -267,7 +270,7 @@ a.library-row:hover { background: var(--quiet-field); } /* a folder with no READ
 .chunk-jump-more { display: none; }
 /* Chat Threads: the Code view's toolbar and table, with a status rail, app marks, model families and nested agents. */
 .document-body:has(.chat-threads) { display: block; }
-.chat-threads { container-type: inline-size; --chat-run: #1f9d6b; --chat-wait: #c27803; --chat-wait-field: #fdf6e7; --chat-stop: #c2410c; --claude: #d97757; --codex: #3941ff; }
+.chat-threads { container-type: inline-size; --chat-run: #1f9d6b; --chat-wait: #c27803; --chat-wait-field: #fdf6e7; --chat-stop: #c2410c; }
 .chat-threads [hidden] { display: none; }
 .chat-threads .code-toolbar-row { flex-wrap: wrap; row-gap: 5px; }
 .chat-threads .code-segment button { display: inline-flex; align-items: center; gap: 5px; height: 26px; font-weight: 500; }
@@ -5079,15 +5082,34 @@ button.strip-card-row:focus-visible, .strip-card-close:focus-visible { outline: 
 }
 .nv-steps .nv-more { font-size: .72rem; background: var(--hover-field); max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nv-steps .nv-more svg { vertical-align: middle; margin-right: 2px; }
-.nv-session-meta, .nv-files, .nv-speaker { margin: 0; color: var(--muted); font-size: .76rem; line-height: 1.45; overflow-wrap: anywhere; }
-.nv-message { display: grid; grid-template-columns: minmax(0, 1fr); gap: 5px; border-left: 2px solid var(--line); padding: 3px 10px; }
-.nv-message.is-user { border-color: var(--action); background: #f3f6ff; padding-block: 9px; border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
-.nv-speaker { display: flex; gap: 8px; align-items: baseline; }
-.nv-speaker b { color: var(--ink); }
-.nv-message.is-user .nv-speaker b { color: var(--action-ink); }
-.nv-message .nv-report { line-height: 1.5; overflow-wrap: anywhere; }
-.nv-message .nv-report :is(h1,h2,h3,h4) { font-size: .9rem; margin: .6em 0 .25em; }
-.nv-message .nv-thumbs { margin-top: 3px; }
+/* An agent's mark: Codex or Claude in its brand color; a running session adds a small live dot at its corner. */
+.nv-agent { position: relative; display: inline-grid; place-items: center; width: 16px; height: 16px; flex: none; }
+.nv-agent .chat-app-mark { width: 14px; height: 14px; }
+.nv-agent.is-claude { color: var(--claude); } .nv-agent.is-codex { color: var(--codex); }
+.nv-live { position: absolute; right: -2px; bottom: -2px; width: 7px; height: 7px; border-radius: 50%; background: var(--nv-run, #1f9d6b); box-shadow: 0 0 0 1.5px var(--paper); }
+@media (prefers-reduced-motion: no-preference) { .nv-live { animation: nv-live 1.6s ease-in-out infinite; } }
+@keyframes nv-live { 50% { opacity: .35; } }
+.nv-session-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; margin: 0; color: var(--muted); font-size: .76rem; }
+.nv-session-meta > b { margin-left: -4px; color: var(--ink); font-weight: 600; }
+.nv-session-meta .chat-model-line { display: inline-flex; justify-content: start; }
+.nv-session-meta .chat-model { font-size: .76rem; }
+.nv-session-meta .chat-effort { padding: 0; }
+.nv-subhead .nv-label > span { margin-left: 4px; color: var(--quiet-text); font-weight: 500; letter-spacing: 0; text-transform: none; }
+/* Recent messages: one sheet, one message per block. The speaker's mark heads each run of messages in a gutter;
+   a run of agent updates stays one block with a small gap, and a change of speaker gets a hairline. */
+.nv-thread { display: grid; padding: 4px 0; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--paper); box-shadow: var(--elev-raised); }
+.nv-message { display: grid; grid-template-columns: 22px minmax(0, 1fr); column-gap: 8px; padding: 4px 14px 4px 10px; }
+.nv-message.is-first:not(:first-child) { margin-top: 4px; padding-top: 10px; border-top: 1px solid var(--quiet-field); }
+.nv-gutter { display: flex; justify-content: center; padding-top: 2px; }
+.nv-you { display: inline-grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--selected); color: var(--action-ink); }
+.nv-you svg.nvg { width: 11px; height: 11px; }
+.nv-message.is-user .nv-message-body { margin: -2px 0; padding: 6px 10px; border-radius: var(--radius-sm); background: #f3f6ff; }
+.nv-speaker { margin: 0 0 2px; color: var(--action-ink); font-size: .72rem; font-weight: 600; }
+.nv-message .nv-report { font-size: .82rem; line-height: 1.5; overflow-wrap: anywhere; }
+.nv-message .nv-report :is(p, ul, ol) { margin: 0 0 .4em; }
+.nv-message .nv-report :is(h1,h2,h3,h4) { font-size: .84rem; margin: .5em 0 .2em; }
+.nv-files { margin: 2px 0 0; color: var(--muted); font-size: .74rem; overflow-wrap: anywhere; }
+.nv-message .nv-thumbs { margin-top: 4px; }
 .nv-message .nv-attachment { width: min(144px, 100%); border: 1px solid var(--line-strong); border-radius: var(--radius-sm); overflow: hidden; background: var(--paper); }
 .nv-message .nv-attachment img { width: 100%; height: 82px; object-fit: contain; border: 0; }
 .nv-message .nv-attachment:is(:hover,:focus-visible) { outline: 2px solid var(--action); outline-offset: 1px; }

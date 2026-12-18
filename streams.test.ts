@@ -96,7 +96,8 @@ test("the sample logs join titles, lineage, task, PR and issue status without se
   assert.equal(parent.children[0].id, running.id);
   assert.equal(running.doing, "Running the invite acceptance tests");
   assert.deepEqual(running.messages?.map(m => m.role), ["user", "agent"]);
-  assert.match(streamDetail(running), /Claude · Opus 5.5 · medium effort · Main session · Started by Invite expiry/);
+  // The session line reads like Chat Threads: the app mark, the model chip with its effort, then how it started.
+  assert.match(streamDetail(running), /nv-agent is-claude[\s\S]*<b>Claude<\/b>[\s\S]*Opus 5.5[\s\S]*Reasoning effort: medium[\s\S]*Main session · started by Invite expiry/);
   assert.doesNotMatch(streamDetail(running), /npm run test:invites/);
   assert.ok(streams.find(s => s.state === "stopped")?.stoppedAt);
   assert.deepEqual(reviews.map(r => r.number), [412, 413]);
@@ -790,7 +791,7 @@ test("running conversations preview structured Codex clipboard images only while
   const { thread } = waitingThread();
   const [s] = buildStreams({ active: [{ ...thread, state: "active" }], completed: [], issues: [] }).streams;
   const html = streamDetail({ ...s, messages: [message] });
-  assert.match(html, /Initial request[\s\S]+Check invitations[\s\S]+notes.md[\s\S]+Open screenshot/);
+  assert.match(html, /You · initial request[\s\S]+Check invitations[\s\S]+notes.md[\s\S]+Open screenshot/);
   assert.doesNotMatch(html, /Image attachment|Files mentioned|\/tmp\//);
 });
 
