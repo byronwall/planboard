@@ -752,7 +752,8 @@ test("open new work survives a reload with its screenshots and excludes closed n
     note("done", "note: done"), { ...note("other", ""), contents: "---\nnote: open\n---\nnew-work: true" }]);
   assert.equal(work.length, 1);
   assert.equal(work[0].state, "queued");
-  assert.match(streamRow(work[0]), /Awaiting pickup/);
+  // The state is an icon in the gutter; its words are the tooltip, not a line of text.
+  assert.match(streamRow(work[0]), /class="nv-state"[^>]*data-tip="Up next · Awaiting pickup"/);
   assert.match(streamDetail(work[0]), /data-image-path="reference\/notes\/invite-1.png"/);
   assert.doesNotMatch(streamDetail(work[0]), /Open thread|data-needs-reply|\/workspace/);
 });

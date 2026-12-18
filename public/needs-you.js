@@ -147,6 +147,15 @@ function why(pr) {
   const decision = { APPROVED: "Approved", CHANGES_REQUESTED: "Changes requested", REVIEW_REQUIRED: "Review required" }[pr.reviewDecision];
   return ["Your review was requested", pr.draft && "Draft", decision].filter(Boolean).join(" · ");
 }
+// A row's kind and state live as icons in the left gutter, with the words in a tooltip, so the meta line keeps only
+// what links somewhere. The state icon sits under the kind mark, on the meta line.
+const stateMark = (icon, label, tone = "") => `<span class="nv-state${tone ? " is-" + tone : ""}" data-tip="${esc(label)}" aria-label="${esc(label)}" role="img">${g(icon)}</span>`;
+const DRAFT_STATES = { failed: ["circle-alert", "danger"], ready: ["circle-check", "ready"], manual: ["arrow-up-right", "ready"], review: ["eye", ""] };
+function draftState(fields) {
+  const [icon, tone] = DRAFT_STATES[fields.status === "failed" ? "failed" : fields.status === "ready" ? (fields.send === "manual" ? "manual" : "ready") : "review"];
+  return stateMark(icon, draftAction(fields), tone);
+}
+
 function draftAction(fields) {
   if (fields.status === "failed") return "Retry or send back";
   if (fields.status === "ready") return fields.send === "manual" ? "Send by hand" : "Ready for approval";
@@ -156,17 +165,20 @@ function draftAction(fields) {
 export function streamRow(s) {
   if (s.recommendation) {
     const a = s.recommendation;
+    const kind = a.edit ? "Instruction change" : a.digest ? "Recommendation" : "Delivery error";
+    const status = a.receipt?.status;
+    const state = !status ? "" : status === "Awaiting pickup" ? stateMark("hourglass", "Queued · Awaiting pickup") : a.receipt.broken ? stateMark("circle-alert", status, "danger") : stateMark("circle-help", status);
     return `<tr class="code-row" data-stream="${esc(s.id)}" tabindex="-1"><td>
-      <div class="nv-line"><span class="nv-mark is-${s.state}">${g("workflow")}</span><span class="nv-name">${esc(s.name)}</span>${a.published ? age(s) : ""}</div>
+      <div class="nv-line"><span class="nv-mark is-${a.digest || a.edit ? s.state : "error"}" data-tip="${esc(kind)}" aria-label="${esc(kind)}" role="img">${g(a.digest || a.edit ? "workflow" : "circle-alert")}</span><span class="nv-name">${esc(s.name)}</span>${a.published ? age(s) : ""}</div>
       <div class="nv-summary">${esc(a.digest ? sourceLabel(a) : s.recap)}</div>
-      <div class="nv-line nv-meta">${esc(a.receipt?.status || (a.edit ? "Instruction change" : a.digest ? "Recommendation" : "Delivery error"))}</div>
+      ${state ? `<div class="nv-line nv-meta">${state}</div>` : ""}
     </td></tr>`;
   }
   const running = s.state === "running";
   const fields = s.outbound?.fields;
   const mark = s.workNote ? g("clock") : fields ? outboundIcon(fields.outbound) || g("arrow-up-right")
     : s.sent ? g(s.sent.pending ? "clock" : "check") : s.number ? g(s.layers ? "git-merge" : "git-pull-request") : running ? agentMark(s.provider, true) || g("loader-circle") : s.question ? g("circle-help") : '<i class="nv-newdot"></i>';
-  const meta = s.workNote ? '<span class="nv-by">Up next · Awaiting pickup</span>' + artifactCount(s) : fields ? `<span class="nv-by">${esc(outboundKindLabel(fields.outbound))} · ${draftAction(fields)}</span>` + keys(s, true)
+  const meta = s.workNote ? stateMark("hourglass", "Up next · Awaiting pickup") + artifactCount(s) : fields ? draftState(fields) + keys(s, true)
     : s.number ? facts(s) : lineage(s) + kids(s) + keys(s, true) + artifactCount(s);
   const parts = s.question?.parts;
   const summary = s.workNote ? esc(s.recap.startsWith(s.title) ? s.recap.slice(s.title.length).trim() || "Saved for the agent" : s.recap) : running ? esc(plainInline(s.doing || "Running")) : s.outbound ? esc(plainInline(s.recap)) + draftReason(s.context, true) : s.number ? (s.review && !s.reviewDraft ? esc(reviewState(s.review) + " · " + progress(s.review)) : why(s)) : parts ? `${esc(parts.choice)} <span>· ${esc(parts.recommendation)}</span>`
@@ -174,7 +186,7 @@ export function streamRow(s) {
   const sent = s.sent ? `<span class="nv-sent-row" data-tip="${esc(replyLabel(s.sent))}">${esc(replyLabel(s.sent))}</span>` : "";
   const title = s.name || s.title;
   return `<tr class="code-row" data-stream="${esc(s.id)}" tabindex="-1"><td>
-    <div class="nv-line"><span class="nv-mark is-${s.sent ? "new" : s.state}" data-tip="${esc(s.title)}">${mark}</span><span class="nv-name" title="${esc(title)}">${esc(title)}</span>
+    <div class="nv-line"><span class="nv-mark is-${s.sent ? "new" : s.state}" data-tip="${esc(fields ? outboundKindLabel(fields.outbound) : s.workNote ? "Up next note" : s.title)}">${mark}</span><span class="nv-name" title="${esc(title)}">${esc(title)}</span>
     ${staleMark(s, true)}${age(s)}</div>
     <div class="nv-summary">${sent || summary}</div>
     <div class="nv-line nv-meta">${meta}</div>

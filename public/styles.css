@@ -4852,6 +4852,12 @@ button.strip-card-row:focus-visible, .strip-card-close:focus-visible { outline: 
 .nv-page .code-row td { padding: 6px 10px 5px 34px; transition: none; }
 .nv-line { display: flex; min-width: 0; align-items: center; gap: 8px; }
 .nv-line > .nv-mark { flex: none; margin-left: -25px; margin-right: -1px; }
+/* A row's state icon sits in the same gutter as its kind mark, on the meta line; the words are in its tooltip. */
+/* The meta line clips its overflow, so it reaches into the gutter itself rather than letting the icon hang outside. */
+.nv-meta:has(> .nv-state) { margin-left: -25px; }
+.nv-meta > .nv-state { display: inline-grid; place-items: center; flex: none; width: 18px; height: 18px; margin-right: -1px; color: var(--quiet-text); }
+.nv-meta > .nv-state svg { width: 14px; height: 14px; }
+.nv-state.is-ready { color: var(--success); } .nv-state.is-danger, .nv-mark.is-error { color: var(--danger, #c2410c); }
 .nv-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--ink); font-size: .84rem; font-weight: 600; line-height: 18px; }
 .nv-line .nv-age { margin-left: auto; }
 .nv-summary { margin: 2px 0 0; color: var(--body-ink); font-size: .8rem; line-height: 17px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
