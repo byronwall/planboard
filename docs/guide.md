@@ -249,6 +249,8 @@ The text that goes out.
 
 `outbound` is the kind (`jira-issue`, `jira-comment`, `jira-edit`, `jira-transition`, `it-ticket` (a RAI Help Desk request, filed by hand through the `create-it-ticket` skill in a Codex desktop app task), `github-issue`, `slack`, `pr-comment`, `review-request`, `email`), `target` where it goes, `step` the work item it completes, and `send` the kind's flags for the workspace's sender (`manual` when you send it yourself). The text that goes out sits between `<!-- jira:start -->` and `<!-- jira:end -->`, or `<!-- send:start -->` and `<!-- send:end -->`; everything else is notes. `dry_run: true` makes every send of that file a dry run.
 
+Submitting a draft action immediately replaces the controls with a progress message. Wait for confirmation before assuming the change took effect. If the request fails, the form reopens with your link or feedback intact.
+
 **Drop** dismisses a draft without sending it or starting an agent. The file stays in the workspace marked **Dropped**. Saving a note with `C` leaves the draft open. For a draft still in **Drafting**, **Mark ready** checks the displayed text and runs the workspace readiness check when configured. Passing moves it to **Ready for you** without sending. If a check fails, the panel shows the reason. **Finish with agent** opens editable instructions with that reason. **Send back** submits the instructions to the configured revision command. Without that command or in dry-run mode, **Send back** only records feedback.
 
 If the workspace has a readiness check, **Approve and send** runs it first. A failed check leaves the draft available for revision and shows the reason.

@@ -3710,6 +3710,12 @@ a.diagram-group-title:hover strong { color: var(--action-ink); }
 .outbound-note { margin: 0; color: var(--muted); font-size: .78rem; }
 .outbound-note.is-error { color: var(--danger); }
 .outbound-note.is-friction { color: var(--status-waiting-ink); }
+.outbound-progress { display: none; }
+.outbound-panel:is([aria-busy=true], [data-outbound-complete]) > :is(.outbound-actions, .outbound-form, .outbound-note),
+.outbound-panel:is([aria-busy=true], [data-outbound-complete]) .outbound-status { display: none; }
+.outbound-panel:is([aria-busy=true], [data-outbound-complete]) > .outbound-progress { display: flex; }
+.outbound-progress .outbound-primary:disabled { opacity: 1; cursor: progress; background: var(--selected); border-color: transparent; color: var(--action-ink); }
+[data-outbound-complete] .outbound-primary:disabled { cursor: default; }
 .outbound-form { display: grid; gap: 6px; }
 .outbound-form[hidden] { display: none; }
 .outbound-form textarea, .outbound-form input { width: 100%; box-sizing: border-box; border: 1px solid var(--line-strong); border-radius: 7px; padding: 6px 8px; font: inherit; font-size: .82rem; color: var(--ink); field-sizing: content; min-height: 2.2em; }
