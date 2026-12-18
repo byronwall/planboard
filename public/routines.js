@@ -441,9 +441,10 @@ function runRow(r, run) {
   const title = run.title.startsWith(r.title + " · ") ? run.title.slice(r.title.length + 3) : run.title;
   // A title that only repeats the date says nothing the date column doesn't.
   const sameAsDate = valid(run.published) && title === formatDateTime(run.published, "en-US", {month:"long", day:"numeric"});
-  const detail = run.items.length ? run.items.map(a => a.title).join(" · ") : sameAsDate ? "" : title;
+  // A report with recommendations reads as how many and the first one; the rest are a click away on the report.
+  const detail = run.items.length ? `${plural(run.items.length, "recommendation")}: ${run.items[0].title}${run.items.length > 1 ? ` +${run.items.length - 1}` : ""}` : sameAsDate ? "" : title;
   const day = valid(run.published) ? formatDateTime(run.published, "en-US", {weekday:"short"}) : "";
-  return `<a class="rt-run markdown-document-link" href="${esc(documentHref(run.path, ""))}" data-document-path="${esc(run.path)}" data-document-anchor="" data-tip="${esc(date(run.published))}"><span class="rt-run-day"><b>${esc(short(run.published))}</b>${esc(day)}</span><span class="rt-run-text">${esc(detail)}</span>${stateMark(s)}</a>`;
+  return `<a class="rt-run markdown-document-link${run.history ? " is-history" : ""}" href="${esc(documentHref(run.path, ""))}" data-document-path="${esc(run.path)}" data-document-anchor="" data-tip="${esc(date(run.published))}"><span class="rt-run-day"><b>${esc(short(run.published))}</b>${esc(day)}</span><span class="rt-run-text">${esc(detail)}</span>${stateMark(s)}</a>`;
 }
 
 function historySection(r) {
@@ -452,6 +453,8 @@ function historySection(r) {
   const historyOnly = runs.filter(run => run.history && !run.error).length, failed = runs.filter(run => run.error).length;
   const hint = [historyOnly && `${historyOnly} history only`, failed && `<b class="is-error">${plural(failed, "error")}</b>`].filter(Boolean).join(" · ");
   const shown = all ? runs : runs.slice(0, SHOWN);
+  // The strip shows the rhythm of published reports; registered history has no decisions to show, so it stays out.
+  const published = runs.filter(run => !run.history);
   let month = "";
   const rows = shown.map(run => {
     const m = valid(run.published) ? formatDateTime(run.published, "en-US", {month:"long", year:"numeric"}) : "Date unknown";
@@ -460,7 +463,7 @@ function historySection(r) {
     return head + runRow(r, run);
   }).join("");
   return `<section class="rt-section"><h3 class="rt-label">Reports <span>${runs.length}</span>${hint ? `<span class="rt-label-hint">${hint}</span>` : ""}</h3>
-    ${runs.length > SHOWN ? strip(runs) : ""}<div class="rt-runs">${rows}</div>
+    ${published.length > SHOWN ? strip(published) : ""}<div class="rt-runs">${rows}</div>
     ${runs.length > SHOWN ? `<button type="button" class="rt-more" data-rt-more="${esc(id)}">${all ? "Show fewer" : `Show ${runs.length - SHOWN} older`}</button>` : ""}</section>`;
 }
 
@@ -471,8 +474,8 @@ function renderInspector(host, r) {
   const errorRows = errors.map(e => `<div class="rt-signal" data-state="error">${glyph("circle-alert", "rt-glyph")}<span>${e.run ? `${link(e.run.path, short(e.run.published))} · ` : e.item ? `${needsLink(e.item, e.item.title)} · ` : ""}${esc(e.message)}</span></div>`).join("");
   host.dataset.routine = r.id;
   host.innerHTML = `<header class="rt-head"><div class="rt-head-line"><h2>${esc(r.title)}</h2><span class="rt-head-tools">${link(r.path, "Definition")}${r.prompt ? `<a class="rt-link" href="?view=setup&tab=prompts&item=${encodeURIComponent(r.prompt)}">Setup prompt</a>` : ""}</span></div>
-      <div class="rt-facts">${facts.map(f => `<span>${esc(f)}</span>`).join("")}${latest && !latest.error ? `<span>${link(latest.path, "Latest report · " + short(latest.published))}</span>` : ""}</div></header>
-    <div class="rt-signals"><div class="rt-signal" data-state="${cover.key}"${cover.detail ? ` data-tip="${esc(cover.detail)}"` : ""}>${glyph(cover.icon, "rt-glyph")}<span>${esc(cover.label)}</span></div>${errorRows}</div>
+      <div class="rt-facts">${facts.map(f => `<span>${esc(f)}</span>`).join("")}${latest && !latest.error ? `<span>${link(latest.path, "Latest report · " + short(latest.published))}</span>` : ""}<span class="rt-cover" data-state="${cover.key}"${cover.detail ? ` data-tip="${esc(cover.detail)}"` : ""}>${glyph(cover.icon, "rt-glyph")}${esc(cover.label)}</span></div></header>
+    ${errorRows ? `<div class="rt-signals">${errorRows}</div>` : ""}
     ${waitingSection(r, waiting)}${editsSection(r)}${historySection(r)}`;
   for (const d of host.querySelectorAll("details[data-edit]")) d.addEventListener("toggle", () => d.open ? openEdits.add(d.dataset.edit) : openEdits.delete(d.dataset.edit));
 }
@@ -491,6 +494,14 @@ export function renderRoutines(root) {
     const last = r.runs[0];
     return `<button type="button" role="option" class="rt-row" aria-selected="${selected === r}" tabindex="${selected === r ? 0 : -1}" data-routine="${esc(r.id)}"><span class="rt-row-mark" data-state="${mark.key}" data-tip="${esc(mark.tip)}">${glyph(mark.icon, "rt-glyph")}</span><span class="rt-row-text"><b>${esc(r.title)}</b><small>${esc(r.trigger || "No trigger")} · ${last ? "last " + esc(short(last.published)) : "no reports"}</small></span><span class="rt-row-n"${waiting.length ? " data-waiting" : ""} data-tip="${waiting.length ? esc(plural(waiting.length, "decision") + " waiting on you") : "Nothing waiting"}">${waiting.length || "–"}</span></button>`;
   }).join("")}</div><section class="rt-inspector" aria-live="polite"></section></div>`;
+  // The frame runs to the bottom of the window from wherever the page title leaves it.
+  // The pane's own bottom padding counts too, so the page itself never scrolls behind the frame.
+  const frame = root.querySelector(".rt-page");
+  if (getComputedStyle(frame).height !== "auto" && innerWidth > 900) {
+    root.style.setProperty("--rt-top", `${Math.round(frame.getBoundingClientRect().top + scrollY + 16)}px`);
+    const spill = document.documentElement.scrollHeight - innerHeight;
+    if (spill > 0) root.style.setProperty("--rt-top", `${Math.round(frame.getBoundingClientRect().top + scrollY + 16 + spill)}px`);
+  }
   const inspector = root.querySelector(".rt-inspector");
   const rows = [...root.querySelectorAll("[data-routine]")];
   root.querySelector(".rt-list").scrollTop = listTop;

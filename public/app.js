@@ -185,7 +185,7 @@ function resetPageNavigation() {
   elements.copyTaskPath.title = "Click to copy path";
   if (state.view !== "needs" && elements.chunks.querySelector(".nv-page")) updateNeedsCount();
   syncRailCurrent();
-  elements.chunks.classList.remove("tasks-page", "steps-page", "library-page", "diagrams-page", "code-page", "plans-page", "issues-page", "slack-page", "activity-page", "setup-page");
+  elements.chunks.classList.remove("tasks-page", "steps-page", "library-page", "diagrams-page", "code-page", "plans-page", "issues-page", "slack-page", "activity-page", "setup-page", "routines-page");
 }
 
 // The one place that marks rail rows current (rail.test.js holds it to that): the page's nav button, or on a document
@@ -1134,6 +1134,7 @@ function renderLibraryPage(view) {
   elements.chunkNav.replaceChildren();
   elements.chunks.classList.add("library-page");
   if (view === "routines") {
+    elements.chunks.classList.add("routines-page");
     elements.count.textContent = plural(docs.length, "routine");
     return renderRoutines(elements.chunks);
   }
@@ -3773,8 +3774,11 @@ function updateRailMore() {
 }
 function placeRailMore() {
   const box = elements.railMore.getBoundingClientRect(), rail = document.querySelector(".library").getBoundingClientRect();
-  elements.railMorePop.style.left = `${rail.right + 6}px`;
-  elements.railMorePop.style.top = `${Math.max(8, Math.min(box.top - 4, innerHeight - elements.railMorePop.offsetHeight - 8))}px`;
+  const pop = elements.railMorePop, width = pop.offsetWidth, height = pop.offsetHeight;
+  // Beside the rail when there is room; under the More row when the rail spans the window (narrow layouts).
+  const beside = rail.right + 6 + width <= innerWidth - 8;
+  pop.style.left = `${beside ? rail.right + 6 : Math.max(8, Math.min(box.left, innerWidth - width - 8))}px`;
+  pop.style.top = `${beside ? Math.max(8, Math.min(box.top - 4, innerHeight - height - 8)) : box.bottom + height + 4 <= innerHeight - 8 ? box.bottom + 4 : Math.max(8, box.top - height - 4)}px`;
 }
 elements.railMore.addEventListener("click", () => {
   if (elements.railMorePop.matches(":popover-open")) return elements.railMorePop.hidePopover();

@@ -305,13 +305,13 @@ The **Slack** page (in the sidebar when `slack.codex` is set, `?view=slack`) lis
 
 ## Routines
 
-Open **Routines** in the sidebar or ⌘K. Each row shows the trigger, last report and number of pending decisions. Select a routine with the mouse, J/K or the arrow keys. The URL remembers your selection. The header links to **Definition**, **Setup prompt** when linked, and **Latest report** when available.
+Open **Routines** in the sidebar or ⌘K. The routine list and the selected routine share one frame that fills the window, and each scrolls on its own. Each row shows the trigger, last report and number of pending decisions. Select a routine with the mouse, J/K or the arrow keys. The URL remembers your selection. The header links to **Definition**, **Setup prompt** when linked, and **Latest report** when available, and ends with the schedule coverage.
 
 An amber clock means an expected run is unconfirmed. Red marks a delivery error, such as a missing or damaged report. **Schedule coverage unknown** means the routine declares no expected run, so Planboard cannot tell whether the trigger fired.
 
 - **Waiting on you** lists open decisions, newest first. Identical recommendations share a row. Each date opens that occurrence in Needs you. Use **Show N more** to reveal older repeats.
 - **Instruction changes** shows each proposal's rationale and highlights added and removed lines in the full prompt. Follow the change through **Approved**, **Applied to the prompt** and **First report using it**. A link with `&edit=` opens that proposal.
-- **Reports** lists the latest eight reports by month. **Show N older** reveals the rest. Longer histories include a clickable strip of up to 120 recent reports, oldest to newest. Amber means waiting on you, red indicates an error, dark marks decided reports and pale marks quiet or historical reports. Stopped routines keep their reports.
+- **Reports** lists the latest eight reports by month. **Show N older** reveals the rest. A report with recommendations reads as their count and the first title; registered history reports are muted. Longer histories of published reports include a clickable strip of up to 120 of them, oldest to newest; history-only reports stay out of it. Amber means waiting on you, red indicates an error, dark marks decided reports and pale marks quiet or historical reports. Stopped routines keep their reports.
 
 **Needs you** shows each recommendation under **Waiting on you**, even if no chat ran. The Reports line counts published recommendations across runs, including those outside the current filter. The Routines list also counts pending instruction reviews and decisions that need repair, so the totals can differ. Errors count damaged records or reports, so a single error can explain multiple missing actions. Open the dated link for the original evidence. Reading, chatting and leaving feedback all preserve the pending decision.
 
