@@ -138,7 +138,8 @@ export function createLocalRuns(stateDir: string) {
     if (!run) throw new Error("No local server is running there.");
     if (run.exitCode === null) {
       stopGroup(run);
-      for (let waited = 0; waited < 5000 && alive(run.pid, true); waited += 100) await sleep(100, null, { ref: false });
+      // The detached child may leave this timer as the only handle keeping restart alive.
+      for (let waited = 0; waited < 5000 && alive(run.pid, true); waited += 100) await sleep(100);
       if (alive(run.pid, true)) stopGroup(run, "SIGKILL");
       finish(run, null, "SIGTERM");
     }

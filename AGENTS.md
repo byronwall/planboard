@@ -79,6 +79,14 @@ The server is TypeScript run by `node --experimental-strip-types`. There is no `
 - `npm install --no-save playwright-core && node scripts/screenshots.mjs [name,…]` regenerates `docs/images/` with installed Chrome; then `oxipng -o 4 --strip safe docs/images/*.png`.
 - `.githooks/pre-commit` (enabled by `npm install`) runs `npm test` on the staged files, bounded so a hang can never hold `.git/index.lock` for long: 30 s per test, `--test-force-exit` past leaked timers, stdin closed, and a watchdog that kills the run after `PLAN_VIEWER_HOOK_TIMEOUT` seconds (default 180) and prints the last 40 lines. A test that leaves a child or timer running must stop it in `t.after`. `hooks/pre-commit` is the hook planning workspaces install; it is not this repository's.
 
+### Testing the source watcher
+
+A macOS sandbox can deny recursive Node file watching with `EMFILE` even when writes succeed. To isolate it, run the following from the checkout on the host with the same Node version. Confirm that the named test passes and is not skipped. If the host fails too, investigate the watcher and open-file limits.
+
+```sh
+PLANNING_ROOT=fixtures/planning node --experimental-strip-types --test --test-name-pattern='the source watcher reports' server.test.ts
+```
+
 ## Gotchas
 
 - A new file the server reads at run time (beside `public/`, `prompts/`, `hooks/`, `examples/workspace/` and `docs/configuration.md`) must be added to `files` in `package.json`, or the npm package lacks it. Check with `npm pack --dry-run`.
