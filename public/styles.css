@@ -4847,7 +4847,11 @@ button.strip-card-row:focus-visible, .strip-card-close:focus-visible { outline: 
 .nv-page .code-list, .nv-pane, .nv-reader { position: relative; overflow: hidden auto; scrollbar-gutter: stable; background: var(--paper); border: 1px solid var(--line); border-radius: var(--radius-lg); }
 .nv-page .code-list { padding: 0; container: list / inline-size; }
 .nv-page .code-table { table-layout: fixed; width: 100%; }
-.nv-group th { padding: 6px 10px; text-align: left; font-size: .76rem; font-weight: 650; color: var(--body-ink); background: var(--hover-field); border-bottom: 1px solid var(--line); }
+/* Each section's header sticks to the top of the list while its rows scroll under it, and the next section's header
+   pushes it off. The line under it is a shadow, since a collapsed border does not travel with a sticky cell. */
+.nv-group th { position: sticky; top: 0; z-index: 2; padding: 6px 10px; text-align: left; font-size: .76rem; font-weight: 650; color: var(--body-ink); background: var(--hover-field); border-bottom: 0; box-shadow: inset 0 -1px 0 var(--line); }
+/* A row reached by J/K or a deep link scrolls clear of the sticky header. */
+.nv-page .code-list { scroll-padding-top: 30px; }
 .nv-group span { margin-left: 6px; color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums; }
 .nv-page .code-row td { padding: 6px 10px 5px 34px; transition: none; }
 .nv-line { display: flex; min-width: 0; align-items: center; gap: 8px; }
