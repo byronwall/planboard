@@ -117,12 +117,92 @@ function editProgress(a) {
   </ol>`;
 }
 
+const openTasks = () => tasks.filter(t => ["active","open","waiting"].includes(t.status));
+const destText = id => { const t = id && tasks.find(t => t.id === id); return t ? `${t.id} · ${t.title}` : "No task"; };
+const destButton = id => `<button type="button" class="rt-dest-btn" data-rt-dest aria-haspopup="listbox" aria-expanded="false" aria-label="Destination task"><span>${esc(destText(id))}</span>${glyph("chevron-down")}</button>`;
+
+// The destination menu: the suggested task, then No task, then every open task by last update, narrowed by a find box.
+// Rows keep one order while it is open, so the row under the pointer never moves.
+function destRows(panel, find) {
+  const suggested = panel.dataset.suggested, needle = find.trim().toLowerCase();
+  const list = openTasks().sort((a, b) => Number(b.id === suggested) - Number(a.id === suggested) || String(b.updated || "").localeCompare(String(a.updated || "")) || b.id.localeCompare(a.id));
+  const rows = [...list.slice(0, suggested ? 1 : 0), {id:"", title:"No task", none:true}, ...list.slice(suggested ? 1 : 0)];
+  return rows.filter(t => !needle || `${t.id} ${t.title}`.toLowerCase().includes(needle));
+}
+function destMenuHtml(panel, find, active) {
+  const current = panel.dataset.task || "";
+  const rows = destRows(panel, find).map((t, i) => `<li role="option" data-rt-pick="${esc(t.id)}" aria-selected="${t.id === current}"${i === active ? ' class="is-active"' : ""}>${glyph("check", "step-facet-tick")}<span class="step-facet-text">${t.none ? `<span class="rt-pick-none">No task</span>` : `<code>${esc(t.id)}</code> ${esc(t.title)}`}</span><span class="step-facet-count">${t.none ? "any agent can pick it up" : t.id === panel.dataset.suggested ? "Suggested" : esc(t.updated ? short(t.updated) : "")}</span></li>`).join("");
+  return `<label class="code-filter">${glyph("search")}<input type="search" data-rt-find placeholder="Find a task" value="${esc(find)}" spellcheck="false" autocomplete="off"></label>
+    <ul class="step-facet-list rt-dest-list" role="listbox" aria-label="Destination task">${rows || `<li class="step-facet-none">No open task matches.</li>`}</ul>
+    <footer><span><kbd>↑</kbd><kbd>↓</kbd> · <kbd>Enter</kbd> pick · <kbd>Esc</kbd></span></footer>`;
+}
+
+function installDestMenu() {
+  const pop = Object.assign(document.createElement("div"), {className:"code-settings step-facet-pop rt-dest-pop", popover:"auto", tabIndex:-1});
+  pop.setAttribute("aria-label", "Destination task");
+  document.body.append(pop);
+  let button = null, panel = null, find = "", active = 0;
+  const rows = () => [...pop.querySelectorAll("[data-rt-pick]")];
+  const render = () => {
+    const input = document.activeElement?.matches?.("[data-rt-find]") ? document.activeElement : null;
+    const caret = input && [input.selectionStart, input.selectionEnd];
+    pop.innerHTML = destMenuHtml(panel, find, active);
+    if (caret) { const box = pop.querySelector("[data-rt-find]"); box.focus(); box.setSelectionRange(...caret); }
+    pop.querySelector("li.is-active")?.scrollIntoView({block:"nearest"});
+  };
+  const place = () => {
+    const r = button.getBoundingClientRect();
+    pop.style.left = `${Math.max(8, Math.min(r.left, innerWidth - pop.offsetWidth - 8))}px`;
+    const below = r.bottom + 6, height = pop.offsetHeight;
+    pop.style.top = `${below + height > innerHeight - 8 && r.top - height - 6 > 8 ? r.top - height - 6 : below}px`;
+  };
+  const pick = id => {
+    panel.dataset.task = id;
+    button.querySelector("span").textContent = destText(id);
+    pop.hidePopover();
+    button.focus();
+  };
+  document.addEventListener("click", e => {
+    const target = e.target.closest?.("[data-rt-dest]");
+    if (!target) return;
+    if (pop.matches(":popover-open") && button === target) return pop.hidePopover();
+    button = target; panel = target.closest("[data-rt-key]"); find = ""; active = 0;
+    pop.showPopover();
+    render();
+    place();
+    button.setAttribute("aria-expanded", "true");
+    pop.querySelector("[data-rt-find]").focus();
+  });
+  pop.addEventListener("toggle", e => { if (e.newState === "closed") button?.setAttribute("aria-expanded", "false"); });
+  pop.addEventListener("click", e => { const row = e.target.closest("[data-rt-pick]"); if (row) pick(row.dataset.rtPick); });
+  pop.addEventListener("input", e => { if (e.target.matches("[data-rt-find]")) { find = e.target.value; active = 0; render(); } });
+  pop.addEventListener("keydown", e => {
+    const list = rows();
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      active = Math.max(0, Math.min(list.length - 1, active + (e.key === "ArrowDown" ? 1 : -1)));
+      list.forEach((row, i) => row.classList.toggle("is-active", i === active));
+      list[active]?.scrollIntoView({block:"nearest"});
+    } else if (e.key === "Enter" && list[active]) {
+      e.preventDefault();
+      pick(list[active].dataset.rtPick);
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      pop.hidePopover();
+      button.focus();
+    }
+    e.stopPropagation();
+  });
+  addEventListener("resize", () => pop.matches(":popover-open") && place());
+}
+
 export function decisionPanel(a, {hint = false} = {}) {
   const c = a.receipt;
   const button = (action, label, primary = false) => `<button type="button" class="rt-btn${primary ? " is-primary" : ""}" data-rt-action="${action}">${label}</button>`;
-  const target = c?.task || a.task;
-  const choices = c || a.edit ? [] : tasks.filter(t => ["active","open","waiting"].includes(t.status));
-  const select = `<label class="rt-dest"><span>To</span><select aria-label="Destination task" class="rt-select"><option value="">Unassigned</option>${choices.map(t => `<option value="${esc(t.id)}"${target === t.id ? " selected" : ""}>${esc(t.id + " · " + t.title)}</option>`).join("")}</select></label>`;
+  // The destination is the task the Up next note is filed under: the report's suggestion when it is still open, else none.
+  const suggested = openTasks().some(t => t.id === a.task) ? a.task : "";
+  const select = `<span class="rt-dest"><span>Up next in</span>${destButton(suggested)}</span>`;
   const assigned = c?.task && tasks.find(t => t.id === c.task);
   const edit = a.edit;
   const decided = c ? `${stateMark(itemState(a))}${assigned ? link(taskFile(c.task), assigned.title) : c.task ? link(taskFile(c.task), c.task) : ""}${c.note ? link(c.note,"Open note") : ""}${c.retry ? button("queue","Retry",true) : ""}` : "";
@@ -130,7 +210,7 @@ export function decisionPanel(a, {hint = false} = {}) {
     `${edit ? "" : select}${button("queue", edit ? "Approve edit" : "Queue work", true)}${button("disregard", edit ? "Decline" : "Disregard")}`;
   const feedback = edit ? "" : `<span class="rt-feedback-slot">${button("feedback","Give feedback")}</span>`;
   const note = !hint || c || edit ? "" : `<p class="rt-hint">Reading and feedback leave this open. Disregard closes only this occurrence.</p>`;
-  return `<div class="rt-controls" data-rt-key="${esc(a.key)}" data-digest="${esc(a.digest)}">
+  return `<div class="rt-controls" data-rt-key="${esc(a.key)}" data-digest="${esc(a.digest)}" data-task="${esc(suggested)}" data-suggested="${esc(suggested)}">
     <div class="rt-actions">${decided || open}${feedback}</div>${note}
     ${edit ? editProgress(a) : a.feedback.length ? `<details class="rt-feedback"><summary>Feedback <span>${a.feedback.length}</span></summary>${a.feedback.map(t => `<p>${esc(t)}</p>`).join("")}</details>` : ""}
   </div>`;
@@ -176,6 +256,7 @@ export function reportHeader(path) {
 }
 
 export function installRoutineActions(notify, refresh, tips = {}) {
+  installDestMenu();
   window.addEventListener("keydown", event => {
     const row = document.querySelector(".rt-page [aria-selected=true]");
     if (!row || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey ||
@@ -213,7 +294,7 @@ export function installRoutineActions(notify, refresh, tips = {}) {
       for (const b of panel.querySelectorAll("button")) b.disabled = true;
       try {
         const response = await fetch("/api/routines/decision", {method:"POST", headers:{"Content-Type":"application/json"},
-          body:JSON.stringify({key:panel.dataset.rtKey,digest:panel.dataset.digest,action,text,task:panel.querySelector("select")?.value})});
+          body:JSON.stringify({key:panel.dataset.rtKey,digest:panel.dataset.digest,action,text,task:panel.dataset.task || ""})});
         const result = await response.json();
         if (!response.ok) throw new Error(result.error);
         notify(result.status);
