@@ -1,0 +1,180 @@
+{
+  "schema_version": "0.5.0",
+  "initiative": {
+    "title": "Reference and recurring work",
+    "slug": "reference-and-recurring-work",
+    "scale": "capability",
+    "current_phase": "intent",
+    "last_updated": "2026-12-18",
+    "summary": "Separate durable guidance, routine history and actionable work throughout Planboard.",
+    "status": "planned",
+    "next_action": "Incorporate the voiceover on ownership, attention and closure."
+  },
+  "artifacts": {
+    "intent_brief": {
+      "path": "intent-brief.md",
+      "status": "draft",
+      "updated_at": "2026-12-18"
+    },
+    "brainstorm": {
+      "path": "brainstorm.md",
+      "status": "not-requested",
+      "updated_at": null
+    },
+    "shape_brief": {
+      "path": "shape-brief.md",
+      "status": "not-created",
+      "updated_at": null
+    },
+    "implementation_plan": {
+      "path": "implementation-plan.md",
+      "status": "not-created",
+      "updated_at": null
+    }
+  },
+  "sources": [
+    {
+      "id": "S1",
+      "type": "transcript",
+      "location": "conversation",
+      "anchor": "initial dictation and Reference screenshot",
+      "authority": "user"
+    },
+    {
+      "id": "S2",
+      "type": "repo",
+      "location": "public/app.js, public/layout.js, steps.ts",
+      "anchor": "renderLibraryPage, notesFolder, agent-flag handling",
+      "authority": "repo"
+    }
+  ],
+  "intent": {
+    "claims": [
+      {
+        "id": "C1",
+        "statement": "Keep shared guidance apart from Setup.",
+        "kind": "decision",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "first release",
+        "sources": [
+          "S1"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C2",
+        "statement": "Give recurring outputs a home from creation through retrieval across the application.",
+        "kind": "outcome",
+        "commitment": "explicit",
+        "importance": "core",
+        "status": "active",
+        "time_horizon": "first release",
+        "sources": [
+          "S1"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C3",
+        "statement": "A recurring task could stay open or have active dates.",
+        "kind": "implementation hypothesis",
+        "commitment": "tentative",
+        "importance": "supporting",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "S1"
+        ],
+        "confidence": "low"
+      },
+      {
+        "id": "C4",
+        "statement": "Steps distinguishes flags from requests while Reference lists both after closure.",
+        "kind": "current repository reality",
+        "commitment": "derived",
+        "importance": "supporting",
+        "status": "active",
+        "time_horizon": "proof",
+        "sources": [
+          "S2"
+        ],
+        "confidence": "high"
+      }
+    ],
+    "themes": [],
+    "conflicts": [],
+    "human_questions": [],
+    "comparison": {
+      "scale": "0 absent to 10 direct support, provisional judgments",
+      "dimensions": [
+        "Find all runs together",
+        "Keep ordinary Tasks finite",
+        "Follow a finding across runs"
+      ],
+      "options": {
+        "Group existing files": [
+          "6 folder groups runs",
+          "10 no new tasks",
+          "2 manual lookup"
+        ],
+        "Standing task": [
+          "9 single owner",
+          "3 stays unfinished",
+          "6 shared log"
+        ],
+        "Task per run": [
+          "4 scattered tasks",
+          "8 each closes",
+          "3 repeated context"
+        ],
+        "Routine with linked follow-up": [
+          "10 one history",
+          "10 only finite actions",
+          "9 stable finding links"
+        ]
+      },
+      "assumption": "Readers value continuity across runs and do not want quiet runs in Tasks."
+    }
+  },
+  "brainstorm": {
+    "status": "not-requested",
+    "requested_count": 7,
+    "options": [],
+    "selected_option": null
+  },
+  "shape": {
+    "status": "not-started",
+    "appetite": null,
+    "problem": null,
+    "recommended_shape": null,
+    "success_moves": [],
+    "first_proof": null,
+    "rabbit_holes": [],
+    "open_decisions": []
+  },
+  "implementation": {
+    "status": "not-started",
+    "repository_snapshot": {
+      "root": null,
+      "revision": null,
+      "worktree_status": null,
+      "subsystems": [],
+      "test_commands": [],
+      "deployment_surfaces": []
+    },
+    "dependencies": [],
+    "fast_local_loop": null,
+    "milestones": [],
+    "cut_line": [],
+    "open_decisions": []
+  },
+  "history": [
+    {
+      "date": "2026-12-18",
+      "change": "Captured initial dictation. Awaiting one voiceover round before shaping."
+    }
+  ],
+  "closure": null
+}
