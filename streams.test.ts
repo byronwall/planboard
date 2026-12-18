@@ -336,6 +336,9 @@ test("reply controls are opt-in, the stale reason has its own line and sent surv
   const s = { ...buildStreams({ active: [], completed: [thread], issues: [] }).streams[0], stale: { reason: "CI finished green" } };
   const controls = (row: unknown) => streamDetail(row).match(/<button [^>]*data-needs-reply[^>]*>/g) || [];
   assert.equal(controls(s).length, 5);
+  const reportOnly = streamDetail({ ...s, question: undefined });
+  assert.match(reportOnly, /data-needs-reply="comment"[\s\S]*<\/header>/);
+  assert.doesNotMatch(reportOnly, /class="nv-actions"/);
   assert.ok(controls(s).every(button => button.includes("disabled") && button.includes("data-tip")));
   assert.match(streamDetail(s), /<\/div><span class="nv-stale"[^>]+CI finished green/);
   setConfig({ streams: { deliver: "note" } });
@@ -516,6 +519,10 @@ test("status topics use the subject, steps follow dependencies and a draft can b
   thread.title = "🙋 decide · TASK-0101 gate passed";
   assert.deepEqual(s.steps.map(step => step.status), ["done", "current", "next"]);
   assert.match(streamDetail(s), /How we got here[\s\S]+aria-current="step"[\s\S]+notify.md/);
+  assert.deepEqual(s.steps[2].deps, ["W2"]);
+  const branch = streamDetail({ ...s, steps: [...s.steps, { id: "W4", title: "Audit flag", deps: ["W2"], status: "next", files: [] }] });
+  assert.equal(branch.match(/class="nv-edge/g)?.length, 2);
+  assert.equal(branch.match(/After W2</g)?.length, 2);
   const [draft] = standaloneDrafts(context.drafts, [], asked, documents);
   for (const render of [streamRow, streamDetail]) assert.match(render(draft), /Support[\s\S]*Workspace invites[\s\S]*W2 Notify pilot[\s\S]*W3 Enable flag/);
   assert.match(streamDetail(draft), /data-outbound-action="approve"/);
@@ -539,6 +546,7 @@ test("a PR title from metadata is eligible, a GitHub issue and unknown or ambigu
   assert.doesNotMatch(streamRow({ ...s, question: undefined, recap: "Check #903 ![missing](missing.png)" }), /<img |github\.com\/acme\/atlas\/pull\/903/);
   assert.deepEqual(s.keys.map(k => k.id), ["acme/orbit#901"]);
   assert.deepEqual(s.steps.map(step => step.id), ["Issue", "PR", "CI", "Review", "Merge"]);
+  assert.deepEqual(s.steps.map(step => step.deps), [[], ["Issue"], ["PR"], ["CI"], ["Review"]]);
   setConfig({});
 });
 

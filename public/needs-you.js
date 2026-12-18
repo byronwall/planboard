@@ -161,23 +161,51 @@ function plans(s) {
 function header(s, middle, bottom) {
   const title = esc(s.name || s.title);
   const thread = s.number ? s.review : !s.outbound && s;
+  const comment = thread && !s.number ? replyButton(s, "comment", "Comment", "is-quiet", "pen-line", "R") : "";
   const open = !thread ? "" : thread.url ? `<a class="nv-btn is-quiet" data-external data-thread-open href="${esc(thread.url)}">${g("external-link")}Open thread<kbd>O</kbd></a>` :
     '<button class="nv-btn is-quiet" disabled data-tip="Opens in Claude Desktop after the terminal session exits">Open thread<kbd>O</kbd></button>';
-  return `<header class="nv-detail-head"><div class="nv-line"><h2 data-tip="${title}">${title}</h2>${open}</div>
+  return `<header class="nv-detail-head"><div class="nv-line"><h2 data-tip="${title}">${title}</h2>${comment}${open}</div>
     <div class="nv-line">${middle}</div><div class="nv-line">${s.status ? `<span class="nv-by">${esc(s.status)}</span>` : ""}${bottom}${plans(s.review || s)}${age(s, true)}</div>${staleMark(s)}</header>`;
+}
+
+// Each connector spans grid rows up to (but excluding) its destination. The
+// same offset at both ends keeps arrows aligned when titles or files wrap.
+function stepLinks(steps) {
+  const rows = new Map(steps.map((step, i) => [step.id, i]));
+  const links = [];
+  for (const [to, step] of steps.entries()) {
+    for (const dep of step.deps || []) {
+      const from = rows.get(dep);
+      if (from == null || from === to) continue;
+      const start = Math.min(from, to), end = Math.max(from, to);
+      let lane = 0;
+      while (links.some(l => l.lane === lane && l.start < end && start < l.end && l.from !== from)) lane++;
+      links.push({ start, end, from, to, lane });
+    }
+  }
+  return links;
 }
 
 function workflow(s) {
   if (!s.steps?.length) return "";
   const current = s.steps.findIndex(step => step.status === "current");
   const start = Math.max(0, Math.min(current - 3, s.steps.length - 8));
-  const shown = expandedSteps.has(s.id) ? s.steps : s.steps.slice(start, start + 8);
-  const more = s.steps.length - shown.length;
-  return `<div class="nv-subhead"><h3 class="nv-label">How we got here</h3>${more ? `<button class="nv-more" data-nv-steps>+${more} steps</button>` : ""}</div>
-    <ol class="nv-steps">${shown.map(step => `<li class="is-${step.status}"${step.status === "current" ? ' aria-current="step"' : ""}>
-      <b>${step.status === "done" ? g("check") : ""}${esc(step.id)} · ${esc(step.status)}</b>
-      <span data-tip="${esc(step.title)}">${esc(step.title)}</span>
-      ${step.files.map(path => `<button class="nv-more" data-tip="${esc(path)}" data-task-peek="${esc(path)}">${g("file-text")}${esc(path.split("/").pop())}</button>`).join("")}</li>`).join("")}</ol>`;
+  const expanded = expandedSteps.has(s.id);
+  const shown = expanded ? s.steps : s.steps.slice(start, start + 8);
+  const links = stepLinks(shown);
+  const lanes = Math.max(-1, ...links.map(l => l.lane)) + 1;
+  const toggle = s.steps.length > 8 ? `<button class="nv-more" data-nv-steps aria-expanded="${expanded}">${expanded ? "Show fewer" : "Show all " + s.steps.length + " steps"}</button>` : "";
+  return `<div class="nv-subhead"><h3 class="nv-label">How we got here</h3>${toggle}</div>
+    <div class="nv-steps" role="list" style="--lanes:${lanes}">
+    ${links.map(({ start, end, from, to, lane }) => `<i aria-hidden="true" class="nv-edge${from > to ? " is-up" : ""}${shown[from].status === "current" || shown[to].status === "current" ? " is-focus" : ""}" style="grid-row:${start + 1}/${end + 1};--lane:${lane}"></i>`).join("")}
+    ${shown.map((step, i) => {
+      const after = step.deps?.length ? "After " + step.deps.join(", ") : "";
+      const files = step.files.map(path => `<button class="nv-more" data-tip="${esc(path)}" data-task-peek="${esc(path)}">${g("file-text")}${esc(path.split("/").pop())}</button>`).join("");
+      return `<div role="listitem" class="nv-step is-${step.status}" style="grid-row:${i + 1}"${step.status === "current" ? ' aria-current="step"' : ""}>
+        <b>${esc(step.id)}</b><span class="nv-phase">${esc(step.status)}</span>
+        <div><span class="nv-step-title" data-tip="${esc(step.title)}">${esc(plainInline(step.title))}</span>${files}</div>
+        ${after ? `<span class="nv-after">${esc(after)}</span>` : ""}</div>`;
+    }).join("")}</div>`;
 }
 
 const reviewState = s => s.state === "running" ? "Review running" : "Review stopped";
@@ -242,9 +270,7 @@ export function streamDetail(s) {
     : "";
   return header(s, keys(s), (running ? "" : origin) + kids(s)) + `<div class="nv-body">
     ${running ? "" : question(s.question)}
-    <div class="nv-actions">${replies}
-      ${s.question ? replyButton(s, "explain", "Explain more", "is-quiet", "message-square", "E") : ""}
-      ${replyButton(s, "comment", "Comment", "is-quiet", "pen-line", "R")}</div>
+    ${s.question ? `<div class="nv-actions">${replies}${replyButton(s, "explain", "Explain more", "is-quiet", "message-square", "E")}</div>` : ""}
     ${status ? `<div class="nv-status is-sent">${status}</div>` : ""}
     ${(s.suggestions || []).map(text => `<div class="nv-line nv-suggestion">
       ${g("arrow-right")}<span>Suggested next: <b>${esc(text)}</b> · Up next note</span>
@@ -691,7 +717,7 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
       if (trigger) return trigger.click();
       return window.open(/\.draft$/i.test(path) ? diagramHref(path) : assetHref(path), "_blank", "noreferrer");
     }
-    if ("nvSteps" in attrs) { expandedSteps.add(s.id); return select(s); }
+    if ("nvSteps" in attrs) { if (expandedSteps.has(s.id)) expandedSteps.delete(s.id); else expandedSteps.add(s.id); return select(s); }
     if ("needsMore" in attrs) { expanded.add(s.review?.id || s.id); return select(s); }
     if (attrs.needsReply && !el.disabled) {
       const kind = attrs.needsReply;

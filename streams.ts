@@ -350,14 +350,14 @@ function workflow(task: Task | undefined, files: Map<string, string[]>, pr?: Pr)
       || steps.find(step => step.status === "waiting") || steps.find(step => step.ready) || steps.find(step => step.status === "open");
     return steps.map(step => ({
       id: step.id, title: step.title, status: step.status === "completed" ? "done" : step === current ? "current" : step.status === "active" ? "active" : step.status === "deferred" ? "deferred" : "next",
-      files: files.get(task.id + " " + step.id) || [],
+      deps: step.deps || [], files: files.get(task.id + " " + step.id) || [],
     }));
   }
   if (!pr) return [];
   const merged = pr.state === "MERGED", approved = pr.reviewDecision === "APPROVED";
   const at = merged ? 5 : pr.draft ? 1 : pr.ci && pr.ci !== "SUCCESS" ? 2 : approved ? 4 : 3;
-  return ["Issue", "PR", "CI", "Review", "Merge"].map((id, i) => ({
-    id, title: [pr.title.match(/\b[A-Z][A-Z0-9]*-\d+\b/)?.[0] || "No issue", "#" + pr.number, words(pr.ci, "No checks"), words(pr.reviewDecision, "No review"), words(pr.state, "Open")][i],
+  return ["Issue", "PR", "CI", "Review", "Merge"].map((id, i, stages) => ({
+    id, deps: i ? [stages[i - 1]] : [], title: [pr.title.match(/\b[A-Z][A-Z0-9]*-\d+\b/)?.[0] || "No issue", "#" + pr.number, words(pr.ci, "No checks"), words(pr.reviewDecision, "No review"), words(pr.state, "Open")][i],
     status: i === at ? "current" : i === 0 && !/\b[A-Z][A-Z0-9]*-\d+\b/.test(pr.title) || i === 2 && !pr.ci ? "unknown" : i < at ? "done" : "next", files: [],
   }));
 }

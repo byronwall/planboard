@@ -4810,12 +4810,16 @@ button.strip-card-row:focus-visible, .strip-card-close:focus-visible { outline: 
 /* Keep the same header footprint across sessions, requests and refreshes. */
 .nv-pane { container: detail / inline-size; overflow-wrap: anywhere; }
 .nv-detail-head { position: sticky; top: 0; z-index: 2; background: var(--paper); border-bottom: 1px solid var(--line); display: grid; grid-template-columns: minmax(0, 1fr); grid-auto-rows: minmax(24px, auto); padding: 8px 14px; }
-.nv-detail-head h2 { margin: 0; font-size: 1.05rem; letter-spacing: -.015em; line-height: 1.2; }
+.nv-detail-head h2 { margin: 0 auto 0 0; min-width: 0; font-size: 1.05rem; letter-spacing: -.015em; line-height: 1.2; }
 .nv-detail-head .nv-line { gap: 10px; }
 .nv-detail-head .nv-line:not(:first-child) { flex-wrap: wrap; row-gap: 0; }
 .nv-detail-head .nv-keys { flex-wrap: wrap; gap: 0 12px; }
 .nv-detail-head .nv-key > span { max-width: clamp(9ch, 20cqw, 29ch); }
-.nv-detail-head [data-thread-open] { margin-left: auto; flex: none; }
+.nv-detail-head .nv-btn { flex: none; }
+@container detail (max-width: 530px) {
+  .nv-detail-head .nv-line:first-child { flex-wrap: wrap; }
+  .nv-detail-head h2 { flex-basis: 100%; }
+}
 .nv-detail-head .nv-more { display: inline-flex; align-items: center; gap: 4px; }
 .nv-detail-head .nv-line:last-of-type { font-size: .76rem; }
 .nv-detail-head .nv-from a { line-height: 24px; }
@@ -4954,12 +4958,27 @@ button.strip-card-row:focus-visible, .strip-card-close:focus-visible { outline: 
 .nv-content .doc-peek-text { margin: 0; padding: 0; }
 .nv-content > .markdown-image-trigger, .nv-content > .markdown-image-trigger img { width: 100%; max-height: none; }
 .nv-inline .nv-content, .nv-inline > header { padding: 0; }
-.nv-steps { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(94px, 100%), 1fr)); gap: 8px; list-style: none; padding: 0; margin: 0; }
-.nv-steps li { min-width: 0; display: flex; flex-direction: column; align-items: start; gap: 3px; color: var(--muted); font-size: .74rem; line-height: 1.35; }
-.nv-steps li > span { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
-.nv-steps b { display: flex; align-items: center; gap: 3px; font-weight: 600; }
-.nv-steps .is-current { color: var(--action-ink); background: var(--selected); border-radius: 5px; padding: 3px 5px; margin: -3px 0; }
-.nv-steps .is-done b { color: var(--nv-run); }
+.nv-steps { display: grid; position: relative; grid-template-columns: minmax(0, 1fr); --pitch: min(10px, calc(18cqw / max(1, var(--lanes)))); padding-left: calc(var(--lanes) * var(--pitch) + 14px); }
+.nv-step { position: relative; grid-column: 1; display: grid; grid-template-columns: 5ch 7ch minmax(0, 1fr) auto; align-items: start; gap: 0 8px; padding: 6px 8px; color: var(--body-ink); font-size: .78rem; line-height: 18px; }
+.nv-step::before { content: ""; position: absolute; top: 11px; left: -9px; width: 8px; height: 8px; border-radius: 50%; background: var(--line-strong); }
+.nv-step-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.nv-phase, .nv-after { font-size: .74rem; color: var(--muted); }
+.nv-after { max-width: 15ch; }
+.nv-step.is-current { background: var(--selected); border-radius: 5px; color: var(--action-ink); }
+.nv-step.is-current .nv-phase { color: inherit; font-weight: 600; }
+.nv-step.is-current::before, .nv-step.is-active::before { background: var(--action); }
+.nv-step.is-done::before { background: var(--nv-run); }
+.nv-step.is-done :is(b, .nv-phase) { color: var(--nv-run); }
+.nv-edge { position: absolute; grid-column: 1; top: 18px; bottom: -12px; right: calc(100% + 10px); width: calc((1 + var(--lane)) * var(--pitch)); color: var(--muted); border: 1px solid; border-right: 0; border-radius: 5px 0 0 5px; }
+.nv-edge.is-focus { color: var(--action); z-index: 1; }
+.nv-edge::after { content: ""; position: absolute; right: 0; bottom: -3px; width: 5px; height: 5px; border: solid currentColor; border-width: 1px 1px 0 0; transform: rotate(45deg); }
+.nv-edge.is-up { top: 12px; bottom: -18px; }
+.nv-edge.is-up::after { top: -3px; }
+@container detail (max-width: 530px) {
+  .nv-step { grid-template-columns: 5ch 7ch 1fr; gap: 0 4px; }
+  .nv-step > div { grid-column: 1 / -1; grid-row: 2; }
+  .nv-after { grid-column: 3; grid-row: 1; max-width: none; }
+}
 .nv-steps .nv-more { font-size: .72rem; background: var(--hover-field); max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .nv-steps .nv-more svg { vertical-align: middle; margin-right: 2px; }
 .nv-message { display: grid; grid-template-columns: 52px minmax(0, 1fr); gap: 6px; align-items: baseline; font-size: .78rem; color: var(--muted); }
