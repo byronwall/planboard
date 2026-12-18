@@ -989,6 +989,8 @@ button.task-list-id:hover { text-decoration: underline; }
 @media (hover: hover) { .note-pop-icon:hover, .note-pop-send:hover { background: var(--quiet-field); color: var(--ink); } .note-pop-save:hover { background: var(--action-deep); } }
 .note-pop-icon:active, .note-pop-send:active, .note-pop-save:active { scale: .97; }
 .note-pop-icon:disabled, .note-pop-send:disabled, .note-pop-save:disabled { opacity: .45; cursor: not-allowed; scale: 1; }
+.note-pop[aria-busy=true] :is(textarea, .note-pop-hint, .note-pop-icon, .note-pop-send) { display: none; }
+.note-pop[aria-busy=true] .note-pop-save:disabled { opacity: 1; background: var(--selected); color: var(--action-ink); cursor: progress; }
 .note-pop-icon:focus-visible, .note-pop-send:focus-visible, .note-pop-save:focus-visible { outline: 2px solid rgba(49, 87, 213, .4); outline-offset: 2px; }
 .step-notes { margin: 0 0 10px; }
 .step-notes h5 { margin: 0 0 4px; font-size: .74rem; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }

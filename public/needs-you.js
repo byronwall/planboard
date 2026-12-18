@@ -24,15 +24,17 @@ const plural = (n, noun) => n === 1 ? noun : noun + "s";
 
 const replyTip = "Replies will be available with delivery. Open the thread to reply now.";
 const expanded = new Set(), expandedSteps = new Set();
-const sending = new Set();
+const sending = new Map();
+const replyLabel = sent => (sent.pending ? "Queuing: " : "Sent: ") + sent.label;
 
 function replyButton(s, kind, label, style, icon = "", key = "", value = label) {
   const selected = s.sent?.kind === kind && (kind !== "button" || s.sent.label === value);
   const off = config().streams.deliver !== "note";
   const tip = kind === "refresh" ? "Refresh will be available with delivery." : replyTip;
   const disabled = off || s.sent || sending.has(s.id);
+  const busy = selected && s.sent.pending;
   return `<button class="nv-btn ${style}${selected ? " is-sent" : ""}" data-needs-reply="${kind}" data-reply-key="${key}"${value !== label ? ` data-reply-text="${esc(value)}"` : ""}
-    ${disabled ? "disabled" : ""}${off ? ` data-tip="${tip}"` : ""}>${icon ? g(selected ? "check" : icon) : ""}<span>${esc(label)}</span>${key ? `<kbd>${key}</kbd>` : ""}</button>`;
+    ${disabled ? "disabled" : ""}${off ? ` data-tip="${tip}"` : ""}>${busy ? g("clock") : icon ? g(selected ? "check" : icon) : ""}<span>${busy ? "Queuing…" : esc(label)}</span>${key && !busy ? `<kbd>${key}</kbd>` : ""}</button>`;
 }
 
 function staleMark(s, short = false) {
@@ -83,6 +85,7 @@ function age(s, detail = false) {
   if (!at) return "";
   const m = Math.max(0, Math.round((Date.now() - at) / 60000));
   const span = m < 60 ? m + "m" : m < 1440 ? Math.round(m / 60) + "h" : Math.round(m / 1440) + "d";
+  if (s.sent?.pending) return "";
   const label = s.state === "queued" ? "replied" : s.outbound ? "updated" : s.number ? (s.estimated ? "updated" : "requested") : s.question ? "asked" : "stopped";
   return `<span class="nv-age" data-tip="${esc(formatDateTime(at, "en-US", { dateStyle: "medium", timeStyle: "short" }))}">${!detail ? span : s.state === "running" ? "running " + span : label + " " + span + " ago"}</span>`;
 }
@@ -137,13 +140,13 @@ export function streamRow(s) {
   const running = s.state === "running";
   const fields = s.outbound?.fields;
   const mark = fields ? outboundIcon(fields.outbound) || g("arrow-up-right")
-    : s.sent ? g("check") : s.number ? g("git-pull-request") : running ? g("loader-circle") : s.question ? g("circle-help") : '<i class="nv-newdot"></i>';
+    : s.sent ? g(s.sent.pending ? "clock" : "check") : s.number ? g("git-pull-request") : running ? g("loader-circle") : s.question ? g("circle-help") : '<i class="nv-newdot"></i>';
   const meta = fields ? `<span class="nv-by">${esc(outboundKindLabel(fields.outbound))} · ${draftAction(fields)}</span>` + keys(s, true)
     : s.number ? facts(s) : lineage(s) + kids(s) + keys(s, true) + artifactCount(s);
   const parts = s.question?.parts;
   const summary = running ? esc(s.doing || "Running") : s.outbound ? esc(plainInline(s.recap)) + draftReason(s.context, true) : s.number ? (s.review && !s.reviewDraft ? esc(reviewState(s.review) + " · " + progress(s.review)) : why(s)) : parts ? `${esc(parts.choice)} <span>· ${esc(parts.recommendation)}</span>`
     : s.question ? esc(s.question.ask) : s.suggestions?.length ? esc(s.suggestions[0]) : esc(plainInline(s.recap || s.closing.split("\n")[0]));
-  const sent = s.sent ? `<span class="nv-sent-row" data-tip="Sent: ${esc(s.sent.label)}">Sent: ${esc(s.sent.label)}</span>` : "";
+  const sent = s.sent ? `<span class="nv-sent-row" data-tip="${esc(replyLabel(s.sent))}">${esc(replyLabel(s.sent))}</span>` : "";
   const title = s.name || s.title;
   return `<tr class="code-row" data-stream="${esc(s.id)}" tabindex="-1"><td>
     <div class="nv-line"><span class="nv-mark is-${s.sent ? "new" : s.state}" data-tip="${esc(s.title)}">${mark}</span><span class="nv-name" title="${esc(title)}">${esc(title)}</span>
@@ -349,12 +352,12 @@ export function streamDetail(s) {
     : lineage(s) || (s.from?.hidden ? `<span class="nv-by">started by ${esc(s.from.name)}</span>` : "");
   const replies = (s.question?.actions || []).map((action, i) =>
     replyButton(s, "button", action, action === s.suggested ? "is-pick" : "is-secondary", "", i < 9 ? String(i + 1) : "")).join("");
-  const status = s.sent ? `${g("check")}<span data-tip="Sent: ${esc(s.sent.label)}"><b>Sent: ${esc(s.sent.label)}</b> · ${running ? "agent running" : "waiting on agent"} · updates at the next stop</span>`
+  const status = s.sent?.pending ? `${g("clock")}<span><b>${esc(replyLabel(s.sent))}</b></span>` : s.sent ? `${g("check")}<span data-tip="${esc(replyLabel(s.sent))}"><b>${esc(replyLabel(s.sent))}</b> · ${running ? "agent running" : "waiting on agent"} · updates at the next stop</span>`
     : "";
   return header(s, keys(s), (running ? "" : origin) + kids(s)) + `<div class="nv-body">
     ${running ? "" : question(s.question)}
     ${s.question ? `<div class="nv-actions">${replies}${replyButton(s, "explain", "Explain more", "is-quiet", "message-square", "E")}</div>` : ""}
-    ${status ? `<div class="nv-status is-sent">${status}</div>` : ""}
+    ${status ? `<div class="nv-status is-sent" role="status">${status}</div>` : ""}
     ${(s.suggestions || []).map(text => `<div class="nv-line nv-suggestion">
       ${g("arrow-right")}<span>Suggested next: <b>${esc(text)}</b> · Up next note</span>
       ${replyButton(s, "button", "Start", "is-secondary", "play", "", text)}</div>`).join("")}
@@ -446,13 +449,13 @@ function saveSends() {
   try { localStorage.setItem("needs-sent", JSON.stringify(sends)); } catch {}
 }
 
-function pendingReply(s, replies) {
-  const sent = replies[s.id];
+function pendingReply(s, replies, inFlight = sending) {
+  const sent = inFlight.get(s.id) || replies[s.id];
   return sent && s.stoppedAt > sent.at ? undefined : sent;
 }
 
-export function withSent(s, replies) {
-  const sent = pendingReply(s, replies);
+export function withSent(s, replies, inFlight = sending) {
+  const sent = pendingReply(s, replies, inFlight);
   if (!sent && replies[s.id]) delete replies[s.id];
   const state = sent && s.state !== "running" ? "queued" : s.state === "stopped" ? "new" : s.state;
   return { ...s, state, sent };
@@ -682,9 +685,10 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
       const n = section === "all" || key === section ? counts[key] : 0;
       return `<b>${n}</b>${noun ? " " + plural(n, noun) : ""}`;
     };
+    const queued = sending.size ? ` · <b>${sending.size}</b> queuing…` : "";
     const cutoff = Math.min(since, ...rows.filter(s => s.state === "new" && s.stoppedAt).map(time));
     const clock = formatDateTime(cutoff, "en-US", { ...(localTodayKey(new Date(cutoff)) !== localTodayKey() && { month: "short", day: "numeric" }), hour: "numeric", minute: "2-digit" });
-    root.querySelector(".nv-sub").innerHTML = `${count("waiting")} waiting on you · ${count("queued")} waiting on agent · ${count("others", "review")} from others · ${count("new")} new since ${clock} · ${count("running")} running`;
+    root.querySelector(".nv-sub").innerHTML = `${count("waiting")} waiting on you · ${count("queued")} waiting on agent · ${count("others", "review")} from others · ${count("new")} new since ${clock} · ${count("running")} running${queued}`;
     const note = root.querySelector(".nv-orch");
     const started = items.filter(s => s.from?.hidden).length;
     note.textContent = data.hidden.length ? `${data.hidden.join(", ")} hidden · showing the ${started} ${plural(started, "stream")} they started` : "";
@@ -704,9 +708,14 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
 
   async function reply(s, kind, label, text) {
     if (sending.has(s.id) || sends[s.id]) throw new Error("A reply is already queued.");
-    sending.add(s.id);
-    const at = Date.now();
-    if (view.item?.id === s.id) for (const button of pane.querySelectorAll("[data-needs-reply]")) button.disabled = true;
+    const entry = { at: Date.now(), kind, label };
+    // Never persist a provisional reply, even when another request finishes first.
+    sending.set(s.id, { ...entry, pending: true });
+    const restore = selected === s.id;
+    draw(true);
+    const fallback = selected;
+    const originalSection = section;
+    const query = filter.value;
     try {
       const response = await fetch(`/api/streams/${encodeURIComponent(s.id)}/reply`, {
         method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind, text }),
@@ -714,13 +723,14 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Could not send reply.");
       if (result.dryRun) return notify("Dry run. No reply saved.");
-      sends[s.id] = { at, kind, label };
+      sends[s.id] = entry;
       saveSends();
       notify(`Queued in Up next for ${s.name}.`);
     } finally {
       sending.delete(s.id);
-      view.detail = null;
-      draw(true);
+      if (!sends[s.id] && restore && selected === fallback && section === originalSection && filter.value === query) selected = s.id;
+      if (page?.root.isConnected) page.draw(true);
+      else updateCounts();
     }
   }
 
@@ -753,13 +763,16 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
     if (event.key !== "Enter" || event.shiftKey) return;
     event.preventDefault();
     if (!work.value.trim()) return;
+    const prompt = work.value;
     work.readOnly = true;
+    work.value = "Saving new work…";
     try {
-      await saveUpNextNote({ title: work.value.trim().split("\n")[0], prompt: work.value, newWork: true });
+      await saveUpNextNote({ title: prompt.trim().split("\n")[0], prompt, newWork: true });
       work.value = "";
       work.blur();
       notify("Saved new work in Up next.");
     } catch (error) {
+      work.value = prompt;
       notify(error.message, true);
     } finally {
       work.readOnly = false;
@@ -782,8 +795,14 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
     if ("report" in attrs) return read(reading === "report" ? "" : "report");
     if (attrs.needsDraft) return peek(attrs.needsDraft);
     if (attrs.nvPlan) return openPlan(attrs.nvPlan);
-    if (attrs.nvFile) return post("open", { kind: "vscode", file: true, path: attrs.nvFile })
-      .then(result => notify(result.dryRun ? "Dry run. No file opened." : "Opened in editor.")).catch(error => notify(error.message, true));
+    if (attrs.nvFile) {
+      el.disabled = true;
+      const content = el.innerHTML;
+      el.textContent = "Opening…";
+      return post("open", { kind: "vscode", file: true, path: attrs.nvFile })
+      .then(result => notify(result.dryRun ? "Dry run. No file opened." : "Opened in editor.")).catch(error => notify(error.message, true))
+        .finally(() => { el.disabled = false; el.innerHTML = content; });
+    }
     if ("confirmRemove" in attrs) {
       el.disabled = true;
       el.textContent = "Removing…";
@@ -819,7 +838,7 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
         placeholder: "Write a reply", notify, save: text => reply(s, kind, text, text),
       });
       const label = attrs.replyText ?? el.querySelector("span").textContent;
-      return reply(s, kind, label, kind === "button" ? label : s.question.ask).catch(error => notify(error.message, true));
+      return reply(s, kind, label, kind === "button" ? label : s.question?.ask || s.recap || s.name).catch(error => notify(error.message, true));
     }
     if (attrs.nvCopy) return navigator.clipboard.writeText(attrs.nvCopy).then(() => {
       el.innerHTML = g("check");

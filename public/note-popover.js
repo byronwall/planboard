@@ -22,6 +22,7 @@ export function openNotePopover(anchor, options) {
   pop ||= install();
   current = { ...options, anchor };
   const { heading, detail = "", placeholder = "Add a comment for the agent (optional)", required = false, send } = options;
+  pop.removeAttribute("aria-busy");
   pop.innerHTML = `<header><b>${escapeHtml(heading)}</b>${detail ? `<span title="${escapeHtml(detail)}">${escapeHtml(detail)}</span>` : ""}</header>
     <textarea name="comment" rows="2" aria-label="${escapeHtml(heading)}" placeholder="${escapeHtml(placeholder)}"${required ? " required" : ""}></textarea>
     <footer><span class="note-pop-hint" data-note-hint>${hintText()}</span>
@@ -83,6 +84,10 @@ async function act(kind, button) {
     } catch (error) { hint(error.message); }
     return;
   }
+  if (options.anchor.closest(".nv-page")) {
+    pop.setAttribute("aria-busy", "true");
+    pop.querySelector(".note-pop-save").textContent = options.reply ? "Queuing…" : kind === "send" ? "Opening…" : "Saving…";
+  }
   textarea.readOnly = true;
   for (const control of pop.querySelectorAll("footer button")) control.disabled = true;
   try {
@@ -90,7 +95,10 @@ async function act(kind, button) {
     if (current === options) closeNotePopover(); // a save that finishes after the popover was reopened leaves it be
   } catch (error) {
     if (current !== options) return;
+    pop.removeAttribute("aria-busy");
+    pop.querySelector(".note-pop-save").textContent = options.reply ? "Send" : "Save note";
     textarea.readOnly = false;
+    textarea.focus();
     for (const control of pop.querySelectorAll("footer button")) control.disabled = false;
     hint(error.message);
   }
