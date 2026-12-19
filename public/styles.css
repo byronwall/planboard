@@ -4097,7 +4097,7 @@ div.step-row { cursor: pointer; }
 .setup .code-controls .code-muted b { color: var(--body-ink); font-weight: 600; }
 .setup .code-controls .code-muted code { font-size: .72rem; }
 .setup .code-tabs .code-count.is-zero { opacity: .5; }
-.setup-count-bad { color: var(--danger); font-weight: 650; }
+.setup .code-tabs button:not([aria-pressed="true"]) .setup-count-bad { color: var(--danger); font-weight: 650; }
 .code-icon-button.setup-recheck.is-spinning .code-icon { animation: code-spin 900ms linear infinite; }
 
 .setup-start { display: grid; gap: 2px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--paper); padding: 10px 14px 8px; }

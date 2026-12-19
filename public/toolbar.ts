@@ -8,8 +8,8 @@ export function segments(label: string, attr: string, current: string, options: 
     `<button type="button" ${attr}="${escapeHtml(id)}" aria-pressed="${current === id}">${body}</button>`).join("")}</div>`;
 }
 
-export function filterField(attr: string, label: string, value: string) {
-  return `<label class="code-filter">${glyph("search")}<input type="search" ${attr} aria-label="${escapeHtml(label)}" placeholder="Filter  (F)" value="${escapeHtml(value)}" spellcheck="false" autocomplete="off"></label>`;
+export function filterField(attr: string, label: string, value: string, placeholder = "Filter  (F)") {
+  return `<label class="code-filter">${glyph("search")}<input type="search" ${attr} aria-label="${escapeHtml(label)}" placeholder="${escapeHtml(placeholder)}" value="${escapeHtml(value)}" spellcheck="false" autocomplete="off"></label>`;
 }
 
 // Reserve the largest possible count so a filter doesn't shift the next control.
