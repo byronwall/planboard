@@ -277,3 +277,16 @@ export function globalKeys() {
 export function keyFor(view, id) {
   return PAGE_SHORTCUTS[view]?.keys.find((entry) => entry.id === id)?.keys[0] || "";
 }
+
+const apple = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform);
+export const altKey = apple ? "⌥" : "Alt";
+export const modKey = apple ? "⌘" : "Ctrl";
+
+// The keys that reach the page from inside any overlay: ⌘K (search), ⌘D (favorite what's open), a bare H
+// (Recently viewed) and ? (the shortcut guide, with this overlay's keys first).
+export function isSummonKey(event) {
+  const key = event.key.toLowerCase();
+  if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) return key === "k" || key === "d";
+  if (event.altKey || event.target.closest?.("input, textarea, select, [contenteditable]:not([contenteditable='false'])")) return false;
+  return key === "?" || (key === "h" && !event.shiftKey);
+}

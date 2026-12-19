@@ -12,8 +12,11 @@ import "./code-highlight.js";
 import "./keycaps.js";
 import { selecting, whenNotSelecting } from "./selection-hold.js";
 import { assetHref, delimitedTable, diagramHref, documentHref, refreshAssetImages, escapeHtml, inlineMarkdown, isSlackLink, markdownOutline, relativeDate, renderChatLinks, renderMarkdown as renderMarkdownSource, renderUpdates, SERVICE_ICONS, sessionKey } from "./markdown.js";
-import { GLOBAL_SHORTCUTS, OVERLAY_SHORTCUTS, PAGE_SHORTCUTS, keyName, overlayFor, pageClaim } from "./shortcuts.js";
-import { TABS as CODE_TABS, connectPlanning, setPeople, ago, copyPrompt, cachedPrIndex, commitLinkMatch, diffSize, hideTip, icon, showTip, modKey, installCommitCards, codeChatItem, prChatItem, loadPrIndex, openCommit, openPrOverlay, openWorktreeOverlay, openServers, isSummonKey, prefetchPr, reloadCode, renderCodePage } from "./code.js";
+import { GLOBAL_SHORTCUTS, OVERLAY_SHORTCUTS, PAGE_SHORTCUTS, keyName, overlayFor, pageClaim, isSummonKey, modKey } from "./shortcuts.js";
+import { icon, setPeople } from "./list-ui.js";
+import { copyPrompt, hideTip, onTipPointerOver, showTip } from "./feedback.js";
+import { connectPlanning } from "./planning.js";
+import { TABS as CODE_TABS, cachedPrIndex, commitLinkMatch, diffSize, installCommitCards, codeChatItem, prChatItem, loadPrIndex, openCommit, openPrOverlay, openWorktreeOverlay, openServers, prefetchPr, reloadCode, renderCodePage } from "./code.js";
 import { TABS as ISSUE_TABS, cachedIssues, isMyIssue, issueChatItem, loadIssues, openIssue, renderIssuesPage } from "./issues.js";
 import { needsAttention, needsChatItem, needsOutboundBody, refreshNeeds, renderNeeds, watchNeeds } from "./needs-you.js";
 import { renderChatThreads } from "./chat-threads.js";
@@ -34,7 +37,7 @@ import { MOVE_FILTERS, SORTS, GROUPS, FACETS, facetMenuHtml, presetKinds, attach
 import { TASK_DEFAULT_RANGE as DEFAULT_RANGE, TASK_RANGES, axisOf, blocksHtml, eventBlocks, rangeWindow, rangeWords, stripHtml, taskEvents, taskFileCounts, windowLabels } from "./task-activity.js";
 import { cachedPlans, loadPlans, openPlan, planChatItem, planForLink, planTitle, plansSummary, renderPlansPage, searchPlans, setPlanNotice, setPlanViewer } from "./plans.js";
 import { agentApp, agentName, config, issuesOn, referenceConfig, setConfig, startView } from "./config.js";
-import { addDays, dateKey, localTodayKey, parseDateKey, startOfWeek, formatDateTime, relativeTime } from "./dates.js";
+import { addDays, dateKey, localTodayKey, parseDateKey, startOfWeek, formatDateTime, relativeTime, ago } from "./dates.js";
 import { dailyFile, dateOfPath, isTaskAsset, isTaskFile, taskFile, taskOfPath, taskRelative } from "./layout.js";
 
 // Static shell controls use the same SVGs as the pages they open.
@@ -4793,7 +4796,7 @@ async function loadDiagram(item, { fresh = false } = {}) {
 
 // Hovering a drawn object marks its statement, and hovering a statement marks what it draws.
 // The viewer's controls use the shared hover tip, not native title tooltips.
-elements.imageViewer.addEventListener("pointerover", (event) => { const target = event.target.closest("[data-tip]"); if (target) showTip(target); else hideTip(); });
+elements.imageViewer.addEventListener("pointerover", onTipPointerOver);
 elements.imageViewer.addEventListener("mouseover", (event) => {
   const from = event.target.closest(".image-viewer-diagram [data-id], .draft-line[data-id]");
   for (const marked of elements.imageViewer.querySelectorAll(".is-linked")) marked.classList.remove("is-linked");
@@ -5628,7 +5631,7 @@ function showTableViewer(wrapper, size = "", fill = null) {
   remember({ size: mode, fill: filled });
   dialog.querySelector(".table-viewer-body").focus();
 }
-elements.tableViewer.addEventListener("pointerover", (event) => { const target = event.target.closest("[data-tip]"); if (target) showTip(target); else hideTip(); });
+elements.tableViewer.addEventListener("pointerover", onTipPointerOver);
 elements.tableViewer.addEventListener("close", hideTip);
 elements.tableViewer.addEventListener("close", () => setOverlayParams({ table: "", "table-size": "", "table-fill": "" }));
 // Code blocks copy and download their fenced source verbatim; the file extension follows the fence's language.

@@ -62,7 +62,10 @@ The server is TypeScript run by `node --experimental-strip-types`. There is no `
 | Expanded table: sort, column filters, column resize; overlay size (corner and edge grips, ½ ⅔ Fit Full, Fill width, keys 1–4 and F, `?table=N&table-size=&table-fill=0`) | `public/table-viewer.js`, `public/table-size.js`, `public/column-fit.js` (column widths for a frame width, shared with `table-fit.js`) (opened by `showTableViewer` in `app.js`; `table` entry in `OVERLAYS`) |
 | Document tables: fitted column widths, tall-table scroll frame, its footer (row range, Show all, Expand) and sticky top tab bar (`TABLE_TOOLS` in `markdown.js`) | `public/table-fit.js` (finds every `.markdown-table-scroll` itself through a MutationObserver) |
 | Activity page: documents, issues, open PRs and Slack threads (row helpers and `threadDetail` from `slack-page.js`) in one list with a day strip and an inspector (reuses the Issues sidebar through `issueInspector`) | `public/activity.js` |
-| One avatar per person: GitHub/Linear/Slack/config identities joined into `/api/people`, read by `avatar()` in `code.js` | `people.ts` |
+| One avatar per person: GitHub/Linear/Slack/config identities joined into `/api/people`, read by `avatar()` in `public/list-ui.js` | `people.ts` |
+| Shared list icons, buttons, times, inspector facts and people | `public/list-ui.js` |
+| Tooltips, copy feedback and fade effects | `public/feedback.js` |
+| Document access for Code, Issues and Slack | `public/planning.js` (connected by `app.js`) |
 | Keycaps: every `<kbd>` shares one style (`kbd` rules near the top of `styles.css`); a MutationObserver wraps ⌘ ⌥ ⇧ and arrow glyphs so they draw at full size. Write plain `<kbd>` in markup | `public/keycaps.js` |
 | Syntax colors for Markdown code fences (`.markdown-code`, found by a MutationObserver; highlight.js loaded on the first block) | `public/code-highlight.js` |
 | Keyboard shortcuts: every app-wide key and each page's own keys in one registry; the app-wide handler steps aside for a key the open page claims, the ? guide lists the open page's keys first, and `shortcuts.test.js` fails on a page key that takes an app-wide one without a `shadows` reason. Add or change a key here first | `public/shortcuts.js` (registry), `SHORTCUT_RUNS` and the keydown dispatcher in `public/app.js` |

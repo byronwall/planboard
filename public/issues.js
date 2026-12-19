@@ -2,7 +2,12 @@ import { count, filterField, listToolbar, segments, toolbarKey, updateToolbar } 
 import { escapeHtml, renderMarkdown } from "./markdown.js";
 import { brandMark, glyph } from "./icons.js";
 import { agentApp, agentName as appName, config, escapeRegExp } from "./config.js";
-import { ago, altKey, avatar, planning, planningSection, ciBadge, copied, copyPrompt, fadeIn, heat, hideTip, icon, iconButton, isSummonKey, mentionPatterns, openPrOverlay, openWorktreeOverlay, showTip, sideFacts, sideHead, sideStatus, when } from "./code.js";
+import { avatar, icon, iconButton, sideFacts, sideHead, sideStatus, when } from "./list-ui.js";
+import { copied, copyPrompt, fadeIn, hideTip, onTipPointerOver, showTip } from "./feedback.js";
+import { planning } from "./planning.js";
+import { ago, heat } from "./dates.js";
+import { altKey, isSummonKey } from "./shortcuts.js";
+import { planningSection, ciBadge, mentionPatterns, openPrOverlay, openWorktreeOverlay } from "./code.js";
 import { announceClosed, createOverlay, setOverlayParams } from "./overlay.js";
 import { openNotePopover } from "./note-popover.js";
 import { issueItem } from "./chat-item.js";
@@ -624,7 +629,7 @@ function ensureDialog() {
     if (event.target.closest("[data-issue-reread]")) return rereadIssue(byKey().get(overview.key));
     handleClick(event);
   });
-  dialog.addEventListener("pointerover", (event) => { const target = event.target.closest("[data-tip]"); if (target) showTip(target); else hideTip(); });
+  dialog.addEventListener("pointerover", onTipPointerOver);
   dialog.addEventListener("pointerleave", hideTip);
   dialog.addEventListener("keydown", (event) => {
     if (isSummonKey(event)) return;
