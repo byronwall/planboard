@@ -42,7 +42,7 @@ export const REFERENCE_ROLES = [
   { key: 'resolves', label: 'Resolves', hint: 'the PRs that resolve it' },
 ];
 // A step's `(pr: ref, ref)` tag names the PRs that carry it; they count as `resolves` for the whole task.
-const STEP_PRS = /\s+\(pr:\s*([^)]*)\)/;
+export const STEP_PRS = /[^\S\r\n]+\(pr:([^)\r\n]*)\)/;
 
 export function parseWorkBreakdown(markdown) {
   const nodes = [], stack = [], warnings = [];
