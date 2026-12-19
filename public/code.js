@@ -1,6 +1,6 @@
 import { count, filterField, listToolbar, segments, toolbarKey, updateToolbar } from "./toolbar.js";
 import { documentHref, escapeHtml, plainInline, renderMarkdown, renderMarkdownInRepo, SERVICE_ICONS } from "./markdown.js";
-import { brandMark, glyph, GLYPHS } from "./icons.js";
+import { brandMark, glyph } from "./icons.js";
 import { commitItem, prItem, worktreeItem } from "./chat-item.js";
 import { dateOfPath, isTaskFile, taskFile, taskOfPath } from "./layout.js";
 import { agentApp, agentName as appName, config, escapeRegExp, withNote } from "./config.js";
@@ -12,11 +12,14 @@ import { draftsKeepingMyRequest, hasMyReview, myReview, reviewBackToMe, waitsOnM
 import { keepSavedNotes, post, queuedReviewButton, reviewAsk, reviewMove, startReview } from "./pr-review.js";
 import { openNotePopover } from "./note-popover.js";
 import { announceClosed, createOverlay, setOverlayParams } from "./overlay.js";
+import { avatar, displayName, icon, iconButton, nameHue, sideFacts, sideHead, sideStatus, when } from "./list-ui.js";
+import { copied, copyPrompt, fadeIn, hideTip, onTipPointerOver, showTip } from "./feedback.js";
+import { planning } from "./planning.js";
+import { ago, DAY_MS as DAY, heat } from "./dates.js";
+import { altKey, isSummonKey, modKey } from "./shortcuts.js";
 
 // Code dashboard: tracked repos' worktrees (most recent first), their open PRs, and worktree cleanup.
 export const TABS = { prs: "Pull requests", worktrees: "Worktrees", commits: "Commits", cleanup: "Cleanup" };
-const HOUR = 3_600_000;
-const DAY = 24 * HOUR;
 const ui = {
   tab: "prs", data: null, filter: "", treeScope: "all", treeGroup: "changed", prScope: "all", prState: "open", prSort: "updated", hideDrafts: false, failingOnly: false, readyOnly: false,
   showKeep: false, openDescriptions: new Set(), selected: new Set(), removed: new Set(), removing: null, poll: 0, sel: "", detail: new Map(),
@@ -41,56 +44,6 @@ let host = null;
 
 export const codeTab = (value) => (value in TABS ? value : "prs");
 
-// Names here are the viewer's own (skills in config/viewer.json pick one by `icon`); glyphs come from icons.js.
-const ICONS = {
-  doc: "file-text",
-  calendar: "calendar",
-  search: "search",
-  vscode: "code",
-  terminal: "terminal",
-  folder: "folder",
-  copy: "copy",
-  check: "check",
-  download: "download",
-  expand: "maximize",
-  shrink: "minimize",
-  external: "external-link",
-  session: "sparkles",
-  tokens: "chart-column",
-  shakedown: "zap",
-  "adversarial-pr-review": "crosshair",
-  discuss: "messages-square",
-  "ruthless-simplify": "scissors",
-  refresh: "refresh-cw",
-  trash: "trash-2",
-  comment: "message-square",
-  link: "link",
-  conflict: "triangle-alert",
-  review: "eye",
-  pass: "check",
-  approved: "circle-check",
-  fail: "x",
-  pending: "clock",
-  settings: "settings",
-  local: "folder-git-2",
-  merge: "git-merge",
-  unknown: "circle-help",
-  progress: "circle-dot-dashed",
-  todo: "circle",
-  draft: "pen-line",
-  preview: "globe",
-  diff: "file-diff",
-  play: "play",
-  stop: "square",
-  person: "user",
-  branch: "git-branch",
-  minimize: "minimize",
-  keyboard: "keyboard",
-  more: "ellipsis",
-  plus: "plus",
-};
-const icon = (name) => glyph(ICONS[name] || ICONS.unknown, "code-icon");
-const iconButton = (name, tip, attrs) => `<button type="button" class="code-icon-button" data-tip="${escapeHtml(tip)}" aria-label="${escapeHtml(tip)}" ${attrs}>${icon(name)}</button>`;
 const copyButton = (value, tip) => iconButton("copy", tip, `data-code-copy="${escapeHtml(value)}"`);
 // One-line, width-capped branch name; click copies the full name.
 // Runs the configured `code.prPreview` command for the PR; blank slot keeps columns aligned elsewhere.
@@ -114,16 +67,7 @@ function prEditorButton(pr, tree, keys = false) {
 const branchLabel = (branch, className) => { const cut = className === "code-branch" ? branch.lastIndexOf("/") + 1 : 0; return cut ? `<span><small class="code-branch-prefix">${escapeHtml(branch.slice(0, cut))}</small>${escapeHtml(branch.slice(cut))}</span>` : `<span>${escapeHtml(branch)}</span>`; };
 const branchChip = (branch, className = "code-sub-branch") => `<button type="button" class="${className}" data-code-copy="${escapeHtml(branch)}" data-tip="${escapeHtml(branch)} · click to copy">${className === "code-sub-branch" ? icon("branch") : ""}${branchLabel(branch, className)}</button>`;
 
-export function ago(time) {
-  const minutes = Math.round((Date.now() - new Date(time).getTime()) / 60_000);
-  if (minutes < 60) return `${Math.max(minutes, 0)}m`;
-  if (minutes < 48 * 60) return `${Math.round(minutes / 60)}h`;
-  if (minutes < 60 * 24 * 60) return `${Math.round(minutes / 1440)}d`;
-  return `${Math.round(minutes / 43200)}mo`;
-}
 const bytes = (size) => size < 1024 ? `${size} B` : size < 1048576 ? `${(size / 1024).toFixed(size < 10240 ? 1 : 0)} KB` : size < 1073741824 ? `${(size / 1048576).toFixed(1)} MB` : `${(size / 1073741824).toFixed(1)} GB`;
-const when = (time) => `<time datetime="${new Date(time).toISOString()}" data-tip="${escapeHtml(new Date(time).toLocaleString())}">${ago(time)}</time>`;
-const heat = (time) => { const age = Date.now() - new Date(time).getTime(); return age < 2 * HOUR ? "hot" : age < DAY ? "warm" : age < 7 * DAY ? "week" : "cold"; };
 const shortPath = (path) => path.replace(/^\/Users\/[^/]+\/repos\//, "").replace(/^\/Users\/[^/]+/, "~");
 const repoName = (path) => path.split("/").pop();
 // A worktree's folder in two parts: where it sits (`.claude`, `.codex`, `tmp`, the folder beside the repo) and the one
@@ -215,20 +159,6 @@ function skillButtons(pr, workspace, tree, copy = false) {
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumSignificantDigits: 3 });
 const sizeCount = (pr) => `<span class="code-size" data-tip="+${pr.additions.toLocaleString()} −${pr.deletions.toLocaleString()} lines"><b class="code-add">+${compact.format(pr.additions)}</b><b class="code-del">−${compact.format(pr.deletions)}</b></span>`;
 
-// One mark per person everywhere: the GitHub avatar over initials on a hue of the name, so a missing image still reads.
-const initialsOf = (name) => name.replace(/^app\//, "").split(/[\s._-]+/).filter(Boolean).map((part) => part[0]).join("").slice(0, 2).toUpperCase() || "?";
-// One picture per person everywhere: /api/people joins GitHub logins, emails and names across GitHub, Jira, Linear
-// and Slack (people.ts), so a Jira assignee and a PR author who are the same person get the same avatar.
-let people = new Map();
-const normalName = (name = "") => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[._-]+/g, " ").replace(/\s+/g, " ").trim();
-export const setPeople = (list = []) => { people = new Map(list.flatMap((person) => person.keys.map((key) => [key, person]))); };
-const personFor = (login, name, email) => (login && people.get(`l:${login.replace(/^app\//, "").toLowerCase()}`)) || (email && people.get(`e:${email.toLowerCase()}`)) || (name && people.get(`n:${normalName(name)}`));
-const avatar = (login, name = login, email = "") => {
-  const person = personFor(login, name, email);
-  const src = person?.avatar || (login ? `https://github.com/${encodeURIComponent(login.replace(/^app\//, ""))}.png?size=40` : "");
-  const label = person?.name || name || "?";
-  return `<span class="code-avatar" style="--hue:${branchHue(label)}" aria-hidden="true">${escapeHtml(initialsOf(label))}${src ? `<img src="${escapeHtml(src)}" alt="" loading="lazy" onerror="this.remove()">` : ""}</span>`;
-};
 const REVIEW = { APPROVED: ["approved", "Approved"], CHANGES_REQUESTED: ["changes", "Changes requested"], REVIEW_REQUIRED: ["required", "Needs review"], AGAIN: ["required", "Your review again"] };
 const reviewTag = (pr) => { const [kind, label] = REVIEW[backToMe(pr) ? "AGAIN" : pr.reviewDecision] || ["", ""]; return kind ? `<span class="code-tag code-tag-${kind}">${label}</span>` : ""; };
 // One icon per row for the states that change what to do next, named on hover; an ordinary "needs review" stays blank.
@@ -520,13 +450,7 @@ function prsBody() {
 
 // ---------- stacks layout ----------
 // Open PRs as stacks sorted into lanes by who moves next, like a hand-drawn "what lands this week" diagram.
-// A real name reads better than a handle: the person's name when it has a space, else their longest known full name.
-export const personName = (login) => {
-  if (login === myLogin()) return "you";
-  const person = personFor(login);
-  const full = (person?.keys || []).filter((key) => key.startsWith("n:") && key.includes(" ") && !key.includes("@")).map((key) => key.slice(2)).sort((a, b) => b.length - a.length)[0];
-  return person?.name?.includes(" ") ? person.name : full ? full.replace(/\b\p{L}/gu, (letter) => letter.toUpperCase()) : person?.name || login.replace(/^app\//, "");
-};
+export const personName = (login) => login === myLogin() ? "you" : displayName(login);
 // What a PR needs next, as [tone, text]; the first rule that holds wins. Only fix, merge and mine are colored.
 function nextStep(pr) {
   const parent = stackParent(pr);
@@ -766,17 +690,10 @@ function visibleCommits() {
     .filter((commit) => matches(`${commit.sha} ${commit.subject} ${commit.author} ${commit.branch}`));
 }
 
-// A stable hue per branch name (FNV-1a, spread by the golden angle) so repeated branches read at a glance.
-function branchHue(branch) {
-  let hash = 2166136261;
-  for (const char of branch) hash = Math.imul(hash ^ char.charCodeAt(0), 16777619);
-  return Math.round(((hash >>> 0) * 137.508) % 360);
-}
-
 // Shape × hue gives ~80 distinguishable marks, enough that two of 70 branches rarely look alike.
 const BRANCH_SHAPES = ["circle", "square", "triangle", "diamond", "pentagon", "star", "cross", "diamond"];
 const branchGlyph = (branch) => {
-  const hue = branchHue(branch);
+  const hue = nameHue(branch);
   const index = (hue * 7 + branch.length) % BRANCH_SHAPES.length;
   return `<i class="code-branch-glyph" style="--hue:${hue}">${glyph(BRANCH_SHAPES[index], index === 7 ? "is-outline" : "is-solid")}</i>`;
 };
@@ -1374,7 +1291,7 @@ function ensureDiffDialog() {
     renderDiff();
     if (dataset.diffView) scrollToFile();
   });
-  diffDialog.addEventListener("pointerover", (event) => { const target = event.target.closest("[data-tip]"); if (target) showTip(target); else hideTip(); });
+  diffDialog.addEventListener("pointerover", onTipPointerOver);
   diffDialog.addEventListener("pointerleave", hideTip);
   diffDialog.addEventListener("keydown", (event) => {
     if (isSummonKey(event)) return; // H, ⌘K and ⌘D open Recently viewed, search and favorite above the overlay
@@ -1409,15 +1326,6 @@ function ensureDiffDialog() {
     else return;
     event.preventDefault();
   });
-}
-
-// The keys that reach the page from inside any overlay: ⌘K (search), ⌘D (favorite what's open), a bare H
-// (Recently viewed) and ? (the shortcut guide, with this overlay's keys first).
-export function isSummonKey(event) {
-  const key = event.key.toLowerCase();
-  if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) return key === "k" || key === "d";
-  if (event.altKey || event.target.closest?.("input, textarea, select, [contenteditable]:not([contenteditable='false'])")) return false;
-  return key === "?" || (key === "h" && !event.shiftKey);
 }
 
 function showDiffDialog() {
@@ -1578,16 +1486,8 @@ function stepScope(step) {
 
 const CI_LABELS = { SUCCESS: ["pass", "Checks passing"], FAILURE: ["fail", "Checks failing"], ERROR: ["fail", "Checks errored"], PENDING: ["pending", "Checks running"], EXPECTED: ["pending", "Checks expected"] };
 
-// The overlay's left column opens with one label/value grid: facts first, then a row per set of actions.
-const sideFacts = (rows) => `<dl class="code-side-facts">${rows.filter(([, value]) => value).map(([label, value]) => `<dt>${label}</dt><dd>${value}</dd>`).join("")}</dl>`;
-const sideStatus = (kind, glyph, text, tip = "") => `<span class="code-side-status code-side-${kind}"${tip ? ` data-tip="${escapeHtml(tip)}"` : ""}>${icon(glyph)}${text}</span>`;
-const sideHead = (title, meta = "", tools = "") => `<header class="code-side-head"><h4>${title}${meta ? ` <span>${meta}</span>` : ""}</h4>${tools}</header>`;
 const sideViews = (buttons) => `<nav class="code-diff-scopes code-side-views">${buttons}</nav>`;
 
-// The app shell hands over its document library and how to open a document, for the planning sections of the PR and
-// issue overviews.
-export let planning = { documents: () => [], open: () => {}, peek: () => {} };
-export const connectPlanning = (next) => { planning = next; };
 // ---------- linked planning documents ----------
 // Planning documents that mention a PR or issue, one row per task (its documents ride in its hover card instead of
 // rows of their own) and one per other document. The canonical tasks come first: one whose title names the PR or
@@ -3127,16 +3027,6 @@ function repoBar() {
   return `<h3>Tracked repositories <span class="code-muted">${ui.data.repos.length}</span></h3><p class="code-muted">Worktrees and open PRs come from these checkouts. Stored in <code>${escapeHtml(config().code.reposFile)}</code>.</p><form class="code-repo-add" data-code-add-repo><input name="path" placeholder="~/repos/my-app" autocomplete="off" spellcheck="false" aria-label="Repository path"><button type="submit" class="code-bar-button">Add</button></form><ul class="code-repo-list">${repos || '<li class="code-muted">None yet.</li>'}</ul>`;
 }
 
-const EASE_OUT = "cubic-bezier(0.23, 1, 0.32, 1)";
-const reducedMotion = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
-
-// Fade swapped content in from an already-visible start, so big swaps read as one change instead of a flash.
-function fadeIn(element, duration = 180) {
-  element.animate(reducedMotion()
-    ? [{ opacity: 0.4 }, { opacity: 1 }]
-    : [{ opacity: 0.4, transform: "translateY(3px)" }, { opacity: 1, transform: "none" }], { duration, easing: EASE_OUT });
-}
-
 // Replace a region only when its markup changed; background polls that change nothing touch nothing.
 const lastHtml = new WeakMap();
 function patch(region, html) {
@@ -3397,31 +3287,6 @@ async function copy(button, value) {
   }
 }
 
-// Copy prompt: the server builds the prompt it would have opened the agent with, for pasting into a chat already open.
-// A promised blob keeps the click's clipboard permission while that request runs.
-async function copyPrompt(request, button) {
-  let failure;
-  const prompt = request.then((body) => new Blob([body.prompt], { type: "text/plain" }), (error) => { failure = error; throw error; });
-  try {
-    await navigator.clipboard.write([new ClipboardItem({ "text/plain": prompt })]);
-  } catch (error) {
-    throw failure || error;
-  }
-  if (button) copied(button);
-}
-export const altKey = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌥" : "Alt";
-
-// Confirms a copy in place: the button's icon becomes a check for a moment.
-function copied(button) {
-  button.classList.remove("is-copied");
-  void button.offsetWidth;
-  button.classList.add("is-copied");
-  const svg = button.querySelector(".code-icon");
-  const original = svg?.innerHTML;
-  if (svg) svg.innerHTML = GLYPHS.check;
-  window.setTimeout(() => { button.classList.remove("is-copied"); if (svg) svg.innerHTML = original; }, 1100);
-}
-
 async function removeSelected() {
   const paths = [...ui.selected];
   if (!confirm(`Remove ${paths.length} worktree folders with \`git worktree remove\`?\n\nBranches and commits stay. Git refuses any worktree with uncommitted or untracked changes. Ignored files (node_modules, local config) in those folders are deleted.`)) return;
@@ -3655,53 +3520,10 @@ function handleKey(event) {
   Promise.resolve(actions[key]()).catch((error) => notify(error.message, true));
 }
 
-// One tooltip element on <body>, clamped to the viewport, so tips escape scrolling panes and never cause overflow.
-let tip = null;
-let tipHiddenAt = 0;
-let tipTimer = 0;
-let tipTarget = null;
-// A tip waits for the pointer to rest on its target, so sweeping across a dense table opens nothing. Once one is
-// showing (or just closed), neighbours open at once with no animation, so reading along a row stays fast.
-const TIP_DELAY_MS = 450;
-const TIP_WARM_MS = 400;
-function showTip(target) {
-  if (target === tipTarget) return;
-  tipTarget = target;
-  window.clearTimeout(tipTimer);
-  const warm = tip?.classList.contains("is-visible") || Date.now() - tipHiddenAt < TIP_WARM_MS;
-  if (warm) revealTip(target, true);
-  else tipTimer = window.setTimeout(() => { if (tipTarget === target && target.isConnected) revealTip(target, false); }, TIP_DELAY_MS);
-}
-function revealTip(target, instant) {
-  tip ||= Object.assign(document.body.appendChild(document.createElement("div")), { className: "code-tip", role: "tooltip", popover: "manual" });
-  // A popover sits in the top layer; reopening it puts it above any overlay opened since.
-  if (!tip.classList.contains("is-visible")) { if (tip.matches(":popover-open")) tip.hidePopover(); tip.showPopover(); }
-  tip.classList.toggle("is-instant", instant);
-  tip.textContent = target.dataset.tip;
-  const anchor = target.getBoundingClientRect();
-  const box = tip.getBoundingClientRect();
-  const left = Math.max(8, Math.min(innerWidth - box.width - 8, anchor.left + anchor.width / 2 - box.width / 2));
-  const above = anchor.top - box.height - 6;
-  tip.style.left = `${left}px`;
-  tip.style.top = `${above >= 8 ? above : anchor.bottom + 6}px`;
-  // Scale from the edge nearest the target, toward its center.
-  tip.style.transformOrigin = `${Math.round(anchor.left + anchor.width / 2 - left)}px ${above >= 8 ? "100%" : "0"}`;
-  tip.classList.add("is-visible");
-}
-const hideTip = () => {
-  window.clearTimeout(tipTimer);
-  tipTarget = null;
-  if (tip?.classList.contains("is-visible")) { tip.classList.remove("is-visible"); tipHiddenAt = Date.now(); }
-};
-// Whichever page showed a tip, it closes once the pointer is anywhere but its target, including outside that page
-// and over a target a re-render replaced.
-globalThis.document?.addEventListener("pointerover", (event) => { if (tipTarget && !tipTarget.contains(event.target)) hideTip(); });
-
 // ---------- hover cards (whole app) ----------
 
 // Shared by the link card (app.js) and the commit card: `+12,040 −9,600 · 1,031 files`, a zero side muted.
 export const diffSize = ({ additions = 0, deletions = 0, files = 0 }) => `<span class="hover-card-diff"><b${additions ? "" : ' class="is-zero"'}>+${additions.toLocaleString()}</b> <i${deletions ? "" : ' class="is-zero"'}>−${deletions.toLocaleString()}</i> · ${files.toLocaleString()} file${files === 1 ? "" : "s"}</span>`;
-export const modKey = /Mac|iPhone|iPad/.test(navigator.platform) ? "⌘" : "Ctrl";
 const defaultFirst = (branches) => [...branches].sort((a, b) => /^(main|master)$/.test(b) - /^(main|master)$/.test(a));
 
 // ---------- commit hover cards (whole app) ----------
@@ -4007,5 +3829,4 @@ export function renderCodePage(container, { tab, showNotice }) {
   load();
 }
 
-// Pieces the Issues page shares, so an issue reads like a PR: icons, tooltips, the facts grid, avatars, PR chips.
-export { icon, iconButton, avatar, sideFacts, sideHead, sideStatus, showTip, hideTip, fadeIn, when, heat, ciBadge, prChip, copied, copyPrompt, reviewTag, prBodyHtml };
+export { ciBadge, prChip, reviewTag, prBodyHtml };

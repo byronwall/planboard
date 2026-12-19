@@ -13,8 +13,10 @@ import { handleIssueClick, issueInspector, issueLink, loadIssueDetail, loadIssue
 import { channelLabel, docsFor, fresh, lastActive, opener, permalink, threadDetail } from "./slack-page.js";
 import { openSlackThread } from "./slack.js";
 import { openSession } from "./session.js";
-import { ago, avatar, ciBadge, commitOpen, copied, diffSize, fadeIn, hideTip, icon, iconButton, inspectorTrail, loadPrIndex, openPrOverlay, prBodyHtml, prefetchPr, reviewTag, showTip, sideFacts, sideHead, sideStatus, when } from "./code.js";
-import { formatDateTime } from "./dates.js";
+import { avatar, icon, iconButton, sideFacts, sideHead, sideStatus, when } from "./list-ui.js";
+import { copied, fadeIn, hideTip, showTip } from "./feedback.js";
+import { ciBadge, commitOpen, diffSize, inspectorTrail, loadPrIndex, openPrOverlay, prBodyHtml, prefetchPr, reviewTag } from "./code.js";
+import { formatDateTime, ago } from "./dates.js";
 import { chatThreadItem, diagramItem, docItem, issueItem, prItem, slackItem } from "./chat-item.js";
 import { keyFor, pageAction } from "./shortcuts.js";
 import { whenNotSelecting } from "./selection-hold.js";

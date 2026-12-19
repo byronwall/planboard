@@ -4,9 +4,11 @@ import { assetHref, diagramHref, escapeHtml as esc, inlineMarkdown, plainInline,
 import { brandMark, glyph } from "./icons.js";
 import { agentName, config, STREAM_HEADER_KEYS } from "./config.js";
 import { taskFile } from "./layout.js";
-import { formatDateTime, localTodayKey } from "./dates.js";
+import { formatDateTime, localTodayKey, ago } from "./dates.js";
 import { chatThreadItem, docItem, prItem } from "./chat-item.js";
-import { ago, avatar, hideTip, icon, openPrOverlay, personName, showTip, skillNote } from "./code.js";
+import { avatar, icon } from "./list-ui.js";
+import { hideTip, showTip } from "./feedback.js";
+import { openPrOverlay, personName, skillNote } from "./code.js";
 import { modelCell, modelInfo } from "./chat-threads.js";
 import { post, keepSavedNotes, queuedReviewButton, reviewMove, startReview } from "./pr-review.js";
 import { openNewItem, openNotePopover } from "./note-popover.js";

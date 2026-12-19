@@ -1,4 +1,5 @@
-const DAY_MS = 24 * 60 * 60 * 1000;
+const HOUR_MS = 3_600_000;
+export const DAY_MS = 24 * HOUR_MS;
 
 export function parseDateKey(value) {
   const match = String(value || "").match(/^(\d{4})-(\d{2})-(\d{2})$/);
@@ -45,4 +46,18 @@ export function relativeTime(value, now = Date.now()) {
   if (minutes < 7 * 24 * 60) return `${Math.floor(minutes / 1440)}d ago`;
   const year = new Date(time).getFullYear() !== new Date(now).getFullYear();
   return formatDateTime(time, "en-US", { month: "short", day: "numeric", ...(year ? { year: "numeric" } : {}) });
+}
+
+// Compact age for list rows. Keep showing elapsed time even after the first week.
+export function ago(time) {
+  const minutes = Math.round((Date.now() - new Date(time).getTime()) / 60_000);
+  if (minutes < 60) return `${Math.max(minutes, 0)}m`;
+  if (minutes < 48 * 60) return `${Math.round(minutes / 60)}h`;
+  if (minutes < 60 * 24 * 60) return `${Math.round(minutes / 1440)}d`;
+  return `${Math.round(minutes / 43200)}mo`;
+}
+
+export function heat(time) {
+  const age = Date.now() - new Date(time).getTime();
+  return age < 2 * HOUR_MS ? "hot" : age < DAY_MS ? "warm" : age < 7 * DAY_MS ? "week" : "cold";
 }

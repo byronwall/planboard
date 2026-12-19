@@ -1,5 +1,7 @@
 import { escapeHtml, renderMarkdown, SERVICE_ICONS } from "./markdown.js";
-import { avatar, copyPrompt, hideTip, icon, iconButton, planning, showTip, when } from "./code.js";
+import { avatar, icon, iconButton, when } from "./list-ui.js";
+import { copyPrompt, hideTip, onTipPointerOver } from "./feedback.js";
+import { planning } from "./planning.js";
 import { agentApp, agentName, config } from "./config.js";
 
 const normalName = (name = "") => name.toLowerCase().replace(/[._-]+/g, " ").trim();
@@ -112,7 +114,7 @@ function ensureDialog() {
       favorites.toggle(favoriteHref(button.dataset.slackStar));
     }
   });
-  dialog.addEventListener("pointerover", (event) => { const target = event.target.closest("[data-tip]"); if (target) showTip(target); else hideTip(); });
+  dialog.addEventListener("pointerover", onTipPointerOver);
   dialog.addEventListener("pointerleave", hideTip);
   dialog.addEventListener("input", (event) => {
     if (event.target.matches("[data-slack-find]")) find(event.target.value);

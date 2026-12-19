@@ -1,6 +1,8 @@
 import { filterField, listToolbar, segments, toolbarKey, updateToolbar } from "./toolbar.js";
 import { escapeHtml, renderMarkdown, SERVICE_ICONS } from "./markdown.js";
-import { avatar, fadeIn, hideTip, icon, iconButton, planning, showTip, when } from "./code.js";
+import { avatar, icon, iconButton, when } from "./list-ui.js";
+import { fadeIn, hideTip, onTipPointerOver } from "./feedback.js";
+import { planning } from "./planning.js";
 import { emojify } from "./emoji.js";
 import { glyph } from "./icons.js";
 import { slackItem } from "./chat-item.js";
@@ -225,7 +227,7 @@ export function renderSlackPage(container, nextHelpers) {
       open(node);
     });
     container.addEventListener("input", (event) => { if (event.target.matches("[data-slack-filter]")) { ui.filter = event.target.value; render(); } });
-    container.addEventListener("pointerover", (event) => { if (!container.querySelector(".slack-surface")) return; const target = event.target.closest("[data-tip]"); if (target) showTip(target); else hideTip(); });
+    container.addEventListener("pointerover", (event) => { if (container.querySelector(".slack-surface")) onTipPointerOver(event); });
     window.addEventListener("keydown", handleKey, true);
     document.addEventListener("overview-closed", refreshSlackPage); // the thread just read loses its New replies mark
   }

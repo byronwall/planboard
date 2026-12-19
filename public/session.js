@@ -1,5 +1,5 @@
 import { escapeHtml, plainInline, renderMarkdown } from "./markdown.js";
-import { showTip, hideTip } from "./code.js";
+import { hideTip, onTipPointerOver } from "./feedback.js";
 import { glyph as drawGlyph, brandMark } from "./icons.js";
 import { modelInfo } from "./chat-threads.js";
 import { announceClosed, createOverlay, setOverlayParams } from "./overlay.js";
@@ -187,10 +187,7 @@ function build() {
     renderBody();
   });
   dialog.addEventListener("keydown", onKey);
-  dialog.addEventListener("pointerover", (event) => {
-    const target = event.target.closest("[data-tip]");
-    if (target) showTip(target); else hideTip();
-  });
+  dialog.addEventListener("pointerover", onTipPointerOver);
   dialog.addEventListener("pointerleave", hideTip);
   new ResizeObserver(() => { if (data && dialog.open) drawChart(); }).observe(dialog);
 }

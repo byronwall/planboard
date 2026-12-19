@@ -1,5 +1,7 @@
 import { escapeHtml } from "./markdown.js";
-import { ago, icon, showTip, hideTip } from "./code.js";
+import { icon } from "./list-ui.js";
+import { hideTip, onTipPointerOver, showTip } from "./feedback.js";
+import { ago } from "./dates.js";
 import { glyph as drawGlyph, brandMark } from "./icons.js";
 import { setOverlayParams } from "./overlay.js";
 import { whenNotSelecting } from "./selection-hold.js";
@@ -329,11 +331,7 @@ export function renderChatThreads(root) {
     const target = next === -1 && index === 0 ? search : links[next];
     if (target) { event.preventDefault(); target.focus(); target.scrollIntoView?.({ block: "nearest" }); }
   });
-  page.addEventListener("pointerover", (event) => {
-    const target = event.target.closest("[data-tip]");
-    if (target) showTip(target);
-    else hideTip();
-  });
+  page.addEventListener("pointerover", onTipPointerOver);
   page.addEventListener("pointerleave", hideTip);
   page.addEventListener("focusin", (event) => { if (event.target.matches("[data-tip]")) showTip(event.target); });
   page.addEventListener("focusout", hideTip);
