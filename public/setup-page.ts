@@ -18,7 +18,7 @@ let notify: (message: string, error?: boolean) => void = () => {};
 let installed = false;
 let loading = false;
 const ui = { tab: "integrations", item: "", query: "", only: "all" };
-const fileText = new Map();
+let fileText = new Map();
 
 const TABS = { integrations: "Integrations", settings: "Settings", prompts: "Prompts", files: "Files" };
 const STATE_LABEL = { ok: "Working", missing: "Not working", unused: "Not set up" };
@@ -46,6 +46,8 @@ export async function renderSetupPage(element, options) {
 }
 
 async function load() {
+  // A save or recheck starts a new snapshot. Earlier reads keep their own cache.
+  fileText = new Map();
   loading = true;
   if (data && onPage()) host.querySelector(".setup-recheck")?.classList.add("is-spinning");
   try { data = await fetch("/api/setup").then((response) => response.json()); }
@@ -268,13 +270,14 @@ function inspectorHtml() {
 }
 
 async function readFile(path) {
-  fileText.set(path, undefined);
+  const cache = fileText;
+  cache.set(path, undefined);
   try {
     const response = await fetch(`/api/setup/file?${new URLSearchParams({ path })}`);
     const file = await response.json();
-    fileText.set(path, response.ok ? file.text : new Error(file.error || "Couldn't read the file."));
-  } catch (error) { fileText.set(path, error); }
-  if (ui.tab === "files" && ui.item === path) drawDetail();
+    cache.set(path, response.ok ? file.text : new Error(file.error || "Couldn't read the file."));
+  } catch (error) { cache.set(path, error); }
+  if (cache === fileText && ui.tab === "files" && ui.item === path) drawDetail();
 }
 
 // --- Getting started: shown above the tabs while the workspace has no daily plan or no task.
