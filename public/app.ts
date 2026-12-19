@@ -1020,9 +1020,32 @@ document.addEventListener("keydown", (event) => {
   input.select();
 }, true);
 
-function showTasks({ historyMode = "push" } = {}) {
-  if (state.openComposer && elements.handoffPopover.matches(":popover-open") && !requestComposerClose()) return;
+// A visible composer can refuse to close when it holds a draft.
+function composerVisible() {
+  return state.openComposer && elements.handoffPopover.matches(":popover-open");
+}
+
+function leavePage() {
+  if (composerVisible()) return requestComposerClose();
   closeComposer();
+  return true;
+}
+
+// Use the same URL reader as boot. Back and Forward already set the address.
+function showPage(view: string, { historyMode = "push", tab = "", stream = "" } = {}) {
+  if (!leavePage()) return;
+  if (historyMode !== "none") {
+    const params = new URLSearchParams({ view });
+    if (tab) params.set("tab", tab);
+    const suffix = stream ? "&stream=" + encodeURIComponent(stream) : "";
+    history[historyMode === "push" ? "pushState" : "replaceState"](null, "", "?" + params + suffix);
+  }
+  VIEWS[view].boot();
+  window.scrollTo({ top: 0, behavior: "instant" });
+}
+
+function showTasks({ historyMode = "push" } = {}) {
+  if (!leavePage()) return;
   updateTasksUrl(historyMode);
   renderTasksPage();
   loadContentCounts();
@@ -1036,19 +1059,6 @@ const LIBRARY_VIEWS = {
 
 function libraryRow(doc, label = doc.title, detail = doc.path) {
   return `<a class="library-row markdown-document-link" href="${escapeHtml(documentHref(doc.path, ""))}" data-document-path="${escapeHtml(doc.path)}" data-document-anchor="" title="${escapeHtml(doc.path)}"><strong>${escapeHtml(label)}</strong><code>${escapeHtml(detail)}</code></a>`;
-}
-
-function showLibrary(view, { historyMode = "push" } = {}) {
-  if (state.openComposer && elements.handoffPopover.matches(":popover-open") && !requestComposerClose()) return;
-  closeComposer();
-  if (historyMode !== "none") {
-    const url = new URL(location.href);
-    url.search = new URLSearchParams({ view }).toString();
-    url.hash = "";
-    history[historyMode === "push" ? "pushState" : "replaceState"](null, "", url);
-  }
-  renderLibraryPage(view);
-  window.scrollTo({ top: 0, behavior: "instant" });
 }
 
 function renderLibraryPage(view) {
@@ -1104,19 +1114,6 @@ async function loadDiagrams() {
   window.scrollTo({ top: y, behavior: "instant" });
   if (typing) elements.chunks.querySelector<HTMLInputElement>(".diagram-filter")?.focus();
   if (pendingDiagram) { openDiagram(pendingDiagram[0], null, pendingDiagram[1]); pendingDiagram = null; }
-}
-
-function showDiagrams({ historyMode = "push" } = {}) {
-  if (state.openComposer && elements.handoffPopover.matches(":popover-open") && !requestComposerClose()) return;
-  closeComposer();
-  if (historyMode !== "none") {
-    const url = new URL(location.href);
-    url.search = new URLSearchParams({ view: "diagrams" }).toString();
-    url.hash = "";
-    history[historyMode === "push" ? "pushState" : "replaceState"](null, "", url);
-  }
-  renderDiagramsPage();
-  window.scrollTo({ top: 0, behavior: "instant" });
 }
 
 function renderDiagramsPage() {
@@ -1179,183 +1176,69 @@ document.addEventListener("keydown", (event) => {
   filter.select();
 });
 
-function showCode({ historyMode = "push", tab = "" } = {}) {
-  if (state.openComposer && elements.handoffPopover.matches(":popover-open") && !requestComposerClose()) return;
-  closeComposer();
-  if (historyMode !== "none") {
-    const url = new URL(location.href);
-    url.search = new URLSearchParams({ view: "code", ...(tab ? { tab } : {}) }).toString();
-    url.hash = "";
-    history[historyMode === "push" ? "pushState" : "replaceState"](null, "", url);
-  }
-  renderCode(tab);
-  window.scrollTo({ top: 0, behavior: "instant" });
+function pageHeader(title: string) {
+  resetPageNavigation();
+  elements.title.textContent = title;
+  elements.count.textContent = "";
+  elements.chunkNav.hidden = true;
+  elements.chunkNav.replaceChildren();
 }
 
 function renderCode(tab = new URLSearchParams(location.search).get("tab") || "") {
   state.view = "code";
-  resetPageNavigation();
-  elements.title.textContent = "Code";
-  elements.count.textContent = "";
-  elements.chunkNav.hidden = true;
-  elements.chunkNav.replaceChildren();
+  pageHeader("Code");
   elements.chunks.classList.add("code-page");
   renderCodePage(elements.chunks, { tab, showNotice });
-}
-
-function showPlans({ historyMode = "push" } = {}) {
-  if (state.openComposer && elements.handoffPopover.matches(":popover-open") && !requestComposerClose()) return;
-  closeComposer();
-  if (historyMode !== "none") {
-    const url = new URL(location.href);
-    url.search = new URLSearchParams({ view: "plans" }).toString();
-    url.hash = "";
-    history[historyMode === "push" ? "pushState" : "replaceState"](null, "", url);
-  }
-  renderPlans();
-  window.scrollTo({ top: 0, behavior: "instant" });
 }
 
 function renderPlans() {
   const fresh = state.view !== "plans";
   state.view = "plans";
-  resetPageNavigation();
-  elements.title.textContent = "Plans";
-  elements.count.textContent = "";
-  elements.chunkNav.hidden = true;
-  elements.chunkNav.replaceChildren();
+  pageHeader("Plans");
   elements.chunks.classList.add("plans-page");
   if (fresh) elements.chunks.replaceChildren();
   renderPlansPage(elements.chunks);
 }
 
-function showIssues({ historyMode = "push", tab = "" } = {}) {
-  if (state.openComposer && elements.handoffPopover.matches(":popover-open") && !requestComposerClose()) return;
-  closeComposer();
-  if (historyMode !== "none") {
-    const url = new URL(location.href);
-    url.search = new URLSearchParams({ view: "issues", ...(tab ? { tab } : {}) }).toString();
-    url.hash = "";
-    history[historyMode === "push" ? "pushState" : "replaceState"](null, "", url);
-  }
-  renderIssues(tab);
-  window.scrollTo({ top: 0, behavior: "instant" });
-}
-
 function renderIssues(tab = new URLSearchParams(location.search).get("tab") || "") {
   state.view = "issues";
-  resetPageNavigation();
-  elements.title.textContent = "Issues";
-  const { jql, linear, github } = config().issues;
-  elements.count.textContent = "";
-  elements.chunkNav.hidden = true;
-  elements.chunkNav.replaceChildren();
+  pageHeader("Issues");
   elements.chunks.classList.add("code-page", "issues-page");
   renderIssuesPage(elements.chunks, { tab, showNotice });
 }
 
-function showSlack({ historyMode = "push" } = {}) {
-  if (state.openComposer && elements.handoffPopover.matches(":popover-open") && !requestComposerClose()) return;
-  closeComposer();
-  if (historyMode !== "none") {
-    const url = new URL(location.href);
-    url.search = new URLSearchParams({ view: "slack" }).toString();
-    url.hash = "";
-    history[historyMode === "push" ? "pushState" : "replaceState"](null, "", url);
-  }
-  renderSlack();
-  window.scrollTo({ top: 0, behavior: "instant" });
-}
-
 function renderSlack() {
   state.view = "slack";
-  resetPageNavigation();
-  elements.title.textContent = "Slack";
-  elements.count.textContent = "";
-  elements.chunkNav.hidden = true;
-  elements.chunkNav.replaceChildren();
+  pageHeader("Slack");
   elements.chunks.classList.add("code-page", "slack-page");
   renderSlackPage(elements.chunks, { showNotice, toggleFavorite, isFavorite, favorites: () => favorites.map((favorite) => favorite.href) });
 }
 
-function showNeeds(id = "") {
-  if (state.openComposer && elements.handoffPopover.matches(":popover-open") && !requestComposerClose()) return;
-  closeComposer();
-  history.pushState(null, "", "?view=needs" + (id ? "&stream=" + encodeURIComponent(id) : ""));
-  renderNeedsPage();
-  window.scrollTo({ top: 0, behavior: "instant" });
-}
-
 function renderNeedsPage() {
   state.view = "needs";
-  resetPageNavigation();
-  elements.title.textContent = "Needs you";
-  elements.count.textContent = "";
-  elements.chunkNav.hidden = true;
-  elements.chunkNav.replaceChildren();
+  pageHeader("Needs you");
   document.querySelector("#chat-library-toggle").setAttribute("aria-expanded", "false");
   renderNeeds(elements.chunks, { updateCounts: updateNeedsCount, notify: showNotice, openIssue, openPlan, documentArticle, peek: peekDocument, openDiagram: (path) => openDiagram(path) });
 }
 
-function showChatThreads() {
-  if (state.openComposer && elements.handoffPopover.matches(":popover-open") && !requestComposerClose()) return;
-  closeComposer();
-  history.pushState(null, "", "?view=chat-threads");
-  renderChatThreadsPage();
-  window.scrollTo({ top: 0, behavior: "instant" });
-}
-
 function renderChatThreadsPage() {
   state.view = "chat-threads";
-  resetPageNavigation();
-  elements.title.textContent = "Chat Threads";
-  elements.count.textContent = "";
-  elements.chunkNav.hidden = true;
-  elements.chunkNav.replaceChildren();
+  pageHeader("Chat Threads");
   document.querySelector("#chat-library-toggle").setAttribute("aria-expanded", "false");
   renderChatThreads(elements.chunks);
-}
-
-function showSetup() {
-  if (state.openComposer && elements.handoffPopover.matches(":popover-open") && !requestComposerClose()) return;
-  closeComposer();
-  history.pushState(null, "", "?view=setup");
-  renderSetup();
-  window.scrollTo({ top: 0, behavior: "instant" });
 }
 
 // Integrations and settings (setup-page.js); it fetches /api/setup itself, which runs the live checks.
 function renderSetup() {
   state.view = "setup";
-  resetPageNavigation();
-  elements.title.textContent = "Setup";
-  elements.count.textContent = "";
-  elements.chunkNav.hidden = true;
-  elements.chunkNav.replaceChildren();
+  pageHeader("Setup");
   elements.chunks.classList.add("library-page", "setup-page");
   renderSetupPage(elements.chunks, { showNotice });
 }
 
-function showActivity({ historyMode = "push" } = {}) {
-  if (state.openComposer && elements.handoffPopover.matches(":popover-open") && !requestComposerClose()) return;
-  closeComposer();
-  if (historyMode !== "none") {
-    const url = new URL(location.href);
-    url.search = new URLSearchParams({ view: "activity" }).toString();
-    url.hash = "";
-    history[historyMode === "push" ? "pushState" : "replaceState"](null, "", url);
-  }
-  renderActivity();
-  window.scrollTo({ top: 0, behavior: "instant" });
-}
-
 function renderActivity() {
   state.view = "activity";
-  resetPageNavigation();
-  elements.title.textContent = "Activity";
-  elements.count.textContent = "";
-  elements.chunkNav.hidden = true;
-  elements.chunkNav.replaceChildren();
+  pageHeader("Activity");
   elements.chunks.classList.add("code-page", "activity-page");
   renderActivityPage(elements.chunks, state.documents, { openDocument: (path, anchor) => selectDocument(path, { historyMode: "push", anchor }), openDiagram: (path) => openDiagram(path) });
 }
@@ -1720,7 +1603,7 @@ function openComposer(target, trigger) {
     requestComposerClose(true);
     return;
   }
-  if (state.openComposer && elements.handoffPopover.matches(":popover-open") && !requestComposerClose()) return;
+  if (composerVisible() && !requestComposerClose()) return;
   handoffTrigger?.setAttribute("aria-expanded", "false");
   state.openComposer = target.key;
   handoffTrigger = trigger;
@@ -3022,8 +2905,7 @@ facetPop.addEventListener("keydown", (event) => {
 addEventListener("resize", () => facetPop.matches(":popover-open") && placeFacetPop());
 
 function showSteps({ historyMode = "push", kind }: { historyMode?: string; kind?: string } = {}) {
-  if (state.openComposer && elements.handoffPopover.matches(":popover-open") && !requestComposerClose()) return;
-  closeComposer();
+  if (!leavePage()) return;
   if (kind) { stepsFilters.kind = kind; stepsFilters.move = kind === "outbound" ? "all" : "you"; selectedStep = ""; clearStepFilters(); }
   updateStepsUrl(historyMode);
   renderStepsPage();
@@ -3116,7 +2998,7 @@ let documentOpens = 0;
 const pageMoved = (opens, view, path) => opens !== documentOpens || state.view !== view || state.selectedPath !== path;
 
 async function selectDocument(path, { historyMode = "push", anchor = "", scrollY = null } = {}) {
-  if (state.openComposer && elements.handoffPopover.matches(":popover-open") && !requestComposerClose()) return;
+  if (composerVisible() && !requestComposerClose()) return;
   const opens = ++documentOpens;
   const view = state.view;
   const from = state.selectedPath;
@@ -3520,7 +3402,7 @@ elements.copyTaskPath.addEventListener("animationend", () => {
   elements.copyTaskPath.classList.remove("is-copied");
 });
 elements.tasksButton.addEventListener("click", () => showTasks());
-document.querySelector("#open-routines").addEventListener("click", () => showLibrary("routines"));
+document.querySelector("#open-routines").addEventListener("click", () => showPage("routines"));
 installRoutineActions(showNotice, async () => {
   await Promise.all([refreshFromMarkdown(new Set([state.selectedPath || ""])), refreshNeeds(updateNeedsCount), loadSteps(true)]);
   if (peekDialog?.open) peekDocument(peekDialog.dataset.path, peekDialog.dataset.anchor);
@@ -3530,23 +3412,23 @@ document.addEventListener("click", (event) => {
   const link = closest<HTMLAnchorElement>(event, "a[data-needs-stream]");
   if (!link || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
   event.preventDefault();
-  showNeeds(link.dataset.needsStream);
+  showPage("needs", { stream: link.dataset.needsStream });
 });
-elements.referenceButton.addEventListener("click", () => showLibrary("reference"));
-elements.setupButton.addEventListener("click", showSetup);
-elements.diagramsButton.addEventListener("click", () => showDiagrams());
-elements.activityButton.addEventListener("click", () => showActivity());
-elements.codeButton.addEventListener("click", () => showCode());
-document.querySelector("#open-needs").addEventListener("click", () => showNeeds());
-elements.chatThreadsButton.addEventListener("click", showChatThreads);
+elements.referenceButton.addEventListener("click", () => showPage("reference"));
+elements.setupButton.addEventListener("click", () => showPage("setup"));
+elements.diagramsButton.addEventListener("click", () => showPage("diagrams"));
+elements.activityButton.addEventListener("click", () => showPage("activity"));
+elements.codeButton.addEventListener("click", () => showPage("code"));
+document.querySelector("#open-needs").addEventListener("click", () => showPage("needs"));
+elements.chatThreadsButton.addEventListener("click", () => showPage("chat-threads"));
 document.querySelector("#chat-library-toggle").addEventListener("click", event => {
   const button = event.currentTarget;
   if (!(button instanceof HTMLButtonElement)) return;
   button.setAttribute("aria-expanded", String(button.getAttribute("aria-expanded") !== "true"));
 });
-elements.plansButton.addEventListener("click", () => showPlans());
-elements.issuesButton.addEventListener("click", () => showIssues());
-elements.slackButton.addEventListener("click", () => showSlack());
+elements.plansButton.addEventListener("click", () => showPage("plans"));
+elements.issuesButton.addEventListener("click", () => showPage("issues"));
+elements.slackButton.addEventListener("click", () => showPage("slack"));
 connectPlanning({ documents: () => state.documents, open: (path, anchor = "") => { closeOverview(); selectDocument(path, { historyMode: "push", anchor }); }, peek: peekDocument });
 
 // A document read in place over whatever opened it (the Slack page and thread overlay), so a click on a task or plan
@@ -3634,7 +3516,7 @@ elements.meta.addEventListener("click", async (event) => {
   if (view && plainClick) {
     event.preventDefault();
     if (view.dataset.crumbView === "tasks") showTasks();
-    else if (view.dataset.crumbView in LIBRARY_VIEWS) showLibrary(view.dataset.crumbView);
+    else if (view.dataset.crumbView in LIBRARY_VIEWS) showPage(view.dataset.crumbView);
     return;
   }
   const doc = closest(event, "[data-crumb-path]");
@@ -3781,7 +3663,7 @@ function openRailItem(target) {
   const [kind, ...rest] = target.split(":");
   const value = rest.join(":");
   closeRailCard();
-  if (kind === "stream") showNeeds(value);
+  if (kind === "stream") showPage("needs", { stream: value });
   else if (kind === "doc") peekDocument(value);
   else if (kind === "pr") { const [slug, number] = value.split("#"); openPrOverlay(slug, Number(number)); }
   else if (kind === "issue") openIssue(value);
@@ -4736,10 +4618,10 @@ document.addEventListener("click", (event) => {
 const SHORTCUT_RUNS = {
   today: goToToday,
   tasks: () => showTasks(),
-  activity: () => showActivity(),
-  code: () => showCode(),
-  plans: () => showPlans(),
-  issues: () => issuesOn() && showIssues(),
+  activity: () => showPage("activity"),
+  code: () => showPage("code"),
+  plans: () => showPage("plans"),
+  issues: () => issuesOn() && showPage("issues"),
   "next-section": () => jumpSection(1),
   "previous-section": () => jumpSection(-1),
   "next-document": () => stepTaskDocument(1),
@@ -5099,18 +4981,18 @@ const codePageIcon = (tab) => !Object.hasOwn(CODE_TABS, tab) || tab === "prs" ? 
 const PAGES: { title: string; detail: string; icon: string; issues?: boolean; slack?: boolean; run: () => void }[] = [
   { title: "Today", detail: "Today’s plan", icon: "plan", run: goToToday },
   { title: "Tasks", detail: "All tasks", icon: "task", run: () => showTasks() },
-  { title: "Activity", detail: "Everything that changed, newest first", icon: "activity", run: () => showActivity() },
-  ...Object.entries(LIBRARY_VIEWS).map(([view, { title, intro }]) => ({ title, detail: intro, icon: "reference", run: () => showLibrary(view) })),
-  { title: "Diagrams", detail: "Every diagram in the workspace", icon: "diagram", run: () => showDiagrams() },
-  { title: "Plans", detail: "Initiatives in tracked repositories", icon: "initiative", run: () => showPlans() },
-  { title: "Needs you", detail: "Agent decisions and review requests", icon: "needs", run: () => showNeeds() },
-  { title: "Chat Threads", detail: "Active and completed Codex and Claude threads", icon: "chats", run: showChatThreads },
-  { title: "Setup", detail: "Integrations, settings and their setup helpers", icon: "settings", run: showSetup },
+  { title: "Activity", detail: "Everything that changed, newest first", icon: "activity", run: () => showPage("activity") },
+  ...Object.entries(LIBRARY_VIEWS).map(([view, { title, intro }]) => ({ title, detail: intro, icon: "reference", run: () => showPage(view) })),
+  { title: "Diagrams", detail: "Every diagram in the workspace", icon: "diagram", run: () => showPage("diagrams") },
+  { title: "Plans", detail: "Initiatives in tracked repositories", icon: "initiative", run: () => showPage("plans") },
+  { title: "Needs you", detail: "Agent decisions and review requests", icon: "needs", run: () => showPage("needs") },
+  { title: "Chat Threads", detail: "Active and completed Codex and Claude threads", icon: "chats", run: () => showPage("chat-threads") },
+  { title: "Setup", detail: "Integrations, settings and their setup helpers", icon: "settings", run: () => showPage("setup") },
   { title: "Keyboard shortcuts", detail: "Every key, for each page and overview (?)", icon: "shortcuts", run: () => openShortcutGuide() },
   { title: "Local servers", detail: "Dev servers the viewer started: URLs, output, restart, stop", icon: "server", run: () => openServers(showNotice) },
-  ...Object.entries(CODE_TABS).map(([tab, title]) => ({ title, detail: `Code · ${title}`, icon: codePageIcon(tab), run: () => showCode({ tab: tab === "prs" ? "" : tab }) })),
-  ...Object.entries(ISSUE_TABS).map(([tab, title]) => ({ title: tab === "all" ? "Issues" : `${title} issues`, detail: `Issues · ${title}`, icon: "issue", issues: true, run: () => showIssues({ tab: tab === "all" ? "" : tab }) })),
-  { title: "Slack", detail: "Slack threads the planning documents link", icon: "slack", slack: true, run: () => showSlack() },
+  ...Object.entries(CODE_TABS).map(([tab, title]) => ({ title, detail: `Code · ${title}`, icon: codePageIcon(tab), run: () => showPage("code", { tab: tab === "prs" ? "" : tab }) })),
+  ...Object.entries(ISSUE_TABS).map(([tab, title]) => ({ title: tab === "all" ? "Issues" : `${title} issues`, detail: `Issues · ${title}`, icon: "issue", issues: true, run: () => showPage("issues", { tab: tab === "all" ? "" : tab }) })),
+  { title: "Slack", detail: "Slack threads the planning documents link", icon: "slack", slack: true, run: () => showPage("slack") },
 ];
 const searchPages = (query) => { const terms = query.toLowerCase().split(/\s+/).filter(Boolean); return PAGES.filter((page) => (!page.issues || issuesOn()) && (!page.slack || config().slack.codex?.length) && terms.every((term) => termMatch(term, `${page.title} ${page.detail}`.toLowerCase()))).map((page) => ({ page })); };
 const renderPageResult = ({ page }, index) => resultRow({ icon: page.icon, title: escapeHtml(page.title), detail: escapeHtml(page.detail), side: "Page", attrs: searchAttrs(index) });
@@ -5561,18 +5443,18 @@ const VIEWS = Object.assign(Object.create(null), {
   },
   ...Object.fromEntries(Object.keys(LIBRARY_VIEWS).map((view) => [view, {
     boot: () => renderLibraryPage(view),
-    back: () => showLibrary(view, { historyMode: "none" }),
+    back: () => showPage(view, { historyMode: "none" }),
     refresh: () => keepScroll(() => renderLibraryPage(view)),
   }])),
-  diagrams: { boot: () => renderDiagramsPage(), back: () => showDiagrams({ historyMode: "none" }), refresh: loadDiagrams }, // task titles label the groups
-  code: { boot: () => renderCode(), back: (params) => showCode({ historyMode: "none", tab: params.get("tab") || "" }) },
-  plans: { boot: () => renderPlans(), back: () => showPlans({ historyMode: "none" }) },
-  issues: { boot: () => renderIssues(), back: (params) => showIssues({ historyMode: "none", tab: params.get("tab") || "" }) },
+  diagrams: { boot: () => renderDiagramsPage(), back: () => showPage("diagrams", { historyMode: "none" }), refresh: loadDiagrams }, // task titles label the groups
+  code: { boot: () => renderCode(), back: () => showPage("code", { historyMode: "none" }) },
+  plans: { boot: () => renderPlans(), back: () => showPage("plans", { historyMode: "none" }) },
+  issues: { boot: () => renderIssues(), back: () => showPage("issues", { historyMode: "none" }) },
   needs: { boot: renderNeedsPage, back: renderNeedsPage },
   "chat-threads": { boot: renderChatThreadsPage, back: renderChatThreadsPage },
   setup: { boot: renderSetup, back: renderSetup },
-  slack: { boot: () => renderSlack(), back: () => showSlack({ historyMode: "none" }) },
-  activity: { boot: () => renderActivity(), back: () => showActivity({ historyMode: "none" }), refresh: () => renderActivity() },
+  slack: { boot: () => renderSlack(), back: () => showPage("slack", { historyMode: "none" }) },
+  activity: { boot: () => renderActivity(), back: () => showPage("activity", { historyMode: "none" }), refresh: () => renderActivity() },
 });
 
 // Redraw in place: a live update never moves the reader.
@@ -5585,7 +5467,7 @@ function keepScroll(render) {
 window.addEventListener("popstate", () => {
   const params = new URLSearchParams(location.search);
   // The Plans tab moved out of Code into its own page; old links land there.
-  if (params.get("view") === "code" && params.get("tab") === "plans") return showPlans({ historyMode: "replace" });
+  if (params.get("view") === "code" && params.get("tab") === "plans") return showPage("plans", { historyMode: "replace" });
   const page = VIEWS[params.get("view")];
   if (page) { page.back(params); return restoreSavedScroll(); }
   const requested = params.get("path");
