@@ -71,11 +71,12 @@ function buttons(draft, verdict) {
 
 function note(draft) {
   const f = draft.fields;
-  if (f.status === "failed" && f.error) return `<p class="outbound-note is-error">${escapeHtml(f.error)}</p>`;
-  if (f.status === "ready" && f.error) return `<p class="outbound-note is-error">${escapeHtml(f.error)}</p>`;
-  if (f.status === "ready" && draft.fields.outbound === "it-ticket") return `<p class="outbound-note">To the RAI Help Desk (ITSM). Next: file it with the create-it-ticket skill in a Codex desktop app task (terminal codex has no browser host), then mark it sent.</p>`;
-  if (f.status === "ready" && isManual(draft) && f.outbound === "slack") return `<p class="outbound-note is-friction">You send this by hand. Fix: add a Slack user token with chat:write so it can send on approval.</p>`;
-  if (f.status === "ready" && isManual(draft)) return `<p class="outbound-note">You send this by hand: copy the text, send it, then mark it sent.</p>`;
+  if (f.error && (f.status === "failed" || f.status === "ready")) return `<p class="outbound-note is-error">${escapeHtml(f.error)}</p>`;
+  if (f.status === "ready") {
+    if (draft.fields.outbound === "it-ticket") return `<p class="outbound-note">To the RAI Help Desk (ITSM). Next: file it with the create-it-ticket skill in a Codex desktop app task (terminal codex has no browser host), then mark it sent.</p>`;
+    if (isManual(draft) && f.outbound === "slack") return `<p class="outbound-note is-friction">You send this by hand. Fix: add a Slack user token with chat:write so it can send on approval.</p>`;
+    if (isManual(draft)) return `<p class="outbound-note">You send this by hand: copy the text, send it, then mark it sent.</p>`;
+  }
   if (f.status === "draft") {
     const hint = f.waits ? "Waits on " + f.waits : config().outbound.check.length ? "Mark ready runs the workspace checks. Sending requires a separate approval." : "Mark ready moves this draft to approval without sending it.";
     return `<p class="outbound-note" data-ready-hint role="status">${escapeHtml(hint)}</p>`;
@@ -144,6 +145,16 @@ async function post(action, body) {
 }
 
 // One delegated listener for every panel under `root`. `notice(message, error)` reports; `refresh()` redraws.
+// A redraw can replace the form during a failed request. Never put feedback on a different draft revision.
+function restoreInput(root: Element, panels: NodeListOf<HTMLElement>, original: HTMLElement, form: HTMLFormElement, field: HTMLInputElement | HTMLTextAreaElement) {
+  if (original.isConnected) return field.focus();
+  const current = [...panels].find(view => root.contains(view) && view.dataset.outboundSha === original.dataset.outboundSha);
+  const retry = current?.querySelector<HTMLFormElement>(`[data-outbound-form="${form.dataset.outboundForm}"]`);
+  if (!retry) return;
+  retry.hidden = false;
+  retry.querySelector<HTMLInputElement | HTMLTextAreaElement>("input, textarea").value = field.value;
+}
+
 export function bindOutbound(root, { notice, refresh, bodyOf }) {
   async function submit(panel, action, fields, form = undefined) {
     const path = panel.dataset.outboundPath;
@@ -167,18 +178,7 @@ export function bindOutbound(root, { notice, refresh, bodyOf }) {
           hint.classList.add("is-error");
         }
       }
-      if (field) {
-        if (panel.isConnected) field.focus();
-        else {
-          // A live redraw may have replaced the form during the request.
-          const current = [...panels()].find(view => root.contains(view) && view.dataset.outboundSha === panel.dataset.outboundSha);
-          const retry = current?.querySelector<HTMLFormElement>(`[data-outbound-form="${form.dataset.outboundForm}"]`);
-          if (retry) {
-            retry.hidden = false;
-            retry.querySelector<HTMLInputElement | HTMLTextAreaElement>("input, textarea").value = field.value;
-          }
-        }
-      }
+      if (field) restoreInput(root, panels(), panel, form, field);
       if (action !== "ready" || !panel.isConnected) notice(error.message, true);
       return;
     } finally {

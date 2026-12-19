@@ -7,45 +7,74 @@
 import { escapeHtml } from "./markdown.ts";
 
 const KEYWORDS = new Set(["for", "in", "do", "done", "if", "then", "elif", "else", "fi", "while", "until", "case", "esac", "function", "time"]);
-const OPENS = new Set(["do", "then"]);
+const OPENS = new Set(["do", "then", "else"]);
 const CLOSES = new Set(["done", "fi", "esac"]);
 const RESETS = new Set([";", "&&", "||", "|", "(", "$(", "{", "\n", "&"]);
 
-// Tokens: space, newline, op, str, comment, word. Quotes, `$( )` and backticks stay inside one token.
-export function lex(text) {
-  const out = [];
+// Operators include redirections. Braces delimit groups only when they stand alone.
+function operatorAt(text: string, i: number) {
+  const op = /^(?:&&|\|\||;;|2>&1|&>|\d?>>|\d?>|<<<|<<|<|\||;|&|\(|\)|\{|\})/.exec(text.slice(i))?.[0];
+  if (op !== "{" && op !== "}") return op;
+  if (i && !/[\s;]/.test(text[i - 1])) return;
+  if (/[\s;]/.test(text[i + 1] ?? " ")) return op;
+}
+
+function quoteEnd(text: string, start: number) {
+  const quote = text[start];
+  let i = start + 1;
+  while (i < text.length && text[i] !== quote) i += quote !== "'" && text[i] === "\\" ? 2 : 1;
+  return i + 1;
+}
+
+function substitutionEnd(text: string, start: number) {
+  let depth = 1;
+  for (let i = start + 2; i < text.length; i++) {
+    if (text[i] === "(") depth++;
+    if (text[i] === ")" && --depth === 0) return i + 1;
+  }
+  return text.length;
+}
+
+// Quoted parts and command substitutions stay in their containing word.
+function wordEnd(text: string, start: number) {
+  let i = start;
+  while (i < text.length && !/[\s;|&<>()]/.test(text[i])) {
+    if (/['"`]/.test(text[i])) i = quoteEnd(text, i);
+    else if (text.startsWith("$(", i)) i = substitutionEnd(text, i);
+    else i += text[i] === "\\" ? 2 : 1;
+  }
+  return i;
+}
+
+export function lex(text: string) {
+  const tokens: { kind: string; text: string }[] = [];
   let i = 0;
-  const push = (kind, value) => out.push({ kind, text: value });
+  const take = (kind: string, end: number) => {
+    tokens.push({ kind, text: text.slice(i, end) });
+    i = end;
+  };
   while (i < text.length) {
     const c = text[i];
-    if (c === "\n") { push("newline", c); i++; continue; }
-    if (c === " " || c === "\t") { let j = i; while (text[j] === " " || text[j] === "\t") j++; push("space", text.slice(i, j)); i = j; continue; }
-    if (c === "#" && (!out.length || /space|newline|op/.test(out.at(-1).kind))) { let j = text.indexOf("\n", i); if (j < 0) j = text.length; push("comment", text.slice(i, j)); i = j; continue; }
-    const op = /^(?:&&|\|\||;;|2>&1|&>|\d?>>|\d?>|<<<|<<|<|\||;|&|\(|\)|\{|\})/.exec(text.slice(i))?.[0];
-    if (op && !(op === "{" || op === "}") || (op && /[\s;]/.test(text[i + 1] ?? " ") && /^[\s;]?$/.test(text[i - 1] ?? ""))) { push("op", op); i += op.length; continue; }
-    // A word runs to the next space or operator, carrying any quoted or $( ) parts with it.
-    let j = i;
-    let quoted = false;
-    while (j < text.length && !/[\s;|&<>()]/.test(text[j])) {
-      const q = text[j];
-      if (q === "'" || q === '"' || q === "`") {
-        quoted = true;
-        let k = j + 1;
-        while (k < text.length && text[k] !== q) k += q !== "'" && text[k] === "\\" ? 2 : 1;
-        j = k + 1;
-      } else if (q === "$" && text[j + 1] === "(") {
-        let depth = 0, k = j + 1;
-        for (; k < text.length; k++) { if (text[k] === "(") depth++; else if (text[k] === ")" && --depth === 0) break; }
-        j = k + 1;
-      } else if (q === "\\") j += 2;
-      else j++;
+    if (c === "\n") take("newline", i + 1);
+    else if (/[ \t]/.test(c)) {
+      let end = i + 1;
+      while (end < text.length && /[ \t]/.test(text[end])) end++;
+      take("space", end);
+    } else if (c === "#" && (!tokens.length || /space|newline|op/.test(tokens.at(-1).kind))) {
+      const newline = text.indexOf("\n", i);
+      take("comment", newline < 0 ? text.length : newline);
+    } else {
+      const op = operatorAt(text, i);
+      if (op) { take("op", i + op.length); continue; }
+      const end = wordEnd(text, i);
+      if (end === i) take("op", i + 1);
+      else take(/['"`]/.test(c) ? "str" : "word", end);
     }
-    if (j === i) { push("op", c); i++; continue; }
-    push(quoted && /^['"`]/.test(text[i]) ? "str" : "word", text.slice(i, j));
-    i = j;
   }
-  return out;
+  return tokens;
 }
+
+const BREAKS = new Set([";", "&&", "||", "|"]);
 
 // One statement per line. Operators that join lines stay at the end of the line; `;` becomes the line break itself.
 export function shellLines(text) {
@@ -65,16 +94,18 @@ export function shellLines(text) {
     first = true;
   };
   for (const token of lex(source)) {
-    if (token.kind === "op" && paren === 0 && (token.text === ";" || token.text === "&&" || token.text === "||" || token.text === "|")) {
+    if (token.kind === "op" && paren === 0 && BREAKS.has(token.text)) {
       if (token.text === ";") flush(0);
       else { line = `${line.trimEnd()} ${token.text}`; flush(1); }
       continue;
     }
-    if (token.kind === "op" && token.text === "(") paren++;
-    if (token.kind === "op" && token.text === ")") paren = Math.max(0, paren - 1);
+    if (token.kind === "op") {
+      if (token.text === "(") paren++;
+      if (token.text === ")") paren = Math.max(0, paren - 1);
+    }
     if (token.kind === "word" && first && paren === 0) {
       if (CLOSES.has(token.text)) { depth = Math.max(0, depth - 1); pending = 0; }
-      if (OPENS.has(token.text) || token.text === "else") {
+      if (OPENS.has(token.text)) {
         // `do cmd` and `then cmd`: put the keyword on its own line and indent what follows.
         if (token.text === "else") depth = Math.max(0, depth - 1);
         line = token.text;

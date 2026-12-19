@@ -5315,21 +5315,27 @@ function downloadTable(button) {
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
+// Copy only visible cell content and absolute links. Drop document controls and page styles.
+function clipboardHtml(table: HTMLTableElement) {
+  const clone = table.cloneNode(true) as HTMLTableElement;
+  for (const hidden of clone.querySelectorAll(".sr-only, [aria-hidden='true'], [data-table-ui], tr[hidden]")) hidden.remove();
+  for (const sort of clone.querySelectorAll(".table-sort")) sort.replaceWith(...sort.firstElementChild.childNodes);
+  for (const link of clone.querySelectorAll<HTMLAnchorElement>("a[href]")) link.setAttribute("href", link.href);
+  for (const element of [clone, ...clone.querySelectorAll("*")]) {
+    for (const name of element.getAttributeNames()) if (name !== "href") element.removeAttribute(name);
+  }
+  clone.setAttribute("style", "border-collapse: collapse");
+  for (const cell of clone.querySelectorAll("th, td")) cell.setAttribute("style", `border: 1px solid #d0d7de; padding: 4px 8px; text-align: left; vertical-align: top${cell.tagName === "TH" ? "; font-weight: bold; background: #f6f8fa" : ""}`);
+  return `<meta charset="utf-8">${clone.outerHTML.replaceAll("\u2060", "")}`;
+}
+
 async function copyTable(button) {
   const host = button.closest("[data-table-source]");
   const table = host.querySelector("table");
   const format = button.dataset.tableCopy;
   try {
     if (format === "html") {
-      const clone = table.cloneNode(true);
-      for (const hidden of clone.querySelectorAll(".sr-only, [aria-hidden='true'], [data-table-ui], tr[hidden]")) hidden.remove();
-      for (const sort of clone.querySelectorAll(".table-sort")) sort.replaceWith(...sort.firstElementChild.childNodes);
-      for (const link of clone.querySelectorAll("a[href]")) link.setAttribute("href", link.href);
-      for (const element of [clone, ...clone.querySelectorAll("*")]) for (const { name } of [...element.attributes]) if (name !== "href") element.removeAttribute(name);
-      // Like a selection copied off the page: a styled table for rich editors, tab-separated text for plain ones.
-      clone.setAttribute("style", "border-collapse: collapse");
-      for (const cell of clone.querySelectorAll("th, td")) cell.setAttribute("style", `border: 1px solid #d0d7de; padding: 4px 8px; text-align: left; vertical-align: top${cell.tagName === "TH" ? "; font-weight: bold; background: #f6f8fa" : ""}`);
-      const html = `<meta charset="utf-8">${clone.outerHTML.replaceAll("\u2060", "")}`;
+      const html = clipboardHtml(table);
       const text = delimitedTable(tableRows(table), "\t");
       await navigator.clipboard.write([new ClipboardItem({ "text/html": new Blob([html], { type: "text/html" }), "text/plain": new Blob([text], { type: "text/plain" }) })]);
     } else {

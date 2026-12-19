@@ -42,20 +42,25 @@ test("a Codex rollout ties each tool call to the request that made it", async ()
   assert.ok(session.requests[first.request].t >= first.t);
   assert.equal(session.tools.filter((tool) => tool.error).length, 1);
   assert.equal(session.requests[0].window, 400_000);
+  // Warn at the first request that consumes 85% of the context window.
+  const sample = session.requests[0];
+  const requests = [339_999, 340_000, 375_000].map(input => ({ ...sample, input }));
+  const windows = findings({ ...session, requests }).filter(finding => finding.kind === "window");
+  assert.deepEqual(windows.map(finding => finding.requests), [[1]]);
   assert.equal(await read("codex:00000000-0000-4000-8000-000000000000"), null);
 });
 
 test("findings flag blind retries and polling, but not a test run again after an edit", async () => {
   const session = (await read("claude:5e55a0c1-0103-4a11-9c3e-ac0e00000101"))!;
   const list = findings(session);
-  const kinds = list.map((finding: any) => finding.kind);
+  const kinds = list.map((finding) => finding.kind);
   assert.deepEqual([...new Set(kinds)].sort(), ["big", "cache", "failed", "handoff", "repeat", "reread", "slow"]);
-  const repeat = list.filter((finding: any) => finding.kind === "repeat");
+  const repeat = list.filter((finding) => finding.kind === "repeat");
   assert.equal(repeat.length, 1);
   assert.match(repeat[0].detail, /gh pr checks 231/);
-  assert.match(list.find((finding: any) => finding.title.startsWith("Edit failed")).detail, /run again with nothing changed/);
-  assert.doesNotMatch(list.find((finding: any) => finding.title.startsWith("Bash failed")).detail, /run again/);
-  assert.equal(list.find((finding: any) => finding.kind === "handoff").agent, 1);
+  assert.match(list.find((finding) => finding.title.startsWith("Edit failed")).detail, /run again with nothing changed/);
+  assert.doesNotMatch(list.find((finding) => finding.title.startsWith("Bash failed")).detail, /run again/);
+  assert.equal(list.find((finding) => finding.kind === "handoff").agent, 1);
 });
 
 test("a session note round-trips through its Markdown file", async () => {
