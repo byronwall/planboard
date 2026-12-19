@@ -5,7 +5,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { claudeNewSessionUrl, codexNewTaskUrl } from "./codex-desktop.ts";
-import { config, withNote } from "./public/config.js";
+import { config, withNote } from "./public/config.ts";
 import { fetchGithub, githubLogin } from "./github.ts";
 import { fetchLinear, linearClient } from "./linear.ts";
 

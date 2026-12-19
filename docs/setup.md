@@ -6,7 +6,7 @@ Talk to the person as you go. Ask only the questions listed here, and say what e
 
 ## 1. Check Node
 
-Run `node --version`. The viewer needs Node.js 22.6 or later from a clone, and 22.15 or later from npm. If it is older or missing, stop and tell the person to install a current Node.js from <https://nodejs.org>. Nothing else needs to be installed.
+Run `node --version`. The viewer needs Node.js 22.15 or later. If it is older or missing, stop and tell the person to install a current Node.js from <https://nodejs.org>. Nothing else needs to be installed.
 
 In the steps below, `../planboard/cli.ts` is the clone's command. With no clone, use `npx planboard` in its place, run from the workspace.
 

@@ -1,0 +1,11 @@
+{
+  "compilerOptions": {
+    "target": "ES2023",
+    "module": "none",
+    "moduleDetection": "legacy",
+    "types": [],
+    "strict": true,
+    "noEmitOnError": true
+  },
+  "files": ["site/landing.ts", "site/viewer.ts"]
+}

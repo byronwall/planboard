@@ -6,8 +6,8 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { createPlans, folderDocs, folderFigures, mapPaths, newestTimes, prTouches, statusOf } from "./plans.ts";
-import { gitFileKey, isReadOnlyDiagram, parseGitFileKey } from "./public/diagram.js";
-import { setConfig } from "./public/config.js";
+import { gitFileKey, isReadOnlyDiagram, parseGitFileKey } from "./public/diagram.ts";
+import { setConfig } from "./public/config.ts";
 
 const exec = promisify(execFile);
 const git = (cwd: string, ...args: string[]) => exec("git", ["-C", cwd, "-c", "user.name=Alex", "-c", "user.email=alex@acme.test", ...args]);

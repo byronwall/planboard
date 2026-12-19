@@ -8,10 +8,10 @@ import { access, readdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { createLinkMetadataStore, refreshSlackChannels } from "./link-metadata.ts";
 import { listDocuments, repositoryLinkPath, ROOT } from "./server.ts";
-import { metadataKey } from "./public/dock.js";
-import { slashListItems } from "./public/markdown.js";
-import { githubSlug, referenceConfig } from "./public/config.js";
-import { configPath, taskDir, taskFile } from "./public/layout.js";
+import { metadataKey } from "./public/dock.ts";
+import { slashListItems } from "./public/markdown.ts";
+import { githubSlug, referenceConfig } from "./public/config.ts";
+import { configPath, taskDir, taskFile } from "./public/layout.ts";
 
 const args = new Set(process.argv.slice(2));
 const unknown = [...args].filter((arg) => !["--fix", "--warm", "--refresh-slack"].includes(arg));

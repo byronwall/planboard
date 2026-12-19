@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { createPrNotes } from "./pr-notes.ts";
-import { anchorNote } from "./public/note-anchor.js";
+import { anchorNote } from "./public/note-anchor.ts";
 
 test("notes round-trip through readable Markdown and keep hand-written text", async () => {
   const root = await mkdtemp(join(tmpdir(), "pr-notes-"));

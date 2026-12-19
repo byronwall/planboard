@@ -7,7 +7,7 @@ import { join, delimiter } from "node:path";
 import { Readable } from "node:stream";
 import { setTimeout } from "node:timers/promises";
 import test from "node:test";
-import { setConfig } from "./public/config.js";
+import { setConfig } from "./public/config.ts";
 
 test("Needs you invokes the configured merge command only for an explicit, verified scope", async t => {
   const root = await mkdtemp(join(tmpdir(), "planboard-merge-test-"));

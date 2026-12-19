@@ -97,7 +97,7 @@ test("planning lint and the commit hook check the index rather than the correcte
   const hook = fileURLToPath(new URL("hooks/pre-commit", import.meta.url));
   const env = { ...process.env };
   for (const name of ["GIT_DIR", "GIT_INDEX_FILE", "GIT_WORK_TREE", "PLANNING_ROOT"]) delete env[name];
-  await assert.rejects(run(hook, [], { cwd: root, env }), error => error.code === 1 && error.stderr.includes("Replace [done] with [completed]"));
+  await assert.rejects(run(hook, [], { cwd: root, env }), { code: 1, stderr: /Replace \[done\] with \[completed\]/ });
   await git(["add", taskPath]);
   assert.deepEqual(await checkPlanning(["--staged"], root), { files: 1, errors: [], warnings: [] });
   assert.match((await run(hook, [], { cwd: root, env })).stdout, /ok\s+1 planning files/);
@@ -106,7 +106,7 @@ test("planning lint and the commit hook check the index rather than the correcte
   await writeFile(join(root, "tasks", "TASK-0099", "draft.sql"), "select 1;\n");
   await run(hook, [], { cwd: root, env });
   await git(["add", "tasks/TASK-0099"]);
-  await assert.rejects(run(hook, [], { cwd: root, env }), error => error.code === 1 && error.stderr.includes("no tasks/TASK-0099/TASK-0099.md"));
+  await assert.rejects(run(hook, [], { cwd: root, env }), { code: 1, stderr: /no tasks\/TASK-0099\/TASK-0099\.md/ });
   await git(["rm", "-r", "--cached", "--quiet", "tasks/TASK-0099"]);
   await rm(join(root, "tasks", "TASK-0099"), { recursive: true });
   await writeFile(join(root, taskPath), source.replace("Reproduce [open]", "Reproduce [done]"));
@@ -133,8 +133,8 @@ test("planning lint and the commit hook check the index rather than the correcte
 
 test("step lint: known kinds, waiting only on others, choices with one default, sizes on new tasks, banned prompt words", async (t) => {
   const { stepErrors, draftErrors } = await import("./check-planning.ts");
-  const { setConfig } = await import("./public/config.js");
-  const { parseWorkBreakdown } = await import("./public/actions.js");
+  const { setConfig } = await import("./public/config.ts");
+  const { parseWorkBreakdown } = await import("./public/actions.ts");
   setConfig({ steps: { requireSizeFrom: "2026-11-13", forbiddenInPrompts: ["externalbrowser"] } });
   t.after(() => setConfig({}));
   const nodes = parseWorkBreakdown(`- W1: A [waiting] {decision, S}
@@ -167,8 +167,8 @@ test("step lint: known kinds, waiting only on others, choices with one default, 
 
 test("reference lint: step titles on new tasks and diagram labels say what each reference is", async (t) => {
   const { stepErrors, diagramErrors, ungroundedReferences } = await import("./check-planning.ts");
-  const { setConfig } = await import("./public/config.js");
-  const { parseWorkBreakdown } = await import("./public/actions.js");
+  const { setConfig } = await import("./public/config.ts");
+  const { parseWorkBreakdown } = await import("./public/actions.ts");
   setConfig({ steps: { groundReferencesFrom: "2026-11-16" } });
   t.after(() => setConfig({}));
   assert.deepEqual(ungroundedReferences("Merge #1954"), ["#1954"]);
@@ -262,7 +262,7 @@ test("an old-layout workspace can still commit, so migrate --write gets the clea
 });
 
 test("a staged rename is judged only on errors its old version didn't have", async (t) => {
-  const { setConfig } = await import("./public/config.js");
+  const { setConfig } = await import("./public/config.ts");
   setConfig({ steps: { groundReferencesFrom: "2026-11-16" } });
   t.after(() => setConfig({}));
   const root = await mkdtemp(join(tmpdir(), "planning-rename-"));

@@ -1,7 +1,7 @@
 name: Deploy site to GitHub Pages
 
 # The site is static, plus the live demo, which is recorded here from the client and server in this commit
-# (scripts/record-demo.mjs). Any change on main can change the demo, so every push deploys.
+# (scripts/record-demo.ts). Any change on main can change the demo, so every push deploys.
 on:
   push:
     branches: [main]
@@ -28,11 +28,18 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 11.9.0
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm run build:site
       - name: Record the live demo into site/demo
-        run: node scripts/record-demo.mjs
+        run: node scripts/record-demo.ts
+      - name: Stage the site without TypeScript sources
+        run: rsync -a --exclude='*.ts' site/ _site/
       - uses: actions/configure-pages@v5
       - uses: actions/upload-pages-artifact@v3
         with:
-          path: site
+          path: _site
       - id: deployment
         uses: actions/deploy-pages@v4

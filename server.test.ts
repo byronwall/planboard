@@ -5,12 +5,12 @@ import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from "node:fs/promis
 import { tmpdir } from "node:os";
 import { createLinkMetadataStore, refreshSlackChannels } from "./link-metadata.ts";
 import { claudeNewSessionUrl, CodexDesktopClient, codexNewTaskUrl, taskTitle, withImages } from "./codex-desktop.ts";
-import { assetHref, delimitedTable, diagramHref, inlineMarkdown, pullRequestRefs, renderMarkdownInRepo, markdownExcerpt, markdownHeadingId as clientHeadingId, markdownOutline, renderMarkdown, resolveMarkdownAsset, resolveMarkdownAttachment, resolveMarkdownLink } from "./public/markdown.js";
-import { dateKey, parseDateKey, startOfWeek } from "./public/dates.js";
-import { config, setConfig } from "./public/config.js";
-import { comparePanels, isDiffDiagram, sourceHtml, statementId } from "./public/diagram.js";
-import { taskFileCounts } from "./public/task-activity.js";
-import { parseUpdates, renderUpdates } from "./public/markdown.js";
+import { assetHref, delimitedTable, diagramHref, inlineMarkdown, pullRequestRefs, renderMarkdownInRepo, markdownExcerpt, markdownHeadingId as clientHeadingId, markdownOutline, renderMarkdown, resolveMarkdownAsset, resolveMarkdownAttachment, resolveMarkdownLink } from "./public/markdown.ts";
+import { dateKey, parseDateKey, startOfWeek } from "./public/dates.ts";
+import { config, setConfig } from "./public/config.ts";
+import { comparePanels, isDiffDiagram, sourceHtml, statementId } from "./public/diagram.ts";
+import { taskFileCounts } from "./public/task-activity.ts";
+import { parseUpdates, renderUpdates } from "./public/markdown.ts";
 import { ROOT, buildCodexPrompt, describeChange, saveHandoffImages, planFocus, buildDocumentCodexPrompt, buildGlobalCodexPrompt, isViewableDocumentPath, listDocuments, watchMarkdownSources, loadDocument, markdownHeadingId, outline, parseChunks, parseTaskDocument, buildDiagramPrompt, buildItemPrompt, chatItem, listDiagrams, listTaskFiles, parseOutline, diagramPages, renderDiagram, copyDiagram, diagramReportLink, forgetDiagramDrawings, safeAssetPath, withDiagramFile, withPanels, setTaskStatus, slackDeepLink, summarize, waitingSignals, watchedReferences } from "./server.ts";
 
 test("Slack refresh updates renamed channels, adds linked channels, and preserves other Markdown", async (t) => {
@@ -851,7 +851,7 @@ test("opens a Claude draft in the workspace folder when Claude is the agent", as
 });
 
 test("extracts executable prompt blocks and preserves legacy nested actions", async () => {
-  const { parseActions } = await import('./public/actions.js');
+  const { parseActions } = await import('./public/actions.ts');
   const actions = parseActions('### Prove the fix\n\nWork item: W1.1\n\n```prompt\nInspect /repo and reproduce the failure.\nRecord evidence.\n```', 'tasks/TASK-0042/TASK-0042.md');
   assert.equal(actions.length, 1);
   assert.equal(actions[0].workItem, 'W1.1');
@@ -863,7 +863,7 @@ test("extracts executable prompt blocks and preserves legacy nested actions", as
 });
 
 test("separates scope nesting from dependencies and blocks invalid graphs", async () => {
-  const { parseWorkBreakdown } = await import('./public/actions.js');
+  const { parseWorkBreakdown } = await import('./public/actions.ts');
   const work = parseWorkBreakdown('- W1: Ship it [open]\n  - W1.1: Prove it [completed]\n  - W1.2: Fix it [open] (after: W1.1)\n  - W1.3: Verify it [open] (after: W1.2)');
   assert.equal(work.nodes[1].parent, 'W1');
   assert.equal(work.nodes[2].ready, true);
@@ -877,7 +877,7 @@ test("separates scope nesting from dependencies and blocks invalid graphs", asyn
 });
 
 test("work breakdown diagnostics explain unsupported statuses and how to repair dependent items", async () => {
-  const { parseWorkBreakdown, workDiagnostics } = await import('./public/actions.js');
+  const { parseWorkBreakdown, workDiagnostics } = await import('./public/actions.ts');
   const source = '- W1: Prepare [done]\n- W2: Verify [open] (after: W1)';
   const work = parseWorkBreakdown(source);
   assert.match(work.warnings[0], /W1: Unsupported status \[done\]. Replace \[done\] with \[completed\]/);
@@ -898,7 +898,7 @@ test("a daily plan lists its scheduled tasks without deriving Next steps from th
   const plan = await loadDocument('daily/2026-10-01.md');
   assert.ok(plan.chunks.some(c => /^scheduled tasks$/i.test(c.title)));
   assert.ok(!plan.chunks.some(c => c.id === 'scheduled-next-steps'));
-  assert.equal(plan.scheduledActions, undefined);
+  assert.ok(!("scheduledActions" in plan));
   assert.doesNotMatch(plan.markdown, /```prompt/);
 });
 
@@ -914,7 +914,7 @@ test("action handoff needs no extra typing and includes source, bounded prompt a
 });
 
 test("action rendering escapes titles, prompts and graph labels", async () => {
-  const { renderActions, renderWorkGraph, parseWorkBreakdown } = await import('./public/actions.js');
+  const { renderActions, renderWorkGraph, parseWorkBreakdown } = await import('./public/actions.ts');
   const html = renderActions([{ title: '<script>bad</script>', prompt: '<img src=x onerror=bad>', sourcePath: 'tasks/TASK-0001/TASK-0001.md' }], 'next');
   assert.doesNotMatch(html, /<script>|<img/);
   assert.match(html, /Draft action/);
@@ -923,7 +923,7 @@ test("action rendering escapes titles, prompts and graph labels", async () => {
 });
 
 test("headings within fenced action prompts do not become task sections or split actions", async () => {
-  const { parseActions } = await import('./public/actions.js');
+  const { parseActions } = await import('./public/actions.ts');
   const markdown = '# Task\n\n## Next actions\n\n### Record findings\n\n```prompt\nUse this report format:\n## Evidence\n### Observation\nRecord results.\n```\n\n## Work breakdown\n\n- W1: Report [open]';
   const chunks = parseChunks(markdown);
   assert.deepEqual(chunks.map(c => c.title), ['Next actions', 'Work breakdown']);
@@ -938,8 +938,8 @@ test("milestone documents retain actionable and scope sections", () => {
 });
 
 test("a task's steps say what they wait on beside the graph arrows", async () => {
-  const { parseWorkBreakdown } = await import('./public/actions.js');
-  const { taskStepsHtml } = await import('./public/steps-page.js');
+  const { parseWorkBreakdown } = await import('./public/actions.ts');
+  const { taskStepsHtml } = await import('./public/steps-page.ts');
   const html = taskStepsHtml({ taskId: 'TASK-0001', work: parseWorkBreakdown('- W1: Evidence [open]\n- W2: Fix [open] (after: W1)') });
   assert.match(html, /after W1/);
   assert.match(html, /Blocked/);
@@ -947,8 +947,8 @@ test("a task's steps say what they wait on beside the graph arrows", async () =>
 });
 
 test("a waiting action stays openable and says what it waits on", async () => {
-  const { renderActions, parseWorkBreakdown } = await import('./public/actions.js');
-  const { taskStepsHtml } = await import('./public/steps-page.js');
+  const { renderActions, parseWorkBreakdown } = await import('./public/actions.ts');
+  const { taskStepsHtml } = await import('./public/steps-page.ts');
   const action = { title: 'Fix it', prompt: 'Apply the fix.', sourcePath: 'tasks/TASK-0001/TASK-0001.md', workItem: 'W2', blocked: true, blockedReason: 'After W1' };
   const list = renderActions([action], 'next');
   assert.doesNotMatch(list, /disabled/);
@@ -1025,7 +1025,7 @@ Check [OPS-7](https://acme.atlassian.net/browse/OPS-7) and whether [#12](https:/
 });
 
 test("related chats preserve conversation links and ignore examples and snapshots", async () => {
-  const { extractChatLinks, renderChatLinks, chatLink } = await import("./public/markdown.js");
+  const { extractChatLinks, renderChatLinks, chatLink } = await import("./public/markdown.ts");
   const codex = "codex://threads/019abcde-1234-7000-8000-123456789abc";
   const chatgpt = "https://chatgpt.com/g/g-project/c/12345678-1234-1234-1234-123456789abc";
   const markdown = `## Chats\n\n- [Implementation](${codex})\n- [Discussion](${chatgpt})\n- [Duplicate](${codex})\n- [Snapshot](https://chatgpt.com/share/123)\n\n\`[Example](codex://threads/example)\`\n\n\`\`\`prompt\n[Prompt example](codex://threads/prompt-example)\n\`\`\`\n\n~~~md\n[Fenced example](codex://threads/fenced-example)\n~~~`;
@@ -1044,7 +1044,7 @@ test("related chats preserve conversation links and ignore examples and snapshot
 });
 
 test("Claude Desktop session links are chat links", async () => {
-  const { chatLink, inlineMarkdown } = await import("./public/markdown.js");
+  const { chatLink, inlineMarkdown } = await import("./public/markdown.ts");
   for (const href of ["claude://claude.ai/epitaxy/local_01a1350b-b433-4c1d-9e0a-123456789abc", "claude://session/local_01a1350b-b433-4c1d-9e0a-123456789abc", "claude://resume?session=01a1350b-b433-4c1d-9e0a-123456789abc"]) {
     assert.equal(chatLink(href)?.provider, "Claude Code");
     assert.match(inlineMarkdown(`[Chat](${href})`), /href="claude:\/\//);

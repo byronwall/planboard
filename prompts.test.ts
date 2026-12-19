@@ -26,7 +26,7 @@ test("a config/prompts/ copy overrides the default until Reset deletes it", asyn
 
 test("routines fill every slot for the day they start", async () => {
   const { routinePrompt } = await import("./setup.ts");
-  const { setConfig } = await import("./public/config.js");
+  const { setConfig } = await import("./public/config.ts");
   const cfg = setConfig({ user: "Ada" });
   for (const id of ["daily-plan", "daily-review", "up-next-sweep"]) {
     const text = routinePrompt("/work/planning", cfg, id, "2026-11-30", "http://localhost:4173");

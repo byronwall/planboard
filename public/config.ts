@@ -1,0 +1,209 @@
+// Per-workspace preferences, read from `<planning root>/config/viewer.json` and merged over these defaults.
+// Shared by the server (which loads the file) and the browser (which fetches /api/config before rendering).
+export const DEFAULT_CONFIG = {
+  // Browser tab and startup banner.
+  title: "Planboard",
+  startPage: "",
+  // Pages listed in the sidebar, by view name; every other page sits under More.
+  sidebarPages: ["needs", "activity", "tasks", "steps", "code", "routines"],
+  // Name used in agent prompts ("<user>'s commentary").
+  user: "User",
+  port: 4173,
+  // Folders under daily/, tasks/ or reference/ the library and lint skip (generated corpora).
+  exclude: [],
+  // People the identity index can't join on its own: [{ names, emails, github, avatar }], so every avatar matches.
+  people: [],
+  // Days from a task's last update until a waiting task comes back as "Check in", when it names no `check_in` date.
+  checkInDays: 7,
+  github: {
+    // `owner/<repo>` for every reference below.
+    owner: "",
+    // Repository a bare `#1234` or bare commit SHA belongs to; empty leaves them as text.
+    defaultRepo: "",
+    // Repositories written as `<repo>#1234` or `<repo>@<sha>` in documents (matched case-insensitively).
+    repos: [],
+  },
+  // Issue keys such as `ABC-123`: { prefix, service: "linear" | "jira" | other, url: "https://…/{id}" }.
+  // Linear and Jira keys also get titles and states through the Linear key and `acli`.
+  trackers: [],
+  streams: {
+    days: 3,
+    deliver: "",
+    mergeCommand: [],
+    hideTitles: [],
+    titlePattern: String.raw`^(?<emoji>\p{Extended_Pictographic}\S*)\s+[^·]+·\s*(?:(?:[A-Z][A-Z0-9]*-\d+|(?:[\w.-]+(?:/[\w.-]+)?)?#\d+)\s+)*(?<topic>.+)$`,
+  },
+  // Trace viewer for 32-character hex trace IDs, `{id}` replaced (an Observe or Jaeger trace URL). Empty leaves them as text.
+  traceUrl: "",
+  code: {
+    // Tracked repositories for the Code page; the gear menu edits this file.
+    reposFile: "config/code-repos.json",
+    // Where a repository named in a document (`<repo>@abc1234`) is looked for when it isn't tracked.
+    checkoutsDir: "~/repos",
+    // Local PR review notes, one Markdown file per PR.
+    prNotesDir: "reference/pr-notes",
+    // Where Check out puts a PR's worktree when the repo has no `run.worktree` command: relative to the repo, with the
+    // repo's folder `{name}` and the branch `{branch}` (slashes as dashes) filled.
+    worktreeDir: "../{name}-worktrees/{branch}",
+    // Commands for the worktree open buttons; `{path}` is the worktree.
+    editor: ["/usr/bin/open", "-n", "-b", "com.microsoft.VSCode", "--args", "{path}"],
+    terminal: { label: "Terminal", command: ["/usr/bin/open", "-a", "Terminal", "{path}"] },
+    // Review skills drafted against a PR; each lives under the repo's `.claude/skills/<id>/` or the user's `~/.agents/skills/<id>/`. `icon` names a built-in icon.
+    // An open "Discuss" prompt always follows them.
+    prSkills: [],
+    // Skill file the "Post as review" notes prompt follows; empty asks the agent to post without one.
+    postNotesSkill: "",
+    // The Stacks board's "Your review" section button: `{ label, ask }`, where `ask` leads the drafted prompt above the
+    // PR list (a review gate that tries to break each PR, say). Null keeps "Review all", a plain review prompt.
+    reviewMove: null,
+    // Skill the Plans tab's Update and Retire drafts name (an initiative-planning skill); empty leaves it out.
+    planSkill: "",
+    // Opens a PR preview from a repo that has every `requires` file; `{number}` is the PR. null hides the button.
+    prPreview: null,
+    // Starts a local server in a worktree from repos that have every `requires` file: { requires, command, worktree }.
+    // `worktree` (run in the repo, `{branch}` filled) checks out a PR that has no worktree yet. null hides the button.
+    run: null,
+  },
+  issues: {
+    // JQL for the Issues page; empty hides the page. Read through `command` (acli), already signed in.
+    jql: "",
+    command: ["acli"],
+    // Labels that mark machine-made issues (security scanners and the like), hidden until the bot toggle shows them.
+    hideLabels: [],
+    // The triage queue: issues in these statuses, plus open issues with a label starting with a `labels` prefix
+    // (a migration's review label, say).
+    triage: { statuses: ["Needs Triage"], labels: [] },
+    // Agent drafts for issues: { id, label, icon, prompt }; the issue list follows the prompt. "Discuss" always follows.
+    skills: [],
+    // Folder the drafts open in (the repository the issues are about); empty uses the planning workspace.
+    workspace: "",
+    refreshMinutes: 5,
+    // Site-specific custom field ids: { start, confidence, statusUpdate, epicLink }.
+    fields: {} as Partial<Record<"start" | "confidence" | "statusUpdate" | "epicLink", string>>,
+    // Linear teams (by key) whose issues and projects sit beside the Jira ones, read with the Linear API key.
+    linear: { teams: [] },
+    // true reads the GitHub issues of every repository the Code page tracks, through `gh`.
+    github: false,
+  },
+  diagrams: {
+    // The draftably CLI: `.draft` files embedded as images are drawn with `<command> inspect <file> --svg`,
+    // and the image viewer's Edit button runs `<command> open <file>`.
+    command: ["draftably"],
+  },
+  // Outbound drafts (task assets with `outbound:` front matter): Approve and send, Send back and Mark sent on the
+  // draft's page and the Steps page. `{file}` is the workspace-relative draft, `{sha}` the hash of the text approved.
+  outbound: {
+    check: [], // Optional read-only readiness command before recording an approval.
+    // Optional: one command, `{file}`, `{sha}` and `{by}` (viewer) filled, that checks, records the approval, sends and
+    // writes the follow-through note, so an approval given anywhere else runs the same steps. When set, Approve and
+    // send runs only it (not `check` and `send`). Exit 3 means the text changed since it was read.
+    approve: [],
+    // Sends an approved draft and records the result; empty disables Approve and send. It must check `{sha}` itself.
+    send: [],
+    // Started detached after Send back, `{file}` and `{feedback}` filled: an agent that revises the draft.
+    revise: [],
+    // Records a draft the user sent by hand, `{file}` and `{result}` filled; empty only rewrites its front matter.
+    mark: [],
+  },
+  // The Steps page: every open work-breakdown line, grouped by who makes the next move.
+  steps: {
+    // Starts a local agent run for a step, `{prompt}`, `{task}`, `{step}` and `{title}` filled; empty hides Start.
+    start: [],
+    // Agent runs started from the viewer at once; a finished run frees its slot.
+    slots: 4,
+    // When a viewer-started run ends, start the next ready agent step in its place.
+    refill: false,
+    // Runs a `byron` step's read-only statement after the user's click, `{statement}` and `{target}` filled; empty hides Run.
+    run: [],
+    // Settings file a drafted allow rule is added to on Apply (workspace-relative); empty hides Apply.
+    settingsFile: "",
+    // A click that finishes a step (Approve and send, Mark sent, Mark done, Pick, Approve and run, Apply) also leaves an
+    // open follow-through note in Up next, so an agent reconciles what else the step's completion changes.
+    followUp: false,
+    // Lint: open steps in tasks created on or after this date (YYYY-MM-DD) need a size; empty never requires one.
+    requireSizeFrom: "",
+    // Lint: step titles in tasks created on or after this date (YYYY-MM-DD), and every staged or named .draft diagram,
+    // give each reference (ABC-123, #12, W1.2) two words saying what it is; empty never checks.
+    groundReferencesFrom: "",
+    // Lint: words no Next action prompt may contain, such as a sign-in flow agents can't complete.
+    forbiddenInPrompts: [],
+  },
+  slack: {
+    // Command for Codex's app server, e.g. ["codex", "app-server"]: Slack links then open a local thread preview, read
+    // through the Slack connector signed in to Codex (a direct tool call; no model runs). Empty sends them to Slack.
+    codex: [],
+    // Directory search for avatars through that connector when there is no Slack token: an email domain ("acme.test")
+    // finds the whole company. Empty skips it.
+    people: "",
+  },
+};
+
+const merge = (overrides: { [K in keyof typeof DEFAULT_CONFIG]?: Partial<typeof DEFAULT_CONFIG[K]> } = {}) => ({
+  ...DEFAULT_CONFIG,
+  ...overrides,
+  streams: { ...DEFAULT_CONFIG.streams, ...overrides.streams },
+  github: { ...DEFAULT_CONFIG.github, ...overrides.github },
+  code: { ...DEFAULT_CONFIG.code, ...overrides.code },
+  outbound: { ...DEFAULT_CONFIG.outbound, ...overrides.outbound },
+  steps: { ...DEFAULT_CONFIG.steps, ...overrides.steps },
+  issues: { ...DEFAULT_CONFIG.issues, ...overrides.issues, triage: { ...DEFAULT_CONFIG.issues.triage, ...overrides.issues?.triage }, linear: { ...DEFAULT_CONFIG.issues.linear, ...overrides.issues?.linear } },
+});
+
+let current = merge();
+let references = null;
+
+export function setConfig(overrides) {
+  current = merge(overrides);
+  references = null;
+  return current;
+}
+
+export const config = () => current;
+
+// The Issues page shows when any source is configured: a Jira scope, Linear teams, or GitHub issues.
+export const issuesOn = () => Boolean(current.issues.jql || current.issues.linear?.teams?.length || current.issues.github);
+
+// A comment typed into a launch button's note popover rides on top of the prompt it goes with, the same way whether the
+// prompt is saved as an Up next note, copied, or opened in the agent app.
+export const withNote = (prompt, note = "", user = current.user) => note.trim() ? `${user}'s note: ${note.trim()}\n\n${prompt}`.trim() : prompt;
+export const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+// Lookup tables and regex sources for document references, rebuilt when the config changes.
+export function referenceConfig() {
+  if (references) return references;
+  const { github, trackers } = current;
+  const repos = Object.fromEntries([github.defaultRepo, ...github.repos].filter(Boolean).map((name) => [name.toLowerCase(), name]));
+  references = {
+    owner: github.owner,
+    defaultRepo: github.defaultRepo,
+    repos,
+    // Never empty, so the regexes it joins still compile; `(?!)` matches nothing.
+    repoNames: Object.values(repos).map(escapeRegExp).join("|") || "(?!)",
+    ownerPattern: github.owner ? `(?:${escapeRegExp(github.owner)}/)?` : "",
+    trackers: trackers.filter((tracker) => /^[A-Z][A-Z0-9]*$/.test(tracker.prefix)),
+    defaultSlug: github.owner && github.defaultRepo ? `${github.owner}/${github.defaultRepo}` : "",
+    traceUrl: current.traceUrl,
+  };
+  return references;
+}
+
+export const githubSlug = (repo) => `${current.github.owner}/${repo}`;
+
+// The desktop agent every handoff opens in, chosen in the library rail and kept per browser.
+export const AGENTS = { codex: "Codex", claude: "Claude" };
+export function agentApp() {
+  try { return AGENTS[localStorage.getItem("code-agent-app")] ? localStorage.getItem("code-agent-app") : "codex"; } catch { return "codex"; }
+}
+export const agentName = () => AGENTS[agentApp()];
+export function setAgentApp(app) {
+  try { localStorage.setItem("code-agent-app", app); } catch {}
+}
+
+// PRs beyond the Needs you header also appear in Artifacts.
+export const STREAM_HEADER_KEYS = 9;
+
+// Only a bare opening uses the workspace preference. Preserve deep links and explicit filters.
+export function startView(search, views) {
+  const page = config().startPage;
+  return !search && typeof page === "string" && Object.hasOwn(views, page) ? page : "";
+}

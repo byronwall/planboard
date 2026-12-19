@@ -14,7 +14,7 @@ That turns `#1234`, commit SHAs, and `ATL-12` in your Markdown into links with l
 
 ## `config/viewer.json`
 
-The viewer's **Setup** page lists every key below with its value and edits the text, number and on/off ones in place. `config/viewer.json` in the workspace holds everything that differs between people and teams. Every key is optional; missing keys fall back to the defaults in [`public/config.js`](../public/config.js). The viewer rereads it when it changes, and open pages pick up the change when reloaded; `port`, `code.reposFile` and `code.prNotesDir` still need a restart, and an edit that isn't valid JSON is logged and ignored. [`examples/workspace/config/viewer.json`](../examples/workspace/config/viewer.json) is a working example.
+The viewer's **Setup** page lists every key below with its value and edits the text, number and on/off ones in place. `config/viewer.json` in the workspace holds everything that differs between people and teams. Every key is optional; missing keys fall back to the defaults in [`public/config.ts`](../public/config.ts). The viewer rereads it when it changes, and open pages pick up the change when reloaded; `port`, `code.reposFile` and `code.prNotesDir` still need a restart, and an edit that isn't valid JSON is logged and ignored. [`examples/workspace/config/viewer.json`](../examples/workspace/config/viewer.json) is a working example.
 
 ```json
 {
@@ -74,7 +74,7 @@ The viewer's **Setup** page lists every key below with its value and edits the t
 | `code.prPreview` | Preview button for repositories containing every `requires` file; runs `command` with `{number}`. `null` hides it. |
 | `code.run` | Run button (`L`) for worktrees and PRs in repositories containing every `requires` file: runs `command` in the worktree as a background local server, shows the first `localhost` URL it prints and its output (kept in the workspace's `tmp/local-runs/`), and stops it on demand or when the viewer exits. A server outlives `serve` restarting itself after a file change, and the restarted viewer picks it back up. A PR without a worktree is checked out first with `worktree` (run in the repository, `{branch}` filled); without `worktree` only checked-out PRs get the button. `null` hides it. |
 | `issues.jql` | Jira scope for the Issues page (`component = Atlas OR project = OPS`). The page hides when this, `issues.linear.teams` and `issues.github` are all empty. |
-| `issues.command` | How to run `acli` (default `["acli"]`, already signed in); the fixtures point it at `fixtures/jira/fake-acli.js`. |
+| `issues.command` | How to run `acli` (default `["acli"]`, already signed in); the fixtures point it at `fixtures/jira/fake-acli.ts`. |
 | `issues.hideLabels` | Labels of machine-made issues (security scanners) hidden until **Bots** is checked. |
 | `issues.triage` | The Triage queue: `statuses` (default `Needs Triage`) plus open issues with a label starting with one of `labels` (a migration's review label). |
 | `issues.skills` | Agent drafts against issues (`1`…`N`): `{ id, label, icon, prompt }`; the selected issues follow the prompt as bullets. An open "Discuss" prompt always follows. |

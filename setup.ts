@@ -12,8 +12,8 @@ import { fileURLToPath } from "node:url";
 import { configValue } from "./link-metadata.ts";
 import { linearClient } from "./linear.ts";
 import { fillPrompt, listPrompts } from "./prompts.ts";
-import { DEFAULT_CONFIG } from "./public/config.js";
-import { CONFIG_DIR, CONFIG_FILE, configPath, taskFile } from "./public/layout.js";
+import { DEFAULT_CONFIG } from "./public/config.ts";
+import { CONFIG_DIR, CONFIG_FILE, configPath, taskFile } from "./public/layout.ts";
 
 const VIEWER = fileURLToPath(new URL(".", import.meta.url));
 export const CONFIG_DOC = join(VIEWER, "docs", "configuration.md");

@@ -7,8 +7,8 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { applyEdit, decideRoutine, proposeEdit, publishRun, routineCatalog } from "./routines.ts";
 import { listNotes, closeNote } from "./steps.ts";
-import { waitingSection, inReference, recommendationRows, setRoutines, totals, taskOrigins } from "./public/routines.js";
-import { notesFolder, routineIndex, routineRecords, routineReport, taskFile } from "./public/layout.js";
+import { waitingSection, inReference, recommendationRows, setRoutines, totals, taskOrigins } from "./public/routines.ts";
+import { notesFolder, routineIndex, routineRecords, routineReport, taskFile } from "./public/layout.ts";
 import { parseChunks } from "./server.ts";
 import { outboundFields } from "./outbound.ts";
 import { streamFiles } from "./streams.ts";
@@ -101,6 +101,7 @@ for (const stop of ["claimed","published","response"]) test("routine recommendat
   if (before.length) await closeNote(root,before[0].path,"viewer","2026-10-21");
   const c = await decideRoutine(root,await catalog(),request);
   // A queued recommendation is an Up next note in no task; the agent that picks it up files it under one.
+  assert.ok("task" in c && "note" in c && typeof c.note === "string");
   assert.equal(c.task,"");
   assert.ok(c.note.startsWith(notesFolder("") + "/"));
   assert.match(await read(c.note),/origin: delivery:first:batch-0/);
@@ -111,9 +112,12 @@ for (const stop of ["claimed","published","response"]) test("routine recommendat
   await put(c.note,(await read(c.note)).replace("---\n","---\ntask: "+task+"\n"));
   const filed = await catalog();
   setRoutines(filed);
-  assert.equal(filed[0].runs[0].items[0].receipt.task,task);
+  const receipt = filed[0].runs[0].items[0].receipt;
+  assert.ok("task" in receipt);
+  assert.equal(receipt.task,task);
   assert.match(taskOrigins(task),/recommendation-batch-0/);
   const results = await Promise.all(["queue","disregard"].map(action=>decideRoutine(root,list,{...two,action})));
+  assert.ok("decision" in results[0] && "decision" in results[1]);
   assert.equal(results[0].decision,results[1].decision);
   await rm(join(root,c.note));
   assert.equal((await decideRoutine(root,list,request)).status,"Queued note missing");
@@ -126,9 +130,9 @@ test("routine recommendations reject changed or missing reports, unsafe destinat
   const {root,catalog,put,read} = await setup(t);
   const raw = report();
   // A task from an older producer prompt is not kept: the report suggests none.
-  raw.recommendations[1].task = task;
-  const path = await publishRun(root,"delivery",raw);
-  delete raw.recommendations[1].task;
+  const [first, second] = raw.recommendations;
+  const legacyReport = {...raw, recommendations:[first, {...second, task}]};
+  const path = await publishRun(root,"delivery",legacyReport);
   assert.deepEqual(JSON.parse(await read(routineRecords("delivery")+"/run-first.json")).tasks,["",""]);
   const text = await read(path);
   const list = await catalog();

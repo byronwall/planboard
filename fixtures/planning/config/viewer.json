@@ -30,7 +30,8 @@
     "jql": "component = Atlas",
     "command": [
       "node",
-      "../jira/fake-acli.js"
+      "--experimental-strip-types",
+      "../jira/fake-acli.ts"
     ],
     "hideLabels": [
       "security"

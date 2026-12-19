@@ -8,7 +8,7 @@ import { claudeNewSessionUrl as claudeUrl, codexNewTaskUrl } from "./codex-deskt
 import { fillPrompt } from "./prompts.ts";
 import { createLocalRuns } from "./local-runs.ts";
 import { createPrNotes } from "./pr-notes.ts";
-import { config, withNote } from "./public/config.js";
+import { config, withNote } from "./public/config.ts";
 import { memo } from "./memo.ts";
 import { listOutbound, type OutboundDraft } from "./outbound.ts";
 import { listNotes } from "./steps.ts";

@@ -3,3 +3,6 @@ node_modules/
 tmp/
 .claude/workspace
 site/demo/
+/bin.js
+/site/landing.js
+/site/viewer.js

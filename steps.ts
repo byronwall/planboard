@@ -7,11 +7,11 @@ import { execFile, spawn } from "node:child_process";
 import { mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, posix, resolve, sep } from "node:path";
 import { promisify } from "node:util";
-import { parseActions, parseWorkBreakdown, STEP_FLAGS, STEP_SIZES } from "./public/actions.js";
-import { config, withNote } from "./public/config.js";
-import { plainInline } from "./public/markdown.js";
+import { parseActions, parseWorkBreakdown, STEP_FLAGS, STEP_SIZES } from "./public/actions.ts";
+import { config, withNote } from "./public/config.ts";
+import { plainInline } from "./public/markdown.ts";
 import { afterSending, draftFromText, outboundFields, type OutboundDraft } from "./outbound.ts";
-import { isTaskAsset, isTaskFile, notesFolder, taskFile as taskPathOf } from "./public/layout.js";
+import { isTaskAsset, isTaskFile, notesFolder, taskFile as taskPathOf } from "./public/layout.ts";
 import { taskFolderFiles } from "./task-files.ts";
 
 export const OUTBOUND_KINDS = new Set(["jira-issue", "jira-comment", "jira-edit", "jira-transition", "it-ticket", "github-issue", "slack", "pr", "pr-comment", "review-request", "email"]);
@@ -124,7 +124,7 @@ export function deriveSteps(tasks: TaskInput[], machinery: { path: string; field
     if (["completed", "deferred"].includes(task.status)) continue;
     const { nodes } = parseWorkBreakdown(section(task.markdown, "Work breakdown"));
     const prompts = new Map(parseActions(section(task.markdown, "Next actions"), task.path).filter((a: { workItem: string }) => a.workItem).map((a: { workItem: string; title: string; prompt: string }) => [a.workItem, a]));
-    const byId = new Map(nodes.map((n: { id: string }) => [n.id, n]));
+    const byId = new Map(nodes.map((n) => [n.id, n] as const));
     const live = (status: string) => !["completed", "deferred"].includes(status);
     const priority = taskPriority(task.markdown);
     for (const node of nodes) {

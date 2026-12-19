@@ -4,7 +4,7 @@ import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { adfToMarkdown, aliasesOf, createIssueTracker, diffIssue, keysIn, slimIssue } from "./issues.ts";
-import { config, setConfig } from "./public/config.js";
+import { config, setConfig } from "./public/config.ts";
 
 const raw = JSON.parse(await readFile(new URL("./fixtures/jira/issues.json", import.meta.url), "utf8"));
 const fixture = (key: string) => raw.find((issue: any) => issue.key === key);
@@ -43,7 +43,7 @@ test("old tracker keys resolve to the issue they were imported into", () => {
 test("a sync reads the scope, its parents and epic children, and joins issues to PRs through aliases", async (t) => {
   const saved = config();
   t.after(() => setConfig(saved));
-  setConfig({ ...saved, trackers: [{ prefix: "ATL", service: "linear", url: "https://linear.app/acme/issue/{id}" }], issues: { ...saved.issues, jql: "component = Atlas", hideLabels: ["security"], command: ["node", resolve("fixtures/jira/fake-acli.js")] } });
+  setConfig({ ...saved, trackers: [{ prefix: "ATL", service: "linear", url: "https://linear.app/acme/issue/{id}" }], issues: { ...saved.issues, jql: "component = Atlas", hideLabels: ["security"], command: [process.execPath, "--experimental-strip-types", resolve("fixtures/jira/fake-acli.ts")] } });
   const root = await mkdtemp(join(tmpdir(), "issues-"));
   const prs = [{ slug: "acme/atlas", number: 2001, title: "Keep the checklist on reload", branch: "alex/atl-2845-checklist", url: "https://github.com/acme/atlas/pull/2001" }];
   const tracker = createIssueTracker(root, async () => ({ prs, worktrees: [{ repo: "/r", path: "/r/wt", branch: "alex/ops-114-name" }] }));
@@ -73,7 +73,7 @@ test("a sync reads the scope, its parents and epic children, and joins issues to
 test("a Jira key outside the scope is read on demand as context", async (t) => {
   const saved = config();
   t.after(() => setConfig(saved));
-  setConfig({ ...saved, issues: { ...saved.issues, jql: "component = Atlas", command: ["node", resolve("fixtures/jira/fake-acli.js")] } });
+  setConfig({ ...saved, issues: { ...saved.issues, jql: "component = Atlas", command: [process.execPath, "--experimental-strip-types", resolve("fixtures/jira/fake-acli.ts")] } });
   const tracker = createIssueTracker(await mkdtemp(join(tmpdir(), "issues-")), async () => ({ prs: [], worktrees: [] }));
   await tracker.fetchIssue("OPS-122");
   const data: any = await tracker.load();

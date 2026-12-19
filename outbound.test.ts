@@ -3,8 +3,8 @@ import test from "node:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { setConfig } from "./public/config.js";
-import { outboundPanel, reviewVerdict } from "./public/outbound.js";
+import { setConfig } from "./public/config.ts";
+import { outboundPanel, reviewVerdict } from "./public/outbound.ts";
 import { approveOutbound, draftFromText, dropOutbound, listOutbound, outboundBody, outboundFields, outboundHash, readyOutbound, sendBackOutbound, setOutboundFields, stripFrontMatter } from "./outbound.ts";
 
 const DRAFT = `---
@@ -127,6 +127,7 @@ test("Approve and send runs the configured sender only on the text that was read
 
   const sent = await approveOutbound(root, path, sha);
   assert.equal(sent.changed, false);
+  assert.ok("output" in sent);
   assert.equal(sent.output, sha);
   assert.equal(sent.draft.fields.status, "sent");
   assert.match(sent.draft.fields.approved, new RegExp(`sha=${sha} by=viewer$`));
@@ -153,6 +154,7 @@ fs.writeFileSync(f,t.replace("status: ready","status: sent\\napproved: now sha="
 
   const sent = await approveOutbound(root, path, sha);
   assert.equal(sent.changed, false);
+  assert.ok("followedThrough" in sent && "output" in sent);
   assert.equal(sent.followedThrough, true);
   assert.equal(sent.output, "sent by viewer");
   assert.equal(sent.draft.fields.status, "sent");

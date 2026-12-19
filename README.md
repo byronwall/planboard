@@ -29,7 +29,7 @@ git clone https://github.com/byronwall/planboard.git
 ```
 
 ```bash
-cd planboard && npm run dev:demo
+cd planboard && pnpm run dev:demo
 ```
 
 ## Set it up with your agent
@@ -40,7 +40,7 @@ An agent such as [Claude Code](https://claude.com/claude-code) or [Codex](https:
 Read https://github.com/byronwall/planboard/blob/main/docs/setup.md and set me up with npx planboard.
 ```
 
-To work from a clone instead (Node.js 22.6 or later), clone the repository, start your agent in `planboard`, and tell it `Read docs/setup.md and set me up.`
+To work from a clone instead (Node.js 22.15 or later), clone the repository, start your agent in `planboard`, and tell it `Read docs/setup.md and set me up.`
 
 ```bash
 git clone https://github.com/byronwall/planboard.git
@@ -191,11 +191,14 @@ The editor, terminal, and Finder buttons also assume macOS. Reading plans works 
 
 ## Contributing
 
-The server is TypeScript that Node runs directly (`--experimental-strip-types`), and the browser client is plain ES modules in [`public/`](public). There is no build step and no runtime dependency.
+Node runs the TypeScript server directly. The server and demo recorder turn the [browser source](public) into JavaScript modules. The installed CLI needs no runtime dependencies.
 
 ```bash
-npm test          # runs every test against fixtures/planning
-npm run dev:demo  # serves examples/workspace, a fictional sample workspace, on port 4173
+pnpm install --frozen-lockfile
+pnpm run typecheck
+pnpm run build:site  # generate the static site scripts
+pnpm test          # runs every test against fixtures/planning
+pnpm run dev:demo  # serves examples/workspace, a fictional sample workspace, on port 4173
 ```
 
-`npm install` enables a pre-commit hook that runs the tests. A change to what the npm package ships needs a changeset (`npm run changeset:add`); [`docs/releasing.md`](docs/releasing.md) covers releases. [`AGENTS.md`](AGENTS.md) maps features to files and lists the rules for changes; it is written for coding agents but is the fastest orientation for anyone. To refresh the screenshots above, see [`scripts/screenshots.mjs`](scripts/screenshots.mjs).
+`pnpm install` enables a pre-commit hook that runs the tests. A change to what the npm package ships needs a changeset (`pnpm run changeset:add`); [`docs/releasing.md`](docs/releasing.md) covers releases. [`AGENTS.md`](AGENTS.md) maps features to files and lists the rules for changes; it is written for coding agents but is the fastest orientation for anyone. To refresh the screenshots above, see [`scripts/screenshots.ts`](scripts/screenshots.ts).
