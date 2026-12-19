@@ -4,7 +4,10 @@ import { ago } from "./dates.ts";
 import { waitsOnMyReview } from "./review-scope.ts";
 import { visibleSteps, stepTitleText } from "./steps-page.ts";
 import type { listDocuments, listDiagrams, stepsIndex } from "../server.ts";
-import type { needsAttention } from "./needs-you.ts";
+type AttentionRow = {
+  id: string; state: string; title: string; name?: string; number?: number;
+  question?: { ask?: string }; outbound?: { fields: { target?: string } }; slug?: string;
+};
 import type { cachedIssues, isMyIssue } from "./issues.ts";
 import type { cachedPrIndex } from "./code.ts";
 import type { plansSummary } from "./plans.ts";
@@ -24,7 +27,7 @@ const recentDocs = (docs: Docs, count = 6) => docs.filter((doc) => doc.modified)
 const docRows = (docs: Docs) => recentDocs(docs).map((doc) => tipRow(ago(doc.modified), doc.title, doc.path, "", `doc:${doc.path}`)).join("") || tipEmpty("Nothing here yet.");
 export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
-export function needs(rows: ReturnType<typeof needsAttention>): Summary {
+export function needs(rows: AttentionRow[] | null | undefined): Summary {
   const count = rows ? `${rows.length} for you` : "";
   return { count, attention: !!rows?.length, card: tipHead("Needs you", count) + (rows?.slice(0, 8).map(s =>
     tipRow(s.state === "merge" ? "Merge" : s.number ? "Review" : "Waiting", s.name || s.title, s.question?.ask || s.outbound?.fields.target || s.slug, "attention", `stream:${s.id}`)).join("") || tipEmpty(rows ? "Nothing waits on you." : "Loading streams…")) };
@@ -36,10 +39,10 @@ export function activity(docs: Docs): Summary {
   return { count: today ? `${today} today` : "", card: tipHead("Recently changed", today ? `${plural(today, "document")} today` : "") + docRows(docs) };
 }
 
-export function tasks(docs: Docs, checkInReason: (task: Docs[number]["task"], path: string) => string, labels: Record<string, string>): Summary {
-  const tasks = docs.filter((doc) => doc.task);
+export function tasks(docs: Docs, checkInReason: (task: NonNullable<Docs[number]["task"]>, path: string) => string, labels: Record<string, string>): Summary {
+  const tasks = docs.filter((doc): doc is Docs[number] & { task: NonNullable<Docs[number]["task"]> } => !!doc.task);
   const due = tasks.filter((doc) => checkInReason(doc.task, doc.path));
-  const by = (status) => tasks.filter((doc) => doc.task.status === status && !due.includes(doc));
+  const by = (status: string) => tasks.filter((doc) => doc.task.status === status && !due.includes(doc));
   const live = [...by("active"), ...by("open")];
   const rows = [...due.map((doc) => tipRow("Check in", doc.task.title, checkInReason(doc.task, doc.path), "attention", `doc:${doc.path}`)),
     ...live.sort((a, b) => b.task.updated.localeCompare(a.task.updated)).map((doc) => tipRow(labels[doc.task.status], doc.task.title, `${doc.task.id} · ${doc.task.project}`, doc.task.status, `doc:${doc.path}`))];
@@ -50,7 +53,7 @@ export function tasks(docs: Docs, checkInReason: (task: Docs[number]["task"], pa
 export function steps(view: string, stepsData: Steps | null): Summary {
   if (!stepsData) return { count: "", card: tipHead(view === "steps" ? "Steps" : "Outbox") + tipEmpty("Loading steps…") };
   const kind = view === "outbox" ? "outbound" : "any";
-  const mine = visibleSteps(stepsData.steps, { move: "you", kind });
+  const mine: Steps["steps"] = visibleSteps(stepsData.steps, { move: "you", kind });
   const friction = mine.filter((step) => step.move === "you-act").length;
   const rows = mine.slice(0, 8).map((step) => tipRow(step.move === "you-act" ? "Friction" : "You", stepTitleText(step.title), `${step.task} ${step.id} · ${step.reason}`, step.move === "you-act" ? "attention" : "", `doc:${step.machinery?.path || step.draft?.path || step.path}`));
   return { count: mine.length ? `${mine.length} for you` : "", attention: mine.length > 0, card: tipHead(view === "steps" ? "Next move is yours" : "Ready to go out", [mine.length - friction && `${mine.length - friction} to decide`, friction && `${friction} friction`].filter(Boolean).join(" · ")) + (rows.join("") || tipEmpty("Nothing waits on you.")) };

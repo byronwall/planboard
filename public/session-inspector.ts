@@ -1,6 +1,6 @@
 import type { Session, Tool, Request } from "../agent-session.ts";
 import type { SessionNote } from "../session-notes.ts";
-import { command, parseArgs, toolFiles, type Finding } from "./session-findings.ts";
+import { command, isToolArgs, parseArgs, toolFiles, type Finding, type ToolArgs } from "./session-findings.ts";
 import { escapeHtml, renderMarkdown } from "./markdown.ts";
 import { shellHtml, shellLines } from "./shell.ts";
 import { agentName, clock, exact, glyph, home, modelName, num, pct, plural, relative, SEVERITY_ICON,
@@ -27,36 +27,38 @@ const ADVICE = {
 };
 
 // Long text shows its first lines; More (shown only when the text is cut) opens the rest in place.
-const clamp = (html, lines) => `<div class="session-clamp" style="--lines:${lines}"><div class="session-clamp-body">${html}</div><button type="button" class="session-more" data-s-more hidden>More</button></div>`;
+const clamp = (html: string, lines: number) => `<div class="session-clamp" style="--lines:${lines}"><div class="session-clamp-body">${html}</div><button type="button" class="session-more" data-s-more hidden>More</button></div>`;
 
-const fence = (text, language = "") => { const tick = "`".repeat(Math.max(3, ...[...String(text).matchAll(/`+/g)].map((match) => match[0].length + 1))); return renderMarkdown(`${tick}${language}\n${home(text)}\n${tick}`); };
-const language = (path) => ({ ts: "typescript", tsx: "typescript", js: "javascript", mjs: "javascript", py: "python", sql: "sql", md: "markdown", json: "json", sh: "bash", css: "css", html: "html" })[String(path).split(".").at(-1)] || "";
-const pathLine = (cwd, path, extra = "") => `<p class="session-path-line">${glyph("file-text")}<span data-tip="${escapeHtml(home(path))}">${escapeHtml(relative(path, cwd))}</span>${extra}</p>`;
+const fence = (text: string, language = "") => { const tick = "`".repeat(Math.max(3, ...[...String(text).matchAll(/`+/g)].map((match) => match[0].length + 1))); return renderMarkdown(`${tick}${language}\n${home(text)}\n${tick}`); };
+const languages: Record<string, string> = { ts: "typescript", tsx: "typescript", js: "javascript", mjs: "javascript", py: "python", sql: "sql", md: "markdown", json: "json", sh: "bash", css: "css", html: "html" };
+const language = (path: string) => languages[path.split(".").pop() ?? ""] || "";
+const pathLine = (cwd: string, path: string, extra = "") => `<p class="session-path-line">${glyph("file-text")}<span data-tip="${escapeHtml(home(path))}">${escapeHtml(relative(path, cwd))}</span>${extra}</p>`;
 
 function patchBody(text: string) {
   return fence(text.replace(/^\*\*\* (?:Begin|End) Patch\n?/gm, ""), "diff");
 }
 
-function readPath(cwd: string, args) {
-  const start = args.offset || 1;
-  const lines = args.offset || args.limit ? ` <small>lines ${start}–${start + (args.limit || 0)}</small>` : "";
-  return pathLine(cwd, args.file_path || args.path || "", lines);
+function readPath(cwd: string, args: ToolArgs) {
+  const start = Number(args.offset) || 1;
+  const lines = args.offset || args.limit ? ` <small>lines ${start}–${start + (Number(args.limit) || 0)}</small>` : "";
+  return pathLine(cwd, String(args.file_path || args.path || ""), lines);
 }
 
-function fileBody(name: string, args, cwd: string) {
+function fileBody(name: string, args: ToolArgs, cwd: string) {
+  const path = String(args.file_path ?? "");
   if (/^(?:Edit|MultiEdit)$/.test(name)) {
-    const edits = Array.isArray(args.edits) ? args.edits : [args];
-    return `${pathLine(cwd, args.file_path)}${fence(edits.map((edit) => [...String(edit.old_string ?? "").split("\n").map((line) => `-${line}`), ...String(edit.new_string ?? "").split("\n").map((line) => `+${line}`)].join("\n")).join("\n@@\n"), "diff")}`;
+    const edits = Array.isArray(args.edits) ? args.edits.filter(isToolArgs) : [args];
+    return `${pathLine(cwd, path)}${fence(edits.map((edit) => [...String(edit.old_string ?? "").split("\n").map((line) => `-${line}`), ...String(edit.new_string ?? "").split("\n").map((line) => `+${line}`)].join("\n")).join("\n@@\n"), "diff")}`;
   }
-  if (name === "Write") return `${pathLine(cwd, args.file_path)}${fence(String(args.content ?? ""), language(args.file_path))}`;
+  if (name === "Write") return `${pathLine(cwd, path)}${fence(String(args.content ?? ""), language(path))}`;
   if (/^(?:Read|NotebookRead|view_image)$/.test(name)) return readPath(cwd, args);
   return "";
 }
 
-function promptBody(args, cwd: string) {
+function promptBody(args: ToolArgs, cwd: string) {
   const prompt = args.prompt ?? args.message ?? args.task;
-  if (typeof prompt === "string" && prompt.length > 40) return `${args.description ? `<p><b>${escapeHtml(args.description)}</b>${args.subagent_type ? ` <small class="code-muted">${escapeHtml(args.subagent_type)}</small>` : ""}</p>` : ""}<div class="session-prose markdown">${renderMarkdown(home(prompt))}</div>`;
-  if (args.pattern !== undefined) return `<p class="session-path-line">${glyph("search")}<code>${escapeHtml(args.pattern)}</code>${args.path ? ` in ${escapeHtml(relative(args.path, cwd))}` : ""}${args.glob ? ` <small>${escapeHtml(args.glob)}</small>` : ""}</p>`;
+  if (typeof prompt === "string" && prompt.length > 40) return `${args.description ? `<p><b>${escapeHtml(String(args.description))}</b>${args.subagent_type ? ` <small class="code-muted">${escapeHtml(String(args.subagent_type))}</small>` : ""}</p>` : ""}<div class="session-prose markdown">${renderMarkdown(home(prompt))}</div>`;
+  if (args.pattern !== undefined) return `<p class="session-path-line">${glyph("search")}<code>${escapeHtml(String(args.pattern))}</code>${args.path ? ` in ${escapeHtml(relative(String(args.path), cwd))}` : ""}${args.glob ? ` <small>${escapeHtml(String(args.glob))}</small>` : ""}</p>`;
   return fence(JSON.stringify(args, null, 2), "json");
 }
 
@@ -64,7 +66,7 @@ function promptBody(args, cwd: string) {
 function callBody(tool: Tool, cwd: string) {
   const args = parseArgs(tool);
   const shell = command(tool);
-  if (shell) return `${args?.description ? `<p class="session-shell-why">${escapeHtml(args.description)}</p>` : ""}<pre class="session-shell is-block">${shellHtml(shellLines(home(shell)))}</pre>`;
+  if (shell) return `${args?.description ? `<p class="session-shell-why">${escapeHtml(String(args.description))}</p>` : ""}<pre class="session-shell is-block">${shellHtml(shellLines(home(shell)))}</pre>`;
   if (!args) return tool.args.includes("*** Begin Patch") ? patchBody(tool.args) : fence(tool.args);
   if (typeof args.input === "string" && args.input.includes("*** Begin Patch")) return patchBody(args.input);
   return fileBody(tool.name, args, cwd) || promptBody(args, cwd);

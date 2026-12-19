@@ -1,30 +1,35 @@
 import type { ReviewDraft } from "../code-dashboard.ts";
 
+type Request = { requestedOfMe?: boolean; draft?: boolean };
+type Posted = { login: string; state: string; commit?: string; at?: string };
+type ReviewPR = Request & { reviews?: Posted[]; myDrafts?: ReviewDraft[]; state?: string; head?: string; reviewDecision?: string };
+type Login = string | undefined;
+
 // "Review requested" means a ready PR that asks for me. GitHub keeps a pending request (often a CODEOWNERS one) when an
 // author converts a PR to a draft, and drafts aren't reviewed, so they leave the scope and are counted beside it.
-export const waitsOnMyReview = (pr) => !!pr.requestedOfMe && !pr.draft;
-export const draftsKeepingMyRequest = (prs) => prs.filter((pr) => pr.requestedOfMe && pr.draft).length;
+export const waitsOnMyReview = (pr: Request) => !!pr.requestedOfMe && !pr.draft;
+export const draftsKeepingMyRequest = (prs: Request[]) => prs.filter((pr) => pr.requestedOfMe && pr.draft).length;
 
 // Back to me: GitHub keeps a Changes requested decision until I review again, but once the author asks me again (my
 // request is back) the next move is mine. Changes still requested by someone else keep it with the author; GitHub
 // leaves my own review out of the latest reviews while I'm requested again.
-export const reviewBackToMe = (pr, me) => !!pr.requestedOfMe && pr.reviewDecision === "CHANGES_REQUESTED" && (!pr.state || pr.state === "OPEN")
+export const reviewBackToMe = (pr: ReviewPR, me: Login) => !!pr.requestedOfMe && pr.reviewDecision === "CHANGES_REQUESTED" && (!pr.state || pr.state === "OPEN")
   && !(pr.reviews || []).some((review) => review.state === "CHANGES_REQUESTED" && review.login !== me);
 
 // My review of a PR, from the two places it can live: drafts in the planning workspace (`pr.myDrafts`, every
 // `outbound: pr-comment` draft whose target is this PR, newest first) and my latest review on GitHub (`pr.reviews`).
 // One state, ranked by what I do next: a draft waiting on me to send it, then a posted review the author has pushed
 // past, then a review that stands. `path` is the draft to open; none means the review is only on GitHub.
-const VERDICTS = { approve: "approve", changes: "request changes", comment: "comment", manual: "send by hand" };
+const VERDICTS: Partial<Record<string, string>> = { approve: "approve", changes: "request changes", comment: "comment", manual: "send by hand" };
 // [tone, the short label the column fits, what you did]
-const POSTED = { APPROVED: ["approved", "Approved", "approved"], CHANGES_REQUESTED: ["changes", "Changes", "requested changes"], COMMENTED: ["commented", "Commented", "commented"], DISMISSED: ["quiet", "Dismissed", "were dismissed"] };
+const POSTED: Record<string, [string, string, string]> = { APPROVED: ["approved", "Approved", "approved"], CHANGES_REQUESTED: ["changes", "Changes", "requested changes"], COMMENTED: ["commented", "Commented", "commented"], DISMISSED: ["quiet", "Dismissed", "were dismissed"] };
 const UNSENT = new Set(["draft", "ready", "revise", "approved"]);
 type ReviewSummary = {
   kind: string; label: string; detail: string; tip: string; path: string; drafts: ReviewDraft[];
   modified?: number; at?: string; posted?: boolean;
 };
 
-export function myReview(pr, me): ReviewSummary | null {
+export function myReview(pr: ReviewPR, me: Login): ReviewSummary | null {
   const drafts = pr.myDrafts || [];
   const live = drafts.filter((draft) => draft.status !== "dropped");
   const posted = me ? (pr.reviews || []).find((review) => review.login === me && review.state !== "PENDING") : null;
@@ -35,8 +40,8 @@ export function myReview(pr, me): ReviewSummary | null {
   return postedReview(pr, posted, sent, live, drafts);
 }
 
-function draftReview(unsent, posted, sent, drafts) {
-  const verdict = (draft) => VERDICTS[draft.verdict] || "verdict open";
+function draftReview(unsent: ReviewDraft, posted: Posted | null | undefined, sent: ReviewDraft | undefined, drafts: ReviewDraft[]) {
+  const verdict = (draft: ReviewDraft) => VERDICTS[draft.verdict] || "verdict open";
   const earlier = posted ? ` · you ${POSTED[posted.state]?.[2] || "reviewed"} before` : sent ? " · an earlier one was sent" : "";
   // Status is what the draft's own front matter says, not whether anything is running: `ready` means the agent finished
   // and only your approval is left; `draft` means it stopped short of ready (a verdict or a send-or-not call left to
@@ -55,16 +60,17 @@ function differentCommit(readAt: string, head: string) {
   return readAt && head && !head.startsWith(readAt) && !readAt.startsWith(head);
 }
 
-function postedReview(pr, posted, sent, live, drafts) {
+function postedReview(pr: ReviewPR, posted: Posted | null | undefined, sent: ReviewDraft | undefined, live: ReviewDraft[], drafts: ReviewDraft[]) {
   // New commits since: the commit GitHub recorded for my review, else the head a sent draft names.
   const readAt = posted?.commit || sent?.head || "";
-  const moved = (!pr.state || pr.state === "OPEN") && differentCommit(readAt, pr.head);
+  const head = pr.head || "";
+  const moved = (!pr.state || pr.state === "OPEN") && differentCommit(readAt, head);
   const [tone, said, did] = posted ? POSTED[posted.state] || ["quiet", "Reviewed", "reviewed"] : sent?.verdict === "approve" ? POSTED.APPROVED : sent?.verdict === "changes" ? POSTED.CHANGES_REQUESTED : POSTED.COMMENTED;
   const at = posted?.at || sent?.sent || "";
   const base = { path: (sent || live[0])?.path || "", at, drafts, posted: Boolean(posted) };
-  if (moved) return { ...base, kind: "moved", label: "New commits", detail: `since you ${did}`, tip: `The author pushed after your review (${did} at ${readAt.slice(0, 7)}; head is ${pr.head.slice(0, 7)})` };
+  if (moved) return { ...base, kind: "moved", label: "New commits", detail: `since you ${did}`, tip: `The author pushed after your review (${did} at ${readAt.slice(0, 7)}; head is ${head.slice(0, 7)})` };
   return { ...base, kind: tone, label: said, detail: "", tip: `You ${did}${posted ? " on GitHub" : ""}${base.path ? "" : " · no draft in the planning workspace"}` };
 }
-const plural = (count, noun) => `${count} ${noun}${count === 1 ? "" : "s"}`;
+const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 // The "Your reviews" scope: any PR I've drafted or posted a review on.
-export const hasMyReview = (pr, me) => Boolean(myReview(pr, me));
+export const hasMyReview = (pr: ReviewPR, me: Login) => Boolean(myReview(pr, me));

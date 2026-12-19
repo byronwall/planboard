@@ -75,7 +75,7 @@ const initialsOf = (name: string) => name.replace(/^app\//, "").split(/[\s._-]+/
 let people = new Map<string, Person>();
 const normalName = (name = "") => name.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[._-]+/g, " ").replace(/\s+/g, " ").trim();
 export const setPeople = (list: Person[] = []) => { people = new Map(list.flatMap((person) => person.keys.map((key) => [key, person] as const))); };
-const personFor = (login: string, name?: string, email?: string) => (login && people.get(`l:${login.replace(/^app\//, "").toLowerCase()}`)) || (email && people.get(`e:${email.toLowerCase()}`)) || (name && people.get(`n:${normalName(name)}`));
+const personFor = (login: string, name?: string, email?: string) => (login && people.get(`l:${login.replace(/^app\//, "").toLowerCase()}`)) || (email && people.get(`e:${email.toLowerCase()}`)) || (name ? people.get(`n:${normalName(name)}`) : undefined);
 export const avatar = (login: string, name = login, email = "") => {
   const person = personFor(login, name, email);
   const src = person?.avatar || (login ? `https://github.com/${encodeURIComponent(login.replace(/^app\//, ""))}.png?size=40` : "");

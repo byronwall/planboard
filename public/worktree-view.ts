@@ -9,7 +9,7 @@ export type WorktreeDetail = Awaited<ReturnType<Dashboard["worktreeDetail"]>>;
 
 export const bytes = (size: number) => size < 1024 ? `${size} B` : size < 1048576 ? `${(size / 1024).toFixed(size < 10240 ? 1 : 0)} KB` : size < 1073741824 ? `${(size / 1048576).toFixed(1)} MB` : `${(size / 1073741824).toFixed(1)} GB`;
 export const shortPath = (path: string) => path.replace(/^\/Users\/[^/]+\/repos\//, "").replace(/^\/Users\/[^/]+/, "~");
-export const repoName = (path: string) => path.split("/").pop();
+export const repoName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 // A worktree's folder in two parts: where it sits (`.claude`, `.codex`, `tmp`, the folder beside the repo) and the one
 // segment that names it. Repo names, `worktrees` and UUIDs are dropped, and so is a name that only repeats the branch.
 // A temp copy whose path embeds another worktree's path (dashes for slashes) is named after that worktree.
@@ -31,13 +31,14 @@ function folderParts(tree: Worktree, temp: RegExpMatchArray | null) {
 }
 
 export function treeWhere(tree: Worktree, trees?: Worktree[]): Folder {
-  if (whereCache.has(tree)) return whereCache.get(tree);
+  const cached = whereCache.get(tree);
+  if (cached) return cached;
   const temp = tree.path.match(/^\/(?:private\/)?(?:tmp|var\/folders)\/(.+)$/);
   const { root, rest } = folderParts(tree, temp);
-  const from = temp && trees?.find((other) => other !== tree && !other.main && rest.includes(dashed(other.path)));
+  const from = temp ? trees?.find((other) => other !== tree && !other.main && rest.includes(dashed(other.path))) : undefined;
   const named = rest.filter((part) => part !== repoName(tree.repo) && part !== "worktrees" && !UUID.test(part));
-  let name = from ? treeWhere(from, trees).name || from.branch.split("/").pop() : named.at(-1) || "";
-  const tail = dashed(tree.branch.split("/").pop());
+  let name = from ? treeWhere(from, trees).name || repoName(from.branch) : named.at(-1) || "";
+  const tail = dashed(repoName(tree.branch));
   if (!from && name && (dashed(tree.branch).endsWith(dashed(name)) || dashed(name).endsWith(tail))) name = "";
   const where = { root, name, from };
   whereCache.set(tree, where);

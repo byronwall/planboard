@@ -1,7 +1,7 @@
 // Slack's standard emoji shortcodes, for threads read through the Slack connector (which returns `:name:` text).
 // ponytail: a curated list of the shortcodes people actually use; unknown and custom emoji stay as `:name:` text.
 // Vendor the full emoji-datasource table if misses become common.
-const EMOJI = Object.fromEntries(`
+const EMOJI = new Map<string, string>(`
 +1 👍|thumbsup 👍|-1 👎|thumbsdown 👎|ok_hand 👌|clap 👏|raised_hands 🙌|pray 🙏|wave 👋|muscle 💪|point_up ☝️|point_up_2 👆
 point_down 👇|point_left 👈|point_right 👉|raised_hand ✋|hand ✋|v ✌️|crossed_fingers 🤞|metal 🤘|call_me_hand 🤙|handshake 🤝
 writing_hand ✍️|heart_hands 🫶|open_hands 👐|palms_up_together 🤲|fist 👊|facepunch 👊|punch 👊|the_horns 🤘|pinched_fingers 🤌
@@ -52,15 +52,19 @@ fox_face 🦊|bear 🐻|panda_face 🐼|koala 🐨|tiger 🐯|lion_face 🦁|cow
 bird 🐦|baby_chick 🐤|duck 🦆|eagle 🦅|owl 🦉|bat 🦇|wolf 🐺|horse 🐴|racehorse 🐎|unicorn_face 🦄|unicorn 🦄|bee 🐝|honeybee 🐝
 beetle 🪲|ladybug 🐞|butterfly 🦋|snail 🐌|turtle 🐢|snake 🐍|lizard 🦎|t-rex 🦖|sauropod 🦕|dragon 🐉|octopus 🐙|crab 🦀|shrimp 🦐
 fish 🐟|tropical_fish 🐠|blowfish 🐡|shark 🦈|dolphin 🐬|whale 🐳|whale2 🐋|elephant 🐘|giraffe_face 🦒|zebra_face 🦓|sloth 🦥
-otter 🦦|llama 🦙|camel 🐫|goat 🐐|sheep 🐑|ram 🐏|paw_prints 🐾|feet 🐾`.trim().split(/[|\n]/).map((entry) => entry.trim().split(" ")));
+otter 🦦|llama 🦙|camel 🐫|goat 🐐|sheep 🐑|ram 🐏|paw_prints 🐾|feet 🐾`.trim().split(/[|\n]/).map((entry): [string, string] => {
+  const [name, emoji] = entry.trim().split(" ");
+  return [name, emoji];
+}));
 
-const TONES = { "skin-tone-2": "\u{1F3FB}", "skin-tone-3": "\u{1F3FC}", "skin-tone-4": "\u{1F3FD}", "skin-tone-5": "\u{1F3FE}", "skin-tone-6": "\u{1F3FF}" };
+const TONES = new Map(Object.entries({ "skin-tone-2": "\u{1F3FB}", "skin-tone-3": "\u{1F3FC}", "skin-tone-4": "\u{1F3FD}", "skin-tone-5": "\u{1F3FE}", "skin-tone-6": "\u{1F3FF}" }));
 
 // One `:name:` (with an optional `:skin-tone-N:`) as its character, or null when it isn't a standard emoji.
-export function emojiFor(name, tone = "") {
-  const base = EMOJI[name];
+export function emojiFor(name: string, tone = "") {
+  const base = EMOJI.get(name);
   if (!base) return null;
-  return TONES[tone] ? base.replace(/️$/, "") + TONES[tone] : base;
+  const modifier = TONES.get(tone);
+  return modifier ? base.replace(/️$/, "") + modifier : base;
 }
 
 // Every standard shortcode in plain text, outside `code`; custom ones stay as written.

@@ -1,5 +1,5 @@
 import { execFile } from "node:child_process";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { type Dirent, existsSync, readFileSync, statSync } from "node:fs";
 import { homedir } from "node:os";
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
@@ -109,8 +109,15 @@ export function shortstat(stat: string) {
   return { files: num(/(\d+) files? changed/), additions: num(/(\d+) insertion/), deletions: num(/(\d+) deletion/) };
 }
 
-export function prDiscussion(issueComments: any[], lineComments: any[], reviews: any[]) {
-  const entry = (kind: string, item: any, at: string) => ({
+type DiscussionItem = {
+  id: number; user?: { login: string; type?: string } | null; body?: string | null; html_url?: string;
+  path?: string; line?: number | null; original_line?: number | null; state?: string;
+};
+type Comment = DiscussionItem & { created_at: string };
+type Review = DiscussionItem & { submitted_at: string | null };
+
+export function prDiscussion(issueComments: Comment[], lineComments: Comment[], reviews: Review[]) {
+  const entry = (kind: "comment" | "line" | "review", item: DiscussionItem, at: string | null) => ({
     id: `${kind}-${item.id}`, kind, author: item.user?.login || "", bot: item.user?.type === "Bot" || /\[bot\]$|copilot/i.test(item.user?.login || ""),
     body: item.body || "", at, url: item.html_url || "",
     ...(kind === "line" ? { path: item.path || "", line: item.line ?? item.original_line ?? 0 } : {}),
@@ -205,7 +212,7 @@ export function createCodeDashboard(root: string) {
       for (const [repo, entry] of Object.entries<any>(saved.openPrs || {})) openPrs.set(repo, entry);
       for (const [slug, entry] of Object.entries<any>(saved.prHistory || {})) setHistory(slug, entry.at, entry.prs);
     }
-    for (const [slug, entry] of Object.entries<any>(saved.prExtras || {})) {
+    for (const [slug, entry] of Object.entries<{ at: number; byNumber: [number, object][] }>(saved.prExtras || {})) {
       // Warm older caches without waiting for the next refresh interval.
       const at = entry.byNumber.some(([, pr]) => !("mergeStateStatus" in pr)) ? 0 : entry.at;
       prExtras.set(slug, { at, byNumber: new Map(entry.byNumber) });
@@ -410,7 +417,7 @@ export function createCodeDashboard(root: string) {
       prs.push(...open, ...(prHistory.get(slug)?.prs || []).filter((pr) => !openNumbers.has(pr.number)).map((pr) => ({ repo, slug, ...pr, url: `https://github.com/${slug}/pull/${pr.number}` })));
     }
     if (!cachedOnly && !login) login = (await exec("gh", ["api", "user", "--jq", ".login"]).catch(() => ({ stdout: "" }))).stdout.trim();
-    return { prs: await withReviews(prs), me: login, skills: prSkills(), previews: repos.filter(hasPreview), runnable: repos.filter(hasRun), runs: runs.list(), loading: openPrsLoading.size > 0 || Boolean(scan) };
+    return { prs: await withReviews(prs), me: login, skills: prSkills(), previews: repos.filter(previewFor), runnable: repos.filter(runFor), runs: runs.list(), loading: openPrsLoading.size > 0 || Boolean(scan) };
   }
 
   // Every worktree's branch, for joining issue keys to local work; `git worktree list` per repo, no status scan.
@@ -419,7 +426,7 @@ export function createCodeDashboard(root: string) {
   function worktreeIndex() {
     if (worktrees && Date.now() - worktrees.at < 15_000) return worktrees.value;
     const value = (async () => {
-      const lists = await Promise.all((await readRepos()).map((repo) => listWorktrees(repo).catch(() => [])));
+      const lists = await Promise.all((await readRepos()).map((repo) => listWorktrees(repo).catch<Worktree[]>(() => [])));
       return lists.flat().filter((tree) => !tree.main).map(({ repo, path, branch }) => ({ repo, path, branch }));
     })();
     worktrees = { at: Date.now(), value };
@@ -460,8 +467,8 @@ export function createCodeDashboard(root: string) {
     }
     worktrees.sort((a, b) => b.activity - a.activity);
     const richPrs = prs.map((pr: any) => ({ ...pr, ...prExtras.get(pr.slug)?.byNumber.get(pr.number) }));
-    const previews = repos.filter(hasPreview);
-    const runnable = repos.filter(hasRun);
+    const previews = repos.filter(previewFor);
+    const runnable = repos.filter(runFor);
     return { repos, me: login, slugs: Object.fromEntries(slugs), worktrees, prs: await withReviews(richPrs), donePrs: await withReviews(donePrs), skills: prSkills(), previews, runnable, runs: runs.list(), scanning: scanning || Boolean(scan) || openPrsLoading.size > 0, errors };
   }
 
@@ -513,12 +520,16 @@ export function createCodeDashboard(root: string) {
   }
 
   // `code.prPreview` runs a repo's own preview command (e.g. `bun all pr <n>`).
-  const hasPreview = (repo: string) => Boolean(config().code.prPreview?.requires.every((file: string) => existsSync(join(repo, file))));
+  function repoCommand<T extends { requires: string[] }>(repo: string, setting: T | null) {
+    return setting?.requires.every(file => existsSync(join(repo, file))) ? setting : null;
+  }
+  const previewFor = (repo: string) => repoCommand(repo, config().code.prPreview);
   async function openPreview(repo: string, number: string) {
     await knownWorktree(repo);
-    if (!hasPreview(repo)) throw new Error(`${repo} has no PR preview command.`);
+    const preview = previewFor(repo);
+    if (!preview) throw new Error(`${repo} has no PR preview command.`);
     if (!/^\d+$/.test(number)) throw new Error("Not a PR number.");
-    const { command } = config().code.prPreview;
+    const { command } = preview;
     await runCommand(command, { number, cwd: repo }).catch((error) => { throw new Error(`${command.join(" ")} failed for #${number}: ${(error.stderr || error.stdout || error.message).trim().split("\n").pop()}`); });
   }
 
@@ -526,11 +537,12 @@ export function createCodeDashboard(root: string) {
   // first with `code.run.worktree` (run in the repo, `{branch}` filled), when configured.
   const runs = createLocalRuns(join(root, "tmp"));
   const runRepo = (path: string) => lastWorktrees.find((tree) => tree.path === path)?.repo || path;
-  const hasRun = (repo: string) => Boolean(config().code.run?.requires.every((file: string) => existsSync(join(repo, file))));
+  const runFor = (repo: string) => repoCommand(repo, config().code.run);
   async function startRun(path: string) {
     await knownWorktree(path);
-    if (!hasRun(runRepo(path))) throw new Error(`${path} has no local run command.`);
-    return runs.start(path, config().code.run.command);
+    const run = runFor(runRepo(path));
+    if (!run) throw new Error(`${path} has no local run command.`);
+    return runs.start(path, run.command);
   }
   // A PR's branch in a worktree of its tracked repo: the one that has it already, else a new one made by the repo's
   // `code.run.worktree` command when it has one (its own setup), else by `git worktree add` at `code.worktreeDir`.
@@ -556,9 +568,9 @@ export function createCodeDashboard(root: string) {
       return fields?.[0].slice("worktree ".length);
     };
     const existing = await worktreePath();
-    const { worktree } = config().code.run || {};
     if (!existing) {
-      if (hasRun(repo) && worktree) await runCommand(worktree, { branch, cwd: repo }).catch(failed(worktree.join(" ")));
+      const worktree = runFor(repo)?.worktree;
+      if (worktree) await runCommand(worktree, { branch, cwd: repo }).catch(failed(worktree.join(" ")));
       else {
         const name = repo.replace(/\/+$/, "").split("/").pop() || "repo";
         const dir = resolve(repo, (config().code.worktreeDir || "../{name}-worktrees/{branch}").replaceAll("{name}", name).replaceAll("{branch}", branch.replaceAll("/", "-")));
@@ -583,7 +595,7 @@ export function createCodeDashboard(root: string) {
     return { path, created: !existing };
   }
   async function runPr(repo: string, branch: string) {
-    if (!hasRun(repo)) throw new Error(`${repo} has no local server command.`);
+    if (!runFor(repo)) throw new Error(`${repo} has no local server command.`);
     return startRun((await checkoutPr(repo, branch)).path);
   }
   const stopRun = (path: string) => runs.stop(path);
@@ -654,7 +666,7 @@ export function createCodeDashboard(root: string) {
     const info = await stat(target).catch(() => null);
     if (!info) return { files: 0, bytes: 0, newest: 0, truncated: false };
     if (!info.isDirectory()) return { files: 1, bytes: info.size, newest: info.mtimeMs, truncated: false };
-    const entries = (await readdir(target, { recursive: true, withFileTypes: true }).catch(() => [])).filter((entry) => entry.isFile());
+    const entries = (await readdir(target, { recursive: true, withFileTypes: true }).catch<Dirent[]>(() => [])).filter((entry) => entry.isFile());
     let bytes = 0;
     let newest = 0;
     for (const entry of entries.slice(0, LIMIT)) {
@@ -695,7 +707,7 @@ export function createCodeDashboard(root: string) {
     const detail = await cachedPr("detail", slug, number, () => loadPrDetail(slug, number));
     // Checked on every call (one `git worktree list`), since a worktree can appear after the details were cached.
     const repo = await cloneFor(slug);
-    const tree = repo && !detail.isCrossRepository ? (await listWorktrees(repo).catch(() => [])).find((candidate) => candidate.branch === detail.branch) : null;
+    const tree = repo && !detail.isCrossRepository ? (await listWorktrees(repo).catch<Worktree[]>(() => [])).find((candidate) => candidate.branch === detail.branch) : null;
     return { ...detail, repo, worktree: tree?.path || "" };
   }
 

@@ -7,11 +7,12 @@ const SAMPLE = 300;
 
 // One pass with every cell on one line gives each cell's natural width; one pass at zero width gives each column's
 // narrowest width (long words and short links never break).
-export function measure(table) {
-  const head = table.tHead.rows[0];
-  const rows = [head, ...[...table.tBodies[0].rows].slice(0, SAMPLE)];
+export function measure(table: HTMLTableElement) {
+  const head = table.tHead?.rows[0];
+  if (!head?.cells.length) throw new Error("Cannot measure a table without column headers.");
+  const rows = [head, ...[...(table.tBodies[0]?.rows ?? [])].slice(0, SAMPLE)];
   const columns = head.cells.length;
-  const style = getComputedStyle(table.tBodies[0].rows[0]?.cells[0] || head.cells[0]); // the overlay's header cells pad their sort buttons instead
+  const style = getComputedStyle(table.tBodies[0]?.rows[0]?.cells[0] || head.cells[0]); // the overlay's header cells pad their sort buttons instead
   const pad = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight) + parseFloat(style.borderRightWidth) + 2;
   const range = document.createRange();
   table.classList.add("is-measuring-max");
@@ -31,13 +32,13 @@ export function measure(table) {
 
 // Greedy: start every column at a readable floor, then hand out the remaining width in small steps to the column
 // whose growth removes the most estimated lines across the table. Leftover width goes to the column with the most text.
-export function distribute({ natural, max, min, pad }, avail) {
+export function distribute({ natural, max, min, pad }: ReturnType<typeof measure>, avail: number) {
   const columns = max.length;
-  const sum = (list) => list.reduce((total, width) => total + width, 0);
+  const sum = (list: number[]) => list.reduce((total, width) => total + width, 0);
   let widths = max.map((width, column) => Math.max(min[column], Math.min(width, FLOOR)));
   if (sum(widths) > avail && sum(min) <= avail) widths = [...min];
-  const lines = (row, column, width) => Math.max(1, natural[row][column] / Math.max(1, width - pad));
-  const height = (column, width) => {
+  const lines = (row: number, column: number, width: number) => Math.max(1, natural[row][column] / Math.max(1, width - pad));
+  const height = (column: number, width: number) => {
     let sum = 0;
     for (let row = 0; row < natural.length; row++) {
       let tallest = 1;
@@ -62,7 +63,7 @@ export function distribute({ natural, max, min, pad }, avail) {
     widths[best] += step;
     spare -= step;
   }
-  if (spare > 0) {
+  if (spare > 0 && columns) {
     const widest = max.indexOf(Math.max(...max));
     widths[widest] += spare;
   }

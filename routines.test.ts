@@ -1,4 +1,4 @@
-import { test } from "node:test";
+import { test, type TestContext } from "node:test";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -18,20 +18,20 @@ const report = (run = "first", count = 2) => ({
   run, title:"Delivery", published:"2026-10-21T08:00:00Z", revision:"original", summary:"Delivery timings",
   recommendations:Array.from({length:count}, (_,i) => ({id:"batch-"+i, title:"Investigate batch "+i, evidence:"A retry timed out."}))
 });
-async function setup(t) {
+async function setup(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), "pb-routines-"));
   t.after(() => rm(root, { recursive:true, force:true }));
-  async function put(path, text) {
+  async function put(path: string, text: string) {
     await mkdir(dirname(join(root,path)), { recursive:true });
     await writeFile(join(root,path),text);
   }
-  const read = path => readFile(join(root,path),"utf8");
+  const read = (path: string) => readFile(join(root,path),"utf8");
   const files = async () => Promise.all((await readdir(root,{recursive:true})).filter(p => p.endsWith(".md")).map(async path => ({path,contents:await read(path),modified:1})));
   const catalog = async () => routineCatalog(root,await files());
-  const register = (id, extra="") => put(routineIndex(id), `---\nroutine: ${id}\ntrigger: On deployment\n${extra}---\n# Delivery\n`);
+  const register = (id: string, extra="") => put(routineIndex(id), `---\nroutine: ${id}\ntrigger: On deployment\n${extra}---\n# Delivery\n`);
   await register("delivery");
   await put(taskFile(task),`---\nid: ${task}\nstatus: active\n---\n# Delivery`);
-  const cli = (args, body?) => execFileSync(process.execPath,["--experimental-strip-types","cli.ts",...args],{env:{...process.env,PLANNING_ROOT:root},input:JSON.stringify(body),encoding:"utf8"});
+  const cli = (args: string[], body?: ReturnType<typeof report>) => execFileSync(process.execPath,["--experimental-strip-types","cli.ts",...args],{env:{...process.env,PLANNING_ROOT:root},input:JSON.stringify(body),encoding:"utf8"});
   return {root,read,put,files,catalog,register,cli};
 }
 
@@ -43,6 +43,7 @@ test("repeated recommendations keep a separate Needs you link even within one mi
   const compact = waitingSection(routine, items);
   assert.match(compact, /Show 41 more/);
   const key = compact.match(/data-rt-more="([^"]+)"/)?.[1];
+  assert.ok(key);
   const full = waitingSection(routine, items, new Set([key]));
   for (const item of items) {
     assert.ok(full.includes("stream=" + encodeURIComponent("routine:" + item.key)));
@@ -63,7 +64,10 @@ test("routine recommendations reconcile 45 distinct occurrences and independent 
   }
   cli(["routine","publish","source-0"],report("quiet",0));
   const list = await catalog();
-  const items = recommendationRows(list).map(s=>s.recommendation);
+  const items = recommendationRows(list).map(({ recommendation }) => {
+    assert.ok(recommendation.digest, "Every row should be a published recommendation");
+    return recommendation;
+  });
   assert.deepEqual(new Set(items.map(a=>a.key)),keys);
   assert.equal(new Set(items.map(a=>a.path+"#"+a.anchor)).size,45);
   const fragments = new Set();
@@ -80,6 +84,7 @@ test("routine recommendations reconcile 45 distinct occurrences and independent 
   assert.deepEqual(totals(await catalog()),{published:45,queued:1,pending:43,dismissed:1,errors:0});
   const notes = await listNotes(root);
   assert.equal(notes.length,1);
+  assert.ok(notes[0].prompt);
   assert.match(notes[0].prompt,/#recommendation-batch-0/);
   assert.ok(cli(["next","--json"]).includes(notes[0].path));
   const {work,replies} = streamFiles(await files());
@@ -101,7 +106,7 @@ for (const stop of ["claimed","published","response"]) test("routine recommendat
   if (before.length) await closeNote(root,before[0].path,"viewer","2026-10-21");
   const c = await decideRoutine(root,await catalog(),request);
   // A queued recommendation is an Up next note in no task; the agent that picks it up files it under one.
-  assert.ok("task" in c && "note" in c && typeof c.note === "string");
+  assert.ok(c && "task" in c && "note" in c && typeof c.note === "string");
   assert.equal(c.task,"");
   assert.ok(c.note.startsWith(notesFolder("") + "/"));
   assert.match(await read(c.note),/origin: delivery:first:batch-0/);
@@ -113,16 +118,16 @@ for (const stop of ["claimed","published","response"]) test("routine recommendat
   const filed = await catalog();
   setRoutines(filed);
   const receipt = filed[0].runs[0].items[0].receipt;
-  assert.ok("task" in receipt);
+  assert.ok(receipt && "task" in receipt);
   assert.equal(receipt.task,task);
   assert.match(taskOrigins(task),/recommendation-batch-0/);
   const results = await Promise.all(["queue","disregard"].map(action=>decideRoutine(root,list,{...two,action})));
-  assert.ok("decision" in results[0] && "decision" in results[1]);
+  assert.ok(results[0] && results[1] && "decision" in results[0] && "decision" in results[1]);
   assert.equal(results[0].decision,results[1].decision);
   await rm(join(root,c.note));
-  assert.equal((await decideRoutine(root,list,request)).status,"Queued note missing");
+  assert.equal((await decideRoutine(root,list,request))?.status,"Queued note missing");
   await put(c.note,"Do not replace");
-  assert.equal((await decideRoutine(root,list,request)).status,"Note conflict");
+  assert.equal((await decideRoutine(root,list,request))?.status,"Note conflict");
   assert.equal(await read(c.note),"Do not replace");
 });
 
@@ -149,7 +154,9 @@ test("routine recommendations reject changed or missing reports, unsafe destinat
   await assert.rejects(decideRoutine(root,list,request),/Source changed/);
   assert.equal(totals(await catalog()).errors,1);
   await rm(join(root,path));
-  assert.match((await catalog())[0].runs[0].error,/missing/);
+  const missing = (await catalog())[0].runs[0].error;
+  assert.ok(missing);
+  assert.match(missing,/missing/);
   await publishRun(root,"delivery",raw);
   assert.equal(await read(path),text);
   await assert.rejects(publishRun(root,"delivery",{...raw,title:"New"}),/already used/);
@@ -166,7 +173,7 @@ test("routine recommendations keep history readable and leave unrelated collecti
   const list = await catalog();
   assert.equal(list[0].runs[0].history,true);
   assert.equal(recommendationRows(list).length,0);
-  const visible = path=>inReference({path,group:"Reference"});
+  const visible = (path: string)=>inReference({path,group:"Reference"});
   setRoutines([]);
   assert.ok(visible(path));
   setRoutines(list);
@@ -183,7 +190,7 @@ test("routine recommendations keep feedback separate and verify the first use of
   await register("delivery","prompt: daily-plan\n");
   const target="config/prompts/daily-plan.md";
   await put(target,"Original");
-  async function propose(after,action) {
+  async function propose(after: string, action: 'queue' | 'disregard') {
     const digest = await proposeEdit(root,"delivery",after,"Add timings");
     const fresh = await catalog();
     await decideRoutine(root,fresh,{key:"delivery:edit:"+digest,digest,action});
@@ -199,7 +206,7 @@ test("routine recommendations keep feedback separate and verify the first use of
   const revision=cli(["routine","apply","delivery",digest]).trim();
   assert.equal(await read(target),"Better");
   const run=await publishRun(root,"delivery",{...report("updated",0),published:new Date().toISOString(),revision});
-  assert.equal((await catalog())[0].edits.find(a=>a.digest===digest).edit.firstRun,run);
+  assert.equal((await catalog())[0].edits.find(a=>a.digest===digest)?.edit?.firstRun,run);
 });
 
 test("routine history catalog keeps original URLs and cannot shadow live reports", async t => {

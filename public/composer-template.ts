@@ -1,7 +1,8 @@
 import { glyph } from "./icons.js";
 import { escapeHtml, renderMarkdown as renderMarkdownSource } from "./markdown.ts";
 import { workStatusLabel } from "./actions.ts";
-import type { loadDocument, ChatItem } from "../server.ts";
+import type { ChatItem } from "./chat-item.ts";
+import type { loadDocument } from "../server.ts";
 
 type Doc = Awaited<ReturnType<typeof loadDocument>>;
 type Action = Doc["nextActions"][number];
@@ -10,13 +11,17 @@ type Draft = { key: string; title: string; path?: string };
 type WorkDraft = Draft & { scope: "work"; node: WorkNode; nodes: WorkNode[]; action?: Action; mode: "run" | "update" };
 type ActionDraft = Draft & { scope: "action"; action: Action };
 type ContextDraft = Draft & {
-  scope: "document" | "global" | "chunk" | "diagram" | "item";
   selection?: string;
   commentary?: string;
   section?: string;
   chunk?: Doc["chunks"][number];
   item?: Partial<ChatItem> & { diagram?: string; path?: string };
-};
+} & (
+  | { scope: "document" | "global" }
+  | { scope: "chunk"; chunk: Doc["chunks"][number] }
+  | { scope: "diagram"; item: { diagram: string } }
+  | { scope: "item"; item: ChatItem }
+);
 type Shell = { heading: (meta: string) => string; actions: (open: string) => string; name: string };
 
 export const COMPOSER_HINT = "<kbd>Enter</kbd> save note · <kbd>⌘</kbd><kbd>Enter</kbd> open";
@@ -24,7 +29,7 @@ export const COMPOSER_HINT = "<kbd>Enter</kbd> save note · <kbd>⌘</kbd><kbd>E
 function workForm(target: WorkDraft, selectedPath: string, { heading, actions, name }: Shell) {
   const { node, nodes, action, mode } = target;
   const label = workStatusLabel(node, nodes);
-  const waiting = node.deps.filter((id) => nodes.find((n) => n.id === id)?.status !== "completed");
+  const waiting = node.deps.filter((id: string) => nodes.find((n) => n.id === id)?.status !== "completed");
   const path = target.path || selectedPath;
   const meta = `<span title="${escapeHtml(path)}">${escapeHtml(path.split("/").pop())}</span> · ${escapeHtml(node.id)} · ${node.ready ? escapeHtml(label) : `<span class="action-waiting">${escapeHtml(label)}${waiting.length ? ` · after ${escapeHtml(waiting.join(", "))}` : ""}</span>`}`;
   const preview = mode === "run" && action ? `<div class="action-prompt-preview" aria-label="Stored action prompt"><div class="markdown">${renderMarkdownSource(action.prompt, path)}</div></div>` : "";
@@ -89,9 +94,9 @@ function contextForm(target: ContextDraft, selectedPath: string, view: string, {
 export function composerTemplate(target: WorkDraft | ActionDraft | ContextDraft, selectedPath: string, view: string, name: string) {
   const hint = `<p class="composer-hint">${COMPOSER_HINT}</p>`;
   // Save note is the default (Enter): notes batch up under Up next. Opening a draft now is ⌘Enter.
-  const actions = (open) => `<footer class="composer-actions">${hint}<button class="cancel-button" type="button">Cancel</button><button class="copy-prompt-button" type="button" title="Copy the prompt" aria-label="Copy the prompt">${glyph("copy")}</button><button class="send-button" type="submit" title="Open it in ${name} now (⌘Enter)">${open}</button><button class="note-button" type="button" title="Save it for an agent thread: it waits under Up next (Enter)">Save note</button></footer>`;
+  const actions = (open: string) => `<footer class="composer-actions">${hint}<button class="cancel-button" type="button">Cancel</button><button class="copy-prompt-button" type="button" title="Copy the prompt" aria-label="Copy the prompt">${glyph("copy")}</button><button class="send-button" type="submit" title="Open it in ${name} now (⌘Enter)">${open}</button><button class="note-button" type="button" title="Save it for an agent thread: it waits under Up next (Enter)">Save note</button></footer>`;
   const close = `<button class="popover-close" type="button" aria-label="Close dialog">${glyph("x", "control-glyph")}</button>`;
-  const heading = (meta) => `<header class="composer-heading"><div><h3>${escapeHtml(target.title)}</h3>${meta ? `<p class="composer-meta">${meta}</p>` : ""}</div>${close}</header>`;
+  const heading = (meta: string) => `<header class="composer-heading"><div><h3>${escapeHtml(target.title)}</h3>${meta ? `<p class="composer-meta">${meta}</p>` : ""}</div>${close}</header>`;
   const shell = { heading, actions, name };
   if (target.scope === "work") return workForm(target, selectedPath, shell);
   if (target.scope === "action") return actionForm(target, shell);

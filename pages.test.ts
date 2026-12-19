@@ -4,11 +4,18 @@ import { setConfig, startView } from "./public/config.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
+import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { dirname, join } from "node:path";
+import { CONFIG_FILE } from "./public/layout.ts";
+import { loadConfig } from "./server.ts";
 
 const source = readFileSync(new URL("./public/app.ts", import.meta.url), "utf8");
-const table = source.slice(source.indexOf("const VIEWS = "), source.indexOf("\n});", source.indexOf("const VIEWS = ")));
+const table = source.match(/^const VIEWS(?:\s*:[^=\n]+)?\s*=\s*Object\.assign\(Object\.create\(null\), \{[\s\S]*?^\}\);/m)?.[0];
+assert.ok(table, "found the VIEWS registry");
 const registered = new Set([...table.matchAll(/^ {2}(\w+): \{/gm)].map((match) => match[1]));
-const libraryBlock = source.slice(source.indexOf("const LIBRARY_VIEWS = {"), source.indexOf("\n};", source.indexOf("const LIBRARY_VIEWS = {")));
+const libraryBlock = source.match(/^const LIBRARY_VIEWS(?:\s*:[^=\n]+)?\s*=\s*\{[\s\S]*?^\};/m)?.[0];
+assert.ok(libraryBlock, "found the LIBRARY_VIEWS registry");
 const libraryViews = [...libraryBlock.matchAll(/^ {2}(\w+): \{/gm)].map((match) => match[1]);
 
 test("every page that sets state.view is registered in VIEWS", () => {
@@ -30,7 +37,7 @@ test("boot, Back/Forward and the live refresh route pages only through VIEWS", (
   assert.match(refresh, /if \(state\.view !== "document"\) \{[^}]*VIEWS\[state\.view\]/);
 });
 
-test("startPage uses a registered view only on a bare opening", () => {
+test("startPage uses a registered view only on a bare opening", async t => {
   const views = Object.fromEntries([...registered, ...libraryViews, "chat-threads"].map(view => [view, {}]));
   assert.match(source, /startView\(location.search, VIEWS\)/);
   setConfig({});
@@ -42,8 +49,14 @@ test("startPage uses a registered view only on a bare opening", () => {
       assert.equal(startView(query, views), "");
     }
   }
+  // A hand-edited configuration can also supply a value of the wrong type.
+  const root = await mkdtemp(join(tmpdir(), "planboard-start-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = join(root, CONFIG_FILE);
+  await mkdir(dirname(file), { recursive: true });
   for (const startPage of ["missing", "toString", ["needs"]]) {
-    setConfig({ startPage });
+    await writeFile(file, JSON.stringify({ startPage }));
+    setConfig(loadConfig(root));
     assert.equal(startView("", views), "");
   }
   setConfig({});

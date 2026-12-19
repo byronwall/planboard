@@ -1,6 +1,6 @@
-import { decorate, lineClasses, markWords } from "./word-diff.ts";
+import { type WordLine, decorate, lineClasses, markWords } from "./word-diff.ts";
 import { escapeHtml, inlineMarkdown, linkedImageStrip, listImageCards, plainInline, withCommitRepo } from "./markdown-inline.ts";
-import { markdownListEnd, markdownListItem, parseList } from "./markdown-lists.ts";
+import { type ListBlock, markdownListEnd, markdownListItem, parseList } from "./markdown-lists.ts";
 
 export { assetHref, chatLink, diagramHref, documentHref, extractChatLinks, refreshAssetImages,
   resolveMarkdownAsset, resolveMarkdownAttachment, resolveMarkdownLink, sessionKey } from "./markdown-links.ts";
@@ -8,7 +8,7 @@ export { commitRepo, escapeHtml, inlineMarkdown, isSlackLink, plainInline, pullR
   serviceIcon, SERVICE_ICONS, sessionButton, slashListItems } from "./markdown-inline.ts";
 export { markdownFenceWarnings, markdownListEnd } from "./markdown-lists.ts";
 
-export function renderMarkdownInRepo(slug, markdown) {
+export function renderMarkdownInRepo(slug: string, markdown: string) {
   return withCommitRepo(slug, () => renderMarkdown(markdown));
 }
 
@@ -26,9 +26,11 @@ function markdownHeadingLabel(value = "") {
   return plainInline(value.replace(/<[^>]*>/g, "")).trim();
 }
 
+export type OutlineNode = { level: number; title: string; anchor: string; children: OutlineNode[] };
+
 export function markdownOutline(markdown = "", minimumLevel = 1) {
-  const roots = [];
-  const stack = [];
+  const roots: OutlineNode[] = [];
+  const stack: OutlineNode[] = [];
   let inCode = false;
 
   for (const line of markdown.split(/\r?\n/)) {
@@ -41,9 +43,12 @@ export function markdownOutline(markdown = "", minimumLevel = 1) {
     if (!match || match[1].length <= minimumLevel) continue;
     const title = markdownHeadingLabel(match[2]);
     const node = { level: match[1].length, title, anchor: markdownHeadingId(match[2]), children: [] };
-    while (stack.length && stack.at(-1).level >= node.level) stack.pop();
-    if (stack.length) stack.at(-1).children.push(node);
-    else roots.push(node);
+    let parent = stack.at(-1);
+    while (parent && parent.level >= node.level) {
+      stack.pop();
+      parent = stack.at(-1);
+    }
+    (parent?.children ?? roots).push(node);
     stack.push(node);
   }
 
@@ -71,7 +76,7 @@ export function markdownExcerpt(markdown = "", maxLength = 560) {
   return `${candidate.slice(0, end).trimEnd()}…`;
 }
 
-function splitTableRow(line) {
+function splitTableRow(line: string) {
   const value = line.trim().replace(/^\|/, "").replace(/\|$/, "");
   const cells = [];
   let cell = "";
@@ -97,12 +102,12 @@ function splitTableRow(line) {
 const TABLE_TOOLS = `<div class="table-bar"><div class="table-tools" role="toolbar" aria-label="Table actions"><span>Copy</span>${["Markdown", "HTML", "CSV", "TSV"].map((label) => `<button type="button" data-table-copy="${label.toLowerCase()}">${label}</button>`).join("")}<button type="button" data-table-download aria-label="Download as CSV">Download CSV</button></div><div class="table-tools table-view-tools" role="toolbar" aria-label="Table view"><button type="button" data-table-all hidden></button><button type="button" data-table-expand aria-label="Open table in an overlay">Expand</button></div></div>`;
 
 // CSV quotes fields holding a comma, quote or line break; TSV flattens tabs and line breaks so each row stays one line.
-export function delimitedTable(rows, delimiter) {
-  const field = delimiter === "\t" ? (value) => value.replace(/[\t\r\n]+/g, " ") : (value) => /[",\r\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
+export function delimitedTable(rows: string[][], delimiter: string) {
+  const field: (value: string) => string = delimiter === "\t" ? (value) => value.replace(/[\t\r\n]+/g, " ") : (value) => /[",\r\n]/.test(value) ? `"${value.replaceAll('"', '""')}"` : value;
   return rows.map((row) => row.map(field).join(delimiter)).join("\n");
 }
 
-function tableAlignments(line) {
+function tableAlignments(line: string) {
   const cells = splitTableRow(line);
   if (!cells.length || cells.some((cell) => !/^:?-+:?$/.test(cell))) return null;
   return cells.map((cell) => {
@@ -112,12 +117,12 @@ function tableAlignments(line) {
   });
 }
 
-function renderMarkdownList(lines, currentPath) {
+function renderMarkdownList(lines: string[], currentPath: string) {
   // A list whose every item leads with a link to an image draws as a strip of thumbnails, like diagrams: the link text is
   // the caption and the rest of the item sits under it. Each opens the image viewer.
   // Elsewhere, an item that links to images gets their thumbnails under its text.
-  const renderList = (list) => listImageCards(list.items, currentPath) || renderItems(list);
-  const renderItems = (list) => `<${list.type}${list.type === "ol" && list.start !== 1 ? ` start="${list.start}"` : ""}>${list.items.map((item) => {
+  const renderList = (list: ListBlock): string => listImageCards(list.items, currentPath) || renderItems(list);
+  const renderItems = (list: ListBlock): string => `<${list.type}${list.type === "ol" && list.start !== 1 ? ` start="${list.start}"` : ""}>${list.items.map((item) => {
     const task = item.content.match(/^\[([ xX])\]\s+([\s\S]+)$/);
     const content = task
       ? `<input class="task-box" type="checkbox" ${task[1].toLowerCase() === "x" ? "checked" : ""} tabindex="-1" aria-hidden="true">${inlineMarkdown(task[2], currentPath)}`
@@ -134,7 +139,7 @@ const datedUpdateBullet = /^([-*][ \t]+)\*\*(\d{4}-\d{2}-\d{2})(?:[ \t]*[—–-
 const plainUpdateBullet = /^([-*][ \t]+)(\d{4}-\d{2}-\d{2})[ \t]*(?::|[—–-][ \t]+)[ \t]*(\S.*)$/;
 const datedUpdateHeading = /^###[ \t]+(\d{4}-\d{2}-\d{2})(?:[ \t]*[—–-][ \t]*(.+))?[ \t]*$/;
 const looksDated = /^(?:[-*][ \t]+(?:\*\*)?|###[ \t]+)\d{4}-\d{1,2}-\d{1,2}\b/;
-const validUpdateDate = (date) => {
+const validUpdateDate = (date: string) => {
   const day = new Date(`${date}T00:00:00Z`);
   return Number.isFinite(+day) && day.toISOString().slice(0, 10) === date;
 };
@@ -190,7 +195,7 @@ export function parseUpdates(markdown = "") {
 
     fence = updateFence(line, fence);
     if (current) {
-      const indent = line.match(/^[ \t]*/)[0].length;
+      const indent = line.match(/^[ \t]*/)?.[0].length ?? 0;
       current.lines.push(line.slice(indent >= current.indent ? current.indent : 0));
     } else preamble.push(line);
   }
@@ -207,7 +212,7 @@ export function parseUpdates(markdown = "") {
 
 const DAY = 24 * 60 * 60 * 1000;
 
-export function relativeDate(isoDate, now = new Date()) {
+export function relativeDate(isoDate: string, now = new Date()) {
   const [year, month, day] = isoDate.split("-").map(Number);
   const days = Math.round((new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime() - new Date(year, month - 1, day).getTime()) / DAY);
   const format = new Intl.RelativeTimeFormat(undefined, { numeric: "auto" });
@@ -217,10 +222,10 @@ export function relativeDate(isoDate, now = new Date()) {
   return format.format(-Math.round(days / 365), "year");
 }
 
-const longDate = (isoDate) => new Date(`${isoDate}T12:00:00`).toLocaleDateString(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric" });
+const longDate = (isoDate: string) => new Date(`${isoDate}T12:00:00`).toLocaleDateString(undefined, { weekday: "long", year: "numeric", month: "long", day: "numeric" });
 
 // Newest first, as a timeline: title with its relative date (absolute on hover) at the right, then the entry body.
-export function renderUpdates(markdown, currentPath = "") {
+export function renderUpdates(markdown: string, currentPath = "") {
   const { entries, preamble } = parseUpdates(markdown);
   if (!entries.length) return null;
   return `<div class="markdown">${renderMarkdown(preamble, currentPath)}<ol class="update-timeline">${entries.map((entry) => `<li class="update-entry"${entry.anchor ? ` id="${escapeHtml(entry.anchor)}"` : ""}>
@@ -234,13 +239,13 @@ export function renderUpdates(markdown, currentPath = "") {
 // `colorize(text)`, when given, returns syntax-highlighted HTML lines for its text (code-highlight.js passes one once
 // highlight.js loads); each side (removed and context lines, added and context lines) is colored as one run, so a
 // string or comment carries across lines, and the word marks are laid over the colors.
-const DIFF_KINDS = { "+": "add", "-": "del", "@": "hunk" };
-export const diffLines = (lines) => lines.map((line) => {
+const DIFF_KINDS: Record<string, string> = { "+": "add", "-": "del", "@": "hunk" };
+export const diffLines = (lines: string[]): (WordLine & { sign: string; html?: string })[] => lines.map((line) => {
   const kind = line.startsWith("@@") ? "hunk" : DIFF_KINDS[line[0]] || "ctx";
   const sign = kind === "add" || kind === "del" ? line[0] : "";
   return { kind, sign, text: sign || line[0] === " " ? line.slice(1) : line }; // a context line's leading space is its sign column
 });
-export function codeBlock(lines, language = "", colorize = null) {
+export function codeBlock(lines: string[], language = "", colorize: ((text: string) => string[]) | null = null) {
   if (!/^(diff|patch)$/i.test(language)) return `<pre><code>${escapeHtml(lines.join("\n"))}</code></pre>`;
   const parsed = diffLines(lines);
   markWords(parsed);
@@ -258,13 +263,13 @@ export function codeBlock(lines, language = "", colorize = null) {
 }
 
 // GitHub bodies write images as raw `<img>` tags; only their src and alt are kept, as Markdown images.
-const htmlImages = (markdown) => markdown.replace(/<img\b[^>]*>/gi, (tag) => {
-  const attr = (name) => tag.match(new RegExp(`\\b${name}\\s*=\\s*"([^"]*)"`, "i"))?.[1] || "";
+const htmlImages = (markdown: string) => markdown.replace(/<img\b[^>]*>/gi, (tag) => {
+  const attr = (name: string) => tag.match(new RegExp(`\\b${name}\\s*=\\s*"([^"]*)"`, "i"))?.[1] || "";
   return attr("src") ? `![${attr("alt").replace(/[[\]]/g, "")}](${attr("src")})` : "";
 });
 // Linear writes mentions as tags (`<pull-request href="…">acme/atlas#12</pull-request>`, `<issue …>`, `<user …>`); each becomes a
 // Markdown link, a pull request to GitHub when its label names one, and a tag without an href keeps only its label.
-const htmlMentions = (markdown) => markdown.replace(/<(pull-request|issue|project|document|initiative|user)\b([^>]*)>([^<]*)<\/\1>/g, (_, tag, attrs, label) => {
+const htmlMentions = (markdown: string) => markdown.replace(/<(pull-request|issue|project|document|initiative|user)\b([^>]*)>([^<]*)<\/\1>/g, (_, tag: string, attrs: string, label: string) => {
   const pr = tag === "pull-request" && label.match(/^([\w.-]+\/[\w.-]+)#(\d+)$/);
   const href = pr ? `https://github.com/${pr[1]}/pull/${pr[2]}` : attrs.match(/\bhref="(https?:\/\/[^"\s)]+)"/)?.[1];
   return href ? `[${label.replace(/[[\]]/g, "")}](${href})` : label;
@@ -273,7 +278,7 @@ const htmlMentions = (markdown) => markdown.replace(/<(pull-request|issue|projec
 // Fenced blocks carry their source and language; app.js turns the tab's buttons into a copy and a download.
 // A diff fence may name the language of the code in it (```diff python), which code-highlight.js colors it as.
 const CODE_TOOLS = `<div class="table-tools" role="toolbar" aria-label="Code actions"><button type="button" data-code-copy>Copy</button><button type="button" data-code-download>Download</button></div>`;
-const fencedBlock = (lines, info, currentPath = "") => {
+const fencedBlock = (lines: string[], info: string, currentPath = "") => {
   const [language = "", grammar = ""] = info.split(/\s+/);
   const tree = /^(text|tree|txt|plain)?$/i.test(language) ? parseFeatureTree(lines) : null;
   const diffGrammar = grammar && /^(diff|patch)$/i.test(language) ? ` data-code-grammar="${escapeHtml(grammar)}"` : "";
@@ -285,17 +290,18 @@ const fencedBlock = (lines, info, currentPath = "") => {
 
 // A box-drawing tree (`Root`, then `├── `/`└── ` branches under `│   ` rails), the feature-scope format of shape briefs.
 // Returns the root and its nested nodes, or null when any line is not part of such a tree, so other text stays code.
-export function parseFeatureTree(lines) {
+type FeatureNode = { text: string; children: FeatureNode[]; depth: number };
+export function parseFeatureTree(lines: string[]) {
   const rows = lines.filter((line) => line.trim());
   if (rows.length < 3 || /[├└│]/.test(rows[0])) return null;
-  const root = { text: rows[0].trim(), children: [], depth: 0 };
+  const root: FeatureNode = { text: rows[0].trim(), children: [], depth: 0 };
   const stack = [root];
   for (const line of rows.slice(1)) {
     const branch = line.match(/^((?:[│|] {3}| {4})*)(?:├──|└──|├─|└─) ?(.*)$/);
     if (!branch) {
       // A wrapped line continues the node above it.
       const last = stack.at(-1);
-      if (last === root || !/^[│|\s]+\S/.test(line)) return null;
+      if (!last || last === root || !/^[│|\s]+\S/.test(line)) return null;
       last.text += ` ${line.replace(/^[│|\s]+/, "")}`;
       continue;
     }
@@ -303,7 +309,7 @@ export function parseFeatureTree(lines) {
     if (depth > stack.length) return null;
     stack.length = depth;
     const node = { text: branch[2].trim(), children: [], depth };
-    stack.at(-1).children.push(node);
+    stack[depth - 1].children.push(node);
     stack.push(node);
   }
   return root.children.length ? root : null;
@@ -311,26 +317,29 @@ export function parseFeatureTree(lines) {
 
 // Top-level branches in capitals (`PLANNED ADDITIONS: first release`) are sections; their tone follows the words.
 const TREE_TONES: [RegExp, string][] = [[/PLAN|\bADD|\bNEW\b|BUILD|SCOPE|\bNOW\b/, "planned"], [/EVALUAT|CANDIDATE|OPEN|QUESTION|MAYBE|SPIKE/, "evaluate"], [/LATER|DEFER|FUTURE|OUT OF|NOT |PARK/, "later"], [/EXIST|CURRENT|KEEP|ALREADY|TODAY/, "existing"]];
-const treeSection = (text) => {
+const treeSection = (text: string) => {
   const match = text.match(/^([A-Z][A-Z0-9 &/'’-]*[A-Z0-9])(?::\s*(.*))?$/);
   if (!match || !/[A-Z]{3}/.test(match[1])) return null;
   return { title: match[1], note: match[2] || "", tone: TREE_TONES.find(([pattern]) => pattern.test(match[1]))?.[1] || "neutral" };
 };
-const treeLeaves = (node) => node.children.length ? node.children.reduce((sum, child) => sum + treeLeaves(child), 0) : 1;
+const treeLeaves = (node: FeatureNode): number => node.children.length ? node.children.reduce((sum, child) => sum + treeLeaves(child), 0) : 1;
 
 // `Label: detail` sets the label in bold, so the scan down a branch reads the names first.
-function treeText(text, currentPath) {
+function treeText(text: string, currentPath: string) {
   const label = text.match(/^([^:`[\]()]{2,48}):\s+(\S.*)$/);
   return label ? `<strong>${inlineMarkdown(label[1], currentPath)}:</strong> ${inlineMarkdown(label[2], currentPath)}` : inlineMarkdown(text, currentPath);
 }
-function treeList(nodes, currentPath) {
+function treeList(nodes: FeatureNode[], currentPath: string): string {
   return `<ul>${nodes.map((node) => `<li class="${node.children.length ? "has-children" : "is-leaf"}"><span class="tree-node">${treeText(node.text, currentPath)}</span>${node.children.length ? treeList(node.children, currentPath) : ""}</li>`).join("")}</ul>`;
 }
-export function renderFeatureTree(root, currentPath = "") {
-  const sections = root.children.map((node) => ({ node, section: treeSection(node.text) }));
-  const sectioned = sections.every(({ section }) => section);
+export function renderFeatureTree(root: FeatureNode, currentPath = "") {
+  const sections = root.children.flatMap((node) => {
+    const section = treeSection(node.text);
+    return section ? [{ node, section }] : [];
+  });
+  const sectioned = sections.length === root.children.length;
   // One count per tone, so a brief with several PLANNED sections totals them once.
-  const tones = new Map();
+  const tones = new Map<string, { count: number; word: string }>();
   for (const { node, section } of sectioned ? sections : []) {
     const entry = tones.get(section.tone) || { count: 0, word: section.title.split(" ")[0].toLowerCase() };
     entry.count += treeLeaves(node);
@@ -438,8 +447,8 @@ function markdownBlock(lines: string[], index: number, currentPath: string): Blo
 
 export function renderMarkdown(markdown: string, currentPath = ""): string {
   const lines = htmlMentions(htmlImages(markdown)).split(/\r?\n/);
-  const html = [];
-  let paragraph = [];
+  const html: string[] = [];
+  let paragraph: string[] = [];
   const flushParagraph = () => {
     if (!paragraph.length) return;
     const text = paragraph.join(" ");

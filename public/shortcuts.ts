@@ -38,7 +38,10 @@ export const GLOBAL_SHORTCUTS = [
 // says why taking it over is right (J and K walk a list where there are no sections to jump). `when` marks a key the
 // page takes only some of the time (one tab): the page's handler decides, and the app-wide key runs otherwise.
 // Every page also leaves typing in its filter box to the box.
-export const PAGE_SHORTCUTS = {
+export type Shortcut = {
+  keys: string[]; id?: string; label?: string; hint?: string; row?: string; when?: string; shadows?: string;
+};
+export const PAGE_SHORTCUTS: Record<string, { title: string; keys: Shortcut[] }> = {
   routines: { title: "Routines", keys: [
     { id: "next", keys: ["J", "↓"], label: "Next / previous routine", row: "move", shadows: "moves through routines instead of document sections" },
     { id: "previous", keys: ["K", "↑"], row: "move", shadows: "moves through routines instead of document sections" },
@@ -148,7 +151,7 @@ export const PAGE_SHORTCUTS = {
 // Each overview's own keys, for the guide. `dialog` matches the open overview's <dialog>; the first match wins, so the
 // shared `.code-diff` (the PR and worktree overview) comes last. Each overview's own keydown handler acts on them;
 // H, ⌘K, ⌘D and ? reach the app from inside every one.
-export const OVERLAY_SHORTCUTS = {
+export const OVERLAY_SHORTCUTS: Record<string, { title: string; dialog: string; keys: Shortcut[] }> = {
   table: { title: "Expanded table", dialog: "#table-viewer", keys: [
     { keys: ["1", "2", "3", "4"], label: "Size: ½, ⅔, Fit, Full", hint: "drag any corner or edge for any size in between" },
     { keys: ["F"], label: "Fill width", hint: "columns follow the overlay’s width" },
@@ -242,28 +245,28 @@ export const OVERLAY_SHORTCUTS = {
 };
 
 // The overview whose <dialog> holds this element, if any.
-export function overlayFor(element) {
+export function overlayFor(element: { closest(selector: string): Pick<Element, "matches"> | null } | null) {
   const dialog = element?.closest?.("dialog[open]");
   if (!dialog) return "";
   return Object.keys(OVERLAY_SHORTCUTS).find((name) => dialog.matches(OVERLAY_SHORTCUTS[name].dialog)) || "";
 }
 
-const NAMES = { "↓": "arrowdown", "↑": "arrowup", "←": "arrowleft", "→": "arrowright", esc: "escape", space: " " };
+const NAMES: Record<string, string> = { "↓": "arrowdown", "↑": "arrowup", "←": "arrowleft", "→": "arrowright", esc: "escape", space: " " };
 
 // A displayed key ("J", "↓", "Esc") as `event.key.toLowerCase()` reports it.
-export function keyName(display) {
+export function keyName(display: string) {
   const key = display.toLowerCase();
   return NAMES[key] || key;
 }
 
 // The page entry that claims this key outright on this view, if any. Keys a page takes only `when` something holds
 // are left to the page's own handler, which prevents the event when it acts.
-export function pageClaim(view, key) {
+export function pageClaim(view: string, key: string) {
   return PAGE_SHORTCUTS[view]?.keys.find((entry) => !entry.when && entry.keys.some((display) => keyName(display) === key)) || null;
 }
 
 // The `id` of this view's binding for a key, for pages that dispatch from the table.
-export function pageAction(view, key) {
+export function pageAction(view: string, key: string) {
   return PAGE_SHORTCUTS[view]?.keys.find((entry) => entry.keys.some((display) => keyName(display) === key))?.id || "";
 }
 
@@ -274,7 +277,7 @@ export function globalKeys() {
 }
 
 // The key shown for a page binding, for hints in the page itself (`<kbd>S</kbd> pick a task`).
-export function keyFor(view, id) {
+export function keyFor(view: string, id: string) {
   return PAGE_SHORTCUTS[view]?.keys.find((entry) => entry.id === id)?.keys[0] || "";
 }
 
@@ -284,9 +287,9 @@ export const modKey = apple ? "⌘" : "Ctrl";
 
 // The keys that reach the page from inside any overlay: ⌘K (search), ⌘D (favorite what's open), a bare H
 // (Recently viewed) and ? (the shortcut guide, with this overlay's keys first).
-export function isSummonKey(event) {
+export function isSummonKey(event: KeyboardEvent) {
   const key = event.key.toLowerCase();
   if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) return key === "k" || key === "d";
-  if (event.altKey || event.target.closest?.("input, textarea, select, [contenteditable]:not([contenteditable='false'])")) return false;
+  if (event.altKey || event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])")) return false;
   return key === "?" || (key === "h" && !event.shiftKey);
 }

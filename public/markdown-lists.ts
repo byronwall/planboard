@@ -1,18 +1,19 @@
-export function markdownListItem(line) {
+export function markdownListItem(line: string) {
   const match = line.match(/^([ \t]*)(([-+*]|\d+\.)\s+)(.+)$/);
   if (!match) return null;
   const indent = match[1].replaceAll("\t", "    ").length;
+  const type: ListBlock["type"] = match[3].endsWith(".") ? "ol" : "ul";
   return {
     indent,
     contentIndent: indent + match[2].length,
-    type: match[3].endsWith(".") ? "ol" : "ul",
-    start: match[3].endsWith(".") ? Number.parseInt(match[3], 10) : 1,
+    type,
+    start: type === "ol" ? Number.parseInt(match[3], 10) : 1,
     content: match[4],
   };
 }
 
-const lineIndent = (line) => line.match(/^[ \t]*/)[0].replaceAll("\t", "    ").length;
-const isFence = (line) => /^[ \t]*```/.test(line);
+const lineIndent = (line: string) => (line.match(/^[ \t]*/)?.[0] ?? "").replaceAll("\t", "    ").length;
+const isFence = (line: string) => /^[ \t]*```/.test(line);
 
 function listBounds(lines: string[], index: number) {
   let end = index;
@@ -32,13 +33,13 @@ function listBounds(lines: string[], index: number) {
 // A list runs from `index` through its items, the blank lines between them, and every indented line under them
 // (paragraphs, fenced blocks), so `1. a`, a fenced block, `2. b` stays one numbered list. Returns its last line.
 // A fence left open ends the list at the end of the document.
-export function markdownListEnd(lines, index) {
+export function markdownListEnd(lines: string[], index: number) {
   return listBounds(lines, index).end;
 }
 
 // Fence problems the renderer can't show as code: an indented fence outside a list item renders as text, and an
 // unclosed fence swallows the rest of the document. `planboard lint` reports these.
-export function markdownFenceWarnings(markdown) {
+export function markdownFenceWarnings(markdown: string) {
   const lines = markdown.split(/\r?\n/);
   const warnings = [];
   let open = -1;
@@ -61,26 +62,26 @@ export function markdownFenceWarnings(markdown) {
   return warnings;
 }
 
-type ListBlock = { type: string; start: number; items: ListItem[] };
-type ListItem = { content: string; contentIndent: number; children: (ListBlock | string[])[] };
+export type ListBlock = { type: "ol" | "ul"; start: number; items: ListItem[] };
+export type ListItem = { content: string; contentIndent: number; children: (ListBlock | string[])[] };
 
-type OpenList = { list: ListBlock; indent: number };
+type OpenList = { list: ListBlock; indent: number; last: ListItem };
 
-function addItem(stack: OpenList[], roots: ListBlock[], item: ReturnType<typeof markdownListItem>) {
-  while (stack.length && item.indent < stack.at(-1)?.indent) {
+function addItem(stack: OpenList[], roots: ListBlock[], item: NonNullable<ReturnType<typeof markdownListItem>>) {
+  let top = stack.at(-1);
+  while (top && (item.indent < top.indent || (item.indent === top.indent && item.type !== top.list.type))) {
     stack.pop();
+    top = stack.at(-1);
   }
-  if (item.indent === stack.at(-1)?.indent && item.type !== stack.at(-1).list.type) {
-    stack.pop();
+  const next: ListItem = { content: item.content, contentIndent: item.contentIndent, children: [] };
+  if (!top || item.indent > top.indent) {
+    const list = { type: item.type, start: item.start, items: [next] };
+    (top ? top.last.children : roots).push(list);
+    stack.push({ list, indent: item.indent, last: next });
+  } else {
+    top.list.items.push(next);
+    top.last = next;
   }
-  if (!stack.length || item.indent > stack.at(-1)?.indent) {
-    const parent = stack.length ? stack.at(-1).list.items.at(-1).children : roots;
-    const list = { type: item.type, start: item.start, items: [] };
-    parent.push(list);
-    stack.push({ list, indent: item.indent });
-  }
-  const next = { content: item.content, contentIndent: item.contentIndent, children: [] };
-  stack.at(-1).list.items.push(next);
   return next;
 }
 
@@ -99,8 +100,8 @@ function appendBlockLine(owner: ListItem, line: string) {
 function blockOwner(stack: OpenList[], owner: ListItem | null, line: string, fenced: boolean) {
   if (owner && (fenced || !line.trim())) return owner;
   const indent = lineIndent(line);
-  const target = stack.findLast(({ list }) => indent >= list.items.at(-1).contentIndent) || stack[0];
-  return target?.list.items.at(-1);
+  const target = stack.findLast(({ last }) => indent >= last.contentIndent) || stack[0];
+  return target?.last ?? null;
 }
 
 export function parseList(lines: string[]) {

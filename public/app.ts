@@ -41,14 +41,18 @@ import { comparePanels, deckFrameOf, deckFrames, deckKind, gitFileKey, inlineSvg
 import { deckBadge, diagramsPageHtml, filterDiagrams } from "./diagrams-page.ts";
 import { renderSetupPage } from "./setup-page.ts";
 import { bindOutbound, outboundPanel } from "./outbound.ts";
-import { MOVE_FILTERS, SORTS, GROUPS, FACETS, facetMenuHtml, presetKinds, attachScorePopover, moveCounts, showStepLayer, stepActionsHtml, stepInspectorHtml, noteLike, stepKey, workItemKey, scheduledTasks, stepListHtml, stepRowHtml, stepTitleText, stepsTableHtml, stepsToolbarHtml, taskStepsHtml, visibleSteps } from "./steps-page.ts";
-import { TASK_DEFAULT_RANGE as DEFAULT_RANGE, TASK_RANGES, axisOf, blocksHtml, eventBlocks, rangeWindow, rangeWords, stripHtml, taskEvents, taskFileCounts, windowLabels } from "./task-activity.ts";
+import { MOVE_FILTERS, SORTS, GROUPS, FACETS, isFacet, facetMenuHtml, presetKinds, attachScorePopover, moveCounts, showStepLayer, stepActionsHtml, stepInspectorHtml, noteLike, stepKey, workItemKey, scheduledTasks, stepListHtml, stepRowHtml, stepTitleText, stepsTableHtml, stepsToolbarHtml, taskStepsHtml, visibleSteps } from "./steps-page.ts";
+import { type TaskEvent, isChatRequest, TASK_DEFAULT_RANGE as DEFAULT_RANGE, TASK_RANGES, axisOf, blocksHtml, eventBlocks, rangeWindow, rangeWords, stripHtml, taskEvents, taskFileCounts, windowLabels } from "./task-activity.ts";
 import { cachedPlans, loadPlans, openPlan, planChatItem, planForLink, planTitle, plansSummary, renderPlansPage, searchPlans, setPlanNotice, setPlanViewer } from "./plans.ts";
 import { agentApp, agentName, config, issuesOn, referenceConfig, setConfig, startView } from "./config.ts";
 import { addDays, dateKey, localTodayKey, parseDateKey, startOfWeek, formatDateTime, relativeTime, ago } from "./dates.ts";
 import { dailyFile, dateOfPath, isTaskAsset, isTaskFile, taskFile, taskOfPath, taskRelative } from "./layout.ts";
 
-import type { ChatItem, listDiagrams, listDocuments, listTaskFiles, loadDocument, stepsIndex } from "../server.ts";
+import type { Thread } from "../chat-threads.ts";
+import type { ChatItem } from "./chat-item.ts";
+import type { LinkMetadata, PrFacts } from "../link-metadata.ts";
+import type { OutlineNode } from "./markdown.ts";
+import type { DocumentChange, TaskSummary, DocumentSummary, slackIndex, waitingSignals as getWaitingSignals, listDiagrams, listDocuments, listTaskFiles, loadDocument, stepsIndex } from "../server.ts";
 import type { ActivityExtras } from "../activity.ts";
 
 // Delegated clicks can start on SVG children. Resolve the enclosing control from the actual target.
@@ -82,64 +86,74 @@ const state: AppState = { documents: [], defaultPath: "", selectedPath: "", docu
 // The document a URL without `path` shows: today's plan, or the first document while today has none.
 const homePath = () => state.documents.find((doc) => doc.path === state.defaultPath)?.path || state.documents[0]?.path || "";
 
+// A missing shell control means the loaded HTML and client disagree.
+function required<T extends HTMLElement = HTMLElement>(selector: string, root: ParentNode = document) {
+  const element = root.querySelector<T>(selector);
+  if (!element) throw new Error(`Missing required element ${selector}`);
+  return element;
+}
+
 const elements = {
-  library: document.querySelector<HTMLElement>(".library"),
-  documents: document.querySelector<HTMLElement>("#documents"),
+  library: required<HTMLElement>(".library"),
+  documents: required<HTMLElement>("#documents"),
   // Where focus goes when a dialog closes and what opened it is gone.
-  dialogFallback: document.querySelector<HTMLButtonElement>("#new-item"),
-  searchDialog: document.querySelector<HTMLDialogElement>("#search-dialog"),
-  searchInput: document.querySelector<HTMLInputElement>("#document-search"),
-  searchResults: document.querySelector<HTMLElement>("#search-results"),
-  searchStatus: document.querySelector<HTMLElement>("#search-status"),
-  shortcutsDialog: document.querySelector<HTMLDialogElement>("#shortcuts-dialog"),
-  tableViewer: document.querySelector<HTMLDialogElement>("#table-viewer"),
-  tasksButton: document.querySelector<HTMLButtonElement>("#open-tasks"),
-  stepsButton: document.querySelector<HTMLButtonElement>("#open-steps"),
-  outboxButton: document.querySelector<HTMLButtonElement>("#open-outbox"),
-  referenceButton: document.querySelector<HTMLButtonElement>("#open-reference"),
-  setupButton: document.querySelector<HTMLButtonElement>("#open-setup"),
-  diagramsButton: document.querySelector<HTMLButtonElement>("#open-diagrams"),
-  activityButton: document.querySelector<HTMLButtonElement>("#open-activity"),
-  codeButton: document.querySelector<HTMLButtonElement>("#open-code"),
-  plansButton: document.querySelector<HTMLButtonElement>("#open-plans"),
-  issuesButton: document.querySelector<HTMLButtonElement>("#open-issues"),
-  slackButton: document.querySelector<HTMLButtonElement>("#open-slack"),
-  chatThreadsButton: document.querySelector<HTMLButtonElement>("#open-chat-threads"),
-  globalHandoff: document.querySelector<HTMLButtonElement>("#global-handoff"),
-  railMore: document.querySelector<HTMLButtonElement>("#rail-more"),
-  railMorePop: document.querySelector<HTMLElement>("#rail-more-pop"),
+  dialogFallback: required<HTMLButtonElement>("#new-item"),
+  searchDialog: required<HTMLDialogElement>("#search-dialog"),
+  searchInput: required<HTMLInputElement>("#document-search"),
+  searchResults: required<HTMLElement>("#search-results"),
+  searchStatus: required<HTMLElement>("#search-status"),
+  shortcutsDialog: required<HTMLDialogElement>("#shortcuts-dialog"),
+  tableViewer: required<HTMLDialogElement>("#table-viewer"),
+  tasksButton: required<HTMLButtonElement>("#open-tasks"),
+  stepsButton: required<HTMLButtonElement>("#open-steps"),
+  outboxButton: required<HTMLButtonElement>("#open-outbox"),
+  referenceButton: required<HTMLButtonElement>("#open-reference"),
+  setupButton: required<HTMLButtonElement>("#open-setup"),
+  diagramsButton: required<HTMLButtonElement>("#open-diagrams"),
+  activityButton: required<HTMLButtonElement>("#open-activity"),
+  codeButton: required<HTMLButtonElement>("#open-code"),
+  plansButton: required<HTMLButtonElement>("#open-plans"),
+  issuesButton: required<HTMLButtonElement>("#open-issues"),
+  slackButton: required<HTMLButtonElement>("#open-slack"),
+  chatThreadsButton: required<HTMLButtonElement>("#open-chat-threads"),
+  globalHandoff: required<HTMLButtonElement>("#global-handoff"),
+  railMore: required<HTMLButtonElement>("#rail-more"),
+  railMorePop: required<HTMLElement>("#rail-more-pop"),
   get documentHandoff() { return document.querySelector<HTMLButtonElement>("[data-dock-draft]"); },
-  title: document.querySelector<HTMLElement>("#document-title"),
-  meta: document.querySelector<HTMLElement>("#document-meta"),
-  taskDocumentPath: document.querySelector<HTMLElement>("#task-document-path"),
-  taskPathValue: document.querySelector<HTMLElement>("#task-path-value"),
-  taskPathStatus: document.querySelector<HTMLElement>("#task-path-status"),
-  copyTaskPath: document.querySelector<HTMLButtonElement>("#copy-task-path"),
-  count: document.querySelector<HTMLElement>("#chunk-count"),
-  chunkNav: document.querySelector<HTMLElement>("#chunk-nav"),
-  chunks: document.querySelector<HTMLElement>("#chunks"),
-  toaster: document.querySelector<HTMLElement>("#toaster"),
-  handoffPopover: document.querySelector<HTMLElement>("#handoff-popover"),
-  imageViewer: document.querySelector<HTMLDialogElement>("#image-viewer"),
+  title: required<HTMLElement>("#document-title"),
+  meta: required<HTMLElement>("#document-meta"),
+  taskDocumentPath: required<HTMLElement>("#task-document-path"),
+  taskPathValue: required<HTMLElement>("#task-path-value"),
+  taskPathStatus: required<HTMLElement>("#task-path-status"),
+  copyTaskPath: required<HTMLButtonElement>("#copy-task-path"),
+  count: required<HTMLElement>("#chunk-count"),
+  chunkNav: required<HTMLElement>("#chunk-nav"),
+  chunks: required<HTMLElement>("#chunks"),
+  toaster: required<HTMLElement>("#toaster"),
+  handoffPopover: required<HTMLElement>("#handoff-popover"),
+  imageViewer: required<HTMLDialogElement>("#image-viewer"),
 };
 
 let handoffTrigger: HTMLElement | null = null;
 let imageViewerResizeObserver: ResizeObserver | null = null;
-let navigationScrollLock = null;
+let navigationScrollLock: { target: Element; retries: number } | null = null;
 let navigationScrollTimer = 0;
-const chunkOutlines = new Map();
-const actionGroups = new Map();
+type Chunk = ViewerDocument["chunks"][number];
+type Heading = Omit<OutlineNode, "children"> & { key: string; children: Heading[] };
+type FlatHeading = Heading & { path: string[] };
+const chunkOutlines = new Map<string, { roots: Heading[]; flat: FlatHeading[]; paths: Map<string, string[]> }>();
+const actionGroups = new Map<string, ViewerDocument["nextActions"]>();
 // A per-browser on/off preference; private windows and blocked storage fall back to the default.
-function storedFlag(key, fallback) {
+function storedFlag(key: string, fallback: boolean) {
   try { const value = localStorage.getItem(key); return value === null ? fallback : value === "1"; } catch { return fallback; }
 }
-function storeFlag(key, value) {
+function storeFlag(key: string, value: boolean) {
   try { localStorage.setItem(key, value ? "1" : "0"); } catch {}
 }
 // How a diff diagram draws its changes: "inline" (one drawing with marks), "right" (panels side by side), "down"
 // (stacked), or "" for what the file says.
 function storedPanels() {
-  try { const value = localStorage.getItem("plan-viewer:diagram-panels"); return DIFF_LAYOUTS.some(([layout]) => layout === value) ? value : ""; } catch { return ""; }
+  try { const value = localStorage.getItem("plan-viewer:diagram-panels"); return value && DIFF_LAYOUTS.some(([layout]) => layout === value) ? value : ""; } catch { return ""; }
 }
 // Below this width the drawing needs the room, so the diagram source starts hidden. Above it, the remembered choice
 // applies. A toggle holds until the width crosses the breakpoint again, and only a wide one is remembered.
@@ -165,17 +179,20 @@ const imageViewerState: ViewerState = { showSource: defaultShowSource(), panels:
 // Sonner-style toasts: stacked bottom-right above the history button, newest in front. Hovering fans the stack out
 // and pauses every timer; a fourth toast pushes the oldest out.
 const TOAST_GLYPHS = { success: "circle-check", error: "circle-alert", info: "info" };
-const toasts = [];
-function showNotice(message, error = false, { description = "", action = null, kind = error ? "error" : "success" } = {}) {
+type Toast = { element: HTMLLIElement; remaining: number; timer: number; started: number; height: number };
+type NoticeOptions = { description?: string; action?: { label: string; run: () => void } | null; kind?: string };
+const toasts: Toast[] = [];
+function showNotice(message: string, error = false, { description = "", action = null, kind: requested }: NoticeOptions = {}) {
+  const kind = optionKey(TOAST_GLYPHS, requested, error ? "error" : "success");
   const element = document.createElement("li");
   element.className = `toast toast-${kind}`;
   element.setAttribute("role", error ? "alert" : "status");
   element.innerHTML = `${glyph(TOAST_GLYPHS[kind], "toast-icon")}<div class="toast-text"><p class="toast-title"></p>${description ? '<p class="toast-description"></p>' : ""}</div>${action ? '<button type="button" class="toast-action"></button>' : ""}<button type="button" class="toast-close" aria-label="Dismiss">${glyph("x")}</button>`;
-  element.querySelector(".toast-title").textContent = message;
-  if (description) element.querySelector(".toast-description").textContent = description;
+  required(".toast-title", element).textContent = message;
+  if (description) required(".toast-description", element).textContent = description;
   const entry = { element, remaining: error ? 9000 : 6000, timer: 0, started: 0, height: 0 };
-  element.querySelector(".toast-close").addEventListener("click", () => dismissToast(entry));
-  if (action) Object.assign(element.querySelector(".toast-action"), { textContent: action.label, onclick: () => { dismissToast(entry); action.run(); } });
+  required(".toast-close", element).addEventListener("click", () => dismissToast(entry));
+  if (action) Object.assign(required(".toast-action", element), { textContent: action.label, onclick: () => { dismissToast(entry); action.run(); } });
   elements.toaster.prepend(element);
   entry.height = element.offsetHeight;
   toasts.unshift(entry);
@@ -189,11 +206,11 @@ setPlanViewer((items, index, trigger) => openImageViewerAt(items, index, trigger
 setSlackNotice(showNotice);
 setSessionNotice(showNotice);
 setSlackFavorites({ toggle: (href) => toggleFavorite(href), has: (href) => isFavorite(href) });
-function startToast(entry) {
+function startToast(entry: Toast) {
   entry.started = Date.now();
   entry.timer = window.setTimeout(() => dismissToast(entry), entry.remaining);
 }
-function dismissToast(entry) {
+function dismissToast(entry: Toast) {
   const index = toasts.indexOf(entry);
   if (index < 0) return;
   toasts.splice(index, 1);
@@ -213,12 +230,12 @@ function layoutToasts() {
 elements.toaster.addEventListener("mouseenter", () => toasts.forEach((entry) => { window.clearTimeout(entry.timer); entry.remaining -= Date.now() - entry.started; }));
 elements.toaster.addEventListener("mouseleave", () => toasts.forEach(startToast));
 
-function formatDate(date, includeYear = false) {
+function formatDate(date: string | null | undefined, includeYear = false) {
   if (!date) return "";
   return formatDateTime(`${date}T12:00:00`, "en-US", { weekday: "short", month: "short", day: "numeric", ...(includeYear ? { year: "numeric" } : {}) });
 }
 
-function dailyDocumentLabel(doc) {
+function dailyDocumentLabel(doc: Pick<DocumentSummary, "title"> & { kind?: string }) {
   if (doc.kind === "Plan") return doc.kind;
   if (/^Reference\s+[—-]/i.test(doc.title)) return "Reference";
   return doc.title;
@@ -258,7 +275,7 @@ function syncRailCurrent() {
   const more = rail.querySelector("#rail-more"), tucked = current?.closest("#rail-more-pop");
   if (more) {
     more.classList.toggle("is-current", Boolean(tucked));
-    more.querySelector(".rail-more-label").textContent = tucked ? current.querySelector("span").textContent : "More";
+    required(".rail-more-label", more).textContent = tucked ? current?.querySelector("span")?.textContent ?? "More" : "More";
   }
 }
 
@@ -266,12 +283,12 @@ function renderLibrary() {
   const visible = state.documents;
   const today = visible.filter((doc) => doc.group === "Today");
   const daily = visible.filter((doc) => doc.group === "Daily");
-  const dates = [...new Set(daily.map((doc) => doc.date))];
+  const dates = [...new Set(daily.map((doc) => doc.date).filter(date => date !== undefined))];
   const sections = [];
 
   // One row per day that says what the day was about: its plan's first scheduled task (or work heading), with a count
   // of the rest. The hover card lists them all with the day's other files; the row opens the plan.
-  const dayRow = (date, docs, isToday = false) => {
+  const dayRow = (date: string, docs: DocumentSummary[], isToday = false) => {
     const day = new Date(`${date}T12:00:00`);
     const plan = docs.find((doc) => doc.kind === "Plan");
     const target = plan || docs[0];
@@ -282,12 +299,12 @@ function renderLibrary() {
       <span class="day-focus">${escapeHtml(lead || "Plan")}</span>${focus.length > 1 ? `<span class="day-more">+${focus.length - 1}</span>` : ""}
     </button>`;
   };
-  if (today.length) sections.push(`<section class="document-group"><h2 class="group-label">Today</h2>${dayRow(today[0].date, today, true)}</section>`);
+  if (today[0]?.date) sections.push(`<section class="document-group"><h2 class="group-label">Today</h2>${dayRow(today[0].date, today, true)}</section>`);
   const months = [...new Set(dates.map((date) => date.slice(0, 7)))];
   for (const month of months) {
     const label = new Date(`${month}-01T12:00:00`).toLocaleDateString("en-US", { month: "long", year: "numeric" });
     // A hairline marks each week boundary within a month; skipped weeks still get just one.
-    const weekOf = (date) => dateKey(startOfWeek(parseDateKey(date)));
+    const weekOf = (date: string) => { const day = parseDateKey(date); return day ? dateKey(startOfWeek(day)) : date; };
     const rows = dates.filter((date) => date.startsWith(month)).map((date, index, monthDates) =>
       `${index && weekOf(date) !== weekOf(monthDates[index - 1]) ? '<hr class="week-break">' : ""}${dayRow(date, daily.filter((doc) => doc.date === date))}`);
     sections.push(`<section class="document-group"><h2 class="group-label">${label}</h2>${rows.join("")}</section>`);
@@ -300,19 +317,19 @@ function renderLibrary() {
 
 // What a plan's rail row leads with: per scheduled task, the plan's note for that day (tasks carry over, notes don't),
 // else the task's title; plans without tasks give their work headings.
-function dayFocus(plan) {
+function dayFocus(plan?: DocumentSummary) {
   const tasks = plan?.focus?.tasks || [];
-  return tasks.length ? tasks.map(({ id, note }) => note.replace(/\.$/, "") || state.documents.find((doc) => doc.task?.id === id)?.task.title || id) : plan?.focus?.headings || [];
+  return tasks.length ? tasks.map(({ id, note }) => note.replace(/\.$/, "") || state.documents.find((doc) => doc.task?.id === id)?.task?.title || id) : plan?.focus?.headings || [];
 }
 
-function dayTipHtml(date) {
+function dayTipHtml(date: string) {
   const docs = state.documents.filter((doc) => doc.date === date);
   const plan = docs.find((doc) => doc.kind === "Plan");
   const tasks = (plan?.focus?.tasks || []).map(({ id, note }) => {
     const doc = state.documents.find((candidate) => candidate.task?.id === id);
-    return tipRow(TASK_STATUS_LABELS[doc?.task.status] || "Missing", doc?.task.title || id, note, doc?.task.status || "missing", doc ? `doc:${doc.path}` : "");
+    return tipRow(doc?.task ? TASK_STATUS_LABELS[doc.task.status] : "Missing", doc?.task?.title || id, note, doc?.task?.status || "missing", doc ? `doc:${doc.path}` : "");
   });
-  const headings = tasks.length ? [] : (plan?.focus?.headings || []).map((heading, index) => tipRow(`${index + 1}.`, heading, "", "", `doc:${plan.path}`));
+  const headings = tasks.length || !plan ? [] : (plan?.focus?.headings || []).map((heading, index) => tipRow(`${index + 1}.`, heading, "", "", `doc:${plan.path}`));
   const files = docs.filter((doc) => doc !== plan).map((doc) => tipRow("File", doc.title, doc.path.split("/").pop(), "", `doc:${doc.path}`));
   return tipHead(formatDate(date, true), tasks.length ? plural(tasks.length, "scheduled task") : headings.length ? plural(headings.length, "section") : "")
     + (tasks.join("") + headings.join("") || (plan ? tipEmpty("No scheduled tasks.") : ""))
@@ -324,34 +341,37 @@ const TASK_STATUS_LABELS = { open: "Open", active: "Active", waiting: "Waiting",
 // Waiting tasks sit below open work until they need a look: their check-in date arrives, or something their Next
 // actions name moves (/api/waiting: a PR merges, a tracker issue changes). Then they lead the list as "Check in".
 const TASK_STATUS_ORDER = { active: 0, open: 1, waiting: 2, deferred: 3, completed: 4 };
-let waitingSignals = {};
-const movedItems = (path) => (waitingSignals[path] || []).filter((item) => item.moved);
-const itemLabel = (item) => metadataLabel(item.key);
-const metadataLabel = (key) => key.replace(/^github:[^/]+\/([^#]+)#/, "$1#").replace(/^(jira|linear):/, "");
-function checkInReason(task, path) {
+type TaskDoc = DocumentSummary & { task: TaskSummary };
+const hasTask = <T extends { task?: TaskSummary }>(doc: T): doc is T & { task: TaskSummary } => !!doc.task;
+type WaitingSignals = ReturnType<typeof getWaitingSignals>;
+let waitingSignals: Record<string, WaitingSignals> = {};
+const movedItems = (path: string) => (waitingSignals[path] || []).filter((item) => item.moved);
+const itemLabel = (item: WaitingSignals[number]) => metadataLabel(item.key);
+const metadataLabel = (key: string) => key.replace(/^github:[^/]+\/([^#]+)#/, "$1#").replace(/^(jira|linear):/, "");
+function checkInReason(task: TaskSummary, path: string) {
   if (task.status !== "waiting") return "";
   const moved = movedItems(path);
   if (moved.length) return moved.map((item) => `${itemLabel(item)} ${item.tone === "done" || item.tone === "closed" ? item.state.toLowerCase() : "changed"} ${shortDate(item.when.slice(0, 10))}`).join(" · ");
   return task.checkIn && task.checkIn <= localTodayKey() ? `Check-in date ${shortDate(task.checkIn)}` : "";
 }
-const statusRank = (doc) => checkInReason(doc.task, doc.path) ? -1 : TASK_STATUS_ORDER[doc.task.status];
-const shortDate = (date) => formatDateTime(`${date}T12:00:00`, "en-US", { month: "short", day: "numeric" });
+const statusRank = (doc: TaskDoc) => checkInReason(doc.task, doc.path) ? -1 : TASK_STATUS_ORDER[doc.task.status];
+const shortDate = (date: string) => formatDateTime(`${date}T12:00:00`, "en-US", { month: "short", day: "numeric" });
 
 // What a task's status says: its label ("Check in", "Waiting · Dec 17") and why, for the pill and the Tasks list's mark.
-function statusFacts(task, path) {
+function statusFacts(task: TaskSummary, path: string) {
   const reason = checkInReason(task, path);
   const waiting = task.status === "waiting" && task.checkIn;
-  const label = reason ? "Check in" : waiting ? `Waiting · ${shortDate(task.checkIn)}` : TASK_STATUS_LABELS[task.status] || task.status;
+  const label = reason ? "Check in" : waiting ? `Waiting · ${shortDate(waiting)}` : TASK_STATUS_LABELS[task.status] || task.status;
   const why = reason || (waiting ? `Check in ${formatDate(task.checkIn, true)}${task.checkInDerived ? " (a week after its last update)" : ""}` : "");
   return { reason, label, why };
 }
-function statusPill(task, path) {
+function statusPill(task: TaskSummary, path: string) {
   const { reason, label, why } = statusFacts(task, path);
   return `<button type="button" class="task-status task-status-${task.status}${reason ? " task-status-due" : ""}" data-status-path="${escapeHtml(path)}" data-status="${task.status}" aria-haspopup="menu" title="${escapeHtml(why ? `${why} · change status` : "Change status")}">${label}</button>`;
 }
 // The Tasks list's status: one glyph in the status's color, the same menu on click. A due check-in is the one filled mark.
 const STATUS_GLYPHS = { open: "circle", active: "circle-dot", waiting: "clock", deferred: "circle-dashed", completed: "circle-check" };
-function statusMark(task, path) {
+function statusMark(task: TaskSummary, path: string) {
   const { reason, label, why } = statusFacts(task, path);
   const tip = `${label}${why ? ` · ${why}` : ""} · click to change`;
   return `<button type="button" class="task-status-mark task-status-ink-${task.status}${reason ? " is-due" : ""}" data-status-path="${escapeHtml(path)}" data-status="${task.status}" aria-haspopup="menu" aria-label="${escapeHtml(`${label}, change status`)}" data-tip="${escapeHtml(tip)}">${glyph(reason ? "circle-alert" : STATUS_GLYPHS[task.status] || "circle")}</button>`;
@@ -359,7 +379,7 @@ function statusMark(task, path) {
 
 // The rail's page links each carry the one number worth knowing, amber when it needs you (a due check-in, a review
 // request, new Slack replies), and a hover card listing what sits behind it. Each reads data the viewer already loaded.
-let slackThreads = null;
+let slackThreads: Awaited<ReturnType<typeof slackIndex>>["threads"] | null = null;
 
 function slackSummary(): cards.Summary {
   if (!slackThreads) return { count: "", card: tipHead("Slack") + tipEmpty("Loading threads…") };
@@ -389,8 +409,8 @@ function navSummary(view: string): cards.Summary {
   return { count: "", card: "" };
 }
 
-function updateNavCount(button) {
-  const { count, attention } = navSummary(button.dataset.view);
+function updateNavCount(button: HTMLElement) {
+  const { count, attention } = navSummary(button.dataset.view || "");
   let badge = button.querySelector(".view-navigation-count");
   if (!badge) badge = button.appendChild(Object.assign(document.createElement("span"), { className: "view-navigation-count" }));
   badge.textContent = count;
@@ -399,12 +419,12 @@ function updateNavCount(button) {
 }
 
 function updateNavCounts() {
-  document.querySelectorAll(".view-navigation-link[data-view]").forEach(updateNavCount);
+  document.querySelectorAll<HTMLElement>(".view-navigation-link[data-view]").forEach(updateNavCount);
   updateRailMore();
 }
 
 function updateNeedsCount() {
-  updateNavCount(document.querySelector("#open-needs"));
+  updateNavCount(required("#open-needs"));
 }
 
 async function loadWaiting(attempt = 0) {
@@ -422,7 +442,7 @@ async function loadWaiting(attempt = 0) {
 }
 setInterval(loadWaiting, 10 * 60 * 1000);
 
-const TASK_SORTS = {
+const TASK_SORTS: Record<string, (a: TaskDoc, b: TaskDoc) => number> = {
   id: (a, b) => a.task.id.localeCompare(b.task.id),
   title: (a, b) => a.task.title.localeCompare(b.task.title),
   status: (a, b) => statusRank(a) - statusRank(b) || lastTouch(b) - lastTouch(a),
@@ -435,19 +455,20 @@ const TASK_SORTS = {
 };
 // Columns whose first click sorts most first.
 const DESCENDING = new Set(["steps", "contents", "activity", "updated"]);
-const defaultDir = (key) => DESCENDING.has(key) ? -1 : 1;
+const defaultDir = (key: string) => DESCENDING.has(key) ? -1 : 1;
 const taskSort = { key: "updated", dir: -1 };
-const stepTally = (id) => { const steps = stepsData?.steps.filter((step) => step.task === id && step.move !== "blocked" && step.move !== "flags") || []; return { you: steps.filter((step) => MOVE_FILTERS.you.includes(step.move)).length, open: steps.length }; };
+const stepTally = (id: string) => { const steps = stepsData?.steps.filter((step) => step.task === id && step.move !== "blocked" && step.move !== "flags") || []; return { you: steps.filter((step) => MOVE_FILTERS.you.includes(step.move)).length, open: steps.length }; };
 // What each task's folder holds (documents, diagrams, images) and when each file last changed, from /api/task-files;
 // filled after the first Tasks render so the table never waits on it, and refreshed on each visit.
 let taskFiles: Awaited<ReturnType<typeof listTaskFiles>> | null = null;
-let contentCounts = {};
+type Counts = ReturnType<typeof taskFileCounts>;
+let contentCounts: Counts = {};
 let contentCountsAsked = false;
-const contentCount = (doc, kind) => contentCounts[doc.task.id]?.[kind] || 0;
-const CONTENT_KINDS = [["document", "file-text", "document"], ["diagram", "workflow", "diagram"], ["image", "image", "image"]];
+const contentCount = (doc: TaskDoc, kind: keyof Counts[string]) => contentCounts[doc.task.id]?.[kind] || 0;
+const CONTENT_KINDS: [keyof Counts[string], string, string][] = [["document", "file-text", "document"], ["diagram", "workflow", "diagram"], ["image", "image", "image"]];
 // One aligned slot per kind, so the column reads as three: an icon and its count, blank when there are none.
-const contentCell = (doc) => {
-  const parts = CONTENT_KINDS.map(([kind, glyph, noun]) => [contentCount(doc, kind), glyph, noun]);
+const contentCell = (doc: TaskDoc) => {
+  const parts: [number, string, string][] = CONTENT_KINDS.map(([kind, glyph, noun]) => [contentCount(doc, kind), glyph, noun]);
   const label = parts.filter(([count]) => count).map(([count, , noun]) => `${count} ${noun}${count === 1 ? "" : "s"}`).join(", ") || "Nothing in its folder";
   return `<span class="task-contents" aria-label="${label}" title="${label}">${parts.map(([count, name]) => `<span${count ? "" : ' class="is-none"'}>${glyph(name)}${count || ""}</span>`).join("")}</span>`;
 };
@@ -456,7 +477,8 @@ async function loadContentCounts() {
   try {
     const response = await fetch("/api/task-files");
     if (!response.ok) return;
-    taskFiles = await response.json();
+    const files: Awaited<ReturnType<typeof listTaskFiles>> = await response.json();
+    taskFiles = files;
     contentCounts = taskFileCounts(taskFiles);
     taskTouches = null; // file times move Updated too, even when no count changed
     if (state.view === "tasks") whenNotSelecting("tasks-render", renderTasksPage);
@@ -466,30 +488,33 @@ async function loadContentCounts() {
 // The Activity column and Updated: every touch of each task in the range (saves, working files and chats, from
 // public/task-activity.js) and its last touch at any time (its newest file, save or chat). `&range=` picks Today, 7d
 // (the default) or 30d, as on the Activity page.
-let taskRange = DEFAULT_RANGE;
+let taskRange: keyof typeof TASK_RANGES = DEFAULT_RANGE;
 // The list shows only tasks touched in the window (a due check-in always shows) unless `&touched=0`; `&strip=events`
 // draws each strip as one block per touch instead of on a time axis.
 let taskTouchedOnly = true;
 let taskStripView = "time";
 let taskExtras: ActivityExtras | null = null;
 let taskExtrasSince = Infinity;
-let taskThreads = null;
-let taskTouches = null; // { span, events, last }, rebuilt when its inputs change
+let taskThreads: Thread[] | null = null;
+let taskTouches: {
+  range: string; documents: DocumentSummary[]; at: number;
+  span: ReturnType<typeof rangeWindow>; events: ReturnType<typeof taskEvents>; last: Map<string, number>;
+} | null = null;
 let taskActivityKey = "";
 function touches() {
   if (taskTouches && taskTouches.range === taskRange && taskTouches.documents === state.documents && Date.now() - taskTouches.at < 30_000) return taskTouches;
   const span = rangeWindow(taskRange);
   const events = taskEvents({ extras: taskExtras, threads: taskThreads || [] }, span);
-  const last = new Map();
-  const bump = (id, at) => { if (id && at > (last.get(id) || 0)) last.set(id, at); };
+  const last = new Map<string, number>();
+  const bump = (id: string, at: number) => { if (id && at > (last.get(id) || 0)) last.set(id, at); };
   for (const doc of state.documents) if (doc.modified && doc.path.startsWith("tasks/")) bump(taskOfPath(doc.path), doc.modified);
   for (const [id, entry] of Object.entries(taskFiles?.tasks || {})) for (const file of entry.files) bump(id, file.modified);
-  for (const [id, list] of events) bump(id, list.at(-1).at);
+  for (const [id, list] of events) bump(id, list.at(-1)?.at ?? 0);
   return (taskTouches = { range: taskRange, documents: state.documents, at: Date.now(), span, events, last });
 }
 // A task with no file times yet (before /api/task-files answers) falls back to its front matter's day.
-const lastTouch = (doc) => touches().last.get(doc.task.id) || new Date(`${doc.task.updated}T12:00:00`).getTime() || 0;
-const touchCount = (doc) => touches().events.get(doc.task.id)?.length || 0;
+const lastTouch = (doc: TaskDoc) => touches().last.get(doc.task.id) || new Date(`${doc.task.updated}T12:00:00`).getTime() || 0;
+const touchCount = (doc: TaskDoc) => touches().events.get(doc.task.id)?.length || 0;
 async function loadTaskActivity() {
   const [start] = rangeWindow("month");
   const since = Math.floor(start / 3_600_000) * 3_600_000; // one request covers every range, reused for the hour
@@ -515,7 +540,7 @@ let selectedTaskPath = "";
 // `?view=tasks&task=TASK-0035` restores the selected row on refresh and history navigation.
 const taskFromUrl = () => {
   const id = new URLSearchParams(location.search).get("task");
-  return /^TASK-\d{4}$/.test(id || "") ? taskFile(id) : "";
+  return id && /^TASK-\d{4}$/.test(id) ? taskFile(id) : "";
 };
 // Matches the .tasks-page container query that shows the detail pane.
 const taskPaneVisible = () => elements.chunks.clientWidth >= 1000;
@@ -527,21 +552,27 @@ let showDoneTasks = new URLSearchParams(location.search).get("done") === "1";
 // list reads newest touch first); `&sort=` and `&dir=` order it, Updated newest first by default.
 const TASK_GROUPS = { status: "Status", move: "Next move", updated: "Updated", none: "None" };
 let taskQuery = "";
-let taskGroup = "none";
+let taskGroup: keyof typeof TASK_GROUPS = "none";
+function hasKey<T extends object>(options: T, value: string | null | undefined): value is keyof T & string {
+  return value != null && Object.hasOwn(options, value);
+}
+function optionKey<T extends object>(options: T, value: string | null | undefined, fallback: keyof T): keyof T {
+  return hasKey(options, value) ? value : fallback;
+}
 function readTasksUrl() {
   const params = new URLSearchParams(location.search);
   taskQuery = params.get("q") || "";
-  taskGroup = params.get("group") in TASK_GROUPS ? params.get("group") : "none";
+  taskGroup = optionKey(TASK_GROUPS, params.get("group"), "none");
   showDoneTasks = params.get("done") === "1";
-  taskRange = params.get("range") in TASK_RANGES ? params.get("range") : DEFAULT_RANGE;
+  taskRange = optionKey(TASK_RANGES, params.get("range"), DEFAULT_RANGE);
   taskTouchedOnly = params.get("touched") !== "0";
   taskStripView = params.get("strip") === "events" ? "events" : "time";
-  taskSort.key = params.get("sort") in TASK_SORTS ? params.get("sort") : "updated";
+  taskSort.key = optionKey(TASK_SORTS, params.get("sort"), "updated");
   taskSort.dir = params.get("dir") === "asc" ? 1 : params.get("dir") === "desc" ? -1 : defaultDir(taskSort.key);
 }
 readTasksUrl();
 
-function taskMatches(doc) {
+function taskMatches(doc: TaskDoc) {
   const terms = taskQuery.toLowerCase().split(/\s+/).filter(Boolean);
   if (!terms.length) return true;
   const { task } = doc;
@@ -550,26 +581,27 @@ function taskMatches(doc) {
 }
 
 function taskDocuments() {
-  const all = state.documents.filter((doc) => doc.task);
+  const all = state.documents.filter(hasTask);
   const tasks = all.filter(taskMatches)
     .sort((a, b) => taskSort.dir * TASK_SORTS[taskSort.key](a, b) || a.task.id.localeCompare(b.task.id));
   const unsettled = tasks.filter((doc) => !isSettled(doc.task.status));
   // Until the activity has loaded, nothing counts as quiet, so the list never opens empty.
-  const touched = (doc) => !taskTouchedOnly || !taskExtras || touchCount(doc) > 0 || Boolean(checkInReason(doc.task, doc.path));
+  const touched = (doc: TaskDoc) => !taskTouchedOnly || !taskExtras || touchCount(doc) > 0 || Boolean(checkInReason(doc.task, doc.path));
   const live = unsettled.filter(touched);
   return { tasks: showDoneTasks ? [...live, ...tasks.filter((doc) => isSettled(doc.task.status))] : live, settled: tasks.length - unsettled.length, quiet: unsettled.length - live.length, total: all.filter((doc) => showDoneTasks || !isSettled(doc.task.status)).length };
 }
 
 // [[label, docs]] in display order. Completed and deferred tasks keep their own sections below the live ones in every
 // grouping, as they do ungrouped.
-function taskGroups(tasks) {
+type TaskGroup = [string, TaskDoc[]];
+function taskGroups(tasks: TaskDoc[]): TaskGroup[] {
   if (taskGroup === "none") return [["", tasks]];
   const live = tasks.filter((doc) => !isSettled(doc.task.status));
   const settled = tasks.filter((doc) => isSettled(doc.task.status));
-  const bucket = (docs, keyOf, order) => {
-    const map = new Map();
+  const bucket = (docs: TaskDoc[], keyOf: (doc: TaskDoc) => string, order: (a: TaskGroup, b: TaskGroup) => number) => {
+    const map = new Map<string, TaskDoc[]>();
     for (const doc of docs) { const key = keyOf(doc); map.set(key, [...(map.get(key) || []), doc]); }
-    return [...map].sort(order || (() => 0));
+    return [...map].sort(order);
   };
   let groups;
   if (taskGroup === "status") {
@@ -577,19 +609,19 @@ function taskGroups(tasks) {
     groups = bucket(live, (doc) => checkInReason(doc.task, doc.path) ? "Check in" : TASK_STATUS_LABELS[doc.task.status], ([a], [b]) => rank.indexOf(a) - rank.indexOf(b));
   } else if (taskGroup === "move") {
     const rank = ["Waiting on you", "With an agent", "Waiting on others", "No open steps"];
-    const moveOf = (doc) => { const steps = stepsData?.steps.filter((step) => step.task === doc.task.id) || []; const has = (moves) => steps.some((step) => moves.includes(step.move)); return has(MOVE_FILTERS.you) ? rank[0] : has(MOVE_FILTERS.agent) ? rank[1] : has(MOVE_FILTERS.others) ? rank[2] : rank[3]; };
+    const moveOf = (doc: TaskDoc) => { const steps = stepsData?.steps.filter((step) => step.task === doc.task.id) || []; const has = (moves: string[]) => steps.some((step) => moves.includes(step.move)); return has(MOVE_FILTERS.you) ? rank[0] : has(MOVE_FILTERS.agent) ? rank[1] : has(MOVE_FILTERS.others) ? rank[2] : rank[3]; };
     groups = bucket(live, moveOf, ([a], [b]) => rank.indexOf(a) - rank.indexOf(b));
   } else {
     const rank = ["Today", "This week", "This month", "Older"];
     const today = new Date(`${localTodayKey()}T00:00:00`).getTime();
-    const ageOf = (doc) => { const days = (today - lastTouch(doc)) / 864e5; return days <= 0 ? rank[0] : days < 7 ? rank[1] : days < 31 ? rank[2] : rank[3]; };
+    const ageOf = (doc: TaskDoc) => { const days = (today - lastTouch(doc)) / 864e5; return days <= 0 ? rank[0] : days < 7 ? rank[1] : days < 31 ? rank[2] : rank[3]; };
     groups = bucket(live, ageOf, ([a], [b]) => rank.indexOf(a) - rank.indexOf(b));
   }
   if (taskGroup === "status") return [...groups, ...bucket(settled, (doc) => TASK_STATUS_LABELS[doc.task.status], ([a], [b]) => a.localeCompare(b))];
   return settled.length ? [...groups, ["Completed or deferred", settled]] : groups;
 }
 
-function updateTasksUrl(historyMode) {
+function updateTasksUrl(historyMode: string) {
   if (historyMode === "none") return;
   const url = new URL(location.href);
   const task = selectedTaskPath.match(/TASK-\d{4}/)?.[0];
@@ -598,7 +630,7 @@ function updateTasksUrl(historyMode) {
   history[historyMode === "push" ? "pushState" : "replaceState"](null, "", url);
 }
 
-function referenceLabel(path) {
+function referenceLabel(path: string) {
   const doc = state.documents.find((candidate) => candidate.path === path);
   if (!doc) return path;
   if (doc.date) return `${formatDate(doc.date, true)} · ${dailyDocumentLabel(doc)}`;
@@ -606,25 +638,25 @@ function referenceLabel(path) {
 }
 
 // The arrow keeps its slot when the column is not sorted, so sorting never shifts a header.
-function taskSortHeader(key, label, extra = "") {
+function taskSortHeader(key: string, label: string, extra = "") {
   const active = taskSort.key === key;
   return `<th scope="col" aria-sort="${active ? (taskSort.dir > 0 ? "ascending" : "descending") : "none"}" class="task-col-${key}"><button type="button" data-task-sort="${key}">${label}<span class="task-sort-arrow" aria-hidden="true">${active ? glyph(taskSort.dir > 0 ? "arrow-up" : "arrow-down", "inline-glyph") : ""}</span></button>${extra}</th>`;
 }
 
 // One task's Activity cell: its strip across the range and how many touches that is; Updated, its last touch.
-const touchWord = (count) => `${count} touch${count === 1 ? "" : "es"}`;
+const touchWord = (count: number) => `${count} touch${count === 1 ? "" : "es"}`;
 // One task's strip: on the time axis, or (Events view) the newest touches as blocks with no gaps.
-const stripMarkup = (id, list, span, size, cap) => taskStripView === "events"
+const stripMarkup = (id: string, list: TaskEvent[], span: ReturnType<typeof rangeWindow>, size: string, cap: number) => taskStripView === "events"
   ? `<span class="task-strip is-blocks${size}" data-strip-task="${escapeHtml(id)}">${blocksHtml(eventBlocks(list), cap)}</span>`
   : `<span class="task-strip${size}" data-strip-task="${escapeHtml(id)}">${stripHtml(list, span)}</span>`;
-function activityCell(doc) {
+function activityCell(doc: TaskDoc) {
   const { span, events } = touches();
   const list = events.get(doc.task.id) || [];
   const tip = list.length ? `${touchWord(list.length)} ${rangeWords(taskRange)}: saves, working files and chats` : `Nothing ${rangeWords(taskRange)}`;
   // The strip answers hover with what each tick was (stripCard); the count carries the summary.
   return `<span class="task-activity">${stripMarkup(doc.task.id, list, span, "", 64)}<span class="task-activity-n" data-tip="${escapeHtml(tip)}">${list.length || ""}</span></span>`;
 }
-function updatedCell(doc) {
+function updatedCell(doc: TaskDoc) {
   const at = lastTouch(doc);
   return at ? `<time datetime="${new Date(at).toISOString()}" data-task-ago="${Math.round(at)}" data-tip="${escapeHtml(formatDateTime(at, "en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }))}">${escapeHtml(relativeTime(at))}</time>` : "";
 }
@@ -633,18 +665,18 @@ function updatedCell(doc) {
 function filterSelection(selector: string): [number, number] | null {
   const input = document.activeElement;
   if (!(input instanceof HTMLInputElement) || !input.matches(selector)) return null;
-  return [input.selectionStart, input.selectionEnd];
+  return input.selectionStart === null || input.selectionEnd === null ? null : [input.selectionStart, input.selectionEnd];
 }
 
 function taskIndexHtml({ tasks, settled, quiet }: ReturnType<typeof taskDocuments>, filtering: boolean) {
   const segment = Object.entries(TASK_GROUPS).map(([id, label]) => `<button type="button" data-task-group="${id}" aria-pressed="${taskGroup === id}">${label}</button>`).join("");
-  const rangeTips = { day: "Since 7am", work: "The last 3 working days; Saturday and Sunday are left out", week: "The last 7 days", month: "The last 30 days" };
+  const rangeTips: Record<string, string> = { day: "Since 7am", work: "The last 3 working days; Saturday and Sunday are left out", week: "The last 7 days", month: "The last 30 days" };
   const ranges = Object.entries(TASK_RANGES).map(([id, label]) => `<button type="button" data-task-range="${id}" aria-pressed="${taskRange === id}" data-tip="${rangeTips[id]}">${label}</button>`).join("");
   const [from, to] = windowLabels(touches().span);
   const views = [["time", "clock", "Time: each strip on a time axis"], ["events", "square-stack", "Events: one block per touch, quiet stretches left out"]].map(([id, icon, tip]) => `<button type="button" class="task-strip-view" data-task-strip="${id}" aria-pressed="${taskStripView === id}" aria-label="${tip.split(":")[0]}" data-tip="${tip}">${glyph(icon)}</button>`).join("");
   const touchedToggle = `<label class="show-done" data-tip="${escapeHtml(`Hide tasks with no save, working file or chat ${rangeWords(taskRange)}${quiet ? ` (${quiet} hidden)` : ""}; a due check-in always shows`)}"><input type="checkbox" data-task-touched${taskTouchedOnly ? " checked" : ""}> Only touched</label>`;
   // One line per task: status mark, ID, title (cut with an ellipsis; the inspector has it in full), then the facts.
-  const row = (doc) => `<tr data-select-task="${escapeHtml(doc.path)}" aria-selected="${doc.path === selectedTaskPath}"${isSettled(doc.task.status) ? ' class="is-done"' : ""}>
+  const row = (doc: TaskDoc) => `<tr data-select-task="${escapeHtml(doc.path)}" aria-selected="${doc.path === selectedTaskPath}"${isSettled(doc.task.status) ? ' class="is-done"' : ""}>
         <td class="task-col-status">${statusMark(doc.task, doc.path)}</td>
         <td class="task-col-id"><button class="task-list-id" type="button" data-task-path="${escapeHtml(doc.path)}" title="Open ${escapeHtml(doc.task.id)}">${escapeHtml(doc.task.id)}</button></td>
         <td class="task-col-title"><button class="task-row-select" type="button" data-select-task="${escapeHtml(doc.path)}">${escapeHtml(doc.task.title)}</button></td>
@@ -684,10 +716,10 @@ function renderTasksPage() {
   // only the list is drawn again.
   const index = taskIndexHtml(list, filtering);
   const browser = elements.chunks.querySelector(":scope > .task-browser[data-tasks-browser]");
-  if (browser) browser.querySelector(".task-index").outerHTML = index;
+  if (browser) required(".task-index", browser).outerHTML = index;
   else elements.chunks.innerHTML = `<section class="task-browser" data-tasks-browser aria-label="Unfinished tasks">${index}<aside class="task-detail" id="task-detail"></aside></section>`;
   markCutTitles();
-  if (focused) { const input = elements.chunks.querySelector<HTMLInputElement>("[data-task-filter]"); input.focus(); input.setSelectionRange(caret, caret); }
+  if (caret !== undefined) { const input = required<HTMLInputElement>("[data-task-filter]", elements.chunks); input.focus(); input.setSelectionRange(caret, caret); }
   renderTaskDetail();
   if (!contentCountsAsked) loadContentCounts();
   if (!taskActivityKey) { taskActivityKey = "loading"; loadTaskActivity(); }
@@ -695,9 +727,9 @@ function renderTasksPage() {
 }
 
 // What a waiting task is waiting for: its check-in date and the items its Next actions name, moved ones first.
-function waitingSection(task, path) {
+function waitingSection(task: TaskSummary, path: string) {
   if (task.status !== "waiting") return "";
-  const items = [...(waitingSignals[path] || [])].sort((a, b) => b.moved - a.moved);
+  const items = [...(waitingSignals[path] || [])].sort((a, b) => Number(b.moved) - Number(a.moved));
   const date = `<p class="task-detail-checkin">Check in <strong>${escapeHtml(formatDate(task.checkIn))}</strong>${task.checkInDerived ? " · a week after its last update" : ""}</p>`;
   const rows = items.map((item) => `<li><a class="ref-row waiting-item${item.moved ? " is-moved" : ""}" href="${escapeHtml(item.href)}" target="_blank" rel="noreferrer"><code>${escapeHtml(itemLabel(item))}</code><span${item.title ? ` data-tip="${escapeHtml(item.title)}"` : ""}>${escapeHtml(item.title || "")}</span><em data-tone="${escapeHtml(item.tone)}">${escapeHtml(item.state)}${item.moved ? ` · ${escapeHtml(shortDate(item.when.slice(0, 10)))}` : ""}</em></a></li>`).join("");
   return `<section class="task-detail-section task-detail-waiting"><h4>Waiting on${items.length ? ` <span>${items.length}</span>` : ""}</h4>${date}${rows ? `<ul>${rows}</ul>` : '<p class="task-detail-empty">Its Next actions name no PR or issue to watch, so only the date brings it back.</p>'}</section>`;
@@ -707,19 +739,19 @@ function waitingSection(task, path) {
 // so a busy task stays readable: Waiting on, Steps, Activity (its strip across the range, the chats you asked in, its
 // recent updates), its documents and diagrams newest first, and Referenced in. Each list shows a few rows and
 // "Show N more", which stays open for that task. A click on a document peeks it; Open (or a double-click) leaves.
-const expandedTaskLists = new Set(); // `${taskId}:${list}`
+const expandedTaskLists = new Set<string>(); // `${taskId}:${list}`
 let taskDetailShown = { path: "", html: "" };
-function cappedRows(key, items, limit, render) {
+function cappedRows<T>(key: string, items: T[], limit: number, render: (item: T) => string) {
   const all = expandedTaskLists.has(key);
   const rows = items.slice(0, all ? items.length : limit).map(render).join("");
   return rows + (items.length > limit && !all ? `<button type="button" class="task-detail-more" data-task-more="${escapeHtml(key)}">Show ${items.length - limit} more</button>` : "");
 }
-const detailSection = (title, count, body, className = "") => `<section class="task-detail-section${className ? ` ${className}` : ""}"><h4>${title}${count !== "" ? ` <span>${count}</span>` : ""}</h4>${body}</section>`;
+const detailSection = (title: string, count: number | string, body: string, className = "") => `<section class="task-detail-section${className ? ` ${className}` : ""}"><h4>${title}${count !== "" ? ` <span>${count}</span>` : ""}</h4>${body}</section>`;
 // One row shape for every list in the inspector: an icon, the title (one line, cut), and a quiet fact at the right.
-const detailRow = (attrs, iconName, title, fact = "", tip = "") => `<button type="button" class="task-detail-row" ${attrs}${tip ? ` data-tip="${escapeHtml(tip)}"` : ""}>${glyph(iconName)}<span>${escapeHtml(title)}</span><em>${fact}</em></button>`;
-const agoFact = (at) => at ? `<time data-task-ago="${Math.round(at)}">${escapeHtml(relativeTime(at))}</time>` : "";
+const detailRow = (attrs: string, iconName: string, title: string, fact = "", tip = "") => `<button type="button" class="task-detail-row" ${attrs}${tip ? ` data-tip="${escapeHtml(tip)}"` : ""}>${glyph(iconName)}<span>${escapeHtml(title)}</span><em>${fact}</em></button>`;
+const agoFact = (at?: number) => at ? `<time data-task-ago="${Math.round(at)}">${escapeHtml(relativeTime(at))}</time>` : "";
 
-function taskActivitySection(task) {
+function taskActivitySection(task: TaskSummary) {
   const { span, events } = touches();
   const list = events.get(task.id) || [];
   const [from, to] = windowLabels(span);
@@ -728,8 +760,7 @@ function taskActivitySection(task) {
   // Chats that name the task, newest first. A Desktop chat is one you asked in and gets a row; subagents, headless runs
   // and automations are agent runs, counted on one line, as the Activity page folds them.
   const named = (taskThreads || []).filter((thread) => (thread.title || "").includes(task.id)).sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
-  const isAsked = (thread) => thread.source === "Desktop" && thread.kind !== "subagent" && thread.kind !== "automation";
-  const chats = named.filter(isAsked);
+  const chats = named.filter(isChatRequest);
   const runs = named.length - chats.length;
   const chatRows = cappedRows(`${task.id}:chats`, chats, 4, (thread) => {
     const key = thread.session || sessionKey(thread.url || "");
@@ -744,12 +775,12 @@ function taskActivitySection(task) {
 
 // The task's own documents and diagrams (its folder's top level), newest first. Working files in subfolders and other
 // files are counted, not listed.
-function taskFilesSection(task, taskPath) {
+function taskFilesSection(task: TaskSummary, taskPath: string) {
   const folder = `tasks/${task.id}/`;
   const files = taskFiles?.tasks?.[task.id]?.files || state.documents.filter((doc) => doc.path.startsWith(folder) && doc.path !== taskPath).map((doc) => ({ path: doc.path, kind: "document", modified: doc.modified || 0 }));
   const top = files.filter((file) => !file.path.slice(folder.length).includes("/") && (file.kind === "document" || file.kind === "diagram")).sort((a, b) => b.modified - a.modified);
   const other = files.length - top.length;
-  const titleOf = (file) => state.documents.find((doc) => doc.path === file.path)?.title?.replace(/^🚩\s*/u, "") || file.path.slice(folder.length).replace(/\.(md|draft|txt)$/, "");
+  const titleOf = (file: { path: string }) => state.documents.find((doc) => doc.path === file.path)?.title?.replace(/^🚩\s*/u, "") || file.path.slice(folder.length).replace(/\.(md|draft|txt)$/, "");
   const rows = cappedRows(`${task.id}:files`, top, 6, (file) => detailRow(file.kind === "diagram" ? `data-task-diagram="${escapeHtml(file.path)}"` : `data-task-peek="${escapeHtml(file.path)}"`, file.kind === "diagram" ? "workflow" : "file-text", titleOf(file), agoFact(file.modified), file.path.slice(folder.length)));
   if (!top.length && !other) return "";
   return detailSection("Documents", top.length, `${rows || ""}${other ? `<p class="task-detail-note">+ ${other} working file${other === 1 ? "" : "s"} in subfolders or other formats</p>` : ""}`);
@@ -757,15 +788,15 @@ function taskFilesSection(task, taskPath) {
 
 // Where the task is linked from: the daily plans as one row of dates (newest first), then other tasks, then documents
 // (newest first), each capped.
-function taskReferencesSection(task) {
+function taskReferencesSection(task: TaskSummary) {
   // The task's own files are listed under Documents already, so only links from elsewhere count here.
-  const docs = (task.referencedBy || []).filter((path) => !path.startsWith(`tasks/${task.id}/`)).map((path) => state.documents.find((doc) => doc.path === path) || { path, title: path });
+  const docs: (Pick<DocumentSummary, "path" | "title"> & Partial<DocumentSummary>)[] = (task.referencedBy || []).filter((path) => !path.startsWith(`tasks/${task.id}/`)).map((path) => state.documents.find((doc) => doc.path === path) || { path, title: path });
   if (!docs.length) return detailSection("Referenced in", 0, `<p class="task-detail-empty">Not referenced from any plan or note yet.</p>`);
-  const days = docs.filter((doc) => doc.date).sort((a, b) => b.date.localeCompare(a.date) || a.path.localeCompare(b.path));
-  const tasks = docs.filter((doc) => doc.task);
+  const days = docs.filter((doc): doc is typeof doc & { date: string } => !!doc.date).sort((a, b) => b.date.localeCompare(a.date) || a.path.localeCompare(b.path));
+  const tasks = docs.filter(hasTask);
   const others = docs.filter((doc) => !doc.date && !doc.task).sort((a, b) => (b.modified || 0) - (a.modified || 0));
   const dayChips = cappedRows(`${task.id}:days`, days, 8, (doc) => { const label = dailyDocumentLabel(doc); return `<button type="button" class="task-detail-chip" data-task-peek="${escapeHtml(doc.path)}" data-tip="${escapeHtml(`${formatDate(doc.date, true)} · ${label}`)}">${escapeHtml(formatDateTime(`${doc.date}T12:00:00`, "en-US", { weekday: "short", month: "short", day: "numeric" }))}${label === "Plan" ? "" : ` · ${escapeHtml(label)}`}</button>`; });
-  const group = (label, count, html) => html ? `<h5>${label} <span>${count}</span></h5>${html}` : "";
+  const group = (label: string, count: number, html: string) => html ? `<h5>${label} <span>${count}</span></h5>${html}` : "";
   return detailSection("Referenced in", docs.length, `${group("Daily plans", days.length, days.length ? `<div class="task-detail-chips">${dayChips}</div>` : "")}${group("Tasks", tasks.length, cappedRows(`${task.id}:tasks`, tasks, 4, (doc) => detailRow(`data-task-peek="${escapeHtml(doc.path)}"`, "square-check", `${doc.task.id} ${doc.task.title}`, escapeHtml(TASK_STATUS_LABELS[doc.task.status] || ""))))}${group("Documents", others.length, cappedRows(`${task.id}:docs`, others, 5, (doc) => detailRow(`data-task-peek="${escapeHtml(doc.path)}"`, doc.path.includes("/notes/") ? "flag" : "file-text", (doc.title || doc.path).replace(/^🚩\s*/u, ""), agoFact(doc.modified), doc.path)))}`);
 }
 
@@ -773,7 +804,7 @@ function renderTaskDetail() {
   const pane = document.getElementById("task-detail");
   const summary = state.documents.find((doc) => doc.path === selectedTaskPath);
   if (!pane) return;
-  if (!summary) { pane.innerHTML = `<p class="task-detail-empty">Select a task to see its next actions and where it is referenced.</p>`; taskDetailShown = { path: "", html: "" }; return; }
+  if (!summary || !hasTask(summary)) { pane.innerHTML = `<p class="task-detail-empty">Select a task to see its next actions and where it is referenced.</p>`; taskDetailShown = { path: "", html: "" }; return; }
   const { task } = summary;
   const meta = [task.project && `<span>${escapeHtml(task.project)}</span>`, `<span>Updated ${updatedCell(summary)}</span>`, task.tags.length && `<span class="task-detail-tags">${task.tags.map((tag) => `#${escapeHtml(tag)}`).join(" ")}</span>`].filter(Boolean).join("");
   const head = `<div class="task-detail-top"><header class="task-detail-head">
@@ -791,7 +822,8 @@ function renderTaskDetail() {
   const top = pane.scrollTop;
   const open = same && pane.querySelector<HTMLDetailsElement>(".task-detail-chats")?.open;
   pane.innerHTML = html;
-  if (open) pane.querySelector<HTMLDetailsElement>(".task-detail-chats").open = true;
+  const chatsPanel = pane.querySelector<HTMLDetailsElement>(".task-detail-chats");
+  if (open && chatsPanel) chatsPanel.open = true;
   pane.scrollTop = same ? top : 0;
   taskDetailShown = { path: summary.path, html };
 }
@@ -802,38 +834,41 @@ function renderTaskDetail() {
 // merge into one line with a count. A click pins the card: it lists everything there, its rows open (a document in a
 // peek, a chat's token use), the working-file row unfolds, and Esc or a click elsewhere lets it go.
 let stripCardEl: HTMLDivElement | null = null;
-let stripPin = null; // { id, x } while a card is pinned
-const stripOpenRows = new Set(); // unfolded working-file rows, by task
+type Reach = { lo: number; hi: number };
+let stripPin: (Reach & { id: string; x: number; strip: HTMLElement; total: number }) | null = null;
+const stripOpenRows = new Set<string>(); // unfolded working-file rows, by task
 // The touches under the pointer, as a slice [lo, hi) of the task's touches in time order (they are always contiguous),
 // so a pinned card can widen it: Show earlier and Show later.
-function stripNear(strip, clientX) {
+function stripNear(strip: HTMLElement, clientX: number) {
   const id = strip.dataset.stripTask;
+  if (!id) throw new Error("Missing task ID on activity strip");
   const { span, events } = touches();
   const list = events.get(id) || [];
   const rect = strip.getBoundingClientRect();
   const axis = axisOf(span);
-  let lo = -1, hi = -1, at = null;
+  let lo = -1, hi = -1, at: number | null = null;
   if (strip.classList.contains("is-blocks")) {
     // Events view: the blocks under the pointer (4px either side), or the nearest one.
     const blocks = eventBlocks(list);
-    const starts = [];
+    const starts: number[] = [];
     blocks.reduce((sum, block) => { starts.push(sum); return sum + block.events.length; }, 0);
-    const marks = [...strip.querySelectorAll("i[data-block]")].map((mark) => ({ index: Number(mark.dataset.block), box: mark.getBoundingClientRect() })).filter(({ box }) => box.right > rect.left);
+    const marks = [...strip.querySelectorAll<HTMLElement>("i[data-block]")].map((mark) => ({ index: Number(mark.dataset.block), box: mark.getBoundingClientRect() })).filter(({ box }) => box.right > rect.left);
     let hit = marks.filter(({ box }) => box.right >= clientX - 4 && box.left <= clientX + 4);
     if (!hit.length && marks.length) hit = [marks.reduce((best, mark) => Math.abs((mark.box.left + mark.box.right) / 2 - clientX) < Math.abs((best.box.left + best.box.right) / 2 - clientX) ? mark : best)];
     if (hit.length) { const first = Math.min(...hit.map((mark) => mark.index)); const last = Math.max(...hit.map((mark) => mark.index)); lo = starts[first]; hi = starts[last] + blocks[last].events.length; }
   } else {
     const fraction = Math.min(1, Math.max(0, (clientX - rect.left) / rect.width));
     const reach = 6 / rect.width;
-    at = axis.timeAt(fraction);
+    const cursor = axis.timeAt(fraction);
+    at = cursor;
     list.forEach((event, index) => { const where = axis.at(event.at); if (where !== null && Math.abs(where - fraction) <= reach) { if (lo < 0) lo = index; hi = index + 1; } });
-    if (lo < 0) { lo = hi = list.findIndex((event) => event.at > at); if (lo < 0) lo = hi = list.length; }
+    if (lo < 0) { lo = hi = list.findIndex((event) => event.at > cursor); if (lo < 0) lo = hi = list.length; }
   }
   if (lo < 0) lo = hi = list.length;
   return { id, axis, list, lo, hi, at };
 }
 const STRIP_STEP = 25;
-function stripCard(strip, clientX, pinned = false, reach = null) {
+function stripCard(strip: HTMLElement, clientX: number, pinned = false, reach: Reach | null = null) {
   const rect = strip.getBoundingClientRect();
   if (!rect.width) return hideStripCard();
   const model = stripNear(strip, clientX);
@@ -867,12 +902,12 @@ function unpinStripCard() { stripPin = null; if (stripCardEl) stripCardEl.hidden
 function stripCardClick(event: MouseEvent) {
   if (closest(event, "[data-strip-close]")) return unpinStripCard();
   const reach = closest(event, "[data-strip-reach]");
-  if ((reach || closest(event, "[data-strip-expand]")) && stripPin) {
+  if ((reach || closest(event, "[data-strip-expand]")) && stripPin && stripCardEl) {
     if (reach) {
       if (reach.dataset.stripReach === "earlier") stripPin.lo = Math.max(0, stripPin.lo - STRIP_STEP);
       else stripPin.hi = Math.min(stripPin.total, stripPin.hi + STRIP_STEP);
     } else stripOpenRows.has(stripPin.id) ? stripOpenRows.delete(stripPin.id) : stripOpenRows.add(stripPin.id);
-    const strip = stripPin.strip.isConnected ? stripPin.strip : document.querySelector(`.task-strip[data-strip-task="${stripPin.id}"]`);
+    const strip = stripPin.strip.isConnected ? stripPin.strip : document.querySelector<HTMLElement>(`.task-strip[data-strip-task="${stripPin.id}"]`);
     // Earlier touches come in at the bottom, later ones at the top; the scroll keeps what you were reading in place.
     const scroll = stripCardEl.scrollTop;
     const height = stripCardEl.scrollHeight;
@@ -886,10 +921,10 @@ function stripCardClick(event: MouseEvent) {
   const href = closest(event, "[data-task-href]");
   if (!(peek || drawing || session || href)) return;
   unpinStripCard();
-  if (peek) peekDocument(peek.dataset.taskPeek);
-  else if (drawing) openDiagram(drawing.dataset.taskDiagram, drawing);
-  else if (session) openSession(session.dataset.taskSession);
-  else location.href = href.dataset.taskHref;
+  if (peek?.dataset.taskPeek) peekDocument(peek.dataset.taskPeek);
+  else if (drawing?.dataset.taskDiagram) openDiagram(drawing.dataset.taskDiagram, drawing);
+  else if (session?.dataset.taskSession) openSession(session.dataset.taskSession);
+  else if (href?.dataset.taskHref) location.href = href.dataset.taskHref;
 }
 elements.chunks.addEventListener("pointermove", (event) => {
   if (stripPin) return;
@@ -919,9 +954,9 @@ function markCutTitles() {
 
 // The inspector's Steps: progress and who holds the open steps, then the steps of the first mover with anything waiting
 // (You first). The full list is one click away in the step dialog, so the inspector carries no toggle.
-function taskDetailSteps(task) {
+function taskDetailSteps(task: TaskSummary) {
   const nodes = task.work || [];
-  const leaves = nodes.filter((node) => !nodes.some((child) => child.parent === node.id));
+  const leaves = nodes.filter((node) => !nodes.some((child) => "parent" in child && child.parent === node.id));
   if (!leaves.length) return "";
   const done = leaves.filter((node) => node.status === "completed").length;
   const steps = stepsData?.steps.filter((step) => step.task === task.id) || [];
@@ -961,12 +996,12 @@ elements.chunks.addEventListener("input", (event) => {
 elements.chunks.addEventListener("click", (event) => {
   if (state.view !== "tasks") return;
   const range = closest(event, "[data-task-range]");
-  if (range) { taskRange = range.dataset.taskRange; taskTouches = null; updateTasksUrl("replace"); renderTasksPage(); return; }
+  if (range) { taskRange = optionKey(TASK_RANGES, range.dataset.taskRange, taskRange); taskTouches = null; updateTasksUrl("replace"); renderTasksPage(); return; }
   const stripView = closest(event, "[data-task-strip]");
-  if (stripView) { taskStripView = stripView.dataset.taskStrip; updateTasksUrl("replace"); renderTasksPage(); taskDetailShown = { path: "", html: "" }; renderTaskDetail(); return; }
+  if (stripView?.dataset.taskStrip) { taskStripView = stripView.dataset.taskStrip; updateTasksUrl("replace"); renderTasksPage(); taskDetailShown = { path: "", html: "" }; renderTaskDetail(); return; }
   const group = closest(event, "[data-task-group]");
   if (!group) return;
-  taskGroup = group.dataset.taskGroup;
+  taskGroup = optionKey(TASK_GROUPS, group.dataset.taskGroup, taskGroup);
   updateTasksUrl("replace");
   renderTasksPage();
 });
@@ -977,7 +1012,7 @@ function taskFilterKey(event: KeyboardEvent, filter: HTMLInputElement) {
     event.preventDefault();
     const first = elements.chunks.querySelector<HTMLTableRowElement>("tr[data-select-task]");
     filter.blur();
-    if (!first) return;
+    if (!first?.dataset.selectTask) return;
     if (!taskPaneVisible()) return selectDocument(first.dataset.selectTask);
     selectedTaskPath = first.dataset.selectTask;
     updateTasksUrl("replace");
@@ -995,7 +1030,7 @@ document.addEventListener("keydown", (event) => {
   const rows = [...elements.chunks.querySelectorAll<HTMLTableRowElement>("tr[data-select-task]")];
   const at = rows.findIndex((row) => row.dataset.selectTask === selectedTaskPath);
   const next = rows[rowIndex(key, at, rows.length)];
-  if (next) {
+  if (next?.dataset.selectTask) {
     event.preventDefault();
     event.stopPropagation();
     selectedTaskPath = next.dataset.selectTask;
@@ -1052,16 +1087,16 @@ function showTasks({ historyMode = "push" } = {}) {
 }
 
 // Reference gets its own page instead of a sidebar list. A folder under reference/ groups its files under its README.
-const LIBRARY_VIEWS = {
+const LIBRARY_VIEWS: Record<string, { title: string; intro: string; group?: string }> = {
   routines: { title: "Routines", intro: "Standing instructions and dated reports" },
   reference: { group: "Reference", title: "Reference", intro: "Conventions, standing notes and other cross-day facts." },
 };
 
-function libraryRow(doc, label = doc.title, detail = doc.path) {
+function libraryRow(doc: DocumentSummary, label = doc.title, detail = doc.path) {
   return `<a class="library-row markdown-document-link" href="${escapeHtml(documentHref(doc.path, ""))}" data-document-path="${escapeHtml(doc.path)}" data-document-anchor="" title="${escapeHtml(doc.path)}"><strong>${escapeHtml(label)}</strong><code>${escapeHtml(detail)}</code></a>`;
 }
 
-function renderLibraryPage(view) {
+function renderLibraryPage(view: string) {
   const config = LIBRARY_VIEWS[view];
   const docs = state.documents.filter(view === "routines" ? d => routineOwner(d.path)?.path === d.path : inReference);
   state.view = view;
@@ -1076,11 +1111,12 @@ function renderLibraryPage(view) {
     elements.count.textContent = plural(docs.length, "routine");
     return renderRoutines(elements.chunks);
   }
-  const folders = new Map();
+  const folders = new Map<string, DocumentSummary[]>();
   for (const doc of docs) {
     const folder = doc.path.split("/").length > 2 ? doc.path.split("/")[1] : "";
-    if (!folders.has(folder)) folders.set(folder, []);
-    folders.get(folder).push(doc);
+    const files = folders.get(folder) || [];
+    files.push(doc);
+    folders.set(folder, files);
   }
   // Loose files first, then each folder under its README.
   const body = [...folders].sort(([a], [b]) => (a ? 1 : 0) - (b ? 1 : 0) || a.localeCompare(b)).map(([folder, files]) => {
@@ -1136,12 +1172,14 @@ function renderDiagramsPage() {
 
 elements.chunks.addEventListener("click", (event) => {
   const fold = closest(event, "[data-diagram-fold-head]");
-  if (fold && state.view === "diagrams" && closest(event, ".diagram-fold, .diagram-group-title strong") && !closest(event, "a")) { fold.closest(".diagram-group").toggleAttribute("data-folded"); return; }
+  if (fold && state.view === "diagrams" && closest(event, ".diagram-fold, .diagram-group-title strong") && !closest(event, "a")) { fold.closest(".diagram-group")?.toggleAttribute("data-folded"); return; }
   const all = closest(event, "[data-diagrams-fold-all]");
-  if (all && state.view === "diagrams") { setOverlayParams({ fold: all.dataset.diagramsFoldAll }); renderDiagramsPage(); return; }
+  if (all?.dataset.diagramsFoldAll !== undefined && state.view === "diagrams") { setOverlayParams({ fold: all.dataset.diagramsFoldAll }); renderDiagramsPage(); return; }
   const choice = closest(event, "[data-diagrams-by], [data-diagrams-as]");
   if (!choice || state.view !== "diagrams") return;
-  setOverlayParams("diagramsBy" in choice.dataset ? { by: choice.dataset.diagramsBy } : { as: choice.dataset.diagramsAs });
+  const { diagramsBy, diagramsAs } = choice.dataset;
+  if (diagramsBy !== undefined) setOverlayParams({ by: diagramsBy });
+  else if (diagramsAs !== undefined) setOverlayParams({ as: diagramsAs });
   const y = scrollY;
   renderDiagramsPage();
   window.scrollTo({ top: y, behavior: "instant" });
@@ -1217,14 +1255,14 @@ function renderSlack() {
 function renderNeedsPage() {
   state.view = "needs";
   pageHeader("Needs you");
-  document.querySelector("#chat-library-toggle").setAttribute("aria-expanded", "false");
+  required("#chat-library-toggle").setAttribute("aria-expanded", "false");
   renderNeeds(elements.chunks, { updateCounts: updateNeedsCount, notify: showNotice, openIssue, openPlan, documentArticle, peek: peekDocument, openDiagram: (path) => openDiagram(path) });
 }
 
 function renderChatThreadsPage() {
   state.view = "chat-threads";
   pageHeader("Chat Threads");
-  document.querySelector("#chat-library-toggle").setAttribute("aria-expanded", "false");
+  required("#chat-library-toggle").setAttribute("aria-expanded", "false");
   renderChatThreads(elements.chunks);
 }
 
@@ -1243,7 +1281,7 @@ function renderActivity() {
   renderActivityPage(elements.chunks, state.documents, { openDocument: (path, anchor) => selectDocument(path, { historyMode: "push", anchor }), openDiagram: (path) => openDiagram(path) });
 }
 
-function resizeComposerTextarea(textarea) {
+function resizeComposerTextarea(textarea: HTMLTextAreaElement | null) {
   if (!textarea) return;
   const maxHeight = Math.max(140, Math.min(480, window.innerHeight - 250));
   textarea.style.height = "0px";
@@ -1312,8 +1350,9 @@ function imageViewerItems(trigger: HTMLElement) {
   for (const node of (trigger.closest("dialog") || elements.chunks).querySelectorAll<HTMLElement>(IMAGE_SET)) {
     if (node.closest("[hidden]")) continue;
     const path = node.dataset.imageLink || node.dataset.imagePath || node.dataset.diagram || "";
-    if (path && byPath.has(path)) {
-      byPath.get(path).triggers.push(node);
+    const existing = path ? byPath.get(path) : undefined;
+    if (existing?.triggers) {
+      existing.triggers.push(node);
       continue;
     }
     const image = node.querySelector<HTMLImageElement>(".markdown-image");
@@ -1329,7 +1368,7 @@ function imageViewerItems(trigger: HTMLElement) {
     } : {
       trigger: node,
       src: node instanceof HTMLAnchorElement ? node.href : "",
-      alt: node.textContent.trim() || path.split("/").pop(),
+      alt: node.textContent.trim() || path.split("/").pop() || path,
       diagram: "",
       group: "",
     };
@@ -1340,7 +1379,7 @@ function imageViewerItems(trigger: HTMLElement) {
   return items;
 }
 
-const imageItemIndex = (items, trigger) => items.findIndex((item) => item.trigger === trigger || item.triggers?.includes(trigger));
+const imageItemIndex = (items: ViewerItem[], trigger: HTMLElement) => items.findIndex((item) => item.trigger === trigger || item.triggers?.includes(trigger));
 
 function resetImageViewerTransform() {
   fitImageViewer();
@@ -1419,11 +1458,12 @@ function renderImageViewer() {
     <div class="image-viewer-body${count === 1 ? " is-single" : ""}${source ? " has-source" : ""}">
       ${count > 1 ? imageViewerRail() : ""}
       ${deck ? `<div class="image-viewer-deck">${stage}${deckStrip(item)}</div>` : stage}
-      ${source ? viewerSource(item, agentName(), diagramDrafts.get(item.diagram) || "") : ""}
+      ${source && item.diagram ? viewerSource(item, agentName(), diagramDrafts.get(item.diagram) || "") : ""}
     </div>
   </section>`;
   const mainImage = elements.imageViewer.querySelector<HTMLImageElement>("img.image-viewer-main-image");
   const syncLoadedImage = () => {
+    if (!mainImage) return;
     item.width = mainImage.naturalWidth;
     item.height = mainImage.naturalHeight;
     const label = elements.imageViewer.querySelector("[data-image-dimensions]");
@@ -1438,7 +1478,7 @@ function renderImageViewer() {
   imageViewerResizeObserver = new ResizeObserver(() => requestAnimationFrame(() => {
     if (elements.imageViewer.open && imageViewerState?.isFitView) fitImageViewer();
   }));
-  imageViewerResizeObserver.observe(elements.imageViewer.querySelector(".image-viewer-stage"));
+  imageViewerResizeObserver.observe(required(".image-viewer-stage", elements.imageViewer));
   const activeThumbnail = elements.imageViewer.querySelector('.image-viewer-thumbnail[aria-current="true"]');
   window.requestAnimationFrame(() => activeThumbnail?.scrollIntoView({ block: "nearest", inline: "nearest" }));
   updateImageViewerTransform();
@@ -1449,7 +1489,7 @@ function renderImageViewer() {
   if (elements.imageViewer.open && !elements.imageViewer.contains(document.activeElement)) elements.imageViewer.querySelector<HTMLElement>(".image-viewer-stage")?.focus({ preventScroll: true });
 }
 
-function showImageViewer(trigger) {
+function showImageViewer(trigger: HTMLElement) {
   const items = imageViewerItems(trigger);
   const index = imageItemIndex(items, trigger);
   openImageViewerAt(items, index, trigger);
@@ -1458,7 +1498,7 @@ function showImageViewer(trigger) {
 
 // A plain click on a link to an image file opens it in the viewer among the page's images; a modified click still
 // opens the file in a tab.
-function openImageLink(event, link) {
+function openImageLink(event: MouseEvent, link: HTMLElement) {
   if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return false;
   if (!showImageViewer(link)) return false;
   event.preventDefault();
@@ -1466,10 +1506,10 @@ function openImageLink(event, link) {
 }
 
 // A `.draft` named by a link or the URL opens among the document's images, at its embed when it has one.
-function openDiagram(path, trigger = null, page = "") {
+function openDiagram(path: string, trigger: HTMLElement | null = null, page = "") {
   const items = imageViewerItems(trigger || elements.chunks);
   let index = items.findIndex((item) => item.diagram === path);
-  if (index < 0) index = items.push({ trigger, diagram: path, src: diagramHref(path), alt: state.diagrams?.find((diagram) => diagram.path === path)?.title || path.split("/").pop().replace(/\.draft$/, "") }) - 1;
+  if (index < 0) index = items.push({ trigger: trigger ?? undefined, diagram: path, src: diagramHref(path), alt: state.diagrams?.find((diagram) => diagram.path === path)?.title || (path.split("/").pop() || path).replace(/\.draft$/, "") }) - 1;
   if (page) items[index].target = page;
   openImageViewerAt(items, index, trigger);
 }
@@ -1478,28 +1518,29 @@ function openDiagram(path, trigger = null, page = "") {
 // the document that embeds them: this page first, then the task's other documents by title, then the ones no document
 // embeds. A diagram embedded in several documents sits under the first of those.
 const NOT_EMBEDDED = "Not embedded";
-function openDiagramSet(links, trigger) {
+function openDiagramSet(links: HTMLElement[], trigger: HTMLElement) {
   const here = state.document?.path || "";
   const known = new Map((state.diagrams || []).map((diagram) => [diagram.path, diagram]));
-  const titleOf = (path) => state.documents.find((doc) => doc.path === path)?.title || taskRelative(path);
-  const homeOf = (path, embeddedHere) => {
+  const titleOf = (path: string) => state.documents.find((doc) => doc.path === path)?.title || taskRelative(path);
+  const homeOf = (path: string, embeddedHere: boolean) => {
     if (embeddedHere) return here;
     const docs = (known.get(path)?.embeddedIn || []).filter((doc) => doc !== here);
     return docs.toSorted((a, b) => titleOf(a).localeCompare(titleOf(b)))[0] || "";
   };
   const items = links.map((link) => {
     const path = link.dataset.diagramLink;
+    if (!path) throw new Error("Missing diagram path");
     const home = homeOf(path, !link.querySelector(".dock-diagram-note"));
     return {
       trigger: link,
       diagram: path,
       src: link.querySelector("img")?.getAttribute("src") || diagramHref(path),
-      alt: link.querySelector(".dock-diagram-title")?.textContent.trim() || path.split("/").pop().replace(/\.draft$/, ""),
+      alt: link.querySelector(".dock-diagram-title")?.textContent.trim() || (path.split("/").pop() || path).replace(/\.draft$/, ""),
       home,
       group: !home ? NOT_EMBEDDED : home === here ? "This page" : titleOf(home),
     };
   });
-  const rank = (item) => (item.home === here ? "0" : item.home ? `1${item.group}` : "2");
+  const rank = (item: typeof items[number]) => (item.home === here ? "0" : item.home ? `1${item.group}` : "2");
   items.sort((a, b) => rank(a).localeCompare(rank(b)));
   // One group needs no heading.
   if (new Set(items.map((item) => item.group)).size < 2) for (const item of items) item.group = "";
@@ -1524,8 +1565,8 @@ function openImageViewerAt(items: ViewerItem[], index: number, trigger: HTMLElem
 }
 
 // The dependency graph reuses the image viewer's fit, zoom and pan; the item carries a copy of the visible graph instead of an image.
-function showGraphViewer(trigger) {
-  const graph = [...trigger.closest(".step-graph").querySelectorAll(".work-graph")].find(g => getComputedStyle(g).display !== "none");
+function showGraphViewer(trigger: HTMLElement) {
+  const graph = [...(trigger.closest(".step-graph")?.querySelectorAll<HTMLElement>(".work-graph") || [])].find(g => getComputedStyle(g).display !== "none");
   if (!graph) return;
   imageViewerState.items = [{ trigger, alt: "Dependency graph", width: parseFloat(graph.style.width) + 24, height: parseFloat(graph.style.height) + 24, html: graph.outerHTML }];
   imageViewerState.index = 0;
@@ -1551,7 +1592,7 @@ function closeImageViewer(returnFocus = true) {
   elements.imageViewer.replaceChildren();
   // A live refresh may have redrawn the page behind the viewer, so the original trigger can be gone.
   const target = trigger?.isConnected ? trigger : trigger?.dataset?.diagram && document.querySelector<HTMLElement>(`[data-diagram="${CSS.escape(trigger.dataset.diagram)}"]`);
-  if (returnFocus) target?.focus();
+  if (returnFocus && target) target.focus();
 }
 
 // The rail lists every image as a small thumbnail with its title, under its task's heading when the set has groups,
@@ -1559,7 +1600,7 @@ function closeImageViewer(returnFocus = true) {
 const RAIL_FILTER_AT = 12;
 function imageViewerRail() {
   const { items, index: current } = imageViewerState;
-  let group = null;
+  let group: string | undefined;
   const rows = items.map((item, index) => {
     const heading = item.group && item.group !== group ? `<div class="image-viewer-rail-group" data-rail-group="${escapeHtml(item.group)}" title="${escapeHtml(item.group)}">${escapeHtml(item.group)}</div>` : "";
     group = item.group;
@@ -1573,18 +1614,18 @@ function filterImageViewerRail() {
   const rail = elements.imageViewer.querySelector(".image-viewer-rail");
   if (!rail) return;
   const words = (imageViewerState.railQuery || "").toLowerCase().split(/\s+/).filter(Boolean);
-  const shownGroups = new Set();
+  const shownGroups = new Set<string>();
   let shown = 0;
   for (const row of rail.querySelectorAll<HTMLElement>("[data-image-index]")) {
-    const match = words.every((word) => row.dataset.railText.includes(word));
+    const match = words.every((word) => row.dataset.railText?.includes(word));
     row.hidden = !match;
-    if (match) { shown += 1; shownGroups.add(row.dataset.railOf); }
+    if (match) { shown += 1; shownGroups.add(row.dataset.railOf ?? ""); }
   }
-  for (const heading of rail.querySelectorAll<HTMLElement>("[data-rail-group]")) heading.hidden = !shownGroups.has(heading.dataset.railGroup);
-  rail.querySelector<HTMLElement>(".image-viewer-rail-none").hidden = shown > 0;
+  for (const heading of rail.querySelectorAll<HTMLElement>("[data-rail-group]")) heading.hidden = !shownGroups.has(heading.dataset.railGroup ?? "");
+  required(".image-viewer-rail-none", rail).hidden = shown > 0;
 }
 
-function selectImageViewerItem(index) {
+function selectImageViewerItem(index: number) {
   const count = imageViewerState.items.length;
   if (!count) return;
   imageViewerState.index = ((index % count) + count) % count;
@@ -1598,7 +1639,7 @@ function selectImageViewerItem(index) {
   elements.imageViewer.querySelector<HTMLElement>(".image-viewer-stage")?.focus();
 }
 
-function openComposer(target, trigger) {
+function openComposer(target: Parameters<typeof composerTemplate>[0], trigger: HTMLElement | null) {
   if (state.openComposer === target.key && elements.handoffPopover.matches(":popover-open")) {
     requestComposerClose(true);
     return;
@@ -1618,13 +1659,13 @@ function openComposer(target, trigger) {
   syncComposerDraftState();
   const contextBody = elements.handoffPopover.querySelector(".composer-context-body");
   if (contextBody && contextBody.scrollHeight > contextBody.clientHeight + 1) {
-    contextBody.parentElement.classList.add("is-clamped");
-    elements.handoffPopover.querySelector<HTMLButtonElement>(".context-toggle").hidden = false;
+    contextBody.parentElement?.classList.add("is-clamped");
+    required<HTMLButtonElement>(".context-toggle", elements.handoffPopover).hidden = false;
   }
   textarea?.focus();
 }
 
-function flattenOutline(nodes, parents = [], output = []) {
+function flattenOutline(nodes: Heading[], parents: string[] = [], output: FlatHeading[] = []) {
   for (const node of nodes) {
     const path = [...parents, node.key];
     output.push({ ...node, path });
@@ -1633,22 +1674,20 @@ function flattenOutline(nodes, parents = [], output = []) {
   return output;
 }
 
-function prepareChunkOutlines(doc) {
+function prepareChunkOutlines(doc: ViewerDocument) {
   chunkOutlines.clear();
   for (const chunk of doc.chunks) {
     let sequence = 0;
-    const decorate = (nodes) => nodes.map((node) => {
-      const decorated = { ...node, key: `${chunk.id}-heading-${sequence += 1}` };
-      decorated.children = decorate(node.children);
-      return decorated;
-    });
+    const decorate = (nodes: OutlineNode[]): Heading[] => nodes.map((node) => ({
+      ...node, key: `${chunk.id}-heading-${sequence += 1}`, children: decorate(node.children),
+    }));
     const roots = decorate(markdownOutline(chunk.markdown, chunk.level));
     const flat = flattenOutline(roots);
     chunkOutlines.set(chunk.id, { roots, flat, paths: new Map(flat.map((node) => [node.key, node.path])) });
   }
 }
 
-function navigationColumn(title, label, body, className = "") {
+function navigationColumn(title: string, label: string, body: string, className = "") {
   return `<section class="chunk-nav-column ${className}">
     <div class="chunk-nav-heading" title="${escapeHtml(title)}">
       ${label ? `<span>${escapeHtml(label)}</span>` : ""}
@@ -1701,11 +1740,11 @@ function renderChunkNavigation() {
   elements.chunkNav.innerHTML = `<div class="chunk-nav-columns">${columns.join("")}</div>`;
   const focusTarget = focusedKey ? elements.chunkNav.querySelector<HTMLElement>(`[data-outline-key="${focusedKey}"]`) : null;
   focusTarget?.focus({ preventScroll: true });
-  for (const link of elements.chunkNav.querySelectorAll('.chunk-jump[aria-current="location"], .outline-jump[data-selected="true"]')) scrollNavigationLinkIntoView(link);
+  for (const link of elements.chunkNav.querySelectorAll<HTMLElement>('.chunk-jump[aria-current="location"], .outline-jump[data-selected="true"]')) scrollNavigationLinkIntoView(link);
   alignProgressiveColumns();
 }
 
-function scrollNavigationLinkIntoView(link) {
+function scrollNavigationLinkIntoView(link: HTMLElement) {
   const map = link?.closest(".chunk-map");
   if (!map || map.scrollHeight <= map.clientHeight) return;
   const top = link.offsetTop;
@@ -1726,10 +1765,10 @@ function alignProgressiveColumns() {
     if (!selected || !heading || !map) continue;
     const columnRect = column.getBoundingClientRect();
     const selectedRect = selected.getBoundingClientRect();
-    const items = [...map.children] as HTMLElement[];
+    const items = [...map.children].filter(item => item instanceof HTMLElement);
     const mapStyles = getComputedStyle(map);
     const mapPadding = Number.parseFloat(mapStyles.paddingTop) + Number.parseFloat(mapStyles.paddingBottom);
-    const itemsHeight = items.length ? items.at(-1).offsetTop + items.at(-1).offsetHeight - items[0].offsetTop : 0;
+    const itemsHeight = items.length ? items[items.length - 1].offsetTop + items[items.length - 1].offsetHeight - items[0].offsetTop : 0;
     const contentHeight = Math.min(column.clientHeight, heading.offsetHeight + mapPadding + itemsHeight);
     const selectedCenter = selectedRect.top + selectedRect.height / 2 - columnRect.top;
     const desiredTop = selectedCenter - contentHeight / 2;
@@ -1750,23 +1789,23 @@ function releaseNavigationScrollLock() {
     navigationScrollTimer = window.setTimeout(releaseNavigationScrollLock, 1000);
     return;
   }
-  navigationScrollLock = false;
+  navigationScrollLock = null;
   syncActiveChunk();
 }
 
-function holdNavigationSelection(target) {
+function holdNavigationSelection(target: Element) {
   navigationScrollLock = { target, retries: 0 };
   window.clearTimeout(navigationScrollTimer);
   navigationScrollTimer = window.setTimeout(releaseNavigationScrollLock, 1400);
 }
 
-const workItemDialog = document.querySelector<HTMLDialogElement>("#work-item-dialog");
+const workItemDialog = required<HTMLDialogElement>("#work-item-dialog");
 // "item" reads one item; "graph" shows the whole work stream with the item outlined. Sticky across opens; `&graph=1`.
 let workItemView = new URLSearchParams(location.search).get("graph") === "1" ? "graph" : "item";
 
 // The same dependency graph as the task's Steps panel (honoring its completed toggle unless the item itself is hidden
 // there), with the open item outlined.
-function workItemGraph(doc, id, noteCount) {
+function workItemGraph(doc: ViewerDocument, id: string, noteCount: (id: string) => number) {
   const template = document.createElement("template");
   template.innerHTML = renderWorkGraph(doc.work, doc.nextActions, "dialog", noteCount);
   const graphs = template.content.querySelectorAll(".work-graph");
@@ -1783,11 +1822,12 @@ function workItemGraph(doc, id, noteCount) {
 // It stays open until Esc or ×; J/K walk the rail, ← → the items with updates, G the graph. `?step=TASK-0101:W2.1` reopens it.
 let dialogDoc: ViewerDocument | null = null;
 let railMove = "all";
-const dialogStep = (doc, id) => stepByKey(workItemKey(doc?.task?.id, id));
+const dialogStep = (doc: ViewerDocument | null, id?: string) => doc?.task && id ? stepByKey(workItemKey(doc.task.id, id)) : undefined;
 const stepDocs = new Map<string, ViewerDocument>();
 async function fetchTaskDocument(path: string, fresh = false): Promise<ViewerDocument> {
   if (!fresh && state.document?.path === path) return state.document;
-  if (!fresh && stepDocs.has(path)) return stepDocs.get(path);
+  const cached = stepDocs.get(path);
+  if (!fresh && cached) return cached;
   const response = await fetch(`/api/document?path=${encodeURIComponent(path)}`);
   const body = await response.json();
   if (!response.ok) throw new Error(body.error || `Could not open ${path}.`);
@@ -1809,7 +1849,7 @@ async function openStep(key: string) {
       || (leaves.find((n) => n.ready) || leaves.find((n) => !isSettled(n.status)) || doc.work.nodes[0])?.id;
 
     // The rail opens on the mover of the step you clicked (You for a task row with steps waiting on you), else All.
-    const mover = (step) => MOVE_FILTERS.you.includes(step?.move) ? "you" : step?.move === "agent" ? "agent" : "all";
+    const mover = (step?: Step) => step && MOVE_FILTERS.you.includes(step.move) ? "you" : step?.move === "agent" ? "agent" : "all";
     railMove = mover(steps.find((step) => step.id === first));
     if (first) openWorkItem(first, doc);
     else showNotice(`${task} has no work breakdown yet.`);
@@ -1824,10 +1864,10 @@ async function reloadStepDialog() {
   if (workItemDialog.open && workItemDialog.dataset.item === id) openWorkItem(id, fresh);
 }
 
-function openWorkItem(id: string, doc = state.document) {
+function openWorkItem(id: string | undefined, doc = state.document) {
   const nodes = doc?.work?.nodes || [];
   const node = nodes.find(n => n.id === id);
-  if (!node) return void (workItemDialog.open && workItemDialog.close());
+  if (!node || !doc || !id) return void (workItemDialog.open && workItemDialog.close());
   if (!openViewerDialog(workItemDialog, { stack: true })) return;
   if (!stepsData) loadSteps().then((data) => { if (data && workItemDialog.open && workItemDialog.dataset.item === id && dialogDoc === doc) openWorkItem(id, doc); });
   dialogDoc = doc;
@@ -1845,13 +1885,13 @@ function openWorkItem(id: string, doc = state.document) {
   workItemDialog.innerHTML = `${workItemHeader(tree, workItemView, TASK_STATUS_LABELS)}
     ${rail}
     ${workItemView === "graph" ? `<div class="work-item-main is-graph" tabindex="-1"><div class="work-item-graph" tabindex="0" aria-label="Work stream graph">${workItemGraph(doc, id, (key) => updates.get(key)?.length || 0)}</div>${workGraphTools}</div>` : workItemDetails(tree, step, own, formatDate)}`;
-  const main = workItemDialog.querySelector<HTMLElement>(".work-item-main");
+  const main = required(".work-item-main", workItemDialog);
   main.scrollTop = 0;
   // Keys (J/K, ← →, G, space to scroll) need focus inside; after the composer closes it would otherwise sit on the page.
   // showModal leaves focus on the dialog itself (drawn as a ring around it), which contains() counts as inside.
   if (document.activeElement === workItemDialog || !workItemDialog.contains(document.activeElement)) main.focus({ preventScroll: true });
   // Scroll only the rail and graph panes; scrollIntoView would also nudge the page under the modal.
-  const centerIn = (pane, target) => { if (!pane || !target) return; const p = pane.getBoundingClientRect(), t = target.getBoundingClientRect(); pane.scrollTop += t.top - p.top - (p.height - t.height) / 2; pane.scrollLeft += t.left - p.left - (p.width - t.width) / 2; };
+  const centerIn = (pane: Element | null, target: Element | null) => { if (!pane || !target) return; const p = pane.getBoundingClientRect(), t = target.getBoundingClientRect(); pane.scrollTop += t.top - p.top - (p.height - t.height) / 2; pane.scrollLeft += t.left - p.left - (p.width - t.width) / 2; };
   centerIn(workItemDialog.querySelector(".work-item-rail ol"), workItemDialog.querySelector(".work-item-rail-row.is-current"));
   showWorkGraph(workItemDialog.querySelector(".work-item-graph"));
   const url = new URL(location.href);
@@ -1866,47 +1906,51 @@ function openWorkItem(id: string, doc = state.document) {
 // Overpan keeps only a sliver of the graph on screen, so either edge can sit at the far side of the pane.
 const workGraphView = { scale: 1, x: 0, y: 0 };
 let workGraphDrag: (Point & { pane: HTMLElement; id: number; startX: number; startY: number; moved: boolean }) | null = null;
-function applyWorkGraphView(pane) {
-  const graph = pane?.querySelector(".work-graph");
-  if (!graph) return;
+function applyWorkGraphView(pane: Element | null) {
+  const graph = pane?.querySelector<HTMLElement>(".work-graph");
+  if (!pane || !graph) return;
   const keep = 60, s = workGraphView.scale;
   workGraphView.x = Math.min(pane.clientWidth - keep, Math.max(keep - graph.offsetWidth * s, workGraphView.x));
   workGraphView.y = Math.min(pane.clientHeight - keep, Math.max(keep - graph.offsetHeight * s, workGraphView.y));
   graph.style.transform = `translate(${workGraphView.x}px, ${workGraphView.y}px) scale(${s})`;
-  const zoom = pane.parentElement.querySelector("[data-graph-zoom]");
+  const zoom = pane.parentElement?.querySelector("[data-graph-zoom]");
   if (zoom) zoom.textContent = `${Math.round(s * 100)}%`;
 }
 // Each render keeps the zoom: a graph that fits at it is centered whole (the open item is outlined); a larger one centers the item.
-function showWorkGraph(pane) {
-  const graph = pane?.querySelector(".work-graph");
-  if (!graph) return;
+function showWorkGraph(pane: Element | null) {
+  const graph = pane?.querySelector<HTMLElement>(".work-graph");
+  if (!pane || !graph) return;
   const s = workGraphView.scale, w = graph.offsetWidth * s, h = graph.offsetHeight * s;
   if (w > pane.clientWidth || h > pane.clientHeight) return centerWorkGraph(pane);
   Object.assign(workGraphView, { x: (pane.clientWidth - w) / 2, y: (pane.clientHeight - h) / 2 });
   applyWorkGraphView(pane);
 }
 // Zooms by `factor` keeping the pane point (x, y) still; the pane center when no point is given.
-function zoomWorkGraph(pane, factor, x = pane.clientWidth / 2, y = pane.clientHeight / 2) {
+function zoomWorkGraph(pane: Element, factor: number, x = pane.clientWidth / 2, y = pane.clientHeight / 2) {
   const next = Math.min(2.5, Math.max(.1, workGraphView.scale * factor)), ratio = next / workGraphView.scale;
   Object.assign(workGraphView, { scale: next, x: x - (x - workGraphView.x) * ratio, y: y - (y - workGraphView.y) * ratio });
   applyWorkGraphView(pane);
 }
 // Fit shows the whole graph, never above 100%, so small graphs stay at reading size.
-function fitWorkGraph(pane) {
-  const graph = pane?.querySelector(".work-graph");
-  if (!graph) return;
+function fitWorkGraph(pane: Element | null) {
+  const graph = pane?.querySelector<HTMLElement>(".work-graph");
+  if (!pane || !graph) return;
   const pad = 24, s = Math.max(.1, Math.min(1, (pane.clientWidth - pad * 2) / graph.offsetWidth, (pane.clientHeight - pad * 2) / graph.offsetHeight));
   Object.assign(workGraphView, { scale: s, x: (pane.clientWidth - graph.offsetWidth * s) / 2, y: (pane.clientHeight - graph.offsetHeight * s) / 2 });
   applyWorkGraphView(pane);
 }
-const workGraphActions = {
+const workGraphActions: Record<string, (pane: Element) => void> = {
   "zoom-out": (pane) => zoomWorkGraph(pane, 1 / 1.25),
   "zoom-in": (pane) => zoomWorkGraph(pane, 1.25),
   actual: (pane) => zoomWorkGraph(pane, 1 / workGraphView.scale),
   fit: fitWorkGraph,
   item: centerWorkGraph,
 };
-const workGraphKeys = { "-": "zoom-out", "_": "zoom-out", "=": "zoom-in", "+": "zoom-in", "0": "actual", f: "fit", c: "item" };
+function runGraphAction(key: string) {
+  const pane = workItemDialog.querySelector(".work-item-graph");
+  if (pane && Object.hasOwn(workGraphActions, key)) workGraphActions[key](pane);
+}
+const workGraphKeys: Record<string, string> = { "-": "zoom-out", "_": "zoom-out", "=": "zoom-in", "+": "zoom-in", "0": "actual", f: "fit", c: "item" };
 const workGraphTools = `<div class="work-graph-tools" role="toolbar" aria-label="Graph zoom">
   <button type="button" data-graph-action="zoom-out" title="Zoom out (−)" aria-label="Zoom out">${glyph("minus", "control-glyph")}</button>
   <button type="button" class="work-graph-zoom" data-graph-action="actual" title="Reset to 100% (0)" aria-label="Reset zoom to 100%"><span data-graph-zoom>100%</span></button>
@@ -1914,9 +1958,9 @@ const workGraphTools = `<div class="work-graph-tools" role="toolbar" aria-label=
   <button type="button" data-graph-action="fit" title="Fit the whole graph (F)">Fit</button>
   <button type="button" data-graph-action="item" title="Center the open item (C)">Item</button>
 </div>`;
-function centerWorkGraph(pane) {
-  const graph = pane?.querySelector(".work-graph"), current = graph?.querySelector(".is-current");
-  if (!current) return applyWorkGraphView(pane);
+function centerWorkGraph(pane: Element | null) {
+  const graph = pane?.querySelector<HTMLElement>(".work-graph"), current = graph?.querySelector(".is-current");
+  if (!pane || !graph || !current) return applyWorkGraphView(pane);
   const g = graph.getBoundingClientRect(), c = current.getBoundingClientRect();
   // Both rects are already scaled, so their difference is the on-screen offset the translate must cancel.
   workGraphView.x = pane.clientWidth / 2 - (c.left - g.left + c.width / 2);
@@ -1953,7 +1997,7 @@ const endWorkGraphDrag = (event: PointerEvent) => {
   workGraphDrag.pane.classList.remove("is-panning");
   // A drag that ends over a node must not open it. Chrome may send no click after a captured drag, so the guard lasts one task.
   if (workGraphDrag.moved) {
-    const swallow = (e) => e.stopPropagation();
+    const swallow = (e: Event) => e.stopPropagation();
     workItemDialog.addEventListener("click", swallow, { capture: true, once: true });
     setTimeout(() => workItemDialog.removeEventListener("click", swallow, { capture: true }));
   }
@@ -1967,12 +2011,13 @@ workItemDialog.addEventListener("pointercancel", endWorkGraphDrag);
 let quietClose = false;
 // The close event fires a task later, so the flag holds until its handler reads it.
 const closeQuietly = () => { if (!workItemDialog.open) return; quietClose = true; workItemDialog.close(); };
-function openWorkComposer(id, mode) {
+function openWorkComposer(id: string | undefined, mode: string | undefined) {
+  if (!id || (mode !== "run" && mode !== "update")) return;
   const doc = dialogDoc, nodes = doc?.work?.nodes || [];
   const node = nodes.find(n => n.id === id);
-  if (!node) return;
+  if (!node || !doc) return;
   closeQuietly();
-  const trigger = elements.chunks.querySelector(`[data-open-step="${CSS.escape(workItemKey(doc.task?.id, id))}"]`);
+  const trigger = elements.chunks.querySelector<HTMLElement>(`[data-open-step="${CSS.escape(workItemKey(doc.task?.id ?? "", id))}"]`);
   openComposer({ key: `work:${mode}:${id}`, scope: "work", mode, node, nodes, path: doc.path, action: doc.nextActions.find(a => a.workItem === id), title: `${mode === "update" ? "Update" : "Advance"} ${id}: ${node.title}` }, trigger);
 }
 
@@ -1980,7 +2025,7 @@ const doneNotice = (step: Step) => `Marked ${noteLike(step) ? stepTitleText(step
 
 // Start, Approve and run, Apply and Mark done: the Steps page's inspector and the step dialog both act through this.
 async function runStepAction(step: Step, kind: string, action: HTMLButtonElement) {
-  const post = async (route, body) => {
+  const post = async (route: string, body: Record<string, unknown>) => {
     const response = await fetch(`/api/steps/${route}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
     const data = await response.json();
     if (!response.ok) throw new Error(data.error || "The viewer couldn't do that.");
@@ -1989,10 +2034,16 @@ async function runStepAction(step: Step, kind: string, action: HTMLButtonElement
   try {
     if (kind === "note") { openStepNote(step, action); return false; }
     if (kind === "start") { openStepNote(step, action, true); return false; }
-    if (kind === "copy-statement") { await navigator.clipboard.writeText(step.machinery.fields.run); action.classList.add("is-copied"); setTimeout(() => action.classList.remove("is-copied"), 900); return false; }
+    if (kind === "copy-statement") {
+      if (!step.machinery) throw new Error("No statement for this step.");
+      await navigator.clipboard.writeText(step.machinery.fields.run); action.classList.add("is-copied"); setTimeout(() => action.classList.remove("is-copied"), 900); return false; }
     action.disabled = true;
-    if (kind === "run") { const result = await post("run", { path: step.machinery.path }); showNotice(result.ok ? "Ran it; the output is in its file." : "The statement failed; the error is in its file.", !result.ok); }
-    if (kind === "apply") { const result = await post("apply", { path: step.machinery.path }); showNotice(result.added ? `Added ${result.rule} to ${result.file}.` : `${result.file} already allows it.`); }
+    if (kind === "run") {
+      if (!step.machinery) throw new Error("No command for this step.");
+      const result = await post("run", { path: step.machinery.path }); showNotice(result.ok ? "Ran it; the output is in its file." : "The statement failed; the error is in its file.", !result.ok); }
+    if (kind === "apply") {
+      if (!step.machinery) throw new Error("No rule for this step.");
+      const result = await post("apply", { path: step.machinery.path }); showNotice(result.added ? `Added ${result.rule} to ${result.file}.` : `${result.file} already allows it.`); }
     if (kind === "done") { await post("done", { path: step.path, id: step.id }); showNotice(doneNotice(step)); }
     if (kind.startsWith("priority-")) { await post("priority", { path: step.path, priority: kind.slice(9) }); showNotice(`${step.task} is ${kind.slice(9).toUpperCase()} now.`); }
     if (kind === "next") { await post("next", { path: step.path, id: step.id, on: !step.next }); showNotice(step.next ? `Took ${step.task} ${step.id} off Up next.` : `Queued ${step.task} ${step.id} as Up next.`); }
@@ -2003,7 +2054,7 @@ async function runStepAction(step: Step, kind: string, action: HTMLButtonElement
 // saves a note tied to the step that waits under Up next; Start keeps launching the agent as the popover's quiet button.
 function openStepNote(step: Step, anchor: HTMLElement, start = false) {
   const decision = step.kind === "decision";
-  const request = (extra, copy = false) => requestDispatch({ path: step.path, scope: "work", workItem: step.id, mode: start ? "run" : "note", ...extra }, copy);
+  const request = (extra: Record<string, unknown>, copy = false) => requestDispatch({ path: step.path, scope: "work", workItem: step.id, mode: start ? "run" : "note", ...extra }, copy);
   const saved = () => {
     showNotice(`Saved a note on ${step.id}; an agent picks it up from Up next.`);
     if (workItemDialog.open) reloadStepDialog();
@@ -2052,12 +2103,12 @@ workItemDialog.addEventListener("click", async (event) => {
   const stepAction = closest<HTMLButtonElement>(event, "[data-step-action]");
   if (stepAction) {
     const step = dialogStep(dialogDoc, workItemDialog.dataset.item);
-    if (step && !stepAction.disabled && await runStepAction(step, stepAction.dataset.stepAction, stepAction)) reloadStepDialog();
+    if (step && stepAction.dataset.stepAction && !stepAction.disabled && await runStepAction(step, stepAction.dataset.stepAction, stepAction)) reloadStepDialog();
     return;
   }
   const move = closest(event, "[data-step-list-move]");
-  if (move) { railMove = move.dataset.stepListMove; return openWorkItem(workItemDialog.dataset.item, dialogDoc); }
-  if (closest(event, "[data-step-open-task]")) {
+  if (move?.dataset.stepListMove) { railMove = move.dataset.stepListMove; return openWorkItem(workItemDialog.dataset.item, dialogDoc); }
+  if (dialogDoc && closest(event, "[data-step-open-task]")) {
     closeQuietly();
     closeOverview();
     // Already the page: closing the dialog is enough, without a duplicate history entry or a scroll reset.
@@ -2065,9 +2116,9 @@ workItemDialog.addEventListener("click", async (event) => {
     return selectDocument(dialogDoc.path, { historyMode: "push" });
   }
   const graphAction = closest(event, "[data-graph-action]");
-  if (graphAction) return workGraphActions[graphAction.dataset.graphAction](workItemDialog.querySelector(".work-item-graph"));
+  if (graphAction?.dataset.graphAction) return runGraphAction(graphAction.dataset.graphAction);
   const view = closest(event, "[data-work-view]");
-  if (view) {
+  if (view?.dataset.workView) {
     workItemView = view.dataset.workView;
     return openWorkItem(workItemDialog.dataset.item, dialogDoc);
   }
@@ -2086,11 +2137,11 @@ function followWorkItemLink(event: MouseEvent) {
   if (!jump && !documentLink && !closest(event, "[data-dialog-close], a[href]:not([target=_blank])")) return;
   const doc = dialogDoc;
   if (closest(event, "[data-dialog-close]")) workItemDialog.close(); else closeQuietly();
-  if (jump) {
+  if (jump?.dataset.workJump && doc) {
     if (doc.path === state.selectedPath && state.view === "document") document.getElementById(jump.dataset.workJump)?.scrollIntoView({ block: "start", behavior: "instant" });
     else { closeOverview(); selectDocument(doc.path, { historyMode: "push", anchor: doc.chunks.find((chunk) => chunk.id === jump.dataset.workJump)?.anchor || "" }); }
   }
-  if (documentLink) {
+  if (documentLink?.dataset.documentPath) {
     event.preventDefault();
     closeOverview();
     selectDocument(documentLink.dataset.documentPath, { historyMode: "push", anchor: documentLink.dataset.documentAnchor });
@@ -2119,7 +2170,7 @@ workItemDialog.addEventListener("keydown", (event) => {
   const graphKey = workItemView === "graph" && workGraphKeys[event.key.toLowerCase()];
   if (graphKey) {
     event.preventDefault();
-    return workGraphActions[graphKey](workItemDialog.querySelector(".work-item-graph"));
+    return runGraphAction(graphKey);
   }
   const walk = { j: 1, k: -1 }[event.key.toLowerCase()];
   if (!walk) return;
@@ -2141,10 +2192,11 @@ workItemDialog.addEventListener("close", () => {
   if (previous?.isConnected && previous.getClientRects().length) previous.focus();
 });
 
-function chunkBody(doc, chunk) {
+function chunkBody(doc: ViewerDocument, chunk: Chunk) {
   if (chunk.anchor.startsWith("recommendation-") && routineOwner(doc.path)) return `<div class="markdown">${renderMarkdownSource(chunk.markdown, doc.path)}</div>`;
-  return actionGroups.has(chunk.id)
-    ? `${(doc.actionWarnings || []).map(w => `<p class="work-warning">${escapeHtml(w)}</p>`).join("")}${renderActions(actionGroups.get(chunk.id), chunk.id)}`
+  const actions = actionGroups.get(chunk.id);
+  return actions
+    ? `${(doc.actionWarnings || []).map(w => `<p class="work-warning">${escapeHtml(w)}</p>`).join("")}${renderActions(actions, chunk.id)}`
     : doc.kind === "Plan" && /^scheduled tasks$/i.test(chunk.title)
     ? scheduledTasksHtml(doc, chunk)
     : /^work breakdown$/i.test(chunk.title)
@@ -2156,21 +2208,21 @@ function chunkBody(doc, chunk) {
 }
 
 // The task's Steps panel, on its page (with Graph) or in its dock's Work panel. All is the default on a task.
-function taskStepsPanel(doc, tools = true) {
+function taskStepsPanel(doc: ViewerDocument, tools = true) {
   const updates = workUpdates(doc);
   const params = new URLSearchParams(location.search);
   return taskStepsHtml({ taskId: doc.task?.id || "", work: doc.work, steps: stepsData?.steps.filter((step) => step.task === doc.task?.id) || [], actions: doc.nextActions,
-    noteCount: (id) => updates.get(id)?.length || 0, showDone: params.get("done") === "1", move: tools && params.get("move") in MOVE_FILTERS ? params.get("move") : "all", tools });
+    noteCount: (id) => updates.get(id)?.length || 0, showDone: params.get("done") === "1", move: tools ? optionKey(MOVE_FILTERS, params.get("move"), "all") : "all", tools });
 }
 // On a page with Steps, its Next actions section is not shown: the prompts live in the step dialog, and the Steps panel
 // takes the Work breakdown's place under that name.
-const showsSteps = (doc) => Boolean(doc.work?.nodes.length);
-const pageChunks = (doc) => doc.chunks.filter((chunk) => !(showsSteps(doc) && /^next actions$/i.test(chunk.title)));
-const chunkTitle = (doc, chunk) => showsSteps(doc) && /^work breakdown$/i.test(chunk.title) ? "Steps" : chunk.title;
+const showsSteps = (doc: ViewerDocument) => Boolean(doc.work?.nodes.length);
+const pageChunks = (doc: ViewerDocument) => doc.chunks.filter((chunk) => !(showsSteps(doc) && /^next actions$/i.test(chunk.title)));
+const chunkTitle = (doc: ViewerDocument, chunk: Chunk) => showsSteps(doc) && /^work breakdown$/i.test(chunk.title) ? "Steps" : chunk.title;
 
 // A plan's Scheduled tasks as one panel: per task its short ID, title and the plan's note for it (muted, in full), with its
 // open steps counted by who moves next. A row opens the step dialog on that task at its first step waiting on you.
-function scheduledTasksHtml(doc, chunk) {
+function scheduledTasksHtml(doc: ViewerDocument, chunk: Chunk) {
   const { rows, rest } = scheduledTasks(chunk.markdown);
   if (!rows.length) return `<div class="markdown">${renderMarkdownSource(chunk.markdown, doc.path)}</div>`;
   if (!stepsData) loadSteps().then((data) => { if (data && state.view === "document" && state.document === doc) renderDocument(); });
@@ -2188,22 +2240,22 @@ function scheduledTasksHtml(doc, chunk) {
 }
 
 // The diagrams the page embeds, in page order, then the task's other `.draft` files (which the list from /api/diagrams knows).
-function dockDiagrams(doc) {
+function dockDiagrams(doc: ViewerDocument) {
   const known = new Map((state.diagrams || []).map((diagram) => [diagram.path, diagram]));
-  const embedded = [...new Set([...elements.chunks.querySelectorAll<HTMLElement>(".chunk-card [data-diagram]")].map((trigger) => trigger.dataset.diagram))];
+  const embedded = [...new Set([...elements.chunks.querySelectorAll<HTMLElement>(".chunk-card [data-diagram]")].map((trigger) => trigger.dataset.diagram).filter(path => path !== undefined))];
   const taskId = doc.task?.id || taskOfPath(doc.path);
   const rest = taskId ? (state.diagrams || []).filter((diagram) => diagram.task === taskId && !embedded.includes(diagram.path)).map((diagram) => diagram.path) : [];
   return [...embedded.map((path) => ({ path, embedded: true })), ...rest.map((path) => ({ path, embedded: false }))]
-    .map((item) => ({ ...item, modified: known.get(item.path)?.modified, title: known.get(item.path)?.title || elements.chunks.querySelector<HTMLImageElement>(`[data-diagram="${CSS.escape(item.path)}"] img`)?.alt || item.path.split("/").pop().replace(/\.draft$/, "") }));
+    .map((item) => ({ ...item, modified: known.get(item.path)?.modified, title: known.get(item.path)?.title || elements.chunks.querySelector<HTMLImageElement>(`[data-diagram="${CSS.escape(item.path)}"] img`)?.alt || (item.path.split("/").pop() || item.path).replace(/\.draft$/, "") }));
 }
 
 // Panels repeat chunk content, so their copies drop ids (SVG markers excepted) to keep anchors and jumps unique.
-function renderDocumentDock(doc) {
+function renderDocumentDock(doc: ViewerDocument) {
   // A plain-text file in a task folder still gets the dock, so its Documents panel and folder crumbs reach its siblings.
   if (doc.format === "text" && !taskOfPath(doc.path)) return;
   const links = collectLinks(elements.chunks, state.documents, doc.path);
   const html = renderDock({ doc, documents: state.documents, links, body: chunk => chunkBody(doc, chunk), steps: showsSteps(doc) ? taskStepsPanel(doc, false) : "", diagrams: dockDiagrams(doc) });
-  linkMetadataSeen = Object.fromEntries((doc.task?.refs || []).filter((ref) => ref.key && ref.meta).map((ref) => [ref.key, ref.meta]));
+  linkMetadataSeen = Object.fromEntries((doc.task?.refs || []).flatMap(ref => ref.key && ref.meta ? [[ref.key, ref.meta]] : []));
   // Like the sections, an unchanged dock stays as it is: its open panel, scroll and selected source survive a refresh.
   if (renderedDock?.html === html && renderedDock.node.parentNode === elements.chunks) return loadLinkMetadata(doc);
   renderedDock?.node.remove();
@@ -2218,7 +2270,7 @@ function renderDocumentDock(doc) {
 
 // Titles and states for GitHub, Linear and Jira links arrive after render; rows keep their fallback text until then.
 // Titles already applied to this page, for dock panels whose bodies are built later (dock-panel-filled).
-let linkMetadataSeen = {};
+let linkMetadataSeen: Parameters<typeof applyLinkMetadata>[1] = {};
 elements.chunks.addEventListener("dock-panel-filled", (event) => {
   if (!(event.target instanceof Element)) return;
   for (const node of event.target.querySelectorAll(".doc-dock-panel-body [id]")) if (node.localName !== "marker") node.removeAttribute("id");
@@ -2226,7 +2278,7 @@ elements.chunks.addEventListener("dock-panel-filled", (event) => {
 });
 
 // The server waits about a second on the network; titles still being fetched come back as `pending` and are asked for again.
-async function loadLinkMetadata(doc, wanted = null, attempt = 0) {
+async function loadLinkMetadata(doc: ViewerDocument, wanted: string[] | null = null, attempt = 0) {
   const keys = wanted || [...new Set([...elements.chunks.querySelectorAll<HTMLAnchorElement>("a[href]")].map(link => link.dataset.metaKey || metadataKey(link.href)).filter(Boolean))];
   if (!keys.length) return;
   try {
@@ -2246,11 +2298,11 @@ function syncDockStuck() {
   dock?.classList.toggle("is-stuck", dock.getBoundingClientRect().top <= 0.5 && window.scrollY > 0);
 }
 
-const dirname = (path) => path.slice(0, path.lastIndexOf("/"));
+const dirname = (path: string) => path.slice(0, path.lastIndexOf("/"));
 
 // The object a nested file belongs to: a file in a task's folder → the task, a file in a reference folder → its
 // README. Walks up so deeper files (`linear-review/source-session.md`) still find it.
-function parentDocument(path) {
+function parentDocument(path: string) {
   const candidates = isTaskAsset(path) ? [taskFile(taskOfPath(path))] : [];
   for (let dir = dirname(path); dir.includes("/") && !candidates.length; dir = dirname(dir)) candidates.push(`${dir}/README.md`);
   return candidates.filter((candidate) => candidate !== path).map((candidate) => state.documents.find((doc) => doc.path === candidate)).find(Boolean);
@@ -2258,14 +2310,14 @@ function parentDocument(path) {
 
 // Every crumb goes somewhere: a view, a parent document, a sibling, or the clipboard. The current file is the copy target.
 const crumbSeparator = `<span class="crumb-sep" aria-hidden="true">/</span>`;
-const viewCrumb = (view, label) => `<a class="crumb" href="?view=${view}" data-crumb-view="${view}">${escapeHtml(label)}</a>`;
-const docCrumb = (path, label, current = false) => current
+const viewCrumb = (view: string, label: string) => `<a class="crumb" href="?view=${view}" data-crumb-view="${view}">${escapeHtml(label)}</a>`;
+const docCrumb = (path: string, label: string, current = false) => current
   ? `<a class="crumb is-current" href="${escapeHtml(documentHref(path, ""))}" aria-current="page">${escapeHtml(label)}</a>`
   : `<a class="crumb" href="${escapeHtml(documentHref(path, ""))}" data-crumb-path="${escapeHtml(path)}">${escapeHtml(label)}</a>`;
-const folderCrumb = (folder, label) => `<button class="crumb crumb-folder" type="button" data-crumb-folder="${escapeHtml(folder)}" aria-haspopup="dialog" title="Browse ${escapeHtml(folder)}/ in Documents">${escapeHtml(label)}</button>`;
-const copyCrumb = (value, label = value) => `<button class="crumb crumb-copy" type="button" data-copy-value="${escapeHtml(value)}" title="Copy ${escapeHtml(value)}">${escapeHtml(label)}</button>`;
+const folderCrumb = (folder: string, label: string) => `<button class="crumb crumb-folder" type="button" data-crumb-folder="${escapeHtml(folder)}" aria-haspopup="dialog" title="Browse ${escapeHtml(folder)}/ in Documents">${escapeHtml(label)}</button>`;
+const copyCrumb = (value: string, label = value) => `<button class="crumb crumb-copy" type="button" data-copy-value="${escapeHtml(value)}" title="Copy ${escapeHtml(value)}">${escapeHtml(label)}</button>`;
 
-function documentBreadcrumb(doc) {
+function documentBreadcrumb(doc: ViewerDocument) {
   if (doc.task) return [viewCrumb("tasks", "Tasks"), copyCrumb(doc.task.id)].join(crumbSeparator) + statusPill(doc.task, doc.path);
   if (doc.date) {
     const label = parseDateKey(doc.date)?.toLocaleDateString(undefined, { weekday: "short", month: "short", day: "numeric", year: "numeric", timeZone: "UTC" }) || doc.date;
@@ -2288,22 +2340,22 @@ function documentBreadcrumb(doc) {
 }
 
 // A task and its documents read in order: ‹ 3 of 14 › beside the crumbs, and P / N, wrapping from the last to the first.
-function documentStepper(doc) {
+function documentStepper(doc: ViewerDocument) {
   const sequence = taskDocumentSequence(doc.path, state.documents);
   const index = sequence.findIndex((candidate) => candidate.path === doc.path);
   if (sequence.length < 2 || index < 0) return "";
-  const step = (direction, name, label, key) => {
-    const target = sequence.at((index + direction) % sequence.length);
+  const step = (direction: number, name: string, label: string, key: string) => {
+    const target = sequence[(index + direction + sequence.length) % sequence.length];
     return `<button class="crumb doc-step" type="button" data-doc-step="${direction}" aria-label="${label} (${key}): ${escapeHtml(target.title)}">${glyph(name, "inline-glyph")}</button>`;
   };
   return `<span class="doc-stepper">${step(-1, "chevron-left", "Previous document", "P")}<span>${index + 1} of ${sequence.length}</span>${step(1, "chevron-right", "Next document", "N")}</span>`;
 }
-function stepTaskDocument(direction) {
+function stepTaskDocument(direction: number) {
   const path = state.view === "document" && state.selectedPath;
   const sequence = path ? taskDocumentSequence(path, state.documents) : [];
   const index = sequence.findIndex((candidate) => candidate.path === path);
   if (index < 0) return showNotice("N and P step through a task's documents; open a task or one of its documents first.");
-  selectDocument(sequence.at((index + direction) % sequence.length).path);
+  selectDocument(sequence[(index + direction + sequence.length) % sequence.length].path);
 }
 
 function renderDocumentHeader(doc: ViewerDocument) {
@@ -2349,8 +2401,9 @@ function renderDocument() {
       actionGroups.set(chunk.id, doc.nextActions);
     }
   }
+  const report = reportHeader(doc.path, { rollup: true }) || (doc.task && taskOrigins(doc.task.id));
   patchDocumentParts(doc.path, [
-    (reportHeader(doc.path) || doc.task && taskOrigins(doc.task.id)) && { key: "report-meta", html: reportHeader(doc.path, { rollup: true }) || taskOrigins(doc.task.id) },
+    report && { key: "report-meta", html: report },
     doc.outbound && { key: "outbound", html: outboundPanel(doc.outbound, { showBody: true }) },
     doc.path === state.defaultPath && { key: "today", html: todayLeadHtml() },
     ...pageChunks(doc).map((chunk, index) => ({ key: chunk.id, html: `<article class="chunk-card" id="${chunk.id}" data-source-anchor="${escapeHtml(chunk.anchor)}">
@@ -2361,7 +2414,7 @@ function renderDocument() {
     </div>
     ${sectionDecision(doc.path, chunk.anchor)}${chunkBody(doc, chunk)}
   </article>` })),
-  ].filter(Boolean));
+  ].filter((part): part is Part => !!part));
   markDocumentChanges();
   renderDocumentDock(doc);
   enhanceTaskReferences(elements.chunks, state.documents);
@@ -2391,7 +2444,7 @@ let renderedDock: { html: string; node: Element } | null = null;
 function patchDocumentParts(path: string, parts: Part[]) {
   const same = renderedParts?.path === path;
   if (!same) renderedDock = null;
-  const old = same ? renderedParts.parts : new Map<string, DrawnPart>();
+  const old = same && renderedParts ? renderedParts.parts : new Map<string, DrawnPart>();
   const { next, focus, held } = reconcileParts(elements.chunks, old, parts, renderedDock?.node);
   renderedParts = { path, parts: next };
   if (focus instanceof HTMLElement || focus instanceof SVGElement) focus.focus({ preventScroll: true });
@@ -2400,7 +2453,7 @@ function patchDocumentParts(path: string, parts: Part[]) {
   });
 }
 
-function setActiveChunk(chunkId, outlinePath = null) {
+function setActiveChunk(chunkId: string, outlinePath: string[] | null = null) {
   const chunkChanged = state.activeChunkId !== chunkId;
   const nextPath = outlinePath || (chunkChanged ? [] : state.activeOutlinePath || []);
   const pathChanged = nextPath.join("/") !== (state.activeOutlinePath || []).join("/");
@@ -2419,11 +2472,16 @@ function syncGlobalHandoff() {
 // What C and the toolbar's draft button are about when nothing narrower is under the pointer: the overview open over
 // the page, else the page's selected row (chat-item.js). Lists with no selection (Chat Threads, Diagrams) use the row
 // under the pointer or with focus. A document page has none: its draft is about the document.
-const PAGE_CHAT_ITEMS = {
+const PAGE_CHAT_ITEMS: Record<string, () => ChatItem | "" | null | undefined> = {
   routines: () => docItem(currentRoutine()),
   needs: needsChatItem,
   tasks: () => elements.chunks.querySelector(`tr[data-select-task][aria-selected="true"]`) && docItem(state.documents.find((doc) => doc.path === selectedTaskPath)),
-  activity: activityChatItem,
+  activity: () => {
+    const item = activityChatItem();
+    // A Slack row without a permalink can contribute only the task context.
+    if (!item || !item.kind || item.title === undefined) return null;
+    return { ...item, kind: item.kind, title: item.title };
+  },
   code: codeChatItem,
   plans: () => planChatItem(),
   issues: () => issueChatItem(),
@@ -2432,14 +2490,14 @@ const PAGE_CHAT_ITEMS = {
   "chat-threads": () => {
     const row = pointedAt("tr[data-thread]");
     const link = row?.querySelector(".chat-thread-link");
-    return link && chatThreadItem({ title: link.textContent.trim(), link: link.getAttribute("href") || "", folder: row.querySelector(".chat-folder")?.dataset.tip || "" });
+    return link && chatThreadItem({ title: link.textContent.trim(), link: link.getAttribute("href") || "", folder: row?.querySelector<HTMLElement>(".chat-folder")?.dataset.tip || "" });
   },
   diagrams: () => { const card = pointedAt("[data-diagram]"); return card && diagramItem(card.dataset.diagram, card.getAttribute("aria-label")?.match(/^Open the (.+) diagram$/)?.[1]); },
 };
-const pointedAt = (selector) => (cursorPosition && document.elementFromPoint(cursorPosition.x, cursorPosition.y)?.closest(selector)) || document.activeElement?.closest?.(selector);
+const pointedAt = (selector: string) => (cursorPosition && document.elementFromPoint(cursorPosition.x, cursorPosition.y)?.closest<HTMLElement>(selector)) || document.activeElement?.closest<HTMLElement>(selector);
 
 // The open overview's item, from its URL parameter (`OVERLAYS`); the image viewer and table have their own keys.
-function overlayChatItem(dialog) {
+function overlayChatItem(dialog: Element) {
   const name = overlayFor(dialog);
   const entry = OVERLAYS.find((overlay) => overlay.param === (name === "pr" && !params().get("pr") ? "wt" : name));
   const value = entry && params().get(entry.param);
@@ -2453,11 +2511,12 @@ function focusChatItem() {
 }
 
 // Keep the compact note and C on the same document or item, even over another open overview.
-function openOverlayNote(event) {
+function openOverlayNote(event: Event) {
   const anchor = event.currentTarget;
+  if (!(anchor instanceof HTMLElement)) return;
   const item = overlayChatItem(anchor);
   if (!item) return showNotice("This item is no longer open.", true);
-  const existing = anchor.closest("dialog").querySelector(".note-pop:popover-open textarea");
+  const existing = anchor.closest("dialog")?.querySelector<HTMLTextAreaElement>(".note-pop:popover-open textarea");
   if (existing?.value.trim()) return existing.focus();
   openNotePopover(anchor, {
     heading: "Add note", detail: item.title, placeholder: "Write a note for Up next…", required: true,
@@ -2469,12 +2528,13 @@ function openOverlayNote(event) {
   });
 }
 
-function openFocusComposer(item) {
+function openFocusComposer(item: ChatItem) {
   const trigger = document.querySelector("dialog[open]") ? null : elements.globalHandoff;
-  if (item.diagram) return openComposer({ key: `diagram:${item.diagram}`, scope: "diagram", title: item.title, item, path: item.path || "" }, trigger);
+  if (item.diagram) return openComposer({ key: `diagram:${item.diagram}`, scope: "diagram", title: item.title, item: { ...item, diagram: item.diagram }, path: item.path || "" }, trigger);
   const target = focusTarget(item);
   const key = item.ref ? `item:${item.kind}:${item.ref}` : `document:${item.path}`;
-  openComposer({ ...target, key, title: item.title, item: target.item || { kind: item.kind, ref: item.path } }, trigger);
+  if (target.item) openComposer({ ...target, scope: "item", key, title: item.title, item: target.item }, trigger);
+  else openComposer({ ...target, scope: "document", key, title: item.title, item: { kind: item.kind, ref: item.path } }, trigger);
 }
 
 function openGlobalComposer() {
@@ -2505,16 +2565,16 @@ function syncActiveChunk() {
       if (card.getBoundingClientRect().top <= readingLine) active = card;
       else break;
     }
-    if (window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 4) active = cards.at(-1);
+    if (window.scrollY + window.innerHeight >= document.documentElement.scrollHeight - 4) active = cards[cards.length - 1];
     const activeHeading = [...active.querySelectorAll<HTMLElement>("[data-outline-key]")].reduce((current, heading) => (
       heading.getBoundingClientRect().top <= readingLine ? heading : current
     ), null);
     const outline = chunkOutlines.get(active.id);
-    setActiveChunk(active.id, activeHeading ? outline?.paths.get(activeHeading.dataset.outlineKey) || [] : []);
+    setActiveChunk(active.id, activeHeading?.dataset.outlineKey ? outline?.paths.get(activeHeading.dataset.outlineKey) || [] : []);
   });
 }
 
-function updateViewerUrl(path, anchor, historyMode) {
+function updateViewerUrl(path: string, anchor: string, historyMode: string) {
   if (historyMode === "none") return;
   const url = new URL(location.href);
   // Showing completed work carries from document to document until it is unchecked.
@@ -2532,14 +2592,14 @@ function updateViewerUrl(path, anchor, historyMode) {
 history.scrollRestoration = "manual";
 const rawReplaceState = history.replaceState.bind(history); // unwrapped: saving a spot is not a visit
 let scrollSaveTimer = 0;
-let pendingScroll = null; // a restore waiting for a page that renders late (Code, Issues) to grow tall enough
+let pendingScroll: { top: number; until: number } | null = null; // a restore waiting for a page that renders late (Code, Issues) to grow tall enough
 function saveScrollPosition() {
   window.clearTimeout(scrollSaveTimer);
   if (pendingScroll) return; // the clamped spot mid-restore isn't where the reader was
   rawReplaceState({ ...history.state, scrollY: Math.round(window.scrollY) }, "");
 }
 const savedScrollPosition = () => Number.isFinite(history.state?.scrollY) ? history.state.scrollY : null;
-function restoreScroll(top) {
+function restoreScroll(top: number) {
   pendingScroll = { top, until: Date.now() + 4000 };
   const step = () => {
     if (!pendingScroll) return;
@@ -2593,17 +2653,21 @@ type Step = StepsData["steps"][number];
 let stepsData: StepsData | null = null;
 const stepByKey = (key: string) => stepsData?.steps.find((step) => stepKey(step) === key);
 attachScorePopover(stepByKey);
-const stepsOutboundBody = (path) => stepsData?.drafts?.find((draft) => draft.path === path)?.body || "";
+const stepsOutboundBody = (path: string) => stepsData?.drafts?.find((draft) => draft.path === path)?.body || "";
 const stepsParams = () => new URLSearchParams(location.search);
 // The Steps table's grouping is remembered per browser (a URL `&group=` wins), since it is a way of working, not a view of one moment.
 const savedStepsGroup = () => { try { return localStorage.getItem("plan-viewer:steps-group") || "none"; } catch { return "none"; } };
-const stepsFilters = { kinds: [] as string[], move: "you", kind: "any", hidden: false, sort: "priority", group: savedStepsGroup(), q: "" };
+type Facet = keyof typeof FACETS;
+const facets = Object.keys(FACETS).filter(isFacet);
+const stepsFilters = {
+  task: Array<string>(), kinds: Array<string>(), size: Array<string>(), age: Array<string>(), status: Array<string>(), draft: Array<string>(),
+  move: "you", kind: "any", hidden: false, sort: "priority", group: savedStepsGroup(), q: "",
+};
 // The facets (Task, Kind, Size, Status, Age, Draft) and the filter box: what a sidebar click or Clear resets.
 function clearStepFilters() {
   stepsFilters.q = "";
-  for (const name of Object.keys(FACETS)) stepsFilters[name] = [];
+  for (const name of facets) stepsFilters[name] = [];
 }
-clearStepFilters();
 let selectedStep = "";
 
 // Callers that ask while a load is running share it (boot, the opening plan and the nav counts all ask at once).
@@ -2637,34 +2701,35 @@ async function refreshSteps() {
   window.scrollTo({ top: y, behavior: "instant" });
 }
 
-function updateStepsUrl(historyMode) {
+function updateStepsUrl(historyMode: string) {
   if (historyMode === "none") return;
   const url = new URL(location.href);
   url.search = new URLSearchParams({ view: "steps", ...(stepsFilters.move !== "you" ? { move: stepsFilters.move } : {}), ...(stepsFilters.kind !== "any" ? { kind: stepsFilters.kind } : {}), ...(stepsFilters.hidden ? { hidden: "1" } : {}), ...(stepsFilters.sort !== "priority" ? { sort: stepsFilters.sort } : {}), ...(stepsFilters.group !== "none" ? { group: stepsFilters.group } : {}), ...(stepsFilters.q ? { q: stepsFilters.q } : {}),
-    ...Object.fromEntries(Object.keys(FACETS).filter((name) => stepsFilters[name].length).map((name) => [name, stepsFilters[name].map((v) => v || "none").join(",")])), ...(selectedStep ? { select: selectedStep } : {}) }).toString();
+    ...Object.fromEntries(facets.filter((name) => stepsFilters[name].length).map((name) => [name, stepsFilters[name].map((v) => v || "none").join(",")])), ...(selectedStep ? { select: selectedStep } : {}) }).toString();
   url.hash = "";
   history[historyMode === "push" ? "pushState" : "replaceState"](null, "", url);
 }
 
 function readStepsUrl() {
   const params = stepsParams();
-  stepsFilters.move = params.get("move") in MOVE_FILTERS || params.get("move") === "next" ? params.get("move") : "you";
+  stepsFilters.move = leadMove();
   const kind = params.get("kind");
   stepsFilters.kind = kind === "outbound" ? "outbound" : "any";
   stepsFilters.q = params.get("q") || "";
-  for (const name of Object.keys(FACETS)) stepsFilters[name] = (params.get(name) || "").split(",").filter(Boolean).map((v) => v === "none" ? "" : v);
+  for (const name of facets) stepsFilters[name] = (params.get(name) || "").split(",").filter(Boolean).map((v) => v === "none" ? "" : v);
   // An older link's kind menu choice (`&kind=decision`) opens as the Kind facet's shortcut.
-  if (kind in presetKinds && !stepsFilters.kinds.length) stepsFilters.kinds = presetKinds[kind];
+  if (hasKey(presetKinds, kind) && !stepsFilters.kinds.length) stepsFilters.kinds = presetKinds[kind];
   stepsFilters.hidden = params.get("hidden") === "1";
-  stepsFilters.sort = params.get("sort") in SORTS ? params.get("sort") : "priority";
-  stepsFilters.group = params.get("group") in GROUPS ? params.get("group") : params.get("sort") === "move" ? "move" : savedStepsGroup();
+  stepsFilters.sort = optionKey(SORTS, params.get("sort"), "priority");
+  const group = params.get("group");
+  stepsFilters.group = group && Object.hasOwn(GROUPS, group) ? group : params.get("sort") === "move" ? "move" : savedStepsGroup();
   selectedStep = params.get("select") || "";
 }
 
 // Today's plan opens with the steps that wait on a mover (You by default, `&move=` in the URL), eight at most, each
 // opening the step dialog over the plan. "All N on Steps →" is the one link that leaves the page.
 const LEAD_ROWS = 8;
-const leadMove = () => { const move = new URLSearchParams(location.search).get("move"); return move in MOVE_FILTERS || move === "next" ? move : "you"; };
+const leadMove = () => { const move = new URLSearchParams(location.search).get("move"); return move === "next" ? move : optionKey(MOVE_FILTERS, move, "you"); };
 function todayLeadHtml() {
   if (!stepsData) {
     loadSteps().then((data) => { if (data && state.view === "document" && state.document?.path === state.defaultPath) renderDocument(); });
@@ -2679,17 +2744,17 @@ function todayLeadHtml() {
 // zeros left out, the part that is yours in the waiting color.
 // The Tasks list's Steps cell, on one line: what waits on you first ("2 you"), then an agent's and others' counts as
 // icons, each spelled out on hover.
-function stepCountsCompact(taskId) {
+function stepCountsCompact(taskId: string) {
   const steps = stepsData?.steps.filter((step) => step.task === taskId) || [];
-  const count = (moves) => steps.filter((step) => moves.includes(step.move)).length;
+  const count = (moves: string[]) => steps.filter((step) => moves.includes(step.move)).length;
   const [you, agent, others] = [count(MOVE_FILTERS.you), count(MOVE_FILTERS.agent), count(MOVE_FILTERS.others)];
   const parts = [you && `<span class="step-count-you">${you} you</span>`, agent && `<span class="step-count-icon">${glyph("bot")}${agent}</span>`, others && `<span class="step-count-icon">${glyph("hourglass")}${others}</span>`].filter(Boolean);
   const tip = [you && `${you} waiting on you`, agent && `${agent} with an agent`, others && `${others} waiting on others`].filter(Boolean).join(" · ");
   return parts.length ? `<span class="task-steps-cell" data-tip="${escapeHtml(tip)}">${parts.join("")}</span>` : "";
 }
-function stepCountsHtml(taskId, separator = " · ") {
+function stepCountsHtml(taskId: string, separator = " · ") {
   const steps = stepsData?.steps.filter((step) => step.task === taskId) || [];
-  const count = (moves) => steps.filter((step) => moves.includes(step.move)).length;
+  const count = (moves: string[]) => steps.filter((step) => moves.includes(step.move)).length;
   return [[count(MOVE_FILTERS.you), "you"], [count(MOVE_FILTERS.agent), "agent"], [count(MOVE_FILTERS.others), "waiting"]].filter(([n]) => n)
     .map(([n, label]) => `<span${label === "you" ? ' class="step-count-you"' : ""}>${n} ${label}</span>`).join(separator);
 }
@@ -2724,7 +2789,7 @@ function renderStepsPage() {
   // The table is the page: nothing is selected until a row is clicked, so the table has the full width; the inspector
   // opens beside it for the selected step and closes with × or Esc.
   // Wide enough for the whole table and the inspector: open the top step beside it. Narrower, the table gets the room.
-  if (!shown.some((step) => stepKey(step) === selectedStep)) selectedStep = stepsRoomForBoth() && !stepsDetailClosed && shown[0] ? stepKey(shown[0]) : "";
+  if (!shown.some((step: Step) => stepKey(step) === selectedStep)) selectedStep = stepsRoomForBoth() && !stepsDetailClosed && shown[0] ? stepKey(shown[0]) : "";
   const step = stepByKey(selectedStep);
   // Typing in the filter box redraws the page; keep the caret where it was.
   const typing = filterSelection("[data-step-query]");
@@ -2732,15 +2797,15 @@ function renderStepsPage() {
     <div class="task-index">${stepsToolbarHtml(steps, stepsFilters, stepsData.slots, stepsData.runs?.length || 0)}${stepsTableHtml(steps, stepsFilters, selectedStep)}</div>
     <aside class="task-detail step-detail" id="task-detail" aria-live="polite">${stepDetailHtml(step)}</aside>
   </section>`;
-  if (typing) { const input = elements.chunks.querySelector<HTMLInputElement>("[data-step-query]"); input.focus(); input.setSelectionRange(...typing); }
+  if (typing) { const input = elements.chunks.querySelector<HTMLInputElement>("[data-step-query]"); input?.focus(); input?.setSelectionRange(...typing); }
   if (facetPop.matches(":popover-open")) renderFacetPop();
 }
 
 const stepsRoomForBoth = () => elements.chunks.clientWidth >= 1600;
 let stepsDetailClosed = false; // × or Esc on a wide screen keeps the inspector shut until a row is picked
 
-const stepDetailHtml = (step) => step ? `<button type="button" class="step-detail-close" data-step-close aria-label="Close the inspector" title="Close (Esc)">${glyph("x", "control-glyph")}</button>${stepInspectorHtml(step, "", stepContext())}` : "";
-function selectStepRow(key) {
+const stepDetailHtml = (step: Step | undefined) => step ? `<button type="button" class="step-detail-close" data-step-close aria-label="Close the inspector" title="Close (Esc)">${glyph("x", "control-glyph")}</button>${stepInspectorHtml(step, "", stepContext())}` : "";
+function selectStepRow(key: string) {
   if (key && !taskPaneVisible()) return openStep(key);
   selectedStep = key;
   stepsDetailClosed = !key;
@@ -2748,7 +2813,7 @@ function selectStepRow(key) {
   for (const tr of elements.chunks.querySelectorAll<HTMLTableRowElement>("tr[data-select-step]")) tr.setAttribute("aria-selected", String(tr.dataset.selectStep === selectedStep));
   const step = stepByKey(selectedStep);
   elements.chunks.querySelector(".task-browser")?.classList.toggle("has-detail", Boolean(step));
-  document.getElementById("task-detail").innerHTML = stepDetailHtml(step);
+  required("#task-detail").innerHTML = stepDetailHtml(step);
 }
 // Inline edits from the table: each posts one change for one step line, then the table redraws from the files.
 async function editStepInline(key: string, route: string, body: Record<string, string | boolean>, done?: (step: Step) => string) {
@@ -2762,8 +2827,9 @@ async function editStepInline(key: string, route: string, body: Record<string, s
   } catch (error) { showNotice(error.message, true); }
   refreshSteps();
 }
-function editStepTitle(cell) {
-  const key = cell.closest("[data-select-step]")?.dataset.selectStep;
+function editStepTitle(cell: HTMLElement) {
+  const key = cell.closest<HTMLElement>("[data-select-step]")?.dataset.selectStep;
+  if (!key) return;
   const step = stepByKey(key);
   if (!step || cell.querySelector("input")) return;
   const input = Object.assign(document.createElement("input"), { className: "step-title-input", value: step.title, ariaLabel: "Step title" });
@@ -2771,7 +2837,7 @@ function editStepTitle(cell) {
   input.focus();
   input.select();
   let settled = false;
-  const finish = (save) => {
+  const finish = (save: boolean) => {
     if (settled) return;
     settled = true;
     if (save && input.value.trim() && input.value.trim() !== step.title) editStepInline(key, "edit", { title: input.value.trim() });
@@ -2791,9 +2857,9 @@ elements.chunks.addEventListener("keydown", (event) => {
   if (!(event.target instanceof HTMLTableRowElement)) return;
   // A focused row: Enter opens it, F2 edits its title like a spreadsheet cell.
   if (state.view !== "steps" || !event.target.matches?.("tr[data-select-step]")) return;
-  if (event.key === "Enter") { event.preventDefault(); return selectStepRow(event.target.dataset.selectStep); }
+  if (event.key === "Enter" && event.target.dataset.selectStep) { event.preventDefault(); return selectStepRow(event.target.dataset.selectStep); }
   if (event.key !== "F2") return;
-  const cell = event.target.querySelector("[data-step-title-edit]");
+  const cell = event.target.querySelector<HTMLElement>("[data-step-title-edit]");
   if (cell) { event.preventDefault(); editStepTitle(cell); }
 });
 document.addEventListener("keydown", (event) => {
@@ -2837,7 +2903,7 @@ elements.chunks.addEventListener("keydown", (event) => {
 // stays open until Esc, a click outside, or its button again.
 const facetPop = Object.assign(document.createElement("div"), { className: "code-settings step-facet-pop", popover: "auto", ariaLabel: "Filter" });
 document.body.append(facetPop);
-let facetState = { name: "", find: "", active: 0 };
+let facetState: { name: Facet; find: string; active: number } = { name: "task", find: "", active: 0 };
 function placeFacetPop() {
   const button = elements.chunks.querySelector(`[data-step-facet="${facetState.name}"]`);
   if (!button) return facetPop.hidePopover();
@@ -2848,12 +2914,13 @@ function placeFacetPop() {
 }
 function renderFacetPop() {
   const typing = filterSelection("[data-facet-find]");
+  if (!stepsData) return;
   facetPop.innerHTML = facetMenuHtml(facetState.name, stepsData.steps, stepsFilters, facetState);
-  if (typing) { const input = facetPop.querySelector<HTMLInputElement>("[data-facet-find]"); input.focus(); input.setSelectionRange(...typing); }
+  if (typing) { const input = facetPop.querySelector<HTMLInputElement>("[data-facet-find]"); input?.focus(); input?.setSelectionRange(...typing); }
   facetPop.querySelector("li.is-active")?.scrollIntoView({ block: "nearest" });
   placeFacetPop();
 }
-function openFacetPop(name) {
+function openFacetPop(name: Facet) {
   if (facetPop.matches(":popover-open") && facetState.name === name) return facetPop.hidePopover();
   facetState = { name, find: "", active: 0 };
   facetPop.showPopover();
@@ -2865,7 +2932,7 @@ facetPop.addEventListener("toggle", (event) => {
   if (event.newState !== "closed") return;
   for (const button of elements.chunks.querySelectorAll("[data-step-facet]")) button.setAttribute("aria-expanded", "false");
 });
-function tickFacet(value, only = false) {
+function tickFacet(value: string, only = false) {
   const list = stepsFilters[facetState.name];
   stepsFilters[facetState.name] = only ? [value] : list.includes(value) ? list.filter((v) => v !== value) : [...list, value];
   updateStepsUrl("replace");
@@ -2873,9 +2940,9 @@ function tickFacet(value, only = false) {
 }
 facetPop.addEventListener("click", (event) => {
   const row = closest<HTMLLIElement>(event, "[data-facet-value]");
-  if (row) { facetState.active = [...facetPop.querySelectorAll<HTMLLIElement>("[data-facet-value]")].indexOf(row); return tickFacet(row.dataset.facetValue === "none" ? "" : row.dataset.facetValue, event.shiftKey); }
+  if (row?.dataset.facetValue !== undefined) { facetState.active = [...facetPop.querySelectorAll<HTMLLIElement>("[data-facet-value]")].indexOf(row); return tickFacet(row.dataset.facetValue === "none" ? "" : row.dataset.facetValue, event.shiftKey); }
   const preset = closest(event, "[data-facet-preset]");
-  if (preset) { stepsFilters.kinds = [...presetKinds[preset.dataset.facetPreset]]; updateStepsUrl("replace"); return renderStepsPage(); }
+  if (preset && hasKey(presetKinds, preset.dataset.facetPreset)) { stepsFilters.kinds = [...presetKinds[preset.dataset.facetPreset]]; updateStepsUrl("replace"); return renderStepsPage(); }
   if (closest(event, "[data-facet-clear]")) { stepsFilters[facetState.name] = []; updateStepsUrl("replace"); renderStepsPage(); }
 });
 facetPop.addEventListener("input", (event) => {
@@ -2895,7 +2962,7 @@ facetPop.addEventListener("keydown", (event) => {
   } else if (event.key === "Enter" && rows[facetState.active]) {
     event.preventDefault();
     const value = rows[facetState.active].dataset.facetValue;
-    tickFacet(value === "none" ? "" : value, event.shiftKey);
+    if (value !== undefined) tickFacet(value === "none" ? "" : value, event.shiftKey);
   } else if (event.key === "Escape") {
     event.preventDefault();
     facetPop.hidePopover();
@@ -2920,6 +2987,7 @@ elements.chunks.addEventListener("click", (event) => {
   const move = closest(event, ".step-panel [data-step-list-move]");
   if (!move) return;
   const panel = move.closest<HTMLElement>(".step-panel");
+  if (!panel || !move.dataset.stepListMove) return;
   showStepLayer(panel, move.dataset.stepListMove);
   if (!panel.dataset.moveDefault) return; // the dock's copy doesn't own the URL
   const url = new URL(location.href);
@@ -2929,44 +2997,51 @@ elements.chunks.addEventListener("click", (event) => {
 // A step row opens the step dialog over the page; only "All N on Steps →" goes to the Steps page.
 elements.chunks.addEventListener("click", (event) => {
   const all = closest(event, "[data-steps-page]");
-  if (all && !event.metaKey && !event.ctrlKey) { event.preventDefault(); stepsFilters.kind = "any"; stepsFilters.move = all.dataset.stepsPage; selectedStep = ""; return showSteps(); }
+  if (all?.dataset.stepsPage && !event.metaKey && !event.ctrlKey) { event.preventDefault(); stepsFilters.kind = "any"; stepsFilters.move = all.dataset.stepsPage; selectedStep = ""; return showSteps(); }
   // A link inside a row (a scheduled task's note) follows the link; anywhere else on the row opens the dialog.
   const open = state.view !== "steps" && !closest(event, "a") && closest(event, "[data-open-step]");
-  if (open) openStep(open.dataset.openStep);
+  if (open && open.dataset.openStep) openStep(open.dataset.openStep);
 });
 elements.outboxButton.addEventListener("click", () => showSteps({ kind: "outbound" }));
 elements.chunks.addEventListener("click", (event) => {
   if (state.view !== "steps") return;
   if (closest(event, "[data-retry-steps]")) return renderStepsPage();
   const move = closest(event, "[data-step-move]");
-  if (move) { stepsFilters.move = move.dataset.stepMove; updateStepsUrl("replace"); renderStepsPage(); return; }
+  if (move?.dataset.stepMove) { stepsFilters.move = move.dataset.stepMove; updateStepsUrl("replace"); renderStepsPage(); return; }
   if (closest(event, "[data-step-clear]")) { clearStepFilters(); updateStepsUrl("replace"); return renderStepsPage(); }
   const facet = closest(event, "[data-step-facet]");
-  if (facet) return openFacetPop(facet.dataset.stepFacet);
+  if (facet?.dataset.stepFacet && isFacet(facet.dataset.stepFacet)) return openFacetPop(facet.dataset.stepFacet);
   const only = closest(event, "[data-step-only]");
-  if (only) { stepsFilters[only.dataset.stepOnly] = [only.dataset.value === "none" ? "" : only.dataset.value]; stepsFilters.group = "none"; updateStepsUrl("replace"); renderStepsPage(); window.scrollTo({ top: 0, behavior: "instant" }); return; }
+  if (only?.dataset.stepOnly && isFacet(only.dataset.stepOnly) && only.dataset.value !== undefined) { stepsFilters[only.dataset.stepOnly] = [only.dataset.value === "none" ? "" : only.dataset.value]; stepsFilters.group = "none"; updateStepsUrl("replace"); renderStepsPage(); window.scrollTo({ top: 0, behavior: "instant" }); return; }
   if (closest(event, "[data-step-close]")) return selectStepRow("");
   const next = closest(event, "[data-step-next]");
-  if (next) { const key = next.closest<HTMLTableRowElement>("[data-select-step]").dataset.selectStep; const on = next.getAttribute("aria-pressed") !== "true"; next.setAttribute("aria-pressed", String(on)); return editStepInline(key, "next", { on }); }
+  if (next) { const key = next.closest<HTMLTableRowElement>("[data-select-step]")?.dataset.selectStep; if (!key) return; const on = next.getAttribute("aria-pressed") !== "true"; next.setAttribute("aria-pressed", String(on)); return editStepInline(key, "next", { on }); }
   const priority = closest(event, "[data-task-priority]");
-  if (priority) return editStepInline(stepsData.steps.find((step) => step.path === priority.dataset.path) && stepKey(stepsData.steps.find((step) => step.path === priority.dataset.path)), "priority", { priority: priority.dataset.taskPriority }, (step) => `${step.task} is ${priority.dataset.taskPriority.toUpperCase()} now.`);
+  if (priority) {
+    const step = stepsData?.steps.find((candidate) => candidate.path === priority.dataset.path);
+    const value = priority.dataset.taskPriority;
+    if (!step || !value) return;
+    return editStepInline(stepKey(step), "priority", { priority: value }, (step) => `${step.task} is ${value.toUpperCase()} now.`);
+  }
   const row = !closest(event, "[data-task-path], a, input, label, select, .outbound-panel, form, [data-step-close]") && closest(event, "[data-select-step]");
   if (!row) return;
-  selectStepRow(row.dataset.selectStep);
+  if (row.dataset.selectStep) selectStepRow(row.dataset.selectStep);
 });
 elements.chunks.addEventListener("click", async (event) => {
   const action = state.view === "steps" && closest<HTMLButtonElement>(event, "[data-step-action]");
   if (!action || action.disabled) return;
   const step = stepByKey(selectedStep);
-  if (step && await runStepAction(step, action.dataset.stepAction, action)) refreshSteps();
+  if (step && action.dataset.stepAction && await runStepAction(step, action.dataset.stepAction, action)) refreshSteps();
 });
 elements.chunks.addEventListener("change", (event) => {
   if (!(event.target instanceof HTMLSelectElement || event.target instanceof HTMLInputElement)) return;
   if (state.view !== "steps") return;
   const edit = closest<HTMLSelectElement>(event, "[data-step-edit]"), done = closest(event, "[data-step-done]");
   if (edit || done) {
-    const key = closest(event, "[data-select-step]").dataset.selectStep;
+    const key = closest(event, "[data-select-step]")?.dataset.selectStep;
+    if (!key) return;
     if (done) return editStepInline(key, "done", {}, doneNotice);
+    if (!edit?.dataset.stepEdit) return;
     return editStepInline(key, "edit", { [edit.dataset.stepEdit]: edit.value });
   }
   if (event.target.matches("[data-step-group]")) { stepsFilters.group = event.target.value; try { localStorage.setItem("plan-viewer:steps-group", stepsFilters.group); } catch {} }
@@ -2978,7 +3053,7 @@ elements.chunks.addEventListener("change", (event) => {
 });
 elements.chunks.addEventListener("submit", async (event) => {
   const form = closest<HTMLFormElement>(event, "[data-step-pick]");
-  if (!form) return;
+  if (!form?.dataset.stepPick) return;
   event.preventDefault();
   const step = stepByKey(form.dataset.stepPick);
   if (step) await pickStep(step, form);
@@ -2995,9 +3070,9 @@ bindOutbound(elements.chunks, {
 // Bumped each time a document starts opening. Work that awaits (an open, a live refresh) draws only if no newer open
 // started and the reader is still on the page it began on, so a slow answer never redraws a page they have left.
 let documentOpens = 0;
-const pageMoved = (opens, view, path) => opens !== documentOpens || state.view !== view || state.selectedPath !== path;
+const pageMoved = (opens: number, view: string, path: string) => opens !== documentOpens || state.view !== view || state.selectedPath !== path;
 
-async function selectDocument(path, { historyMode = "push", anchor = "", scrollY = null } = {}) {
+async function selectDocument(path: string, { historyMode = "push", anchor = "", scrollY = null }: { historyMode?: string; anchor?: string; scrollY?: number | null } = {}) {
   if (composerVisible() && !requestComposerClose()) return;
   const opens = ++documentOpens;
   const view = state.view;
@@ -3097,7 +3172,7 @@ async function refreshFromMarkdown(changedPaths: Set<string>) {
     }
 
     const documentResponse = await fetch(`/api/document?path=${encodeURIComponent(currentPath)}`);
-    const documentBody = await documentResponse.json();
+    const documentBody: ViewerDocument = await documentResponse.json();
     if (moved()) return;
     if (!documentResponse.ok) {
       const fallback = state.documents.find((doc) => doc.path === libraryBody.defaultPath)?.path || state.documents[0]?.path;
@@ -3118,7 +3193,7 @@ async function refreshFromMarkdown(changedPaths: Set<string>) {
 
 let liveRefreshTimer = 0;
 const pendingMarkdownPaths = new Set<string>();
-function scheduleMarkdownRefresh(path) {
+function scheduleMarkdownRefresh(path: string) {
   pendingMarkdownPaths.add(path);
   window.clearTimeout(liveRefreshTimer);
   // Redraws wait while text is selected, so a burst of agent writes never drops a selection. A document redraws only
@@ -3132,7 +3207,7 @@ function scheduleMarkdownRefresh(path) {
 
 // The viewer's own version: a corner button appears when origin has new commits (pull and restart), the server predates
 // the checkout (restart), or this page predates the server (reload). Checked on load and every five minutes.
-const updateButton = document.querySelector<HTMLButtonElement>("#viewer-update");
+const updateButton = required<HTMLButtonElement>("#viewer-update");
 let pageHead = "";
 async function checkViewerVersion() {
   const version = await fetch("/api/version").then((response) => response.json()).catch(() => null);
@@ -3142,16 +3217,16 @@ async function checkViewerVersion() {
     : version.running !== version.head ? ["Restart viewer", "The server is running an older commit than the checkout"]
     : pageHead !== version.running ? ["Reload viewer", "This page loaded an older version than the server runs"] : [];
   updateButton.hidden = !label;
-  if (!label) return;
+  if (!label || !title) return;
   updateButton.innerHTML = `${glyph("refresh-cw")}<span></span>`;
-  updateButton.querySelector("span").textContent = label;
+  required("span", updateButton).textContent = label;
   updateButton.title = title;
   updateButton.dataset.action = version.behind || version.running !== version.head ? "update" : "reload";
 }
 updateButton.addEventListener("click", async () => {
   if (updateButton.dataset.action === "reload") return location.reload();
   updateButton.disabled = true;
-  updateButton.querySelector("span").textContent = "Updating…";
+  required("span", updateButton).textContent = "Updating…";
   const result = await fetch("/api/version/update", { method: "POST" }).then((response) => response.json()).catch((error) => ({ error: error.message }));
   if (result.error || !result.watched) {
     updateButton.disabled = false;
@@ -3171,15 +3246,16 @@ checkViewerVersion();
 setInterval(checkViewerVersion, 5 * 60_000);
 
 // Every document an agent (or an editor outside the viewer) changed since the server started, newest first.
-let documentChanges = [];
+let documentChanges: DocumentChange[] = [];
 fetch("/api/changes").then((response) => response.json()).then((body) => { documentChanges = body.changes || []; }).catch(() => {});
-const changeSummary = (change) => [change.sections.map((section) => section.title).join(", "), change.kind === "changed" ? `+${change.added}\u00a0−${change.removed}` : change.kind].filter(Boolean).join(" · ");
-const changeHref = (change) => documentHref(change.path, change.sections[0]?.anchor || "");
+const changeSummary = (change: DocumentChange) => [change.sections.map((section) => section.title).join(", "), change.kind === "changed" ? `+${change.added}\u00a0−${change.removed}` : change.kind].filter(Boolean).join(" · ");
+const changeHref = (change: DocumentChange) => documentHref(change.path, change.sections[0]?.anchor || "");
 // What agents changed in each document, marked whenever it renders: lines keep a quiet tint until you leave the
 // document, and the first render after a change (or Show/Open from its toast) flashes them and their sections.
-const changeMarks = new Map();
+type ChangeMarks = { sections: Set<string>; lines: Set<string>; flash: boolean };
+const changeMarks = new Map<string, ChangeMarks>();
 // A Markdown source line reduced to the text it renders as, for matching against the page.
-const plainLine = (line) => line
+const plainLine = (line: string) => line
   .replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1")
   .replace(/^\s*(?:(?:[-*+]|\d+[.)])\s+(?:\[[ xX]\]\s+)?|#{1,6}\s+|>\s?)/, "")
   .replace(/[`*_~|↗]/g, " ")
@@ -3194,7 +3270,8 @@ function markDocumentChanges() {
   marks.flash = false;
   for (const element of elements.chunks.querySelectorAll(".markdown li, .markdown p, .markdown tr, .markdown h3, .markdown h4, .markdown pre")) {
     // Read it as the source would: no nested lists, screen-reader-only text, or word joiners around links.
-    const copy = element.cloneNode(true) as Element;
+    const copy = element.cloneNode(true);
+    if (!(copy instanceof Element)) continue;
     copy.querySelectorAll(":scope > ul, :scope > ol, .sr-only").forEach((extra) => extra.remove());
     const text = plainLine((copy instanceof HTMLTableRowElement ? [...copy.cells].map((cell) => cell.textContent).join(" ") : copy.textContent).replaceAll("\u2060", ""));
     if (!text || element.closest(".is-changed-line")) continue;
@@ -3207,16 +3284,17 @@ function markDocumentChanges() {
   }
 }
 // One toast per document: a burst of writes to the same file replaces its toast instead of stacking.
-const changeToasts = new Map();
-function announceChange(change) {
+const changeToasts = new Map<string, Toast>();
+function announceChange(change: DocumentChange) {
   documentChanges = [change, ...documentChanges].slice(0, 50);
   if (change.source !== "agent") return;
-  const marks = changeMarks.get(change.path) || { sections: new Set(), lines: new Set() };
+  const marks: ChangeMarks = changeMarks.get(change.path) || { sections: new Set(), lines: new Set(), flash: true };
   change.sections.forEach((section) => marks.sections.add(section.anchor));
   change.lines.forEach((line) => marks.lines.add(plainLine(line)));
   marks.flash = true;
   changeMarks.set(change.path, marks);
-  dismissToast(changeToasts.get(change.path));
+  const previous = changeToasts.get(change.path);
+  if (previous) dismissToast(previous);
   const verb = { created: "Created", changed: "Updated", deleted: "Deleted" }[change.kind];
   const open = change.kind === "deleted" ? null : { label: change.path === state.selectedPath ? "Show" : "Open", run: () => { marks.flash = true; selectDocument(change.path, { historyMode: change.path === state.selectedPath ? "replace" : "push", anchor: change.sections[0]?.anchor || "" }); } };
   changeToasts.set(change.path, showNotice(`${verb} “${change.title}”`, false, { kind: "info", description: changeSummary(change), action: open }));
@@ -3224,11 +3302,12 @@ function announceChange(change) {
 
 let diagramListTimer = 0;
 let pendingDiagram: [path: string, page: string] | null = null;
-let routineTimer;
-const LIVE_HANDLERS = {
+let routineTimer = 0;
+type LiveUpdate = { path: string; change?: DocumentChange };
+const LIVE_HANDLERS: Record<string, (update: LiveUpdate) => void> = {
   routine: () => {
     clearTimeout(routineTimer);
-    routineTimer = setTimeout(() => whenNotSelecting("routine", async () => {
+    routineTimer = window.setTimeout(() => whenNotSelecting("routine", async () => {
       await refreshFromMarkdown(new Set([state.selectedPath || ""]));
       await refreshNeeds(updateNeedsCount);
       if (peekDialog?.open && peekDialog.dataset.path) peekDocument(peekDialog.dataset.path, peekDialog.dataset.anchor);
@@ -3250,7 +3329,8 @@ const LIVE_HANDLERS = {
 // it queued forever. The tab holding the lock opens the stream and relays each event to the others; when it closes,
 // the lock (and the stream) passes to another tab.
 function connectLiveUpdates() {
-  const handle = (type, data) => {
+  const handle = (type: string, data: string) => {
+    if (!Object.hasOwn(LIVE_HANDLERS, type)) return;
     try { LIVE_HANDLERS[type](JSON.parse(data)); } catch { /* malformed event; the stream stays open */ }
   };
   const open = (relay?: BroadcastChannel) => {
@@ -3265,19 +3345,19 @@ function connectLiveUpdates() {
 }
 
 // `copy` asks for the prompt instead of an opened draft (Copy prompt).
-async function requestDispatch(body, copy = false) {
+async function requestDispatch(body: Record<string, unknown>, copy = false) {
   const response = await fetch("/api/dispatch", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ app: agentApp(), ...body, copy }) });
   const result = await response.json();
   if (!response.ok) throw new Error(result.error || `${agentName()} could not open the draft.`);
   return result;
 }
-async function composerRequest(form) {
+async function composerRequest(form: HTMLFormElement) {
   const commentary = new FormData(form).get("commentary");
   const path = "sourcePath" in form.dataset ? form.dataset.sourcePath : form.dataset.scope !== "global" || state.view === "document" ? state.selectedPath : "";
   return { path, item: form.dataset.item ? JSON.parse(form.dataset.item) : undefined, diagram: form.dataset.diagram, scope: form.dataset.scope, chunkId: form.dataset.chunkId, actionId: form.dataset.actionId, expectedPrompt: form.dataset.expectedPrompt, workItem: form.dataset.workItem, mode: form.dataset.workMode, selection: form.dataset.selection, section: form.dataset.section, commentary, images: await composerImages() };
 }
 // The composer closes once copied, as it does once a draft opens; the prompt carries anything typed into it.
-async function copyComposerPrompt(form) {
+async function copyComposerPrompt(form: HTMLFormElement) {
   try {
     await copyPrompt(composerRequest(form).then(body => requestDispatch(body, true)));
     closeComposer();
@@ -3288,8 +3368,8 @@ async function copyComposerPrompt(form) {
 }
 
 // Save note: the same prompt, kept as a note an agent thread picks up from Up next instead of a draft opened now.
-async function saveComposerNote(form) {
-  const button = form.querySelector(".note-button");
+async function saveComposerNote(form: HTMLFormElement) {
+  const button = form.querySelector<HTMLButtonElement>(".note-button");
   if (!button || button.disabled) return;
   button.disabled = true;
   try {
@@ -3302,9 +3382,9 @@ async function saveComposerNote(form) {
   }
 }
 
-async function dispatch(form) {
-  const button = form.querySelector(".send-button");
-  if (button.disabled) return;
+async function dispatch(form: HTMLFormElement) {
+  const button = form.querySelector<HTMLButtonElement>(".send-button");
+  if (!button || button.disabled) return;
   button.disabled = true;
   button.textContent = "Opening draft…";
   try {
@@ -3317,13 +3397,13 @@ async function dispatch(form) {
     showNotice(`Draft loaded in ${agentName()}. Review or edit it there, then send it.`);
   } catch (error) {
     button.disabled = false;
-    button.textContent = ["action", "work"].includes(form.dataset.scope) ? `Open in ${agentName()}` : `Open draft in ${agentName()}`;
+    button.textContent = ["action", "work"].includes(form.dataset.scope ?? "") ? `Open in ${agentName()}` : `Open draft in ${agentName()}`;
     showNotice(error.message, true);
   }
 }
 
 elements.globalHandoff.addEventListener("click", openGlobalComposer);
-const newItemButton = document.querySelector<HTMLButtonElement>("#new-item");
+const newItemButton = required<HTMLButtonElement>("#new-item");
 newItemButton.insertAdjacentHTML("afterbegin", glyph("plus"));
 newItemButton.addEventListener("click", () => openNewItem(newItemButton, { notify: showNotice, peek: peekDocument, onSaved: () => void refreshNeeds(updateNeedsCount) }));
 // The agent is chosen on Setup (Agent apps). Pages build their agent labels while rendering, so re-run the current
@@ -3337,11 +3417,11 @@ syncGlobalHandoff();
 // The sidebar lists the pages in `sidebarPages`; the rest sit in the More popover, in the shell's order. The More row
 // counts tucked pages that need you, and names the open page when it is one of them (syncRailCurrent).
 function arrangeRail() {
-  elements.railMore.querySelector(".rail-more-chevron").innerHTML = glyph("chevron-right");
+  required(".rail-more-chevron", elements.railMore).innerHTML = glyph("chevron-right");
   const core = new Set(config().sidebarPages);
-  const nav = document.querySelector(".view-navigation");
+  const nav = required(".view-navigation");
   for (const button of [...document.querySelectorAll<HTMLElement>(".view-navigation-link[data-view]")]) {
-    if (core.has(button.dataset.view)) nav.insertBefore(button, elements.railMore); else elements.railMorePop.append(button);
+    if (button.dataset.view && core.has(button.dataset.view)) nav.insertBefore(button, elements.railMore); else elements.railMorePop.append(button);
   }
   elements.railMore.hidden = !elements.railMorePop.querySelector(":scope > :not([hidden])");
   updateRailMore();
@@ -3349,12 +3429,12 @@ function arrangeRail() {
 }
 function updateRailMore() {
   const waiting = [...elements.railMorePop.querySelectorAll(".view-navigation-link:not([hidden]) .view-navigation-count.is-attention")].filter((badge) => badge.textContent).length;
-  const badge = elements.railMore.querySelector(".rail-more-count");
+  const badge = required(".rail-more-count", elements.railMore);
   badge.textContent = waiting ? `${waiting} need${waiting === 1 ? "s" : ""} you` : "";
   badge.classList.toggle("is-attention", waiting > 0);
 }
 function placeRailMore() {
-  const box = elements.railMore.getBoundingClientRect(), rail = document.querySelector(".library").getBoundingClientRect();
+  const box = elements.railMore.getBoundingClientRect(), rail = elements.library.getBoundingClientRect();
   const pop = elements.railMorePop, width = pop.offsetWidth, height = pop.offsetHeight;
   // Beside the rail when there is room; under the More row when the rail spans the window (narrow layouts).
   const beside = rail.right + 6 + width <= innerWidth - 8;
@@ -3402,10 +3482,10 @@ elements.copyTaskPath.addEventListener("animationend", () => {
   elements.copyTaskPath.classList.remove("is-copied");
 });
 elements.tasksButton.addEventListener("click", () => showTasks());
-document.querySelector("#open-routines").addEventListener("click", () => showPage("routines"));
+required("#open-routines").addEventListener("click", () => showPage("routines"));
 installRoutineActions(showNotice, async () => {
   await Promise.all([refreshFromMarkdown(new Set([state.selectedPath || ""])), refreshNeeds(updateNeedsCount), loadSteps(true)]);
-  if (peekDialog?.open) peekDocument(peekDialog.dataset.path, peekDialog.dataset.anchor);
+  if (peekDialog?.open && peekDialog.dataset.path) peekDocument(peekDialog.dataset.path, peekDialog.dataset.anchor);
 }, { show: showTip, hide: hideTip });
 // A routine's waiting decision opens in Needs you without a reload.
 document.addEventListener("click", (event) => {
@@ -3419,9 +3499,9 @@ elements.setupButton.addEventListener("click", () => showPage("setup"));
 elements.diagramsButton.addEventListener("click", () => showPage("diagrams"));
 elements.activityButton.addEventListener("click", () => showPage("activity"));
 elements.codeButton.addEventListener("click", () => showPage("code"));
-document.querySelector("#open-needs").addEventListener("click", () => showPage("needs"));
+required("#open-needs").addEventListener("click", () => showPage("needs"));
 elements.chatThreadsButton.addEventListener("click", () => showPage("chat-threads"));
-document.querySelector("#chat-library-toggle").addEventListener("click", event => {
+required("#chat-library-toggle").addEventListener("click", event => {
   const button = event.currentTarget;
   if (!(button instanceof HTMLButtonElement)) return;
   button.setAttribute("aria-expanded", String(button.getAttribute("aria-expanded") !== "true"));
@@ -3433,29 +3513,32 @@ connectPlanning({ documents: () => state.documents, open: (path, anchor = "") =>
 
 // A document read in place over whatever opened it (the Slack page and thread overlay), so a click on a task or plan
 // doesn't leave that context. Links to other documents peek those; Enter or Open goes to the document itself.
-let peekDialog: (HTMLDialogElement & { raising?: boolean; outbound?: ViewerDocument["outbound"] }) | null = null;
+type PeekDialog = HTMLDialogElement & { raising?: boolean; outbound?: ViewerDocument["outbound"] };
+let peekDialog: PeekDialog | null = null;
 // `anchor` scrolls the peek to that section; Open then opens the document at whichever section is in view.
-function documentArticle(doc, path, prefix = "peek") {
+function documentArticle(doc: ViewerDocument, path: string, prefix = "peek") {
   return `<article class="issue-overview-text doc-peek-text">${reportHeader(path)}${doc.chunks.map((chunk, index) => doc.format === "text" ? `<pre class="plain-text">${escapeHtml(chunk.markdown)}</pre>`
       : `${index || chunk.kind !== "overview" ? `<h${Math.min(chunk.level + 1, 4)} id="${prefix}-${escapeHtml(chunk.anchor)}">${escapeHtml(chunk.title)}</h${Math.min(chunk.level + 1, 4)}>` : ""}${sectionDecision(path, chunk.anchor)}<div class="markdown">${renderMarkdownSource(chunk.markdown, path)}</div>`).join("")}</article>`;
 }
 
 async function peekDocument(path: string, anchor = "") {
   if (!peekDialog) {
-    peekDialog = createOverlay("issue-overview doc-peek");
+    const dialog: PeekDialog = createOverlay("issue-overview doc-peek");
+    peekDialog = dialog;
     peekDialog.innerHTML = `<header class="code-diff-head" data-o="head"></header><div class="issue-overview-main" data-o="main"></div>`;
     peekDialog.addEventListener("close", () => {
-      if (peekDialog.raising) { peekDialog.raising = false; return; } // "close" fires a task later, after the reopen
-      if (peekDialog.open) return;
-      if (peekDialog.dataset.path) announceClosed(); // not when Open took you to the document
+      if (dialog.raising) { dialog.raising = false; return; } // "close" fires a task later, after the reopen
+      if (dialog.open) return;
+      if (dialog.dataset.path) announceClosed(); // not when Open took you to the document
       setOverlayParams({ peek: "" });
     });
     peekDialog.addEventListener("click", (event) => {
       if (event.target === peekDialog) return;
       const plain = !(event.metaKey || event.ctrlKey || event.shiftKey);
       const other = closest<HTMLAnchorElement>(event, "a[data-document-path], a[data-planning-path]");
-      if (other && plain) { event.preventDefault(); return peekDocument(other.dataset.documentPath || other.dataset.planningPath, other.dataset.documentAnchor); }
-      if (closest(event, "[data-peek-close]")) peekDialog.close();
+      const otherPath = other?.dataset.documentPath || other?.dataset.planningPath;
+      if (otherPath && plain) { event.preventDefault(); return peekDocument(otherPath, other?.dataset.documentAnchor); }
+      if (closest(event, "[data-peek-close]")) dialog.close();
       else if (closest(event, "[data-peek-open]") && plain) { event.preventDefault(); openPeeked(); }
     });
     // A peeked outbound draft (a PR review from the Code page) shows its outgoing text with Approve and send, Send back
@@ -3463,11 +3546,11 @@ async function peekDocument(path: string, anchor = "") {
     bindOutbound(peekDialog, {
       notice: (message, error = false) => showNotice(message, error),
       refresh: () => {
-        if (peekDialog.open && peekDialog.dataset.path) peekDocument(peekDialog.dataset.path, peekDialog.dataset.anchor);
+        if (dialog.open && dialog.dataset.path) peekDocument(dialog.dataset.path, dialog.dataset.anchor);
         if (state.view === "needs") refreshNeeds(updateNeedsCount);
         reloadCode();
       },
-      bodyOf: (path) => peekDialog.outbound?.path === path ? peekDialog.outbound.body : "",
+      bodyOf: (path) => dialog.outbound?.path === path ? dialog.outbound.body : "",
     });
     peekDialog.addEventListener("keydown", (event) => {
       if (event.key === "Enter" && !closest(event, "a, button, input, textarea") && !(event.metaKey || event.ctrlKey || event.altKey)) { event.preventDefault(); openPeeked(); }
@@ -3477,8 +3560,8 @@ async function peekDocument(path: string, anchor = "") {
   peekDialog.dataset.path = path;
   peekDialog.dataset.anchor = anchor;
   setOverlayParams({ peek: path });
-  peekDialog.querySelector('[data-o="head"]').innerHTML = `<span class="slack-overview-mark">${summary.task ? SERVICE_ICONS.task : icon("doc")}</span><div class="issue-overview-title"><h3>${summary.task ? `<code>${escapeHtml(summary.task.id)}</code>` : ""}${escapeHtml(summary.task?.title || summary.title)}</h3><p class="code-muted">${[summary.task?.status, summary.date && formatDate(summary.date), path].filter(Boolean).map(escapeHtml).join(" · ")}</p></div><span class="code-spacer"></span><a class="code-bar-button is-primary" href="${escapeHtml(documentHref(path, ""))}" data-peek-open>Open <kbd>Enter</kbd></a><button type="button" class="code-icon-button" data-peek-close aria-label="Close (Esc)">${icon("fail")}</button>`;
-  const main = peekDialog.querySelector('[data-o="main"]');
+  required('[data-o="head"]', peekDialog).innerHTML = `<span class="slack-overview-mark">${summary.task ? SERVICE_ICONS.task : icon("doc")}</span><div class="issue-overview-title"><h3>${summary.task ? `<code>${escapeHtml(summary.task.id)}</code>` : ""}${escapeHtml(summary.task?.title || summary.title)}</h3><p class="code-muted">${[summary.task?.status, summary.date && formatDate(summary.date), path].filter(Boolean).map(escapeHtml).join(" · ")}</p></div><span class="code-spacer"></span><a class="code-bar-button is-primary" href="${escapeHtml(documentHref(path, ""))}" data-peek-open>Open <kbd>Enter</kbd></a><button type="button" class="code-icon-button" data-peek-close aria-label="Close (Esc)">${icon("fail")}</button>`;
+  const main = required('[data-o="main"]', peekDialog);
   main.innerHTML = `<p class="code-muted doc-peek-loading">Loading…</p>`;
   // Asked for while open under a later overlay (a review peeked, then the PR overview opened over it, then the review
   // clicked again): reopen it so it comes back to the top instead of updating out of sight.
@@ -3501,8 +3584,9 @@ async function peekDocument(path: string, anchor = "") {
 }
 // Opens the peeked document at the section in view, so leaving the peek doesn't lose your place.
 function openPeeked() {
+  if (!peekDialog?.dataset.path) return;
   const path = peekDialog.dataset.path;
-  const main = peekDialog.querySelector('[data-o="main"]');
+  const main = required('[data-o="main"]', peekDialog);
   const line = main.getBoundingClientRect().top + 40;
   const heading = main.scrollTop > 0 && [...main.querySelectorAll('[id^="peek-"]')].filter((node) => node.getBoundingClientRect().top <= line).pop();
   const anchor = heading ? heading.id.slice(5) : peekDialog.dataset.anchor || ""; // read before closing: a closed dialog scrolls to 0
@@ -3513,21 +3597,21 @@ function openPeeked() {
 elements.meta.addEventListener("click", async (event) => {
   const plainClick = !(event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey);
   const view = closest(event, "[data-crumb-view]");
-  if (view && plainClick) {
+  if (view?.dataset.crumbView && plainClick) {
     event.preventDefault();
     if (view.dataset.crumbView === "tasks") showTasks();
     else if (view.dataset.crumbView in LIBRARY_VIEWS) showPage(view.dataset.crumbView);
     return;
   }
   const doc = closest(event, "[data-crumb-path]");
-  if (doc && plainClick) {
+  if (doc?.dataset.crumbPath && plainClick) {
     event.preventDefault();
     doc.closest<HTMLElement>("[popover]")?.hidePopover();
     selectDocument(doc.dataset.crumbPath);
     return;
   }
   const folder = closest(event, "[data-crumb-folder]");
-  if (folder) {
+  if (folder?.dataset.crumbFolder !== undefined) {
     openDocumentFolder(elements.chunks, folder.dataset.crumbFolder);
     return;
   }
@@ -3537,7 +3621,7 @@ elements.meta.addEventListener("click", async (event) => {
     return;
   }
   const copy = closest(event, "[data-copy-value]");
-  if (copy) {
+  if (copy?.dataset.copyValue !== undefined) {
     try {
       await navigator.clipboard.writeText(copy.dataset.copyValue);
       copy.classList.remove("is-copied");
@@ -3558,40 +3642,41 @@ function hideLinkTip() {
   clearTimeout(linkTipTimer);
   linkTip.hidden = true;
 }
-const REVIEW = { APPROVED: ["Approved", "good", "approved"], CHANGES_REQUESTED: ["Changes requested", "bad", "fail"], REVIEW_REQUIRED: ["Needs review", "wait", "review"] };
-const CHECKS = { SUCCESS: ["Checks pass", "good", "pass"], FAILURE: ["Checks failing", "bad", "fail"], ERROR: ["Checks failing", "bad", "fail"], PENDING: ["Checks running", "wait", "pending"], EXPECTED: ["Checks running", "wait", "pending"] };
-const tipFact = ([text, tone, glyph]) => `<span class="hover-card-fact" data-tone="${tone}">${icon(glyph)}${escapeHtml(text)}</span>`;
-const SITES = { github: "GitHub", linear: "Linear", jira: "Jira", slack: "Slack" };
+const REVIEW: Record<string, string[]> = { APPROVED: ["Approved", "good", "approved"], CHANGES_REQUESTED: ["Changes requested", "bad", "fail"], REVIEW_REQUIRED: ["Needs review", "wait", "review"] };
+const CHECKS: Record<string, string[]> = { SUCCESS: ["Checks pass", "good", "pass"], FAILURE: ["Checks failing", "bad", "fail"], ERROR: ["Checks failing", "bad", "fail"], PENDING: ["Checks running", "wait", "pending"], EXPECTED: ["Checks running", "wait", "pending"] };
+const tipFact = ([text, tone, glyph]: string[]) => `<span class="hover-card-fact" data-tone="${tone}">${icon(glyph)}${escapeHtml(text)}</span>`;
+const SITES: Record<string, string> = { github: "GitHub", linear: "Linear", jira: "Jira", slack: "Slack" };
 // Where a PR sits in its stack, read from the other PR links on this page: the PR its base branch belongs to, and the ones built on its head.
-function stackPlace(slug, pr) {
-  const below = [], above = [];
+function stackPlace(slug: string, pr: PrFacts) {
+  const below: string[] = [], above: string[] = [];
   for (const other of elements.chunks.querySelectorAll<HTMLAnchorElement>("a[data-meta]")) {
     const [, otherSlug, number] = metadataKey(other.href).match(/^github:(.+)#(\d+)$/) || [];
-    const facts = otherSlug === slug && JSON.parse(other.dataset.meta).pr;
+    const facts: PrFacts | undefined = otherSlug === slug && other.dataset.meta ? JSON.parse(other.dataset.meta).pr : undefined;
     if (!facts) continue;
     if (facts.head === pr.base && !below.includes(number)) below.push(number);
     if (facts.base === pr.head && !above.includes(number)) above.push(number);
   }
   return [below.length ? `on #${below.join(", #")}` : `into ${pr.base}`, above.length ? `#${above.join(", #")} on top` : ""].filter(Boolean);
 }
-function pullRequestFacts(meta, slug: string) {
+function pullRequestFacts(meta: LinkMetadata, slug: string) {
   const lines: string[] = [];
   const pr = meta.pr;
+  if (!pr) return lines;
   const live = meta.tone === "open" || meta.tone === "draft";
-  const gate = live ? [REVIEW[pr.review], CHECKS[pr.checks], pr.mergeable === "CONFLICTING" ? ["Conflicts", "bad", "conflict"] : null].filter(Boolean).map(tipFact) : [];
+  const gate = live ? [REVIEW[pr.review], CHECKS[pr.checks], pr.mergeable === "CONFLICTING" ? ["Conflicts", "bad", "conflict"] : null].filter(fact => !!fact).map(tipFact) : [];
   if (gate.length) lines.push(gate.join(""));
   lines.push([meta.person, ...stackPlace(slug, pr)].filter(Boolean).map(escapeHtml).join(" · "));
   lines.push(diffSize(pr) + (live ? ` · <code>${escapeHtml(pr.head)}</code>` : "")); // the head branch only matters while it can still change
   return lines;
 }
 
-function issueFacts(meta, source: string) {
+function issueFacts(meta: LinkMetadata, source: string) {
   const facts = [meta.person || (meta.state && source !== "slack" ? "Unassigned" : ""), meta.priority && `${meta.priority} priority`].filter(Boolean);
   return facts.length ? [facts.map(escapeHtml).join(" · ")] : [];
 }
 
 // Header (source and state), title, then the facts that decide the next move; for a PR that is whether it can land.
-function linkTipHtml(link, meta) {
+function linkTipHtml(link: HTMLAnchorElement, meta: LinkMetadata) {
   const key = metadataKey(link.href);
   const source = key.split(":")[0];
   const github = key.match(/^github:(.+)#(\d+)$/);
@@ -3600,8 +3685,8 @@ function linkTipHtml(link, meta) {
   // A commit's state is its date, which the age already says.
   const commit = key.includes("@");
   const state = meta.state && source !== "slack" ? `<span class="hover-card-state" data-tone="${commit ? "" : escapeHtml(meta.tone || "")}">${escapeHtml(commit ? "Committed" : meta.state)}${meta.when ? ` <span>${ago(meta.when)} ago</span>` : ""}</span>` : "";
-  const sourceIcon = link.querySelector(".service-icon")?.outerHTML || SERVICE_ICONS[source] || ""; // a PR on the references line shows its state glyph instead
-  const lines = meta.pr ? pullRequestFacts(meta, github[1]) : issueFacts(meta, source);
+  const sourceIcon = link.querySelector(".service-icon")?.outerHTML || (hasKey(SERVICE_ICONS, source) ? SERVICE_ICONS[source] : ""); // a PR on the references line shows its state glyph instead
+  const lines = meta.pr && github ? pullRequestFacts(meta, github[1]) : issueFacts(meta, source);
   const target = inAppTarget(link);
   const hint = target ? `Click for overview · ${modKey}-click opens ${target.site}` : SITES[source] ? `Click opens ${SITES[source]}` : link.dataset.documentPath || "";
   return `<div class="hover-card-head">${sourceIcon}<span class="hover-card-name">${escapeHtml(name)}</span>${state}</div>`
@@ -3609,7 +3694,7 @@ function linkTipHtml(link, meta) {
     + lines.map(line => `<div class="hover-card-line">${line}</div>`).join("")
     + (hint ? `<div class="hover-card-hint">${escapeHtml(hint)}</div>` : "");
 }
-function showLinkTip(link) {
+function showLinkTip(link: HTMLAnchorElement) {
   const meta = link.dataset.meta ? JSON.parse(link.dataset.meta) : null;
   if (meta) linkTip.innerHTML = linkTipHtml(link, meta);
   else linkTip.innerHTML = `<div class="hover-card-title">${escapeHtml(link.dataset.tip)}</div>${link.dataset.documentPath ? `<div class="hover-card-hint">${escapeHtml(link.dataset.documentPath)}</div>` : ""}`;
@@ -3642,11 +3727,11 @@ document.body.append(railCard);
 let railTimer = 0;
 let railAnchor: HTMLElement | null = null;
 // Rows inside the More popover show no card: the popover already lists them with their counts.
-const railTarget = (node: EventTarget) => innerWidth > 820 && node instanceof Element && !node.closest("#rail-more-pop") ? node.closest<HTMLElement>(".library .day-row, .library .view-navigation-link[data-view]") : null;
+const railTarget = (node: EventTarget | null) => innerWidth > 820 && node instanceof Element && !node.closest("#rail-more-pop") ? node.closest<HTMLElement>(".library .day-row, .library .view-navigation-link[data-view]") : null;
 function openRailCard(row: HTMLElement) {
   clearTimeout(railTimer);
   railAnchor = row;
-  railCard.innerHTML = row.dataset.day ? dayTipHtml(row.dataset.day) : navSummary(row.dataset.view).card;
+  railCard.innerHTML = row.dataset.day ? dayTipHtml(row.dataset.day) : navSummary(row.dataset.view || "").card;
   railCard.setAttribute("aria-label", row.dataset.day ? formatDate(row.dataset.day, true) : row.textContent.trim());
   railCard.hidden = false;
   const box = row.getBoundingClientRect();
@@ -3659,7 +3744,7 @@ function closeRailCard() {
   railAnchor = null;
 }
 const closeRailCardSoon = () => { clearTimeout(railTimer); railTimer = window.setTimeout(closeRailCard, 220); };
-function openRailItem(target) {
+function openRailItem(target: string) {
   const [kind, ...rest] = target.split(":");
   const value = rest.join(":");
   closeRailCard();
@@ -3703,7 +3788,7 @@ railCard.addEventListener("pointerleave", (event) => { if (!containsTarget(railA
 railCard.addEventListener("focusout", (event) => { if (!containsTarget(railCard, event.relatedTarget) && !containsTarget(railAnchor, event.relatedTarget)) closeRailCard(); });
 railCard.addEventListener("click", (event) => {
   const item = closest(event, "[data-open]");
-  if (item) openRailItem(item.dataset.open);
+  if (item?.dataset.open) openRailItem(item.dataset.open);
 });
 railCard.addEventListener("keydown", (event) => {
   const items = [...railCard.querySelectorAll<HTMLElement>("[data-open]")];
@@ -3713,21 +3798,21 @@ railCard.addEventListener("keydown", (event) => {
 });
 addEventListener("scroll", (event) => { if (!containsTarget(railCard, event.target)) closeRailCard(); }, { capture: true, passive: true });
 addEventListener("scroll", hideLinkTip, { capture: true, passive: true });
-addEventListener("keydown", (event) => { if (event.key === "Escape") hideLinkTip(); });
+window.addEventListener("keydown", (event) => { if (event.key === "Escape") hideLinkTip(); });
 elements.documents.addEventListener("click", (event) => {
   const button = closest(event, "[data-path]");
-  if (button) selectDocument(button.dataset.path);
+  if (button?.dataset.path) selectDocument(button.dataset.path);
 });
 elements.chunkNav.addEventListener("click", (event) => {
   const outlineLink = closest(event, ".outline-jump");
-  if (outlineLink) {
+  if (outlineLink?.dataset.outlineKey) {
     event.preventDefault();
     const outline = chunkOutlines.get(state.activeChunkId);
     const path = outline?.paths.get(outlineLink.dataset.outlineKey) || [];
     const target = elements.chunks.querySelector(`[data-outline-key="${outlineLink.dataset.outlineKey}"]`);
     setActiveChunk(state.activeChunkId, path);
-    holdNavigationSelection(target);
     if (target) {
+      holdNavigationSelection(target);
       const url = new URL(location.href);
       url.hash = target.id;
       history.replaceState(null, "", url);
@@ -3736,12 +3821,12 @@ elements.chunkNav.addEventListener("click", (event) => {
     return;
   }
   const chunkLink = closest(event, ".chunk-jump");
-  if (chunkLink) {
+  if (chunkLink?.dataset.chunkId) {
     event.preventDefault();
     const target = document.getElementById(chunkLink.dataset.chunkId);
     setActiveChunk(chunkLink.dataset.chunkId);
-    holdNavigationSelection(target);
     if (target) {
+      holdNavigationSelection(target);
       const url = new URL(location.href);
       url.hash = target.dataset.sourceAnchor || target.id;
       history.replaceState(null, "", url);
@@ -3761,7 +3846,7 @@ document.addEventListener("click", (event) => {
     .catch(() => window.open(link.href, "_blank", "noreferrer"));
 }, true);
 // The in-app overview a written link opens on a plain click, or null when it goes out: PRs and commits always, issues once synced.
-function inAppTarget(link) {
+function inAppTarget(link: Pick<HTMLAnchorElement, "href" | "dataset">) {
   const commit = commitLinkMatch(link.href);
   if (commit) return { open: () => openCommit(commit[1], commit[2]), site: "GitHub" };
   const plan = planForLink(link.href);
@@ -3810,7 +3895,7 @@ function handleDockClick(event: MouseEvent): boolean {
     return true;
   }
   const jump = closest(event, "[data-dock-jump]");
-  if (jump) {
+  if (jump?.dataset.dockJump) {
     jump.closest<HTMLElement>("[popover]")?.hidePopover();
     document.getElementById(jump.dataset.dockJump)?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
     return true;
@@ -3824,8 +3909,9 @@ function handleDockClick(event: MouseEvent): boolean {
     return true;
   }
   const docFolder = closest(event, "[data-doc-folder]");
-  if (docFolder) {
-    const panel = docFolder.closest(".doc-dock-panel");
+  if (docFolder?.dataset.docFolder !== undefined) {
+    const panel = docFolder.closest<HTMLElement>(".doc-dock-panel");
+    if (!panel) return false;
     updateDocumentBrowser(panel, { folder: docFolder.dataset.docFolder });
     // The clicked row or crumb is redrawn away, so focus lands in the filter, where ↓ reaches the new rows.
     panel.querySelector<HTMLInputElement>("[data-doc-filter]")?.focus({ preventScroll: true });
@@ -3845,10 +3931,10 @@ function handleMediaClick(event: MouseEvent): boolean {
   const imageLink = closest<HTMLAnchorElement>(event, "a[data-image-link]");
   if (imageLink && openImageLink(event, imageLink)) return true;
   const diagramLink = closest<HTMLAnchorElement>(event, "a[data-diagram-link]");
-  if (diagramLink && !(event.metaKey || event.ctrlKey || event.shiftKey)) {
+  if (diagramLink?.dataset.diagramLink && !(event.metaKey || event.ctrlKey || event.shiftKey)) {
     event.preventDefault();
     const set = diagramLink.closest(".dock-diagrams");
-    if (set) openDiagramSet([...set.querySelectorAll("a[data-diagram-link]")], diagramLink);
+    if (set) openDiagramSet([...set.querySelectorAll<HTMLAnchorElement>("a[data-diagram-link]")], diagramLink);
     else openDiagram(diagramLink.dataset.diagramLink, diagramLink);
     return true;
   }
@@ -3863,7 +3949,7 @@ function handleMediaClick(event: MouseEvent): boolean {
 
 function handleTaskClick(event: MouseEvent): boolean {
   const sort = closest(event, "[data-task-sort]");
-  if (sort) {
+  if (sort?.dataset.taskSort && Object.hasOwn(TASK_SORTS, sort.dataset.taskSort)) {
     taskSort.dir = taskSort.key === sort.dataset.taskSort ? -taskSort.dir : defaultDir(sort.dataset.taskSort);
     taskSort.key = sort.dataset.taskSort;
     updateTasksUrl("replace");
@@ -3872,17 +3958,17 @@ function handleTaskClick(event: MouseEvent): boolean {
   }
   // The Tasks inspector's lists: Show N more stays open for this task; a row peeks, draws or opens in place.
   const more = closest(event, "[data-task-more]");
-  if (more) { expandedTaskLists.add(more.dataset.taskMore); renderTaskDetail(); return true; }
+  if (more?.dataset.taskMore) { expandedTaskLists.add(more.dataset.taskMore); renderTaskDetail(); return true; }
   const peek = closest(event, "[data-task-peek]");
-  if (peek) { peekDocument(peek.dataset.taskPeek); return true; }
+  if (peek?.dataset.taskPeek) { peekDocument(peek.dataset.taskPeek); return true; }
   const drawing = closest(event, "[data-task-diagram]");
-  if (drawing) { openDiagram(drawing.dataset.taskDiagram, drawing); return true; }
+  if (drawing?.dataset.taskDiagram) { openDiagram(drawing.dataset.taskDiagram, drawing); return true; }
   const session = closest(event, "[data-task-session]");
-  if (session) { openSession(session.dataset.taskSession); return true; }
+  if (session?.dataset.taskSession) { openSession(session.dataset.taskSession); return true; }
   const chat = closest(event, "[data-task-href]");
   if (chat) { if (chat.dataset.taskHref) location.href = chat.dataset.taskHref; return true; }
   const selectTask = !closest(event, "[data-task-path], a, [data-action-key], [data-status-path]") && closest(event, "[data-select-task]");
-  if (selectTask) {
+  if (selectTask && selectTask.dataset.selectTask) {
     if (!taskPaneVisible()) { selectDocument(selectTask.dataset.selectTask); return true; }
     selectedTaskPath = selectTask.dataset.selectTask;
     updateTasksUrl("replace");
@@ -3891,7 +3977,7 @@ function handleTaskClick(event: MouseEvent): boolean {
     return true;
   }
   const task = closest(event, "[data-task-path]");
-  if (task) {
+  if (task?.dataset.taskPath) {
     selectDocument(task.dataset.taskPath);
     return true;
   }
@@ -3904,7 +3990,7 @@ elements.chunks.addEventListener("click", (event) => {
   if (dockPanel && closest(event, "a[href], [data-action-key], [data-work-item], .handoff-button")) queueMicrotask(() => dockPanel.matches(":popover-open") && dockPanel.hidePopover());
   if (handleMediaClick(event) || handleTaskClick(event)) return;
   const documentLink = closest<HTMLAnchorElement>(event, ".markdown-document-link");
-  if (documentLink) {
+  if (documentLink?.dataset.documentPath) {
     event.preventDefault();
     selectDocument(documentLink.dataset.documentPath, { historyMode: "push", anchor: documentLink.dataset.documentAnchor });
     return;
@@ -3916,7 +4002,7 @@ elements.chunks.addEventListener("click", (event) => {
     return;
   }
   const actionButton = closest(event, "[data-action-key]");
-  if (actionButton) {
+  if (actionButton?.dataset.actionKey) {
     const action = actionGroups.get(actionButton.dataset.actionKey)?.[Number(actionButton.dataset.actionIndex)];
     if (action) openComposer({ key: `action:${actionButton.dataset.actionKey}:${actionButton.dataset.actionIndex}`, scope: "action", title: action.title, action }, actionButton);
     return;
@@ -3924,7 +4010,7 @@ elements.chunks.addEventListener("click", (event) => {
   const handoff = closest(event, ".handoff-button");
   if (handoff) {
     const chunk = state.document?.chunks.find((candidate) => candidate.id === handoff.dataset.chunkId);
-    if (chunk) {
+    if (chunk && state.document) {
       const commentary = handoff.hasAttribute("data-repair-work")
         ? `Repair the Work breakdown in ${state.selectedPath}. Read the repository instructions and the task's context and updates. Resolve these viewer diagnostics:\n\n${state.document.work.warnings.map(w => `- ${w}`).join('\n')}\n\nUse the supported statuses: open, active, waiting, deferred, completed. Preserve recorded outcomes, IDs, hierarchy, and intended prerequisites. Change [done] to [completed] when the task records completion; do not mark unfinished work completed or remove dependencies just to suppress a warning. If intent is unclear, report the unresolved issue. Verify the task parses without warnings and that action availability matches the corrected prerequisites. Keep edits scoped to this task; do not send messages or execute its next actions.`
         : '';
@@ -3944,7 +4030,8 @@ elements.chunks.addEventListener("toggle", (event) => {
 // The Documents filter narrows the list as you type; ↓ moves into the rows and Enter opens the first match.
 elements.chunks.addEventListener("input", (event) => {
   if (!(event.target instanceof HTMLInputElement)) return;
-  if (event.target.matches?.("[data-doc-filter]")) updateDocumentBrowser(closest(event, ".doc-dock-panel"), { filter: event.target.value });
+  const panel = closest(event, ".doc-dock-panel");
+  if (panel && event.target.matches("[data-doc-filter]")) updateDocumentBrowser(panel, { filter: event.target.value });
 });
 // Esc clears a typed filter before it closes the panel, Backspace in an empty one climbs a folder, and ↑ on the first row
 // returns to the filter.
@@ -3952,7 +4039,7 @@ elements.chunks.addEventListener("keydown", (event) => {
   if (event.isComposing) return;
   const panel = closest(event, ".doc-dock-panel-documents");
   const filter = panel?.querySelector<HTMLInputElement>("[data-doc-filter]");
-  if (!filter) return;
+  if (!filter || !panel) return;
   const rows = [...panel.querySelectorAll(".dock-source-list:not([hidden]) .dock-link")];
   if (event.target !== filter) {
     if (event.key === "ArrowUp" && event.target === rows[0]) { event.preventDefault(); event.stopPropagation(); filter.focus(); }
@@ -3964,7 +4051,7 @@ elements.chunks.addEventListener("keydown", (event) => {
     updateDocumentBrowser(panel, { filter: "" });
   } else if (event.key === "Backspace" && !filter.value) {
     const up = [...panel.querySelectorAll<HTMLElement>("[data-doc-crumbs] [data-doc-folder]")].at(-1);
-    if (up) { event.preventDefault(); updateDocumentBrowser(panel, { folder: up.dataset.docFolder }); }
+    if (up?.dataset.docFolder !== undefined) { event.preventDefault(); updateDocumentBrowser(panel, { folder: up.dataset.docFolder }); }
   } else if (event.key === "ArrowDown" || event.key === "Enter") {
     const first = panel.querySelector<HTMLElement>("[data-doc-list] .dock-link");
     if (!first) return;
@@ -3974,15 +4061,16 @@ elements.chunks.addEventListener("keydown", (event) => {
   }
 });
 elements.handoffPopover.addEventListener("click", (event) => {
+  const form = closest<HTMLFormElement>(event, "form");
   const toggle = closest(event, ".context-toggle");
   if (toggle) {
     const expanded = toggle.getAttribute("aria-expanded") !== "true";
     toggle.setAttribute("aria-expanded", String(expanded));
     toggle.textContent = expanded ? "Show less" : "Show full chunk";
-    toggle.closest(".composer-context").classList.toggle("is-expanded", expanded);
+    toggle.closest(".composer-context")?.classList.toggle("is-expanded", expanded);
   } else if (closest(event, ".cancel-button")) closeComposer(true);
-  else if (closest(event, ".copy-prompt-button")) copyComposerPrompt(closest<HTMLFormElement>(event, "form"));
-  else if (closest(event, ".note-button")) saveComposerNote(closest<HTMLFormElement>(event, "form"));
+  else if (form && closest(event, ".copy-prompt-button")) copyComposerPrompt(form);
+  else if (form && closest(event, ".note-button")) saveComposerNote(form);
   else if (closest(event, ".popover-close")) requestComposerClose(true);
 });
 // Buttons and stage shortcuts share actions. A click that uses its own button or data stays in the click handler.
@@ -3992,7 +4080,7 @@ const viewerActions = {
   "zoom-in": () => zoomImageViewer(1.25),
   "zoom-out": () => zoomImageViewer(.8),
   reset: resetImageViewerTransform,
-  "edit-diagram": () => openDiagramEditor(imageViewerState.items[imageViewerState.index]?.diagram),
+  "edit-diagram": () => { const item = currentDiagram(); if (item) openDiagramEditor(item.diagram); },
   "toggle-source": toggleDiagramSource,
   "copy-png": copyDiagramPng,
   "report-diagram": reportDiagram,
@@ -4004,7 +4092,7 @@ const viewerKeyActions = {
   "next-image": () => selectImageViewerItem(imageViewerState.index + 1),
   ask: focusDiagramAsk,
   "cycle-panels": () => {
-    const current = imageViewerState.panels || comparePanels(currentDiagram().source);
+    const current = imageViewerState.panels || comparePanels(currentDiagram()?.source ?? "");
     const at = DIFF_LAYOUTS.findIndex(([layout]) => layout === current);
     setDiagramPanels(DIFF_LAYOUTS[(at + 1) % DIFF_LAYOUTS.length][0]);
   },
@@ -4029,15 +4117,15 @@ elements.imageViewer.addEventListener("click", (event) => {
   }
   const action = closest(event, "[data-image-action]")?.dataset.imageAction;
   if (action === "close") closeImageViewer();
-  else if (Object.hasOwn(viewerActions, action)) viewerActions[action]();
-  else if (action === "copy-source") copyDiagramSource(closest<HTMLButtonElement>(event, "button"));
+  else if (hasKey(viewerActions, action)) viewerActions[action]();
+  else if (action === "copy-source") { const button = closest<HTMLButtonElement>(event, "button"); if (button) copyDiagramSource(button); }
   else if (action === "retry-diagram") { const item = currentDiagram(); if (item) { item.source = undefined; item.loaded = false; renderImageViewer(); } }
   else if (action === "copy-prompt") askAboutDiagram(true);
   else if (action === "diagram-open") askAboutDiagram(false, true);
-  else if (action === "panels") setDiagramPanels(closest(event, "[data-panels]").dataset.panels);
+  else if (action === "panels") { const panels = closest(event, "[data-panels]")?.dataset.panels; if (panels !== undefined) setDiagramPanels(panels); }
   else if (!imageViewerState.moved) {
     const link = closest<SVGElement>(event, ".image-viewer-diagram [data-href]");
-    if (link) { openDiagramLink(link.dataset.href); return; }
+    if (link?.dataset.href) { openDiagramLink(link.dataset.href); return; }
     // A click (not a drag) on a drawn object scrolls its statement into view.
     const id = closest<SVGElement>(event, ".image-viewer-diagram [data-id]")?.dataset.id;
     const line = id && elements.imageViewer.querySelector<HTMLElement>(`.draft-line[data-id="${CSS.escape(id)}"]`);
@@ -4050,7 +4138,7 @@ elements.imageViewer.addEventListener("click", (event) => {
   }
 });
 
-function setDiagramPanels(panels) {
+function setDiagramPanels(panels: string) {
   const item = currentDiagram();
   if (!item || !isDiffDiagram(item.source)) return;
   imageViewerState.panels = panels;
@@ -4060,9 +4148,12 @@ function setDiagramPanels(panels) {
   loadDiagram(item);
 }
 
+function isDiagram(item: ViewerItem | undefined): item is ViewerItem & { diagram: string } {
+  return !!item?.diagram;
+}
 function currentDiagram() {
   const item = imageViewerState.items[imageViewerState.index];
-  return item?.diagram ? item : null;
+  return isDiagram(item) ? item : null;
 }
 
 function toggleDiagramSource() {
@@ -4089,9 +4180,11 @@ async function askAboutDiagram(copy = false, open = false) {
   const item = currentDiagram();
   const form = elements.imageViewer.querySelector("[data-diagram-ask]");
   if (!item || !form) return;
-  const commentary = form.querySelector("textarea").value.trim();
-  if (!commentary && !copy) { form.querySelector("textarea").focus(); return; }
+  const textarea = required<HTMLTextAreaElement>("textarea", form);
+  const commentary = textarea.value.trim();
+  if (!commentary && !copy) { textarea.focus(); return; }
   const button = form.querySelector<HTMLButtonElement>(copy ? '[data-image-action="copy-prompt"]' : open ? '[data-image-action="diagram-open"]' : '[type="submit"]');
+  if (!button) return;
   button.disabled = true;
   try {
     const result = await requestDispatch({ scope: "diagram", diagram: item.diagram, path: state.view === "document" ? state.selectedPath || "" : "", commentary, note: !copy && !open }, copy);
@@ -4102,7 +4195,7 @@ async function askAboutDiagram(copy = false, open = false) {
       button.classList.add("is-copied");
     } else {
       diagramDrafts.delete(item.diagram);
-      form.querySelector("textarea").value = "";
+      textarea.value = "";
       autosizeDiagramAsk();
       showNotice(result.note ? `Saved a note for ${agentName()}; it waits under Up next.` : `Draft loaded in ${agentName()}. Review or edit it there, then send it.`);
     }
@@ -4152,7 +4245,7 @@ async function copyDiagramPng() {
   if (!item || button?.getAttribute("aria-busy") === "true") return;
   button?.setAttribute("aria-busy", "true");
   try {
-    const response = await fetch("/api/diagram/copy", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: item.diagram, panels: imageViewerState.panels, page: item.frames?.[item.frame]?.target || "" }) });
+    const response = await fetch("/api/diagram/copy", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: item.diagram, panels: imageViewerState.panels, page: item.frames?.[item.frame ?? 0]?.target || "" }) });
     const result = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(result.error || "Could not copy the drawing.");
     const now = elements.imageViewer.querySelector<HTMLButtonElement>('[data-image-action="copy-png"]');
@@ -4168,7 +4261,7 @@ async function copyDiagramPng() {
   }
 }
 
-async function copyDiagramSource(button) {
+async function copyDiagramSource(button: HTMLElement) {
   const item = currentDiagram();
   if (typeof item?.source !== "string") return;
   await navigator.clipboard.writeText(item.source);
@@ -4223,7 +4316,7 @@ function usePrefetchedDiagram(item: ViewerItem) {
 // the stage. ← → step through the pages and their build steps, then on to the next diagram; ↑ ↓ change diagram. Each
 // page is drawn on request (`/api/diagram?page=`), kept for the open, and its neighbours are drawn ahead, so a turn
 // that was looked ahead answers at once. The page shown is in the URL (`page=`, absent on the first).
-const knownDiagram = (path) => state.diagrams?.find((diagram) => diagram.path === path);
+const knownDiagram = (path?: string) => state.diagrams?.find((diagram) => diagram.path === path);
 
 // Before the page list arrives, the Diagrams list (or the source) says whether a strip is coming, so its room is
 // there from the first paint and the stage never shrinks under the reader.
@@ -4232,7 +4325,7 @@ function hasPages(item: ViewerItem) {
   if (item.frames) return item.frames.length > 1;
   // A diagram outside the workspace (an initiative's) carries what its list knew about its pages on the item itself.
   const known = knownDiagram(item.diagram) || (item.deck ? { deck: item.deck, slides: item.slides } : null);
-  const kind = deckKind(item.source) || known?.deck || "";
+  const kind = deckKind(item.source ?? "") || known?.deck || "";
   return kind === "print" || (kind === "slides" && (known?.slides ?? 2) > 1);
 }
 
@@ -4245,9 +4338,11 @@ function deckCount(item: ViewerItem) {
 }
 
 function deckStrip(item: ViewerItem) {
+  const path = item.diagram;
+  if (!path) return "";
   const frame = item.frames?.[item.frame || 0];
   const aspect = item.svg && item.width && item.height ? item.width / item.height : 16 / 9;
-  const href = (page) => `${diagramHref(item.diagram, knownDiagram(item.diagram)?.modified)}&page=${encodeURIComponent(page.id)}`;
+  const href = (page: { id: string }) => `${diagramHref(path, knownDiagram(path)?.modified)}&page=${encodeURIComponent(page.id)}`;
   const pages = item.pages
     ? item.pages.map((page, at) => `<button class="deck-page" type="button" data-deck-page="${at}" aria-current="${frame?.at === at}" aria-label="Page ${at + 1}: ${escapeHtml(page.title)}" data-tip="${escapeHtml(`${at + 1}. ${page.title}${page.steps ? ` · ${page.steps} steps` : ""}`)}"><img src="${escapeHtml(href(page))}" alt="" loading="lazy" decoding="async"><span class="deck-page-number">${at + 1}</span></button>`).join("")
     : Array.from({ length: Math.min(knownDiagram(item.diagram)?.slides || 0, 40) }, () => `<span class="deck-page is-placeholder"></span>`).join("");
@@ -4257,9 +4352,9 @@ function deckStrip(item: ViewerItem) {
 function updateDeckStrip(item: ViewerItem) {
   const strip = elements.imageViewer.querySelector(".deck-strip");
   if (!strip) return;
-  const at = item.frames?.[item.frame]?.at;
+  const at = item.frames?.[item.frame ?? 0]?.at;
   for (const page of strip.querySelectorAll<HTMLElement>("[data-deck-page]")) page.setAttribute("aria-current", String(Number(page.dataset.deckPage) === at));
-  strip.querySelector(".deck-count").innerHTML = deckCount(item);
+  required(".deck-count", strip).innerHTML = deckCount(item);
   const current = strip.querySelector<HTMLElement>('[data-deck-page][aria-current="true"]');
   const list = strip.querySelector<HTMLElement>(".deck-pages");
   if (current && list) {
@@ -4269,7 +4364,7 @@ function updateDeckStrip(item: ViewerItem) {
 }
 
 async function loadDeckPages(item: ViewerItem) {
-  if (item.frames || item.pagesLoading) return;
+  if (!item.diagram || item.frames || item.pagesLoading) return;
   const loading = item.pagesLoading = fetch(`/api/diagram/pages?${new URLSearchParams({ path: item.diagram })}`)
     .then((response) => response.ok ? response.json() : { pages: [] }).then((body) => body.pages || [], () => []);
   const pages = await loading;
@@ -4283,19 +4378,20 @@ async function loadDeckPages(item: ViewerItem) {
   if (!strip || !hasPages(item)) return renderImageViewer();
   strip.outerHTML = deckStrip(item);
   updateDeckStrip(item);
-  if (item.svg && !drawnIsCurrent(item)) return showDeckFrame(item, item.frame);
+  if (item.svg && !drawnIsCurrent(item)) return showDeckFrame(item, item.frame ?? 0);
   setOverlayParams({ page: deckTarget(item) });
   drawNeighbours(item);
 }
 
 // The pages either side of the one shown are drawn ahead, so the next turn answers at once.
 function drawNeighbours(item: ViewerItem) {
+  if (item.frame === undefined) return;
   for (const near of [item.frame + 1, item.frame - 1]) if (item.frames?.[near]) deckDrawing(item, item.frames[near].target);
 }
 
 // The first drawing (the file with no page, or the page the URL named) is the drawing of one frame; keep it as that.
 function drawnIsCurrent(item: ViewerItem) {
-  const frame = item.frames?.[item.frame];
+  const frame = item.frames?.[item.frame ?? 0];
   if (!frame) return true;
   return item.drawnAs ? item.drawnAs === frame.target : item.frame === 0 && !frame.steps;
 }
@@ -4304,10 +4400,11 @@ function seedDeckDrawing(item: ViewerItem) {
   if (!item.frames?.length || !item.svg || item.drawnAs === undefined) return;
   const target = item.drawnAs || (item.frames[0].steps ? "" : item.frames[0].target);
   item.drawings ||= new Map();
-  if (target && !item.drawings.has(target)) item.drawings.set(target, Promise.resolve({ html: item.svg, width: item.width, height: item.height }));
+  if (target && item.svg && item.width !== undefined && item.height !== undefined && !item.drawings.has(target)) item.drawings.set(target, Promise.resolve({ html: item.svg, width: item.width, height: item.height }));
 }
 
 function deckDrawing(item: ViewerItem, target: string) {
+  if (!item.diagram) return;
   item.drawings ||= new Map();
   if (!item.drawings.has(target)) {
     item.drawings.set(target, fetch(`${diagramHref(item.diagram)}&page=${encodeURIComponent(target)}&v=${Date.now()}`, { signal: AbortSignal.timeout(30_000) })
@@ -4341,7 +4438,7 @@ async function showDeckFrame(item: ViewerItem, index: number) {
 
 function placeDrawing(item: ViewerItem) {
   const main = elements.imageViewer.querySelector(".image-viewer-main-image");
-  if (!main) return;
+  if (!main || !item.svg) return;
   if (main.classList.contains("image-viewer-diagram")) { main.innerHTML = item.svg; return; }
   const drawing = document.createElement("div");
   drawing.className = "image-viewer-main-image image-viewer-diagram";
@@ -4352,10 +4449,10 @@ function placeDrawing(item: ViewerItem) {
 }
 
 // ← and → turn a deck's pages and build steps, then move on to the neighbouring diagram.
-function pageImageViewer(delta) {
+function pageImageViewer(delta: number) {
   const item = currentDiagram();
   const next = (item?.frame ?? 0) + delta;
-  if (item?.frames?.length > 1 && next >= 0 && next < item.frames.length) return showDeckFrame(item, next);
+  if (item?.frames && item.frames.length > 1 && next >= 0 && next < item.frames.length) return showDeckFrame(item, next);
   if (imageViewerState.items.length > 1) selectImageViewerItem(imageViewerState.index + delta);
 }
 
@@ -4370,6 +4467,7 @@ document.addEventListener("pointerover", (event) => {
 // Draws the item inline and reads its source, swapping both in place when the viewer still shows it, so zoom, pan,
 // scroll, focus and a half-typed request stay put. `fresh` skips a prefetched copy (a saved file redraws).
 async function loadDiagram(item: ViewerItem, { fresh = false } = {}) {
+  if (!item.diagram) return;
   item.loaded = true;
   const page = item.target || "";
   const key = `${item.diagram}|${imageViewerState.panels}${page ? `#${page}` : ""}`;
@@ -4377,7 +4475,7 @@ async function loadDiagram(item: ViewerItem, { fresh = false } = {}) {
   const result = await fetchDiagram(item.diagram, imageViewerState.panels, page);
   item.drawnAs = page;
   if (diagramFetches.get(key)?.result === result) diagramFetches.delete(key);
-  const wasDiff = isDiffDiagram(item.source);
+  const wasDiff = isDiffDiagram(item.source ?? "");
   const hadSource = typeof item.source === "string";
   applyDiagram(item, result);
   if (!elements.imageViewer.open || imageViewerState.items[imageViewerState.index] !== item) return;
@@ -4385,14 +4483,14 @@ async function loadDiagram(item: ViewerItem, { fresh = false } = {}) {
     seedDeckDrawing(item);
     if (!elements.imageViewer.querySelector(".deck-strip")) return renderImageViewer();
     loadDeckPages(item);
-    if (!drawnIsCurrent(item)) return showDeckFrame(item, item.frame);
+    if (!drawnIsCurrent(item)) return showDeckFrame(item, item.frame ?? 0);
   }
   const main = elements.imageViewer.querySelector(".image-viewer-main-image");
   const pre = elements.imageViewer.querySelector(".diagram-source pre");
   const sameControls = typeof item.source === "string" && wasDiff === isDiffDiagram(item.source) && (hadSource || !isDiffDiagram(item.source));
   if (main && item.svg && sameControls) {
     placeDrawing(item);
-    if (pre) { const scroll = pre.scrollTop; pre.innerHTML = sourceHtml(item.source); pre.scrollTop = scroll; }
+    if (pre && typeof item.source === "string") { const scroll = pre.scrollTop; pre.innerHTML = sourceHtml(item.source); pre.scrollTop = scroll; }
     updateImageViewerTransform();
   } else {
     const scroll = pre?.scrollTop || 0;
@@ -4409,14 +4507,14 @@ elements.imageViewer.addEventListener("pointerover", onTipPointerOver);
 elements.imageViewer.addEventListener("mouseover", (event) => {
   const from = closest<HTMLElement | SVGElement>(event, ".image-viewer-diagram [data-id], .draft-line[data-id]");
   for (const marked of elements.imageViewer.querySelectorAll(".is-linked")) marked.classList.remove("is-linked");
-  if (!from || imageViewerState.pan) return;
+  if (!from?.dataset.id || imageViewerState.pan) return;
   // A box brings its connections with it, in the drawing and the source.
   const id = CSS.escape(from.dataset.id);
-  const ids = [id, ...[...elements.imageViewer.querySelectorAll<HTMLElement>(`.draft-line[data-ends~="${id}"], .draft-line[data-in="${id}"]`)].map((line) => CSS.escape(line.dataset.id))];
+  const ids = [id, ...[...elements.imageViewer.querySelectorAll<HTMLElement>(`.draft-line[data-ends~="${id}"], .draft-line[data-in="${id}"]`)].flatMap((line) => line.dataset.id ? [CSS.escape(line.dataset.id)] : [])];
   for (const each of ids) for (const target of elements.imageViewer.querySelectorAll(`.image-viewer-diagram [data-id="${each}"], .draft-line[data-id="${each}"]`)) target.classList.add("is-linked");
 });
 
-async function openDiagramEditor(path) {
+async function openDiagramEditor(path: string) {
   if (!path) return;
   const response = await fetch("/api/diagram/open", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path }) });
   const result = await response.json().catch(() => ({}));
@@ -4449,7 +4547,7 @@ async function reportDiagram() {
 // A linked object in a drawing (`href=` in its source) opens what it names: a PR, commit, initiative, issue or Slack
 // thread in its in-app overview (over the viewer); a workspace document in the page (closing the viewer); another
 // `.draft` in this viewer; any other URL in a new tab. A relative path starts at the diagram's folder, as draftably writes it.
-function openDiagramLink(href) {
+function openDiagramLink(href: string) {
   if (/^[a-z][\w+.-]*:/i.test(href)) {
     const target = /^https?:/i.test(href) ? inAppTarget({ href, dataset: {} }) : null;
     if (target) target.open();
@@ -4469,21 +4567,21 @@ function openDiagramLink(href) {
     const key = gitFileKey(repoFile.ref, target);
     const index = imageViewerState.items.findIndex((item) => item.diagram === key);
     if (index >= 0) return selectImageViewerItem(index);
-    imageViewerState.items.push({ diagram: key, src: diagramHref(key), alt: target.split("/").pop().replace(/\.draft$/, ""), group: "" });
+    imageViewerState.items.push({ diagram: key, src: diagramHref(key), alt: (target.split("/").pop() || target).replace(/\.draft$/, ""), group: "" });
     return selectImageViewerItem(imageViewerState.items.length - 1);
   }
-  const resolve = (base) => {
+  const resolve = (base: string) => {
     const url = new URL(href, `https://workspace/${base}`);
     return { path: decodeURIComponent(url.pathname.slice(1)).replace(/:\d+(?::\d+)?$/, ""), anchor: decodeURIComponent(url.hash.slice(1)) };
   };
   const folder = from.split("/").slice(0, -1).map(encodeURIComponent).join("/");
-  const known = ({ path }) => state.documents.some((doc) => doc.path === path) || !!state.diagrams?.some((diagram) => diagram.path === path);
+  const known = ({ path }: { path: string }) => state.documents.some((doc) => doc.path === path) || !!state.diagrams?.some((diagram) => diagram.path === path);
   const tries = [resolve(folder ? `${folder}/` : ""), resolve("")];
   const { path, anchor } = tries.find(known) || tries[0];
   if (path.endsWith(".draft")) {
     const index = imageViewerState.items.findIndex((item) => item.diagram === path);
     if (index >= 0) return selectImageViewerItem(index);
-    imageViewerState.items.push({ diagram: path, src: diagramHref(path), alt: state.diagrams?.find((diagram) => diagram.path === path)?.title || path.split("/").pop().replace(/\.draft$/, ""), group: "" });
+    imageViewerState.items.push({ diagram: path, src: diagramHref(path), alt: state.diagrams?.find((diagram) => diagram.path === path)?.title || (path.split("/").pop() || path).replace(/\.draft$/, ""), group: "" });
     return selectImageViewerItem(imageViewerState.items.length - 1);
   }
   if (state.documents.some((doc) => doc.path === path)) {
@@ -4496,7 +4594,7 @@ function openDiagramLink(href) {
 
 // A saved `.draft` or image redraws every picture of it on the page (embeds, thumbnails, inspectors, the image
 // viewer's rail and stage); views rendered later ask for the new version.
-function refreshDiagram(path) {
+function refreshDiagram(path: string) {
   refreshAssetImages(path);
   for (const item of imageViewerState.items) {
     const itemPath = item.diagram || (item.src?.includes("/api/asset?") ? new URL(item.src, location.href).searchParams.get("path") : "");
@@ -4504,7 +4602,7 @@ function refreshDiagram(path) {
     item.src = item.diagram ? diagramHref(path) : assetHref(path);
     if (!item.diagram) continue;
     // A deck lays out again: its page list and every page's drawing are read anew, and it stays on the page it shows.
-    if (item.frames) item.target = item.frames[item.frame]?.target || item.target;
+    if (item.frames) item.target = item.frames[item.frame ?? 0]?.target || item.target;
     Object.assign(item, { pages: undefined, frames: undefined, drawings: undefined, pagesLoading: undefined });
     if (item === currentDiagram() && elements.imageViewer.open) loadDiagram(item, { fresh: true });
     else item.loaded = false;
@@ -4520,7 +4618,7 @@ elements.imageViewer.addEventListener("wheel", (event) => {
 }, { passive: false });
 elements.chunks.addEventListener("dblclick", (event) => {
   const row = closest(event, "tr[data-select-task]");
-  if (!row || closest(event, "[data-task-path], a, [data-action-key], [data-status-path], input, label")) return;
+  if (!row?.dataset.selectTask || closest(event, "[data-task-path], a, [data-action-key], [data-status-path], input, label")) return;
   window.getSelection()?.removeAllRanges();
   selectDocument(row.dataset.selectTask);
 });
@@ -4615,7 +4713,7 @@ document.addEventListener("click", (event) => {
 });
 // Keep the shortcut guide and bindings together so the documentation stays current. The guide shows them by `group`;
 // shortcuts sharing a `row` (J and K) share one line, with the first one's label.
-const SHORTCUT_RUNS = {
+const SHORTCUT_RUNS: Record<string, () => void> = {
   today: goToToday,
   tasks: () => showTasks(),
   activity: () => showPage("activity"),
@@ -4633,7 +4731,7 @@ const SHORTCUT_RUNS = {
   "draft-document": openDocumentComposer,
   guide: openShortcutGuide,
 };
-const shortcuts = GLOBAL_SHORTCUTS.map((shortcut) => ({ ...shortcut, run: shortcut.context ? undefined : SHORTCUT_RUNS[shortcut.id] }));
+const shortcuts = GLOBAL_SHORTCUTS.map((shortcut) => ({ ...shortcut, run: shortcut.context || !shortcut.id ? undefined : SHORTCUT_RUNS[shortcut.id] }));
 
 let cursorPosition: Point | null = null;
 document.addEventListener("pointermove", (event) => { cursorPosition = { x: event.clientX, y: event.clientY }; }, { passive: true });
@@ -4644,19 +4742,21 @@ window.addEventListener("blur", () => { cursorPosition = null; });
 function documentSelection() {
   const selection = getSelection();
   const text = selection?.toString().trim();
-  if (!text || state.view !== "document" || !elements.chunks.contains(selection.anchorNode)) return null;
+  if (!selection?.rangeCount || !text || state.view !== "document" || !elements.chunks.contains(selection.anchorNode)) return null;
   const start = selection.getRangeAt(0).startContainer;
-  const card = (start instanceof Element ? start : start.parentElement).closest(".chunk-card");
+  const card = (start instanceof Element ? start : start.parentElement)?.closest(".chunk-card");
   const chunk = state.document?.chunks.find((candidate) => candidate.id === card?.id);
-  const outline = chunkOutlines.get(card?.id);
+  const outline = card ? chunkOutlines.get(card.id) : undefined;
   const heading = [...(card?.querySelectorAll<HTMLElement>("[data-outline-key]") || [])]
     .filter((node) => node.compareDocumentPosition(start) & Node.DOCUMENT_POSITION_FOLLOWING).at(-1);
-  const titles = (outline?.paths.get(heading?.dataset.outlineKey) || []).map((key) => outline.flat.find((node) => node.key === key)?.title);
+  const titles = outline && heading?.dataset.outlineKey
+    ? (outline.paths.get(heading.dataset.outlineKey) || []).map((key) => outline.flat.find((node) => node.key === key)?.title) : [];
   const section = [chunk?.title, ...titles].filter((title, index, all) => title && title !== all[index - 1]);
   return { text, section: section.join(" › ") };
 }
 
-function openSelectionComposer({ text, section }) {
+function openSelectionComposer({ text, section }: { text: string; section: string }) {
+  if (!state.document) return;
   openComposer({ key: "selection", scope: "document", title: section.split(" › ").at(-1) || state.document.title, selection: text, section }, elements.documentHandoff);
 }
 
@@ -4671,7 +4771,7 @@ function openCursorComposer() {
     return;
   }
   // Over a step of the open task, C drafts that step for an agent (with its stored prompt when it has one).
-  const [task, id] = hovered?.closest<HTMLElement>(".step-row[data-open-step]")?.dataset.openStep.split(":") || [];
+  const [task, id] = hovered?.closest<HTMLElement>(".step-row[data-open-step]")?.dataset.openStep?.split(":") || [];
   if (id && state.document?.work?.nodes.some((n) => n.id === id) && (task || "") === (state.document.task?.id || "")) {
     dialogDoc = state.document;
     openWorkComposer(id, "run");
@@ -4692,8 +4792,8 @@ function goToToday() {
 }
 
 // [ and ] step to the previous or next day with files, from the open daily file or else from today, landing on its plan.
-function stepDay(direction) {
-  const days = [...new Set(state.documents.map((doc) => doc.date).filter(Boolean))].sort();
+function stepDay(direction: number) {
+  const days = [...new Set(state.documents.flatMap(doc => doc.date ? [doc.date] : []))].sort();
   const from = (state.view === "document" && state.documents.find((doc) => doc.path === state.selectedPath)?.date) || localTodayKey();
   const date = direction < 0 ? days.filter((day) => day < from).at(-1) : days.find((day) => day > from);
   if (!date) return showNotice(direction < 0 ? "No earlier day." : "No later day.");
@@ -4701,7 +4801,7 @@ function stepDay(direction) {
   selectDocument((docs.find((doc) => doc.kind === "Plan") || docs[0]).path);
 }
 
-function jumpSection(direction) {
+function jumpSection(direction: number) {
   const links = [...elements.chunkNav.querySelectorAll<HTMLElement>(".chunk-jump")];
   if (!links.length || elements.chunkNav.hidden) return;
   const current = links.findIndex(link => link.dataset.chunkId === state.activeChunkId);
@@ -4710,7 +4810,7 @@ function jumpSection(direction) {
 
 const dialogReturnFocus = new WeakMap();
 // `stack` opens over whatever dialog is already open (⌘K over the PR overview) instead of refusing.
-function openViewerDialog(dialog, { stack = false } = {}) {
+function openViewerDialog(dialog: HTMLDialogElement, { stack = false } = {}) {
   if (!stack && document.querySelector("dialog[open]") && !dialog.open) return false;
   if (state.openComposer && !requestComposerClose()) return false;
   if (statusMenu.matches(":popover-open")) statusMenu.hidePopover();
@@ -4733,8 +4833,9 @@ const KEY_GLYPHS = new Set(["↑", "↓", "←", "→", "⌘", "⌥", "⇧", "�
 const shortcutMac = /Mac|iP(hone|ad)/.test(globalThis.navigator?.platform || "");
 
 // Only this platform's modifier (⌘K on a Mac, Ctrl+K elsewhere); rows that share a `row` (J and K) merge into one.
-function shortcutRows(entries, group?: string) {
-  const rows = [];
+type GuideRow = import("./shortcuts.ts").Shortcut & { group?: string; run?: (() => void) | null };
+function shortcutRows(entries: GuideRow[], group?: string) {
+  const rows: GuideRow[] = [];
   for (const shortcut of entries) {
     const keys = shortcut.keys.filter((key) => shortcutMac ? !key.startsWith("Ctrl+") : !key.startsWith("⌘"));
     const same = shortcut.row && rows.find((row) => row.row === shortcut.row);
@@ -4761,87 +4862,88 @@ function shortcutContexts() {
     ],
   };
 }
-function shortcutMatches(row, query) {
+function shortcutMatches(row: GuideRow, query: string) {
   if (!query) return true;
   if (query.length === 1) return row.keys.some((key) => key.toLowerCase() === query || key.toLowerCase().endsWith(query) && /^[⌘⌥⇧⌃]/.test(key));
   return [row.label, row.hint, row.group, ...row.keys].some((text) => text?.toLowerCase().includes(query));
 }
-const keycap = (key) => `<kbd>${escapeHtml(key)}</kbd>`; // keycaps.js sizes the glyphs
-function markMatch(text, query) {
+const keycap = (key: string) => `<kbd>${escapeHtml(key)}</kbd>`; // keycaps.js sizes the glyphs
+function markMatch(text: string, query: string) {
   if (!text) return "";
   const at = query.length > 1 ? text.toLowerCase().indexOf(query) : -1;
   return at < 0 ? escapeHtml(text) : `${escapeHtml(text.slice(0, at))}<mark>${escapeHtml(text.slice(at, at + query.length))}</mark>${escapeHtml(text.slice(at + query.length))}`;
 }
 // App-wide rows a click can run, so the guide doubles as a menu for someone who doesn't know the key yet.
-const GUIDE_RUNS = { history: () => openHistoryMenu(), favorite: () => toggleFavorite() };
-const guideRun = (row) => row.id !== "guide" && (row.run || GUIDE_RUNS[row.id]);
-function shortcutGroupsHtml(rows, query, empty, runnable = false) {
+const GUIDE_RUNS: Record<string, () => void> = { history: () => openHistoryMenu(), favorite: () => toggleFavorite() };
+const guideRun = (row: GuideRow) => row.id && row.id !== "guide" ? row.run || GUIDE_RUNS[row.id] : undefined;
+function shortcutGroupsHtml(rows: GuideRow[], query: string, empty: string, runnable = false) {
   const shown = rows.filter((row) => shortcutMatches(row, query));
   if (!shown.length) return `<p class="shortcut-empty">${escapeHtml(empty)}</p>`;
-  const groups = [...new Set<string>(shown.map((row) => row.group))];
-  return groups.map((group) => `<section class="shortcut-group">${groups.length > 1 || group !== rows[0]?.group ? `<h4>${escapeHtml(group)}</h4>` : ""}${shown.filter((row) => row.group === group).map((row) => { const run = runnable && guideRun(row); const tag = run ? "button" : "div"; return `<${tag}${run ? ` type="button" data-shortcut-run="${escapeHtml(row.id)}"` : ""} class="shortcut-row${run ? " is-run" : ""}"><span class="shortcut-keys">${row.keys.map(keycap).join("")}</span><span class="shortcut-label">${markMatch(row.label, query)}${row.hint ? `<small>${markMatch(row.hint, query)}</small>` : ""}</span></${tag}>`; }).join("")}</section>`).join("");
+  const groups = [...new Set(shown.map((row) => row.group))];
+  return groups.map((group) => `<section class="shortcut-group">${groups.length > 1 || group !== rows[0]?.group ? `<h4>${escapeHtml(group)}</h4>` : ""}${shown.filter((row) => row.group === group).map((row) => { const run = runnable && guideRun(row); const tag = run ? "button" : "div"; return `<${tag}${run ? ` type="button" data-shortcut-run="${escapeHtml(row.id)}"` : ""} class="shortcut-row${run ? " is-run" : ""}"><span class="shortcut-keys">${row.keys.map(keycap).join("")}</span><span class="shortcut-label">${markMatch(row.label || "", query)}${row.hint ? `<small>${markMatch(row.hint, query)}</small>` : ""}</span></${tag}>`; }).join("")}</section>`).join("");
 }
 // `open` names the overview the guide was summoned from, when focus can't tell (the image viewer leaves it on <body>).
 function openShortcutGuide(context = "", open = "") {
   const overlay = open.replace(/^overlay:/, "") || overlayFor(document.activeElement);
-  const known = (id) => shortcutContexts().contexts.some((entry) => entry.id === id);
+  const known = (id: string) => shortcutContexts().contexts.some((entry) => entry.id === id);
   const fromView = PAGE_SHORTCUTS[state.view] ? `page:${state.view}` : "page:document";
   const here = overlay ? `overlay:${overlay}` : fromView; // what the "open" mark names
   // It opens on the app-wide keys, except over an overview, where only the overview's own keys (and ? H ⌘K ⌘D) work.
   shortcutContext = known(context) ? context : here.startsWith("overlay:") ? here : "app";
   shortcutQuery = "";
-  const list = document.querySelector("#shortcut-list");
+  const list = required("#shortcut-list");
   const { contexts } = shortcutContexts();
   const sections = [...new Set(contexts.map((entry) => entry.section))];
   list.innerHTML = `<nav class="shortcut-rail" aria-label="Where the keys work">${sections.map((section) => `${section ? `<h3>${escapeHtml(section)}</h3>` : ""}${contexts.filter((entry) => entry.section === section).map((entry) => `<button type="button" class="shortcut-context" data-shortcut-context="${escapeHtml(entry.id)}"><span class="shortcut-context-title">${escapeHtml(entry.title)}</span>${entry.id === here ? `<span class="shortcut-here">open</span>` : ""}<span class="shortcut-count"></span></button>`).join("")}`).join("")}</nav><section class="shortcut-pane" data-shortcut-pane="context"></section>`;
-  elements.shortcutsDialog.querySelector<HTMLInputElement>("[data-shortcut-filter]").value = "";
+  required<HTMLInputElement>("[data-shortcut-filter]", elements.shortcutsDialog).value = "";
   renderShortcutGuide();
   if (!elements.shortcutsDialog.open) openViewerDialog(elements.shortcutsDialog, { stack: true }); // over an open overview too
-  elements.shortcutsDialog.querySelector<HTMLInputElement>("[data-shortcut-filter]").focus();
+  required<HTMLInputElement>("[data-shortcut-filter]", elements.shortcutsDialog).focus();
   list.querySelector(".shortcut-context[aria-current]")?.scrollIntoView({ block: "nearest" });
 }
 function renderShortcutGuide() {
-  const list = document.querySelector("#shortcut-list");
+  const list = required("#shortcut-list");
   const query = shortcutQuery.trim().toLowerCase();
   const { contexts } = shortcutContexts();
   for (const button of list.querySelectorAll<HTMLElement>("[data-shortcut-context]")) {
     const entry = contexts.find((candidate) => candidate.id === button.dataset.shortcutContext);
+    if (!entry) continue;
     const count = entry.rows.filter((row) => shortcutMatches(row, query)).length;
     button.toggleAttribute("aria-current", entry.id === shortcutContext);
     button.classList.toggle("is-empty", !count);
-    button.querySelector(".shortcut-count").textContent = String(count || "–");
+    required(".shortcut-count", button).textContent = String(count || "–");
   }
   const current = contexts.find((entry) => entry.id === shortcutContext) || contexts[0];
   const here = list.querySelector(`[data-shortcut-context="${CSS.escape(current.id)}"] .shortcut-here`);
-  list.querySelector('[data-shortcut-pane="context"]').innerHTML = `<header class="shortcut-pane-head"><h3>${escapeHtml(current.title)}</h3><span>${current.id === "app" ? "on every page; click a row to run it" : here ? "open now" : current.section === "Overviews" ? "inside the overview" : "on that page"}</span></header><div class="shortcut-columns">${shortcutGroupsHtml(current.rows, query, query ? "No keys here match." : "No keys of its own.", current.id === "app")}</div>`;
+  required('[data-shortcut-pane="context"]', list).innerHTML = `<header class="shortcut-pane-head"><h3>${escapeHtml(current.title)}</h3><span>${current.id === "app" ? "on every page; click a row to run it" : here ? "open now" : current.section === "Overviews" ? "inside the overview" : "on that page"}</span></header><div class="shortcut-columns">${shortcutGroupsHtml(current.rows, query, query ? "No keys here match." : "No keys of its own.", current.id === "app")}</div>`;
   for (const pane of list.querySelectorAll(".shortcut-pane")) pane.scrollTop = 0;
   setOverlayParams({ keys: current.id });
 }
 elements.shortcutsDialog.addEventListener("close", () => setOverlayParams({ keys: "" }));
-function stepShortcutContext(step) {
+function stepShortcutContext(step: number) {
   const buttons = [...document.querySelectorAll<HTMLElement>("#shortcut-list [data-shortcut-context]")].filter((button) => !button.classList.contains("is-empty") || button.hasAttribute("aria-current"));
   const at = buttons.findIndex((button) => button.hasAttribute("aria-current"));
   const next = buttons[Math.max(0, Math.min(buttons.length - 1, at + step))];
-  if (!next) return;
+  if (!next?.dataset.shortcutContext) return;
   shortcutContext = next.dataset.shortcutContext;
   renderShortcutGuide();
   next.scrollIntoView({ block: "nearest" });
 }
-document.querySelector("#shortcut-list").addEventListener("click", (event) => {
+required("#shortcut-list").addEventListener("click", (event) => {
   const runRow = closest(event, "[data-shortcut-run]");
   if (runRow) {
     const row = shortcutContexts().contexts[0].rows.find((candidate) => candidate.id === runRow.dataset.shortcutRun);
     elements.shortcutsDialog.close();
-    guideRun(row)?.();
+    if (row) guideRun(row)?.();
     return;
   }
   const option = closest(event, "[data-shortcut-context]");
-  if (!option) return;
+  if (!option?.dataset.shortcutContext) return;
   shortcutContext = option.dataset.shortcutContext;
   renderShortcutGuide();
-  elements.shortcutsDialog.querySelector<HTMLInputElement>("[data-shortcut-filter]").focus({ preventScroll: true }); // typing keeps filtering
+  required<HTMLInputElement>("[data-shortcut-filter]", elements.shortcutsDialog).focus({ preventScroll: true }); // typing keeps filtering
 });
-elements.shortcutsDialog.querySelector<HTMLInputElement>("[data-shortcut-filter]").addEventListener("input", (event) => {
+required<HTMLInputElement>("[data-shortcut-filter]", elements.shortcutsDialog).addEventListener("input", (event) => {
   if (!(event.target instanceof HTMLInputElement)) return;
   shortcutQuery = event.target.value;
   // Switch to the first context with a match when the picked one has none, so a search always shows something.
@@ -4856,12 +4958,18 @@ elements.shortcutsDialog.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && filter?.value) { event.preventDefault(); event.stopPropagation(); filter.value = ""; filter.dispatchEvent(new Event("input")); return; }
   if ((event.key === "ArrowDown" || event.key === "ArrowUp") && !event.metaKey && !event.altKey) { event.preventDefault(); stepShortcutContext(event.key === "ArrowDown" ? 1 : -1); return; }
   // Letters typed anywhere in the guide go to the filter.
-  if (!filter && event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey) { const input = elements.shortcutsDialog.querySelector<HTMLInputElement>("[data-shortcut-filter]"); input.focus(); }
+  if (!filter && event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey) { const input = required<HTMLInputElement>("[data-shortcut-filter]", elements.shortcutsDialog); input.focus(); }
 }, true);
 
-let searchMatches = [];
+type IndexedPr = NonNullable<ReturnType<typeof cachedPrIndex>>["prs"][number];
+type IndexedIssue = import("./issue-model.ts").IssueRow;
+type WorkHit = { work: NonNullable<TaskSummary["work"]>[number]; doc: TaskDoc };
+type SearchMatch = WorkHit | { doc: DocumentSummary } | { pr: IndexedPr } | { issue: IndexedIssue }
+  | { plan: ReturnType<typeof searchPlans>[number] } | { page: typeof PAGES[number] };
+type RankedMatch = SearchMatch & { group: string; score: number };
+let searchMatches: SearchMatch[] = [];
 let searchIndex = 0;
-const SEARCH_ICONS = {
+const SEARCH_ICONS: Record<string, string> = {
   pr: "git-pull-request",
   task: "square-check",
   plan: "calendar",
@@ -4884,9 +4992,9 @@ const SEARCH_ICONS = {
   diagram: "workflow",
 };
 
-const searchIcon = (key) => key === "slack" ? brandMark("slack", "search-brand") : glyph(SEARCH_ICONS[key]);
+const searchIcon = (key: string) => key === "slack" ? brandMark("slack", "search-brand") : glyph(SEARCH_ICONS[key]);
 
-function searchIconKey(doc) {
+function searchIconKey(doc: DocumentSummary) {
   if (doc.kind === "Task") return "task";
   if (doc.kind === "Plan") return "plan";
   if (doc.kind === "Reference") return "reference";
@@ -4894,7 +5002,7 @@ function searchIconKey(doc) {
 }
 
 // A term that matched only fuzzily marks its runs of two or more characters.
-function highlightTerms(text, terms) {
+function highlightTerms(text: string, terms: string[]) {
   const lower = text.toLowerCase();
   terms = terms.flatMap((term) => lower.includes(term) || !termMatch(term, lower) ? [term] : fuzzyChunks(term, lower).chunks.filter((chunk) => chunk.length > 1));
   if (!terms.length) return escapeHtml(text);
@@ -4918,7 +5026,7 @@ type ResultRow = {
 const resultRow = ({ attrs = "", icon, tone = icon, title, detail, side, tag = "div", className = "", marker }: ResultRow) =>
   `<${tag} class="search-result ${className}" ${attrs}>${marker === undefined ? "" : `<span class="result-marker" aria-hidden="true">${marker}</span>`}<span class="search-icon is-${tone}">${searchIcon(icon)}</span><strong>${title}</strong><small>${detail}</small><span class="search-kind">${side}</span></${tag}>`;
 
-function docResult(doc, terms) {
+function docResult(doc: DocumentSummary, terms: string[]) {
   const icon = searchIconKey(doc);
   const detail = doc.task
     ? `<code>${highlightTerms(doc.task.id, terms)}</code> · ${escapeHtml(TASK_STATUS_LABELS[doc.task.status] || doc.task.status)}${doc.task.summary ? ` · ${highlightTerms(doc.task.summary, terms)}` : ""}`
@@ -4927,57 +5035,52 @@ function docResult(doc, terms) {
   return { icon, title: highlightTerms(doc.title, terms), detail, side: escapeHtml(kind) };
 }
 
-const searchAttrs = (index) => `id="search-result-${index}" role="option" aria-selected="false" data-search-index="${index}"`;
-const renderSearchResult = (doc, index, terms) => resultRow({ ...docResult(doc, terms), attrs: searchAttrs(index) });
+const searchAttrs = (index: number) => `id="search-result-${index}" role="option" aria-selected="false" data-search-index="${index}"`;
 
-const PR_STATES = { OPEN: "Open", MERGED: "Merged", CLOSED: "Closed" };
-const PR_REVIEW = { APPROVED: "Approved", CHANGES_REQUESTED: "Changes requested" };
-const CI_TEXT = { FAILURE: "checks failing", ERROR: "checks errored", PENDING: "checks running" };
-function prResult(pr, terms) {
-  const state = pr.requestedOfMe ? "Your review" : PR_REVIEW[pr.reviewDecision] || (pr.draft ? "Draft" : PR_STATES[pr.state] || "PR");
+const PR_STATES: Record<string, string> = { OPEN: "Open", MERGED: "Merged", CLOSED: "Closed" };
+const PR_REVIEW: Record<string, string> = { APPROVED: "Approved", CHANGES_REQUESTED: "Changes requested" };
+const CI_TEXT: Record<string, string> = { FAILURE: "checks failing", ERROR: "checks errored", PENDING: "checks running" };
+function prResult(pr: Pick<IndexedPr, "slug" | "number"> & Partial<IndexedPr>, terms: string[]) {
+  const state = pr.requestedOfMe ? "Your review" : PR_REVIEW[pr.reviewDecision || ""] || (pr.draft ? "Draft" : PR_STATES[pr.state || ""] || "PR");
   // Short facts first and the branch (often long) last, so the ellipsis only ever eats the branch.
-  const ci = CI_TEXT[pr.ci] ? `<span class="search-ci-${pr.ci === "PENDING" ? "pending" : "fail"}">${CI_TEXT[pr.ci]}</span>` : "";
+  const ci = CI_TEXT[pr.ci || ""] ? `<span class="search-ci-${pr.ci === "PENDING" ? "pending" : "fail"}">${CI_TEXT[pr.ci || ""]}</span>` : "";
   const detail = [highlightTerms(pr.slug.split("/")[1], terms), pr.author && highlightTerms(pr.author, terms), pr.updatedAt && `${ago(pr.updatedAt)} ago`, ci, pr.branch && highlightTerms(pr.branch, terms)].filter(Boolean).join(" · ");
   const tone = pr.draft ? "draft" : String(pr.state || "").toLowerCase(); // unknown state (not in the index) stays neutral
   return { icon: "pr", tone: `pr is-${escapeHtml(tone)}`, title: `<span class="search-pr-number">${highlightTerms(`#${pr.number}`, terms)}</span> ${highlightTerms(pr.title || "", terms)}`, detail, side: escapeHtml(state) };
 }
-const renderPrResult = ({ pr }, index, terms) => resultRow({ ...prResult(pr, terms), attrs: searchAttrs(index) });
 
-function issueResult(issue, terms) {
+function issueResult(issue: IndexedIssue, terms: string[]) {
   const detail = [issue.type, issue.assignee?.name || "Unassigned", issue.updated && `${ago(issue.updated)} ago`].filter(Boolean).map((part) => highlightTerms(part, terms)).join(" · ");
   const label = issue.type === "Project" ? "Project" : issue.label || issue.key;
-  return { icon: "issue", tone: `issue is-${escapeHtml(issue.category)}`, title: `<span class="search-pr-number">${highlightTerms(label, terms)}</span> ${highlightTerms(issue.summary, terms)}`, detail: `${{ linear: "Linear · ", github: "GitHub · " }[issue.source] || ""}${detail}`, side: escapeHtml(issue.status) };
+  return { icon: "issue", tone: `issue is-${escapeHtml(issue.category)}`, title: `<span class="search-pr-number">${highlightTerms(label, terms)}</span> ${highlightTerms(issue.summary, terms)}`, detail: `${issue.source === "linear" ? "Linear · " : issue.source === "github" ? "GitHub · " : ""}${detail}`, side: escapeHtml(issue.status) };
 }
-const renderIssueResult = ({ issue }, index, terms) => resultRow({ ...issueResult(issue, terms), attrs: searchAttrs(index) });
 
-const planResult = (item, terms) => ({
+const planResult = (item: ReturnType<typeof searchPlans>[number], terms: string[]) => ({
   icon: "initiative", tone: `initiative is-${escapeHtml(item.status)}`, title: highlightTerms(item.title, terms),
   detail: [item.repo.split("/").pop(), item.phase, item.edited && `${ago(item.edited)} ago`, item.summary].filter(Boolean).map((part) => highlightTerms(String(part), terms)).join(" · "),
   side: item.source === "pr" ? "Proposed" : escapeHtml(item.status[0].toUpperCase() + item.status.slice(1)),
 });
-const renderPlanResult = ({ plan }, index, terms) => resultRow({ ...planResult(plan, terms), attrs: searchAttrs(index) });
-const workResult = ({ work, doc }, terms) => ({
+const workResult = ({ work, doc }: WorkHit, terms: string[]) => ({
   icon: "list", tone: `work is-${escapeHtml(work.status)}`,
   title: `<span class="search-pr-number">${highlightTerms(work.id, terms)}</span> ${highlightTerms(work.title, terms)}`,
   detail: `<code>${escapeHtml(doc.task.id)}</code> · ${escapeHtml(doc.task.title)}`, side: escapeHtml(work.status[0].toUpperCase() + work.status.slice(1)),
 });
-const renderWorkResult = (hit, index, terms) => resultRow({ ...workResult(hit, terms), attrs: searchAttrs(index) });
 
 // A key (`OPS-12`, or a bare number matching the end of one), an old key it was imported from, or words from the title.
-function searchIssues(query, terms) {
+function searchIssues(query: string, terms: string[]) {
   const data = cachedIssues();
   if (!data?.enabled) return [];
   const upper = query.toUpperCase().replace(/^#/, "");
-  const alias = data.aliases[upper];
-  return data.issues.filter((issue) => !issue.bot && !issue.mirrorOf).map((issue) => {
+  const alias = data.aliases?.[upper];
+  return (data.issues || []).filter((issue) => !issue.bot && !issue.mirrorOf).map((issue) => {
     const shown = issue.label || issue.key;
     const match = shown === upper || issue.key === alias ? 100 : /^\d+$/.test(upper) && shown.endsWith(`-${upper}`) ? 50 : textScore(terms, issue.summary, "", shown);
     return match && { issue, score: match + contextScore({ live: issue.category === "indeterminate", done: issue.category === "done", updated: issue.updated, mine: Boolean(data.me) && issue.assignee?.email === data.me }) };
-  }).filter(Boolean);
+  }).filter(item => item !== 0);
 }
 
 // Every top-level page and Code tab, so ⌘K jumps straight to e.g. Pull requests.
-const codePageIcon = (tab) => !Object.hasOwn(CODE_TABS, tab) || tab === "prs" ? "pr" : tab;
+const codePageIcon = (tab: string) => !Object.hasOwn(CODE_TABS, tab) || tab === "prs" ? "pr" : tab;
 const PAGES: { title: string; detail: string; icon: string; issues?: boolean; slack?: boolean; run: () => void }[] = [
   { title: "Today", detail: "Today’s plan", icon: "plan", run: goToToday },
   { title: "Tasks", detail: "All tasks", icon: "task", run: () => showTasks() },
@@ -4994,14 +5097,13 @@ const PAGES: { title: string; detail: string; icon: string; issues?: boolean; sl
   ...Object.entries(ISSUE_TABS).map(([tab, title]) => ({ title: tab === "all" ? "Issues" : `${title} issues`, detail: `Issues · ${title}`, icon: "issue", issues: true, run: () => showPage("issues", { tab: tab === "all" ? "" : tab }) })),
   { title: "Slack", detail: "Slack threads the planning documents link", icon: "slack", slack: true, run: () => showPage("slack") },
 ];
-const searchPages = (query) => { const terms = query.toLowerCase().split(/\s+/).filter(Boolean); return PAGES.filter((page) => (!page.issues || issuesOn()) && (!page.slack || config().slack.codex?.length) && terms.every((term) => termMatch(term, `${page.title} ${page.detail}`.toLowerCase()))).map((page) => ({ page })); };
-const renderPageResult = ({ page }, index) => resultRow({ icon: page.icon, title: escapeHtml(page.title), detail: escapeHtml(page.detail), side: "Page", attrs: searchAttrs(index) });
+const searchPages = (query: string) => { const terms = query.toLowerCase().split(/\s+/).filter(Boolean); return PAGES.filter((page) => (!page.issues || issuesOn()) && (!page.slack || config().slack.codex?.length) && terms.every((term) => termMatch(term, `${page.title} ${page.detail}`.toLowerCase()))).map((page) => ({ page })); };
 
 const EXACT_ID = 1000;
 const LIVE_TASK = new Set(["open", "active"]);
 const SETTLED_TASK = new Set(["completed", "deferred"]);
 // Every source scored on one scale (textScore + contextScore), so a recent open task outranks an old closed issue.
-function rankedMatches(query, prs, me) {
+function rankedMatches(query: string, prs: IndexedPr[], me?: string): RankedMatch[] {
   const terms = query.toLowerCase().replace(/^#/, "").split(/\s+/).filter(Boolean);
   const numeric = /^(?:[a-z][\w.-]*\s*)?#?\d+$/i.test(query);
   // A bare number (`0138`, `#2270`, `task-0138`) is nearly always an ID to open: the task, PR or issue key it names
@@ -5016,11 +5118,11 @@ function rankedMatches(query, prs, me) {
     const context = task ? contextScore({ live: LIVE_TASK.has(task.status), done: SETTLED_TASK.has(task.status), updated: task.updated, mine: true }) : contextScore({ updated: doc.date });
     return { doc, group: task ? "Tasks" : "Documents", score: text + context + (task && task.id === exactTask ? EXACT_ID : 0) };
   });
-  const work = state.documents.flatMap((doc) => (doc.task?.work || []).map((work) => {
+  const work = state.documents.filter(hasTask).flatMap((doc) => (doc.task.work || []).map((work) => {
     const text = textScore(terms, work.title, "", work.id);
     const done = SETTLED_TASK.has(work.status) || SETTLED_TASK.has(doc.task.status);
     return text && { work, doc, group: "Work items", score: text + contextScore({ live: !done && LIVE_TASK.has(work.status), done, updated: doc.task.updated, mine: true }) };
-  })).filter(Boolean);
+  })).filter(item => item !== 0);
   return [
     ...searchPages(query).map((item) => ({ ...item, group: "Pages", score: textScore(terms, item.page.title, item.page.detail) })),
     ...docs, ...work,
@@ -5033,28 +5135,36 @@ function rankedMatches(query, prs, me) {
   ].sort((a, b) => b.score - a.score);
 }
 
-const GROUP_CAPS = { "Work items": 8, Issues: 8, "Pull requests": 6, Initiatives: 6 };
+const GROUP_CAPS: Record<string, number> = { "Work items": 8, Issues: 8, "Pull requests": 6, Initiatives: 6 };
 // With no query, PRs waiting on you lead. A query puts the best eight matches of any kind on top, then the rest by kind,
 // kinds ordered by their best remaining match.
-function searchGroups(query) {
+function searchGroups(query: string): [string, SearchMatch[]][] {
   const index = cachedPrIndex();
   const prs = index?.prs || [];
   if (query) {
     const ranked = rankedMatches(query, prs, index?.me);
-    const groups = new Map();
+    const groups = new Map<string, SearchMatch[]>();
     for (const item of ranked.slice(8)) {
-      const list = groups.get(item.group) || groups.set(item.group, []).get(item.group);
+      const list = groups.get(item.group) || [];
+      groups.set(item.group, list);
       if (list.length < (GROUP_CAPS[item.group] || Infinity)) list.push(item);
     }
     return [["Top results", ranked.slice(0, 8)], ...groups];
   }
   const open = prs.filter((pr) => pr.state === "OPEN").sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
-  const wrap = (list) => list.map((pr) => ({ pr }));
+  const wrap = (list: IndexedPr[]) => list.map((pr) => ({ pr }));
   return [["Needs your review", wrap(open.filter(waitsOnMyReview).slice(0, 5))], ["Your open PRs", wrap(open.filter((pr) => pr.author === index?.me && !pr.requestedOfMe).slice(0, 5))], ["Pages", searchPages("")], ["Documents", state.documents.map((doc) => ({ doc }))]];
 }
 
-const renderMatch = (item, index, terms) => item.pr ? renderPrResult(item, index, terms) : item.issue ? renderIssueResult(item, index, terms) : item.plan ? renderPlanResult(item, index, terms)
-  : item.page ? renderPageResult(item, index) : item.work ? renderWorkResult(item, index, terms) : renderSearchResult(item.doc, index, terms);
+function renderMatch(item: SearchMatch, index: number, terms: string[]) {
+  const row = "pr" in item ? prResult(item.pr, terms)
+    : "issue" in item ? issueResult(item.issue, terms)
+    : "plan" in item ? planResult(item.plan, terms)
+    : "page" in item ? { icon: item.page.icon, title: escapeHtml(item.page.title), detail: escapeHtml(item.page.detail), side: "Page" }
+    : "work" in item ? workResult(item, terms)
+    : docResult(item.doc, terms);
+  return resultRow({ ...row, attrs: searchAttrs(index) });
+}
 
 function renderSearchResults() {
   const query = elements.searchInput.value.trim();
@@ -5062,7 +5172,7 @@ function renderSearchResults() {
   const groups = searchGroups(query).filter(([, items]) => items.length);
   searchMatches = groups.flatMap(([, items]) => items);
   searchIndex = 0;
-  const count = (key, one, many) => { const n = searchMatches.filter((item) => item[key]).length; return n ? `${n} ${n === 1 ? one : many}` : ""; };
+  const count = (key: string, one: string, many: string) => { const n = searchMatches.filter((item) => key in item).length; return n ? `${n} ${n === 1 ? one : many}` : ""; };
   elements.searchStatus.textContent = [count("work", "work item", "work items"), count("issue", "issue", "issues"), count("pr", "PR", "PRs"), count("plan", "initiative", "initiatives"), count("doc", "document", "documents")].filter(Boolean).join(" · ");
   let position = 0;
   searchQueue = groups.flatMap(([label, items]) => [{ label }, ...items.map((item) => ({ item, index: position++ }))]);
@@ -5081,14 +5191,15 @@ function renderSearchResults() {
 // Moving the selection to a row not drawn yet draws the rest first.
 const FIRST_SEARCH_ROWS = 40;
 const SEARCH_ROWS_PER_CHUNK = 150;
-let searchQueue = [];
-let searchTerms = [];
+let searchQueue: ({ label: string } | { item: SearchMatch; index: number })[] = [];
+let searchTerms: string[] = [];
 let searchRenderTimer = 0;
-function appendSearchRows(limit) {
+function appendSearchRows(limit: number) {
   let html = "", rows = 0;
   while (searchQueue.length && rows < limit) {
     const entry = searchQueue.shift();
-    if (entry.label) html += `<div class="search-section" role="presentation">${entry.label}</div>`;
+    if (!entry) break;
+    if ("label" in entry) html += `<div class="search-section" role="presentation">${entry.label}</div>`;
     else { html += renderMatch(entry.item, entry.index, searchTerms); rows++; }
   }
   if (html) elements.searchResults.insertAdjacentHTML("beforeend", html);
@@ -5116,8 +5227,8 @@ function syncSearchSelection() {
     // The first row of a group scrolls its label into view too.
     (searchIndex && row?.previousElementSibling?.matches(".search-section") ? row.previousElementSibling : row)?.scrollIntoView({ block: "nearest" });
   } else elements.searchInput.removeAttribute("aria-activedescendant");
-  const pr = searchMatches[searchIndex]?.pr;
-  if (pr) prefetchPr(pr.slug, pr.number); // the overview opens from the server cache by the time Enter is pressed
+  const match = searchMatches[searchIndex];
+  if (match && "pr" in match) prefetchPr(match.pr.slug, match.pr.number); // the overview opens from the server cache by the time Enter is pressed
 }
 
 function openSearch() {
@@ -5130,17 +5241,20 @@ function openSearch() {
   if (!cachedPlans()) loadPlans().then(() => { if (elements.searchDialog.open && searchIndex === 0) renderSearchResults(); }, () => {});
 }
 
-function openSearchResult(index, external = false) {
+function openSearchResult(index: number, external = false) {
   const doc = searchMatches[index];
   if (!doc) return;
-  if (doc.pr && external) return window.open(doc.pr.url, "_blank", "noreferrer");
-  if (doc.issue && external) return window.open(doc.issue.url || `https://${cachedIssues().site}/browse/${doc.issue.key}`, "_blank", "noreferrer");
+  if ("pr" in doc && external) return window.open(doc.pr.url, "_blank", "noreferrer");
+  if ("issue" in doc && external) {
+    const site = cachedIssues()?.site;
+    if (doc.issue.url || site) return window.open(doc.issue.url || `https://${site}/browse/${doc.issue.key}`, "_blank", "noreferrer");
+  }
   elements.searchDialog.close();
-  if (doc.page) { closeOverview(); doc.page.run(); }
-  else if (doc.pr) openPrOverlay(doc.pr.slug, doc.pr.number);
-  else if (doc.issue) openIssue(doc.issue.key);
-  else if (doc.plan) openPlan(doc.plan.id);
-  else if (doc.work) { closeOverview(); selectDocument(doc.doc.path).then(() => openWorkItem(doc.work.id)); }
+  if ("page" in doc) { closeOverview(); doc.page.run(); }
+  else if ("pr" in doc) openPrOverlay(doc.pr.slug, doc.pr.number);
+  else if ("issue" in doc) openIssue(doc.issue.key);
+  else if ("plan" in doc) openPlan(doc.plan.id);
+  else if ("work" in doc) { closeOverview(); selectDocument(doc.doc.path).then(() => openWorkItem(doc.work.id)); }
   else { closeOverview(); selectDocument(doc.doc.path); }
 }
 
@@ -5163,46 +5277,49 @@ elements.searchResults.addEventListener("mousemove", event => {
   for (const option of elements.searchResults.querySelectorAll('[aria-selected="true"]')) option.setAttribute("aria-selected", "false");
   result.setAttribute("aria-selected", "true");
   elements.searchInput.setAttribute("aria-activedescendant", result.id);
-  const pr = searchMatches[searchIndex]?.pr;
-  if (pr) prefetchPr(pr.slug, pr.number);
+  const match = searchMatches[searchIndex];
+  if (match && "pr" in match) prefetchPr(match.pr.slug, match.pr.number);
 });
 elements.searchResults.addEventListener("click", event => {
   const result = closest(event, "[data-search-index]");
   if (result) openSearchResult(Number(result.dataset.searchIndex), event.metaKey || event.ctrlKey);
 });
 // Tables copy as their Markdown source, as an HTML table (what copying the selection would give), or as CSV/TSV of the visible text.
-const tableCellText = (cell) => {
+const tableCellText = (cell: HTMLTableCellElement) => {
   const clone = cell.cloneNode(true);
+  if (!(clone instanceof HTMLTableCellElement)) throw new Error("Expected a table cell");
   for (const hidden of clone.querySelectorAll(".sr-only, [aria-hidden='true']")) hidden.remove();
   return clone.textContent.replaceAll("\u2060", "").replace(/\s+/g, " ").trim();
 };
 // Only the rows showing, in their current order: the expanded table's sorting and filtering carry into copies and downloads.
-const tableRows = (table) => [...table.rows].filter((row) => !row.hidden && !row.closest("[data-table-ui]")).map((row) => [...row.cells].map(tableCellText));
+const tableRows = (table: HTMLTableElement) => [...table.rows].filter((row) => !row.hidden && !row.closest("[data-table-ui]")).map((row) => [...row.cells].map(tableCellText));
 // Downloads are named for the heading the table sits under, falling back to the page title.
 // The overlay's title: the heading over the table, or the document's title for the untitled overview section.
-function tableTitle(wrapper) {
+function tableTitle(wrapper: Element) {
   const card = wrapper.closest(".chunk-card");
   const before = [...(card?.querySelectorAll(".chunk-heading h2, h3, h4, h5") || [])].filter((h) => h.compareDocumentPosition(wrapper) & Node.DOCUMENT_POSITION_FOLLOWING);
   const heading = before.pop()?.textContent.trim();
   const overview = before.length === 0 && card === elements.chunks.querySelector(".chunk-card") && heading === "Overview";
   return heading && !overview ? heading : elements.title?.textContent.trim() || "Table";
 }
-function tableName(wrapper) {
+function tableName(wrapper: Element) {
   const heading = [...document.querySelectorAll("main h1, main h2, main h3, main h4, main h5")].filter((h) => h.compareDocumentPosition(wrapper) & Node.DOCUMENT_POSITION_FOLLOWING).pop();
   return (heading?.textContent || document.title).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "table";
 }
-function downloadTable(button) {
-  const host = button.closest("[data-table-source]");
-  const csv = new Blob([`\ufeff${delimitedTable(tableRows(host.querySelector("table")), ",")}\n`], { type: "text/csv" });
+function downloadTable(button: HTMLElement) {
+  const host = button.closest<HTMLElement>("[data-table-source]");
+  if (!host) return;
+  const csv = new Blob([`\ufeff${delimitedTable(tableRows(required<HTMLTableElement>("table", host)), ",")}\n`], { type: "text/csv" });
   const link = Object.assign(document.createElement("a"), { href: URL.createObjectURL(csv), download: `${host.dataset.tableName || tableName(host)}.csv` });
   link.click();
   setTimeout(() => URL.revokeObjectURL(link.href), 1000);
 }
 // Copy only visible cell content and absolute links. Drop document controls and page styles.
 function clipboardHtml(table: HTMLTableElement) {
-  const clone = table.cloneNode(true) as HTMLTableElement;
+  const clone = table.cloneNode(true);
+  if (!(clone instanceof HTMLTableElement)) throw new Error("Expected a table");
   for (const hidden of clone.querySelectorAll(".sr-only, [aria-hidden='true'], [data-table-ui], tr[hidden]")) hidden.remove();
-  for (const sort of clone.querySelectorAll(".table-sort")) sort.replaceWith(...sort.firstElementChild.childNodes);
+  for (const sort of clone.querySelectorAll(".table-sort")) if (sort.firstElementChild) sort.replaceWith(...sort.firstElementChild.childNodes);
   for (const link of clone.querySelectorAll<HTMLAnchorElement>("a[href]")) link.setAttribute("href", link.href);
   for (const element of [clone, ...clone.querySelectorAll("*")]) {
     for (const name of element.getAttributeNames()) if (name !== "href") element.removeAttribute(name);
@@ -5212,9 +5329,11 @@ function clipboardHtml(table: HTMLTableElement) {
   return `<meta charset="utf-8">${clone.outerHTML.replaceAll("\u2060", "")}`;
 }
 
-async function copyTable(button) {
-  const host = button.closest("[data-table-source]");
+async function copyTable(button: HTMLElement) {
+  const host = button.closest<HTMLElement>("[data-table-source]");
+  if (!host) return;
   const table = host.querySelector("table");
+  if (!table) return;
   const format = button.dataset.tableCopy;
   try {
     if (format === "html") {
@@ -5222,7 +5341,7 @@ async function copyTable(button) {
       const text = delimitedTable(tableRows(table), "\t");
       await navigator.clipboard.write([new ClipboardItem({ "text/html": new Blob([html], { type: "text/html" }), "text/plain": new Blob([text], { type: "text/plain" }) })]);
     } else {
-      await navigator.clipboard.writeText(format === "markdown" ? host.dataset.tableSource : delimitedTable(tableRows(table), format === "csv" ? "," : "\t"));
+      await navigator.clipboard.writeText(format === "markdown" ? host.dataset.tableSource ?? "" : delimitedTable(tableRows(table), format === "csv" ? "," : "\t"));
     }
     button.classList.remove("is-copied");
     void button.offsetWidth;
@@ -5233,14 +5352,17 @@ async function copyTable(button) {
 }
 // A table on the document page is `?table=N` (its place on the page) with `&table-size=` and, when Fill width is off, `&table-fill=0` (see table-size.js), so a
 // refresh, Back or a shared link reopens it as it was. Tables inside other overlays have no place to name.
-const pageTables = () => [...elements.chunks.querySelectorAll(".markdown-table")];
-function showTableViewer(wrapper, size = "", fill = null) {
+const pageTables = () => [...elements.chunks.querySelectorAll<HTMLElement>(".markdown-table")];
+function showTableViewer(wrapper: HTMLElement | null, size = "", fill: boolean | null = null) {
+  if (!wrapper) return;
   const dialog = elements.tableViewer;
   const place = pageTables().indexOf(wrapper) + 1;
   const table = wrapper.querySelector("table");
-  const tools = wrapper.querySelector(".table-tools").cloneNode(true);
+  const tools = wrapper.querySelector(".table-tools");
+  if (!table?.tHead || !tools) return;
   // The overlay sizes its own columns, so drop the widths table-fit.js set on the page's copy.
   const copy = table.cloneNode(true);
+  if (!(copy instanceof HTMLTableElement)) throw new Error("Expected a table");
   copy.querySelector(":scope > colgroup")?.remove();
   copy.removeAttribute("style");
   copy.removeAttribute("class");
@@ -5251,19 +5373,21 @@ function showTableViewer(wrapper, size = "", fill = null) {
   const columns = enhanceTable(dialog, tableCellText);
   const mode = validTableSize(size) ? size : savedTableSize();
   const filled = fill ?? savedTableFill();
-  const remember = (next) => { if (place) setOverlayParams({ table: String(place), "table-size": next.size, "table-fill": next.fill ? "" : "0" }); };
+  const remember = (next: { size: string; fill: boolean }) => { if (place) setOverlayParams({ table: String(place), "table-size": next.size, "table-fill": next.fill ? "" : "0" }); };
   sizeTableViewer(dialog, { size: mode, fill: filled, columns, onChange: remember });
   remember({ size: mode, fill: filled });
-  dialog.querySelector<HTMLElement>(".table-viewer-body").focus();
+  required(".table-viewer-body", dialog).focus();
 }
 elements.tableViewer.addEventListener("pointerover", onTipPointerOver);
 elements.tableViewer.addEventListener("close", hideTip);
 elements.tableViewer.addEventListener("close", () => setOverlayParams({ table: "", "table-size": "", "table-fill": "" }));
 // Code blocks copy and download their fenced source verbatim; the file extension follows the fence's language.
-const CODE_EXTENSIONS = { javascript: "js", typescript: "ts", python: "py", bash: "sh", shell: "sh", zsh: "sh", markdown: "md", text: "txt", yaml: "yml" };
-async function copyCode(button) {
+const CODE_EXTENSIONS: Record<string, string> = { javascript: "js", typescript: "ts", python: "py", bash: "sh", shell: "sh", zsh: "sh", markdown: "md", text: "txt", yaml: "yml" };
+async function copyCode(button: HTMLElement) {
   try {
-    await navigator.clipboard.writeText(button.closest("[data-code-source]").dataset.codeSource);
+    const source = button.closest<HTMLElement>("[data-code-source]")?.dataset.codeSource;
+    if (source === undefined) throw new Error("Missing code source");
+    await navigator.clipboard.writeText(source);
     button.classList.remove("is-copied");
     void button.offsetWidth;
     button.classList.add("is-copied");
@@ -5271,9 +5395,10 @@ async function copyCode(button) {
     showNotice("Could not copy the code.", true);
   }
 }
-function downloadCode(button) {
-  const host = button.closest("[data-code-source]");
-  const language = host.dataset.codeLanguage.toLowerCase();
+function downloadCode(button: HTMLElement) {
+  const host = button.closest<HTMLElement>("[data-code-source]");
+  if (host?.dataset.codeSource === undefined) return;
+  const language = host.dataset.codeLanguage?.toLowerCase() || "";
   const extension = CODE_EXTENSIONS[language] || (/^[a-z0-9]{1,8}$/.test(language) ? language : "txt");
   const file = new Blob([`${host.dataset.codeSource}\n`], { type: "text/plain" });
   const link = Object.assign(document.createElement("a"), { href: URL.createObjectURL(file), download: `${tableName(host).replace(/^table$/, "code")}.${extension}` });
@@ -5282,7 +5407,7 @@ function downloadCode(button) {
 }
 // A section copies as its own Markdown, under its heading unless it is the untitled overview, or as the prompt
 // Open in would draft, for pasting into a chat that is already open.
-async function copyChunk(button) {
+async function copyChunk(button: HTMLElement) {
   const chunk = state.document?.chunks.find((item) => item.id === button.dataset.chunkCopy);
   if (!chunk) return;
   try {
@@ -5302,7 +5427,7 @@ document.addEventListener("click", (event) => {
   const codeCopy = closest(event, "[data-code-copy]");
   if (codeCopy) return void copyCode(codeCopy);
   const treeSource = closest(event, "[data-tree-source]");
-  if (treeSource) return void treeSource.setAttribute("aria-pressed", String(treeSource.closest(".markdown-tree").classList.toggle("is-source")));
+  if (treeSource) return void treeSource.setAttribute("aria-pressed", String(treeSource.closest(".markdown-tree")?.classList.toggle("is-source")));
   const codeDownload = closest(event, "[data-code-download]");
   if (codeDownload) return downloadCode(codeDownload);
   const copy = closest(event, "[data-table-copy]");
@@ -5310,7 +5435,7 @@ document.addEventListener("click", (event) => {
   const download = closest(event, "[data-table-download]");
   if (download) return downloadTable(download);
   const expand = closest(event, "[data-table-expand]");
-  if (expand) return showTableViewer(expand.closest(".markdown-table"));
+  if (expand) return showTableViewer(expand.closest<HTMLElement>(".markdown-table"));
   // A link followed from the overlay lands on the page underneath; an image link opens the viewer above it instead.
   if (closest(event, ".table-viewer a[href]:not([data-image-link])")) elements.tableViewer.close();
 });
@@ -5362,7 +5487,7 @@ function dockKey(event: KeyboardEvent, key: string) {
   if (linkTab) { event.preventDefault(); linkTab.click(); return true; }
   // ↑ ↓ step through the rows of an open dock list.
   const rows = (key === "arrowdown" || key === "arrowup") && [...document.querySelectorAll<HTMLElement>(".doc-dock-panel:popover-open .dock-source-list:not([hidden]) .dock-link")];
-  if (rows?.length) {
+  if (rows && rows.length) {
     event.preventDefault();
     const at = rows.findIndex(item => item === document.activeElement);
     rows[at < 0 ? (key === "arrowdown" ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, at + (key === "arrowdown" ? 1 : -1)))].focus();
@@ -5384,7 +5509,7 @@ function globalShortcut(event: KeyboardEvent, key: string, modal: Element | null
     return true;
   }
   if (event.key === "?" && !command && !event.altKey && !elements.shortcutsDialog.open && !closest(event, editableField)) {
-    const overlay = overlayFor(event.target) || overlayFor(modal);
+    const overlay = overlayFor(event.target instanceof Element ? event.target : null) || overlayFor(modal);
     if (modal && !overlay) return true;
     event.preventDefault();
     openShortcutGuide("", overlay ? `overlay:${overlay}` : "");
@@ -5408,7 +5533,7 @@ document.addEventListener("keydown", (event) => {
   if (state.openComposer || document.querySelector(":popover-open:not(.code-tip):not(.tab-brief)")) return;
   if (pageClaim(state.view, key)) return; // the open page's own key (public/shortcuts.js); its handler acts on it
   const shortcut = shortcuts.find(shortcut => shortcut.run && shortcut.keys.some(binding => keyName(binding) === key));
-  if (shortcut) { event.preventDefault(); shortcut.run(); }
+  if (shortcut?.run) { event.preventDefault(); shortcut.run(); }
 });
 window.addEventListener("scroll", () => {
   syncDockStuck();
@@ -5430,7 +5555,8 @@ window.addEventListener("resize", () => {
 // (back), and how it redraws when Markdown changes on disk (refresh; none when the page keeps its own data). Boot,
 // popstate and the live refresh all route through this table, so a page can't be left out of one and fall through to
 // opening the daily plan. A page that sets `state.view` must be listed here (pages.test.js checks).
-const VIEWS = Object.assign(Object.create(null), {
+type PageView = { boot: () => void; back: (params: URLSearchParams) => void; refresh?: () => void };
+const VIEWS: Record<string, PageView> = Object.assign(Object.create(null), {
   tasks: {
     boot: () => { selectedTaskPath = taskFromUrl(); readTasksUrl(); renderTasksPage(); },
     back: () => { selectedTaskPath = taskFromUrl() || selectedTaskPath; readTasksUrl(); showTasks({ historyMode: "none" }); },
@@ -5458,7 +5584,7 @@ const VIEWS = Object.assign(Object.create(null), {
 });
 
 // Redraw in place: a live update never moves the reader.
-function keepScroll(render) {
+function keepScroll(render: () => void) {
   const top = window.scrollY;
   render();
   window.scrollTo({ top, behavior: "instant" });
@@ -5468,13 +5594,13 @@ window.addEventListener("popstate", () => {
   const params = new URLSearchParams(location.search);
   // The Plans tab moved out of Code into its own page; old links land there.
   if (params.get("view") === "code" && params.get("tab") === "plans") return showPage("plans", { historyMode: "replace" });
-  const page = VIEWS[params.get("view")];
+  const page = VIEWS[params.get("view") || ""];
   if (page) { page.back(params); return restoreSavedScroll(); }
   const requested = params.get("path");
   const path = state.documents.find((doc) => doc.path === requested)?.path || homePath();
   if (path) selectDocument(path, { historyMode: "none", anchor: locationAnchor(), scrollY: savedScrollPosition() });
 });
-elements.handoffPopover.addEventListener("submit", (event) => { event.preventDefault(); dispatch(event.target); });
+elements.handoffPopover.addEventListener("submit", (event) => { event.preventDefault(); if (event.target instanceof HTMLFormElement) dispatch(event.target); });
 elements.handoffPopover.addEventListener("input", (event) => {
   if (!(event.target instanceof HTMLTextAreaElement)) return;
   if (event.target.matches("textarea")) {
@@ -5494,8 +5620,10 @@ elements.handoffPopover.addEventListener("keydown", (event) => {
   }
   if (event.target.matches("textarea") && event.key === "Enter" && !event.shiftKey) {
     event.preventDefault();
-    if (event.metaKey || event.ctrlKey) closest<HTMLFormElement>(event, "form").requestSubmit();
-    else saveComposerNote(closest<HTMLFormElement>(event, "form"));
+    const form = closest<HTMLFormElement>(event, "form");
+    if (!form) return;
+    if (event.metaKey || event.ctrlKey) form.requestSubmit();
+    else saveComposerNote(form);
   }
   // Dictation apps paste with a synthetic ⌘V right after their Option hotkey. macOS ORs the still-held Option
   // into it, and Chrome has no ⌘⌥V binding, so the paste vanished. Treat it as a plain paste.
@@ -5506,26 +5634,30 @@ elements.handoffPopover.addEventListener("keydown", (event) => {
 });
 
 // Status menu: click a status pill, or right-click a pill or task row.
-const statusMenu = document.querySelector<HTMLElement>("#status-menu");
-function openStatusMenu(path, status, x, y) {
+const statusMenu = required<HTMLElement>("#status-menu");
+function openStatusMenu(path: string, status: string, x: number, y: number) {
   // Waiting picks when to look again; on a waiting task the same buttons push the check-in out.
-  const checkIns = `<div class="status-menu-checkins" role="group" aria-label="Check in after">${[[3, "3d"], [7, "1w"], [14, "2w"], [28, "4w"]].map(([days, label]) => `<button type="button" role="menuitem" data-set-status="waiting" data-days="${days}" data-path="${escapeHtml(path)}" title="Waiting, check in ${escapeHtml(formatDate(dateKey(addDays(parseDateKey(localTodayKey()), days))))}">${label}</button>`).join("")}</div>`;
+  const today = parseDateKey(localTodayKey());
+  if (!today) throw new Error("Invalid local date");
+  const checkIns = `<div class="status-menu-checkins" role="group" aria-label="Check in after">${[[3, "3d"], [7, "1w"], [14, "2w"], [28, "4w"]].map(([days, label]) => `<button type="button" role="menuitem" data-set-status="waiting" data-days="${days}" data-path="${escapeHtml(path)}" title="Waiting, check in ${escapeHtml(formatDate(dateKey(addDays(today, Number(days)))))}">${label}</button>`).join("")}</div>`;
   statusMenu.innerHTML = Object.entries(TASK_STATUS_LABELS).map(([value, label]) => `<button type="button" role="menuitemradio" aria-checked="${value === status}" data-set-status="${value}" data-path="${escapeHtml(path)}"><span class="task-status task-status-${value}">${label}</span>${value === status ? glyph("check", "inline-glyph") : ""}</button>${value === "waiting" ? checkIns : ""}`).join("");
   statusMenu.showPopover();
   statusMenu.style.left = `${Math.min(x, innerWidth - statusMenu.offsetWidth - 8)}px`;
   statusMenu.style.top = `${Math.min(y, innerHeight - statusMenu.offsetHeight - 8)}px`;
   (statusMenu.querySelector<HTMLButtonElement>('[aria-checked="true"]') || statusMenu.querySelector("button"))?.focus();
 }
-function statusTarget(target) {
-  const pill = target.closest("[data-status-path]");
-  if (pill) return { path: pill.dataset.statusPath, status: pill.dataset.status, pill };
-  const row = target.closest("tr[data-select-task]");
+function statusTarget(target: EventTarget | null) {
+  if (!(target instanceof Element)) return null;
+  const pill = target.closest<HTMLElement>("[data-status-path]");
+  if (pill?.dataset.statusPath && pill.dataset.status) return { path: pill.dataset.statusPath, status: pill.dataset.status, pill };
+  const row = target.closest<HTMLElement>("tr[data-select-task]");
+  if (!row) return null;
   const doc = row && state.documents.find((candidate) => candidate.path === row.dataset.selectTask);
   return doc?.task ? { path: doc.path, status: doc.task.status, pill: row.querySelector("[data-status-path]") } : null;
 }
 document.addEventListener("click", (event) => {
   const pill = closest(event, "[data-status-path]");
-  if (!pill) return;
+  if (!pill?.dataset.statusPath || !pill.dataset.status) return;
   const rect = pill.getBoundingClientRect();
   openStatusMenu(pill.dataset.statusPath, pill.dataset.status, rect.left, rect.bottom + 4);
 });
@@ -5543,13 +5675,13 @@ statusMenu.addEventListener("keydown", (event) => {
 });
 statusMenu.addEventListener("click", async (event) => {
   const choice = closest(event, "[data-set-status]");
-  if (!choice) return;
+  if (!choice?.dataset.path) return;
   statusMenu.hidePopover();
   if (choice.getAttribute("aria-checked") === "true") return;
   try {
     const days = choice.dataset.days ? Number(choice.dataset.days) : undefined;
     const response = await fetch("/api/task-status", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: choice.dataset.path, status: choice.dataset.setStatus, days }) });
-    const body = await response.json();
+    const body: { task: TaskSummary; error?: string } = await response.json();
     if (!response.ok) throw new Error(body.error || "Could not change the task status.");
     showNotice(body.task.status === "waiting" ? `${body.task.id} is waiting; check in ${formatDate(body.task.checkIn)}.` : `${body.task.id} is now ${TASK_STATUS_LABELS[body.task.status].toLowerCase()}.`);
     await refreshFromMarkdown(new Set([choice.dataset.path]));
@@ -5567,59 +5699,59 @@ type Overlay = {
   param: string;
   extra?: string[];
   page?: boolean;
-  chat?: (value: string) => Partial<ChatItem>;
-  open: (params: URLSearchParams) => void;
-  result: (params: URLSearchParams) => ResultRow;
-  closed: (params: URLSearchParams) => [noun: string, description: string];
+  chat?: (value: string) => ChatItem | "" | null | undefined;
+  open: (value: string, params: URLSearchParams) => void;
+  result: (value: string, params: URLSearchParams) => ResultRow;
+  closed: (value: string, params: URLSearchParams) => [noun: string, description: string];
 };
 const OVERLAYS: Overlay[] = [
   { param: "peek",
-    chat: (path) => docItem(state.documents.find((doc) => doc.path === path)) || { kind: "document", title: path.split("/").pop(), path },
-    open: (params) => peekDocument(params.get("peek")),
-    result: (params) => { const doc = state.documents.find((candidate) => candidate.path === params.get("peek")); return doc ? docResult(doc, []) : { icon: "file", title: escapeHtml(params.get("peek")), detail: "Document", side: "Document" }; },
-    closed: (params) => { const doc = state.documents.find((candidate) => candidate.path === params.get("peek")); return ["document", doc ? `${doc.task ? `${doc.task.id} ` : ""}${doc.task?.title || doc.title}` : params.get("peek")]; } },
+    chat: (path) => docItem(state.documents.find((doc) => doc.path === path)) || { kind: "document", title: path.split("/").pop() || path, path },
+    open: (value) => peekDocument(value),
+    result: (value) => { const doc = state.documents.find((candidate) => candidate.path === value); return doc ? docResult(doc, []) : { icon: "file", title: escapeHtml(value), detail: "Document", side: "Document" }; },
+    closed: (value) => { const doc = state.documents.find((candidate) => candidate.path === value); return ["document", doc ? `${doc.task ? `${doc.task.id} ` : ""}${doc.task?.title || doc.title}` : value]; } },
   { param: "step", extra: ["graph"],
     chat: (value) => { const [task, id] = value.split(":"); const doc = state.documents.find((candidate) => candidate.path === taskFile(task)); return doc && stepItem({ task, id, path: doc.path, title: doc.task?.work?.find((candidate) => candidate.id === id)?.title || "" }); },
-    open: (params) => openStep(params.get("step")),
-    result: (params) => { const [task, id] = params.get("step").split(":"); const doc = state.documents.find((candidate) => candidate.path === taskFile(task)); const work = doc?.task?.work?.find((candidate) => candidate.id === id); return work ? workResult({ work, doc }, []) : { icon: "list", title: escapeHtml(params.get("step").replace(":", " ")), detail: "Step", side: "Step" }; },
-    closed: (params) => { const [task, id] = params.get("step").split(":"); const doc = state.documents.find((candidate) => candidate.path === taskFile(task)); return ["step", `${task} ${id} ${doc?.task?.work?.find((candidate) => candidate.id === id)?.title || ""}`.trim()]; } },
+    open: (value) => openStep(value),
+    result: (value) => { const [task, id] = value.split(":"); const doc = state.documents.find((candidate) => candidate.path === taskFile(task)); const work = doc?.task?.work?.find((candidate) => candidate.id === id); return work && doc && hasTask(doc) ? workResult({ work, doc }, []) : { icon: "list", title: escapeHtml(value.replace(":", " ")), detail: "Step", side: "Step" }; },
+    closed: (value) => { const [task, id] = value.split(":"); const doc = state.documents.find((candidate) => candidate.path === taskFile(task)); return ["step", `${task} ${id} ${doc?.task?.work?.find((candidate) => candidate.id === id)?.title || ""}`.trim()]; } },
   { param: "pr", extra: ["file", "scope"],
     chat: (value) => { const [slug, number] = value.split("#"); return prChatItem(findPr(slug, Number(number)) || { slug, number: Number(number) }); },
-    open: (params) => { const pr = params.get("pr").split("#"); if (pr.length === 2) openPrOverlay(pr[0], Number(pr[1]), params.get("file") || "", params.get("scope") || ""); },
-    result: (params) => { const [slug, number] = params.get("pr").split("#"); return prResult(findPr(slug, Number(number)) || { slug, number: Number(number) }, []); },
-    closed: (params) => { const [slug, number] = params.get("pr").split("#"); return ["PR overview", `${prNumberLabel(slug, number)} ${findPr(slug, Number(number))?.title || ""}`.trim()]; } },
+    open: (value, params) => { const pr = value.split("#"); if (pr.length === 2) openPrOverlay(pr[0], Number(pr[1]), params.get("file") || "", params.get("scope") || ""); },
+    result: (value) => { const [slug, number] = value.split("#"); return prResult(findPr(slug, Number(number)) || { slug, number: Number(number) }, []); },
+    closed: (value) => { const [slug, number] = value.split("#"); return ["PR overview", `${prNumberLabel(slug, number)} ${findPr(slug, Number(number))?.title || ""}`.trim()]; } },
   { param: "wt", extra: ["file", "scope"],
     chat: (path) => worktreeItem({ path, branch: document.querySelector(".code-diff[open] .code-diff-title h3")?.textContent.trim() || "" }),
-    open: (params) => openWorktreeOverlay(params.get("wt"), params.get("file") || "", params.get("scope") || ""),
-    result: (params) => ({ icon: "worktrees", title: escapeHtml(params.get("wt").split("/").pop()), detail: escapeHtml(params.get("wt").replace(/^\/Users\/[^/]+/, "~")), side: "Worktree" }),
-    closed: (params) => ["worktree overview", params.get("wt").split("/").pop()] },
+    open: (value, params) => openWorktreeOverlay(value, params.get("file") || "", params.get("scope") || ""),
+    result: (value) => ({ icon: "worktrees", title: escapeHtml(value.split("/").pop()), detail: escapeHtml(value.replace(/^\/Users\/[^/]+/, "~")), side: "Worktree" }),
+    closed: (value) => ["worktree overview", value.split("/").pop() || value] },
   { param: "issue",
     chat: (key) => issueChatItem(key) || issueItem(cachedIssues()?.issues?.find((candidate) => candidate.key === key)) || { kind: "issue", title: key.replace(/^linear:/, ""), ref: key.replace(/^linear:/, "") },
-    open: (params) => openIssue(params.get("issue")),
-    result: (params) => { const issue = cachedIssues()?.issues?.find((candidate) => candidate.key === params.get("issue")); return issue ? issueResult(issue, []) : { icon: "issue", title: escapeHtml(params.get("issue")), detail: "Jira issue", side: "Issue" }; },
-    closed: (params) => { const key = params.get("issue"); const issue = cachedIssues()?.issues?.find((candidate) => candidate.key === key); return [`${issue?.type === "Project" ? "project" : "issue"} overview`, issue ? `${issue.type === "Project" ? "" : issue.label || issue.key} ${issue.summary}`.trim() : key.replace(/^linear:/, "")]; } },
+    open: (value) => openIssue(value),
+    result: (value) => { const issue = cachedIssues()?.issues?.find((candidate) => candidate.key === value); return issue ? issueResult(issue, []) : { icon: "issue", title: escapeHtml(value), detail: "Jira issue", side: "Issue" }; },
+    closed: (value) => { const key = value; const issue = cachedIssues()?.issues?.find((candidate) => candidate.key === key); return [`${issue?.type === "Project" ? "project" : "issue"} overview`, issue ? `${issue.type === "Project" ? "" : issue.label || issue.key} ${issue.summary}`.trim() : key.replace(/^linear:/, "")]; } },
   { param: "slack",
     chat: (link) => slackItem(link, slackThreadTitle(link)),
-    open: (params) => { if (isSlackLink(params.get("slack")) && config().slack.codex?.length) openSlackThread(params.get("slack")); },
-    result: (params) => ({ icon: "slack", title: escapeHtml(slackThreadTitle(params.get("slack"))), detail: "Slack thread", side: "Slack" }),
-    closed: (params) => ["Slack thread", slackThreadTitle(params.get("slack"))] },
+    open: (value) => { if (isSlackLink(value) && config().slack.codex?.length) openSlackThread(value); },
+    result: (value) => ({ icon: "slack", title: escapeHtml(slackThreadTitle(value)), detail: "Slack thread", side: "Slack" }),
+    closed: (value) => ["Slack thread", slackThreadTitle(value)] },
   { param: "diagram",
     // On the Diagrams page the cards arrive with the list, so the viewer waits for them and opens with all of them.
     extra: ["page"],
-    open: (params) => { if (state.view === "diagrams" && !state.diagrams) pendingDiagram = [params.get("diagram"), params.get("page") || ""]; else openDiagram(params.get("diagram"), null, params.get("page") || ""); },
-    result: (params) => ({ icon: "diagram", title: escapeHtml(params.get("diagram").split("/").pop()), detail: escapeHtml(params.get("diagram")), side: "Diagram" }),
-    closed: (params) => ["diagram", params.get("diagram").split("/").pop()] },
+    open: (value, params) => { if (state.view === "diagrams" && !state.diagrams) pendingDiagram = [value, params.get("page") || ""]; else openDiagram(value, null, params.get("page") || ""); },
+    result: (value) => ({ icon: "diagram", title: escapeHtml(value.split("/").pop()), detail: escapeHtml(value), side: "Diagram" }),
+    closed: (value) => ["diagram", value.split("/").pop() || value] },
   { param: "plan", extra: ["doc"],
-    chat: (plan) => planChatItem(plan) || { kind: "initiative", title: planTitle(plan) || plan.split("/").pop(), ref: plan },
-    open: (params) => openPlan(params.get("plan"), params.get("doc") || ""),
-    result: (params) => { const plan = params.get("plan"); return { icon: "initiative", title: escapeHtml(planTitle(plan) || plan.split("/").pop()), detail: escapeHtml(`${plan.split(":")[0].split("/").pop()} · ${params.get("doc")?.split("/").pop() || "initiative"}`), side: "Initiative" }; },
-    closed: (params) => ["initiative reader", planTitle(params.get("plan")) || params.get("plan").split("/").pop()] },
+    chat: (plan) => planChatItem(plan) || { kind: "initiative", title: planTitle(plan) || plan.split("/").pop() || plan, ref: plan },
+    open: (value, params) => openPlan(value, params.get("doc") || ""),
+    result: (value, params) => { const plan = value; return { icon: "initiative", title: escapeHtml(planTitle(plan) || plan.split("/").pop()), detail: escapeHtml(`${plan.split(":")[0].split("/").pop()} · ${params.get("doc")?.split("/").pop() || "initiative"}`), side: "Initiative" }; },
+    closed: (value) => ["initiative reader", planTitle(value) || value.split("/").pop() || value] },
 ];
 OVERLAYS.push({ param: "session", extra: ["session-tab", "session-agent", "session-pick"],
   chat: (id) => sessionItem(id, document.querySelector(".session-overview[open] h3")?.textContent.trim().replace(/^Loading.*/, "") || ""),
-  open: (params) => openSession(params.get("session"), { tab: params.get("session-tab") || "", agent: params.get("session-agent") || "", pick: params.get("session-pick") || "" }),
-  result: (params) => ({ icon: "session", title: escapeHtml(document.querySelector(".session-overview[open] h3")?.textContent || params.get("session")), detail: "Session analysis", side: "Session" }),
-  closed: (params) => ["session analysis", document.querySelector(".session-overview h3")?.textContent || params.get("session")] });
+  open: (value, params) => openSession(value, { tab: params.get("session-tab") || "", agent: params.get("session-agent") || "", pick: params.get("session-pick") || "" }),
+  result: (value) => ({ icon: "session", title: escapeHtml(document.querySelector(".session-overview[open] h3")?.textContent || value), detail: "Session analysis", side: "Session" }),
+  closed: (value) => ["session analysis", document.querySelector(".session-overview h3")?.textContent || value] });
 // A chart button beside a Codex or Claude chat (a link in a document, a Chat Threads row) opens its session analysis.
 document.addEventListener("click", (event) => {
   const button = closest(event, "[data-session-key]");
@@ -5630,13 +5762,16 @@ document.addEventListener("click", (event) => {
 }, true);
 // `page` keys a visit by its page too, since `table=2` means a different table on every document.
 OVERLAYS.push({ param: "table", extra: ["table-size", "table-fill"], page: true,
-  open: (params) => { const wrapper = pageTables()[Number(params.get("table")) - 1]; if (wrapper && !elements.tableViewer.open) showTableViewer(wrapper, params.get("table-size") || "", params.has("table-size") ? params.get("table-fill") !== "0" : null); },
-  result: (params) => { const doc = state.documents.find((candidate) => candidate.path === (params.get("path") || homePath())); return { ...(doc ? docResult(doc, []) : { icon: "file", title: escapeHtml(params.get("path") || "") }), detail: `Table ${Number(params.get("table"))}`, side: "Table" }; },
-  closed: (params) => ["table", `Table ${Number(params.get("table"))}`] });
-const overlayOf = (params) => OVERLAYS.find((overlay) => params.get(overlay.param));
+  open: (value, params) => { const wrapper = pageTables()[Number(value) - 1]; if (wrapper && !elements.tableViewer.open) showTableViewer(wrapper, params.get("table-size") || "", params.has("table-size") ? params.get("table-fill") !== "0" : null); },
+  result: (value, params) => { const doc = state.documents.find((candidate) => candidate.path === (params.get("path") || homePath())); return { ...(doc ? docResult(doc, []) : { icon: "file", title: escapeHtml(params.get("path") || "") }), detail: `Table ${Number(value)}`, side: "Table" }; },
+  closed: (value) => ["table", `Table ${Number(value)}`] });
+const overlayOf = (params: URLSearchParams) => OVERLAYS.find((overlay) => params.get(overlay.param));
 // Opens the overlays a URL names, bottom first, skipping any already open with the same subject.
-function openOverlays(params, open = new URLSearchParams()) {
-  for (const overlay of [...OVERLAYS].reverse()) if (params.get(overlay.param) && params.get(overlay.param) !== open.get(overlay.param)) overlay.open(params);
+function openOverlays(params: URLSearchParams, open = new URLSearchParams()) {
+  for (const overlay of [...OVERLAYS].reverse()) {
+    const value = params.get(overlay.param);
+    if (value && value !== open.get(overlay.param)) overlay.open(value, params);
+  }
 }
 
 // ---------- recently viewed ----------
@@ -5644,14 +5779,15 @@ function openOverlays(params, open = new URLSearchParams()) {
 // Every page and PR/worktree overview this browser has shown, newest first, so a stray Escape is one click from undone.
 // Recorded from the URL, which every view and overview already keeps current.
 const VISITS_KEY = "viewer-visits";
-let visits = [];
+type Visit = { key: string; href: string; at: number };
+let visits: Visit[] = [];
 try { visits = JSON.parse(localStorage.getItem(VISITS_KEY) || "[]"); } catch {}
-const pageKey = (url) => {
+const pageKey = (url: Pick<URL, "search">) => {
   const params = new URLSearchParams(url.search);
   for (const name of ["graph", ...OVERLAYS.flatMap((overlay) => [overlay.param, ...(overlay.extra || [])])]) params.delete(name);
   return params.toString();
 };
-const visitKey = (url) => { const overlay = overlayOf(url.searchParams); return overlay ? `${overlay.page ? `${pageKey(url)}|` : ""}${overlay.param}:${url.searchParams.get(overlay.param)}` : pageKey(url); };
+const visitKey = (url: URL) => { const overlay = overlayOf(url.searchParams); return overlay ? `${overlay.page ? `${pageKey(url)}|` : ""}${overlay.param}:${url.searchParams.get(overlay.param)}` : pageKey(url); };
 function recordVisit() {
   const url = new URL(location.href);
   const key = visitKey(url);
@@ -5659,7 +5795,7 @@ function recordVisit() {
   try { localStorage.setItem(VISITS_KEY, JSON.stringify(visits)); } catch {}
   if (state.documents.length) renderFavorites(); // before boot loads documents, titles aren't known yet
 }
-for (const method of ["pushState", "replaceState"]) {
+for (const method of ["pushState", "replaceState"] as const) {
   const original = history[method].bind(history);
   history[method] = (state, ...rest) => {
     // Scroll memory: the entry being left keeps its spot for Back, and a URL tweak in place keeps the spot it had.
@@ -5674,9 +5810,9 @@ window.addEventListener("popstate", recordVisit);
 // Places you return to often, pinned by ⌘D or the star until you press it again, and listed at the top of the
 // sidebar. Keyed like visits, so a PR is one favorite whichever file or scope was open, and the href reopens it as you left it.
 const FAVORITES_KEY = "viewer-favorites";
-let favorites = [];
+let favorites: Visit[] = [];
 try { favorites = JSON.parse(localStorage.getItem(FAVORITES_KEY) || "[]"); } catch {}
-const isFavorite = (href) => favorites.some((favorite) => favorite.key === visitKey(new URL(href, location.href)));
+const isFavorite = (href: string) => favorites.some((favorite) => favorite.key === visitKey(new URL(href, location.href)));
 function toggleFavorite(href = location.href) {
   const url = new URL(href, location.href);
   const key = visitKey(url);
@@ -5688,8 +5824,8 @@ function toggleFavorite(href = location.href) {
   showNotice(removing ? "Removed from favorites" : "Added to favorites", false, { kind: removing ? "info" : "success", description: title.textContent, action: { label: "Undo", run: () => toggleFavorite(href) } });
   renderFavorites();
 }
-const favoritesNav = document.querySelector<HTMLElement>("#favorites");
-const favoriteStar = document.querySelector<HTMLButtonElement>("#favorite-star");
+const favoritesNav = required<HTMLElement>("#favorites");
+const favoriteStar = required<HTMLButtonElement>("#favorite-star");
 favoriteStar.addEventListener("click", () => toggleFavorite());
 function renderFavorites() {
   const current = visitKey(new URL(location.href));
@@ -5698,7 +5834,7 @@ function renderFavorites() {
     const { icon, tone, title } = visitResult(favorite.href);
     return `<a class="document-link favorite-link" href="${escapeHtml(favorite.href)}" data-visit-href="${escapeHtml(favorite.href)}" aria-current="false"><span class="search-icon is-${tone || icon}">${searchIcon(icon)}</span><strong>${title}</strong></a>`;
   }).join("")}`;
-  for (const link of favoritesNav.querySelectorAll("strong")) link.parentElement.title = link.textContent;
+  for (const link of favoritesNav.querySelectorAll("strong")) if (link.parentElement) link.parentElement.title = link.textContent;
   syncRailCurrent();
   const on = favorites.some((favorite) => favorite.key === current);
   favoriteStar.setAttribute("aria-pressed", String(on));
@@ -5708,7 +5844,7 @@ function renderFavorites() {
 }
 favoritesNav.addEventListener("click", (event) => {
   const link = closest<HTMLAnchorElement>(event, "[data-visit-href]");
-  if (!link || event.metaKey || event.ctrlKey || event.shiftKey) return; // modified clicks open a new tab
+  if (!link?.dataset.visitHref || event.metaKey || event.ctrlKey || event.shiftKey) return; // modified clicks open a new tab
   event.preventDefault();
   resumeVisit(link.dataset.visitHref);
 });
@@ -5736,8 +5872,8 @@ function placeOverviewActions() {
 new MutationObserver((records) => { if (records.some((record) => record.attributeName === "open" && "open" in record.target && record.target.open)) { hideTip(); hideLinkTip(); closeRailCard(); } }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ["open"] });
 new MutationObserver(placeOverviewActions).observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["open"] });
 
-const prNumberLabel = (slug, number) => `${slug === referenceConfig().defaultSlug ? "" : slug.split("/")[1]}#${number}`;
-const findPr = (slug, number) => cachedPrIndex()?.prs.find((pr) => pr.slug === slug && pr.number === number);
+const prNumberLabel = (slug: string, number: string | number) => `${slug === referenceConfig().defaultSlug ? "" : slug.split("/")[1]}#${number}`;
+const findPr = (slug: string, number: number) => cachedPrIndex()?.prs.find((pr) => pr.slug === slug && pr.number === number);
 
 const visitPages: Record<string, [string, string, string]> = {
   "plans": ["initiative", "Plans", "Initiatives by repo and status"],
@@ -5753,27 +5889,30 @@ const visitPages: Record<string, [string, string, string]> = {
 function visitResult(href: string): ResultRow {
   const params = new URL(href, location.href).searchParams;
   const overlay = overlayOf(params);
-  if (overlay) return overlay.result(params);
-  const view = params.get("view");
-  const doc = (path) => state.documents.find((candidate) => candidate.path === path);
-  const page = (icon, title, detail) => ({ icon, title: escapeHtml(title), detail: escapeHtml(detail), side: "Page" });
+  const value = overlay && params.get(overlay.param);
+  if (overlay && value) return overlay.result(value, params);
+  const view = params.get("view") || "";
+  const doc = (path: string) => state.documents.find((candidate) => candidate.path === path);
+  const page = (icon: string, title: string, detail: string) => ({ icon, title: escapeHtml(title), detail: escapeHtml(detail), side: "Page" });
   if (view === "tasks") {
-    const task = doc(taskFile(params.get("task")));
+    const id = params.get("task");
+    const task = id && doc(taskFile(id));
     return task ? docResult(task, []) : page("task", "Tasks", "Every task by status");
   }
-  if (view === "code") return page(codePageIcon(params.get("tab")), "Code", CODE_TABS[params.get("tab") || "prs"] || "Pull requests");
-  if (view === "issues") return page("issue", "Issues", ISSUE_TABS[params.get("tab") || "all"] || "All");
+  if (view === "code") return page(codePageIcon(params.get("tab") || ""), "Code", CODE_TABS[optionKey(CODE_TABS, params.get("tab"), "prs")] || "Pull requests");
+  if (view === "issues") return page("issue", "Issues", ISSUE_TABS[optionKey(ISSUE_TABS, params.get("tab"), "all")] || "All");
   if (Object.hasOwn(visitPages, view)) return page(...visitPages[view]);
   if (view in LIBRARY_VIEWS) return page("reference", LIBRARY_VIEWS[view].title, LIBRARY_VIEWS[view].intro);
   const path = params.get("path") || homePath();
   // A work item dialog (`?item=`) is its own place, not the task behind it.
-  const work = doc(path)?.task?.work?.find((candidate) => candidate.id === params.get("item"));
-  if (work) return workResult({ work, doc: doc(path) }, []);
-  return doc(path) ? docResult(doc(path), []) : { icon: "file", title: escapeHtml(path), detail: "No longer in the planning folders", side: "Document" };
+  const summary = doc(path);
+  const work = summary?.task?.work?.find((candidate) => candidate.id === params.get("item"));
+  if (work && summary && hasTask(summary)) return workResult({ work, doc: summary }, []);
+  return summary ? docResult(summary, []) : { icon: "file", title: escapeHtml(path), detail: "No longer in the planning folders", side: "Document" };
 }
 
 // Goes back to a recorded URL through the same routes as Back/Forward, then reopens its overview if it had one.
-function resumeVisit(href) {
+function resumeVisit(href: string) {
   const url = new URL(href, location.href);
   const samePage = pageKey(url) === pageKey(location);
   const open = samePage ? new URLSearchParams(location.search) : undefined;
@@ -5788,23 +5927,24 @@ const closeOverview = () => { for (const overlay of document.querySelectorAll<HT
 document.addEventListener("overview-closed", (event: CustomEvent<string>) => {
   const params = new URL(event.detail).searchParams;
   const overlay = overlayOf(params);
-  if (!overlay) return;
-  const [noun, description] = overlay.closed(params);
+  const value = overlay && params.get(overlay.param);
+  if (!overlay || !value) return;
+  const [noun, description] = overlay.closed(value, params);
   showNotice(`Closed the ${noun}`, false, { kind: "info", description, action: { label: "Reopen", run: () => resumeVisit(event.detail) } });
 });
 
-const historyMenu = document.querySelector<HTMLElement>("#history-menu");
+const historyMenu = required<HTMLElement>("#history-menu");
 const historyRows = () => [...historyMenu.querySelectorAll<HTMLElement>(".search-results:not([hidden]) [data-visit-href]:not([hidden])")];
 // Viewed and Changed are separate tabs so a burst of agent edits can't bury where you've been. The row under
 // "You are here" names the open one; Tab, or a click anywhere on that row, flips to the other.
-function showHistoryTab(tab = historyMenu.querySelector<HTMLElement>('[data-history-tab][aria-selected="false"]').dataset.historyTab) {
+function showHistoryTab(tab = required('[data-history-tab][aria-selected="false"]', historyMenu).dataset.historyTab) {
   for (const button of historyMenu.querySelectorAll<HTMLElement>("[data-history-tab]")) button.setAttribute("aria-selected", String(button.dataset.historyTab === tab));
   for (const list of historyMenu.querySelectorAll<HTMLElement>("[data-history-list]")) list.hidden = list.dataset.historyList !== tab;
   historyFilter().focus(); // a click on the row shouldn't take typing away from the filter
   filterHistory();
 }
-const historyFilter = () => historyMenu.querySelector<HTMLInputElement>(".history-filter input");
-function selectHistoryRow(row) {
+const historyFilter = () => required<HTMLInputElement>(".history-filter input", historyMenu);
+function selectHistoryRow(row: HTMLElement) {
   for (const candidate of historyMenu.querySelectorAll("[data-visit-href]")) candidate.setAttribute("aria-selected", String(candidate === row));
   if (document.activeElement !== historyFilter()) row?.focus({ preventScroll: true }); // while typing, focus stays in the filter
 
@@ -5833,7 +5973,7 @@ historyMenu.addEventListener("beforetoggle", (event) => {
   // The page you're on, pinned above the list, so it's clear what picking a row will replace.
   const here = resultRow({ ...visitResult(location.href), side: "", className: "history-here", marker: "" });
   historyMenu.style.height = "";
-  const empty = (title, text) => `<div class="search-empty"><strong>${title}</strong><span>${text}</span></div>`;
+  const empty = (title: string, text: string) => `<div class="search-empty"><strong>${title}</strong><span>${text}</span></div>`;
   const tabs = [["viewed", "Recently viewed"], ["changed", "Recently changed"]].map(([tab, label]) => `<button type="button" role="tab" tabindex="-1" data-history-tab="${tab}" aria-selected="${tab === "viewed"}">${label}<span class="history-tab-count"></span></button>`).join("");
   historyMenu.innerHTML = `<label class="search-field history-filter">${glyph("search")}<span class="sr-only">Filter recent places</span><input type="search" placeholder="Type to filter…" autocomplete="off" spellcheck="false"><kbd aria-hidden="true">Esc</kbd></label><section class="history-here-wrap" aria-label="You are here"><div class="search-section">You are here</div>${here}</section><div class="history-switch" data-history-switch><span role="tablist" aria-label="Recent places">${tabs}</span><span class="history-switch-key"><kbd>Tab</kbd> switch</span></div><div class="search-results" role="listbox" aria-label="Recently viewed" data-history-list="viewed">${rows.join("") || empty("Nothing yet", "Pages, PRs and worktrees you open will appear here.")}</div><div class="search-results" role="listbox" aria-label="Recently changed" data-history-list="changed" hidden>${changeRows.join("") || empty("No changes yet", "Documents edited outside the viewer will appear here.")}</div><footer class="viewer-dialog-footer search-footer"><span><kbd>↑</kbd><kbd>↓</kbd> select <kbd>↵</kbd> open <kbd>1</kbd>–<kbd>9</kbd> jump <kbd>Esc</kbd> close</span></footer>`;
 });
@@ -5843,16 +5983,16 @@ function filterHistory() {
   const words = historyFilter().value.toLowerCase().split(/\s+/).filter(Boolean);
   for (const row of historyMenu.querySelectorAll<HTMLElement>("[data-history-list] [data-visit-href]")) row.hidden = !words.every((word) => row.textContent.toLowerCase().includes(word));
   for (const list of historyMenu.querySelectorAll<HTMLElement>("[data-history-list]")) {
-    historyMenu.querySelector(`[data-history-tab="${list.dataset.historyList}"] .history-tab-count`).textContent = String(list.querySelectorAll("[data-visit-href]:not([hidden])").length);
+    required(`[data-history-tab="${list.dataset.historyList}"] .history-tab-count`, historyMenu).textContent = String(list.querySelectorAll("[data-visit-href]:not([hidden])").length);
   }
   const all = [...historyMenu.querySelectorAll(".search-results:not([hidden]) [data-visit-href]")];
   const rows = historyRows();
-  rows.forEach((row, index) => { row.querySelector(".result-marker").textContent = index < 9 ? String(index + 1) : ""; });
+  rows.forEach((row, index) => { required(".result-marker", row).textContent = index < 9 ? String(index + 1) : ""; });
   historyMenu.querySelector(".history-none")?.remove();
-  const other = historyMenu.querySelector('[data-history-tab][aria-selected="false"]');
-  const elsewhere = Number(other.querySelector(".history-tab-count").textContent);
-  const hint = elsewhere ? `${elsewhere} ${elsewhere === 1 ? "match" : "matches"} in ${other.firstChild.textContent}. Press Tab.` : "Esc clears the filter.";
-  if (all.length && !rows.length) historyMenu.querySelector(".search-results:not([hidden])").insertAdjacentHTML("beforeend", `<div class="search-empty history-none"><strong>No matches</strong><span>${hint}</span></div>`);
+  const other = required('[data-history-tab][aria-selected="false"]', historyMenu);
+  const elsewhere = Number(required(".history-tab-count", other).textContent);
+  const hint = elsewhere ? `${elsewhere} ${elsewhere === 1 ? "match" : "matches"} in ${other.firstChild?.textContent || ""}. Press Tab.` : "Esc clears the filter.";
+  if (all.length && !rows.length) required(".search-results:not([hidden])", historyMenu).insertAdjacentHTML("beforeend", `<div class="search-empty history-none"><strong>No matches</strong><span>${hint}</span></div>`);
   selectHistoryRow(rows[0]);
 }
 historyMenu.addEventListener("input", filterHistory);
@@ -5860,7 +6000,7 @@ historyMenu.addEventListener("click", (event) => {
   const tab = closest(event, "[data-history-tab]");
   if (tab || closest(event, "[data-history-switch]")) { showHistoryTab(tab?.dataset.historyTab); return; }
   const row = closest(event, "[data-visit-href]");
-  if (!row) return;
+  if (!row?.dataset.visitHref) return;
   historyMenu.hidePopover();
   resumeVisit(row.dataset.visitHref);
 });
@@ -5869,7 +6009,7 @@ historyMenu.addEventListener("mousemove", (event) => {
   if (row && row.getAttribute("aria-selected") !== "true") selectHistoryRow(row);
 });
 // However it opens (H or the button), the filter has focus and the newest row is selected, so typing, arrows and Enter work at once. Only Esc closes, so H stays searchable.
-const historyButton = document.querySelector<HTMLButtonElement>("#open-history");
+const historyButton = required<HTMLButtonElement>("#open-history");
 historyButton.addEventListener("click", () => (historyMenu.matches(":popover-open") ? historyMenu.hidePopover() : openHistoryMenu()));
 historyMenu.addEventListener("toggle", (event) => historyButton.setAttribute("aria-expanded", String(event.newState === "open")));
 historyMenu.addEventListener("toggle", (event) => { if (event.newState === "open" && !historyMenu.contains(document.activeElement)) { historyFilter().focus(); selectHistoryRow(historyRows()[0]); } });
@@ -5928,7 +6068,7 @@ async function boot() {
     renderLibrary();
     // A new workspace (no daily plan or no task yet) opens on Setup, whose Getting started section says what to do.
     const started = state.documents.some((doc) => dateOfPath(doc.path)) && state.documents.some((doc) => isTaskFile(doc.path));
-    if (VIEWS[requestedView]) { VIEWS[requestedView].boot(); restoreSavedScroll(); }
+    if (requestedView && VIEWS[requestedView]) { VIEWS[requestedView].boot(); restoreSavedScroll(); }
     else if (!requested && !started) { history.replaceState(null, "", "?view=setup"); renderSetup(); }
     else if (initial) await selectDocument(initial, { historyMode: "none", anchor: locationAnchor(), scrollY: savedScrollPosition() });
     else showNotice("No supported files were found under daily, tasks, plans, or reference.", true);
@@ -5954,7 +6094,7 @@ async function boot() {
   }
 }
 
-const whenIdle = (work) => ("requestIdleCallback" in window ? requestIdleCallback(work, { timeout: 2000 }) : setTimeout(work, 300));
+const whenIdle = (work: () => void) => ("requestIdleCallback" in window ? requestIdleCallback(work, { timeout: 2000 }) : setTimeout(work, 300));
 
 // config/viewer.json drives reference links and labels, so it loads before anything renders.
 try {
@@ -5969,7 +6109,7 @@ await fetch("/api/people").then((response) => response.json()).then((body) => se
 installCommitCards({ showNotice });
 // Before boot, which records the visit: the brief leaves the URL for this tab's storage.
 // A brief's link closes any overlay; a section of the open document scrolls into view, any other document opens.
-installBrief({ follow: (path, anchor) => {
+installBrief({ follow: (path, anchor = "") => {
   closeOverview();
   if (elements.imageViewer.open) closeImageViewer(false);
   if (state.view !== "document" || path !== state.selectedPath) return selectDocument(path, { historyMode: "push", anchor });

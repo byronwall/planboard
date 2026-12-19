@@ -12,20 +12,24 @@ const CACHE_TTL = 5 * 60_000;
 const READS = new Set(["Read", "NotebookRead", "view_image"]);
 const CHANGES = new Set(["Edit", "MultiEdit", "NotebookEdit", "Write", "apply_patch"]);
 const SEVERITY = { problem: 0, waste: 1, info: 2 };
-const changed = (tool) => CHANGES.has(tool.name) && !tool.error;
+const changed = (tool: Tool) => CHANGES.has(tool.name) && !tool.error;
 
-export function parseArgs(tool) {
-  try { const value = JSON.parse(tool.args); return value && typeof value === "object" ? value : null; } catch { return null; }
+export type ToolArgs = Record<string, unknown>;
+export function isToolArgs(value: unknown): value is ToolArgs {
+  return value !== null && typeof value === "object";
+}
+export function parseArgs(tool: Pick<Tool, "args">) {
+  try { const value: unknown = JSON.parse(tool.args); return isToolArgs(value) ? value : null; } catch { return null; }
 }
 
-function patchText(args, raw: string) {
+function patchText(args: ToolArgs | null, raw: string) {
   if (!args) return raw;
   if (typeof args.input === "string") return args.input;
   return typeof args.patch === "string" ? args.patch : "";
 }
 
 // Paths a tool call read or changed: Claude's file_path/path/notebook_path, Codex's apply_patch headers.
-export function toolFiles(tool) {
+export function toolFiles(tool: Pick<Tool, "name" | "args">) {
   const args = parseArgs(tool);
   const patch = patchText(args, tool.args);
   if (patch.includes("*** Begin Patch")) return [...patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)].map((match) => match[1].trim());
@@ -34,7 +38,7 @@ export function toolFiles(tool) {
 }
 
 // The shell command of a call, for Claude's Bash and Codex's exec_command, shell and code-mode commands.
-export function command(tool) {
+export function command(tool: Pick<Tool, "name" | "args">) {
   const args = parseArgs(tool);
   if (!args) return /^(?:shell|local_shell)$/.test(tool.name) ? tool.args : codeModeCommands(tool.args);
   const value = args.command ?? args.cmd;
@@ -42,7 +46,7 @@ export function command(tool) {
 }
 
 // Codex code mode runs JavaScript such as `text(await tools.exec_command({cmd:"ls -la"}))`; the commands are the cmd strings.
-function codeModeCommands(code) {
+function codeModeCommands(code: string) {
   // A log can cut the arguments short, so a string may have no closing quote.
   const found = [...String(code || "").matchAll(/exec_command\(\s*\{\s*["']?cmd["']?\s*:\s*("(?:[^"\\]|\\.)*(?:"|$)|'(?:[^'\\]|\\.)*(?:'|$)|`[^`]*(?:`|$))/g)];
   return found.map(([, literal]) => {
@@ -51,9 +55,9 @@ function codeModeCommands(code) {
   }).join("\n");
 }
 
-const tokens = (chars) => Math.round(chars / CHARS_PER_TOKEN);
-const base = (path) => path.split("/").filter(Boolean).at(-1) || path;
-const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
+const tokens = (chars: number) => Math.round(chars / CHARS_PER_TOKEN);
+const base = (path: string) => path.split("/").filter(Boolean).at(-1) || path;
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
 type Call = Tool & { index: number };
 type AgentCalls = Map<number, Call[]>;
@@ -96,7 +100,7 @@ export function findings(data: Session): Finding[] {
 
 // Failed calls, by tool. A failure run again before anything changed is a blind retry.
 function failedCalls(found: Detection[], byAgent: AgentCalls) {
-  const same = (a, b) => a.name === b.name && (command(a) || a.args) === (command(b) || b.args);
+  const same = (a: Tool, b: Tool) => a.name === b.name && (command(a) || a.args) === (command(b) || b.args);
   for (const [agent, calls] of byAgent) {
     for (const [name, failed] of Map.groupBy(calls.filter((tool) => tool.error), (tool) => tool.name)) {
       const retried = failed.filter((tool) => {
@@ -135,7 +139,7 @@ function repeatedCalls(found: Detection[], byAgent: AgentCalls) {
   for (const [agent, calls] of byAgent) {
     // Runs of one check at different times make one finding, even when its arguments vary a little (a long session
     // polling a server with `df -h` one hour and `df -B1` the next): they group by the command up to its first quote.
-    const label = (same) => command(same[0]) || summary(same[0]);
+    const label = (same: Call[]) => command(same[0]) || summary(same[0]);
     const groups = Map.groupBy(unchangedRuns(calls), (same) => (label(same).split(/['"`]/)[0] || label(same)).trim().slice(0, 120));
     for (const [, group] of groups) {
       const all = group.flat().sort((a, b) => a.t - b.t);
@@ -156,7 +160,8 @@ function repeatedFiles(calls: Call[]) {
     for (const path of toolFiles(tool)) {
       if (changed(tool)) { seen.delete(path); continue; }
       if (!READS.has(tool.name)) continue;
-      if (seen.has(path)) again.set(path, [...(again.get(path) || [seen.get(path)]), tool]);
+      const prior = seen.get(path);
+      if (prior) again.set(path, [...(again.get(path) || [prior]), tool]);
       else seen.set(path, tool);
     }
   }
@@ -170,7 +175,7 @@ function repeatedReads(found: Detection[], byAgent: AgentCalls) {
     if (!repeats.length) continue;
     const files = [...again.keys()];
     found.push({ kind: "reread", severity: "waste", agent, title: `Read ${plural(files.length, "file")} again with no change in between`,
-      detail: files.map((path) => `${base(path)} ×${again.get(path).length}`).join(", "),
+      detail: [...again].map(([path, reads]) => `${base(path)} ×${reads.length}`).join(", "),
       calls: [...again.values()].flat().map((tool) => tool.index), tokens: tokens(repeats.reduce((sum, tool) => sum + tool.size, 0)) });
   }
 }
@@ -228,7 +233,7 @@ function cacheMisses(found: Detection[], data: Session, compactions: Mark[]) {
 
 // Long tool calls hold the agent; a long wait is worth a faster command or running it in the background.
 function slowCalls(found: Detection[], tools: Call[]) {
-  const slow = tools.filter((tool) => (tool.dur || 0) >= SLOW_CALL && tool.spawns === undefined && !/^(?:Agent|Task|wait|wait_agent)$/.test(tool.name));
+  const slow = tools.filter((tool): tool is TimedCall => tool.dur != null && tool.dur >= SLOW_CALL && tool.spawns === undefined && !/^(?:Agent|Task|wait|wait_agent)$/.test(tool.name));
   if (slow.length) {
     found.push({ kind: "slow", severity: "info", agent: slow[0].agent, agents: [...new Set(slow.map((tool) => tool.agent))],
       title: `${plural(slow.length, "call")} took over a minute`, detail: slowest(slow),
@@ -246,33 +251,34 @@ function contextWindow(found: Detection[], data: Session) {
   }
 }
 
-const firstLine = (text) => String(text || "").replace(/<\/?[\w-]+>/g, "").split("\n").map((line) => line.trim()).find((line) => line && !/^(?:Exit code|Wall time|Output):?/.test(line)) || "";
+const firstLine = (text: string) => String(text || "").replace(/<\/?[\w-]+>/g, "").split("\n").map((line) => line.trim()).find((line) => line && !/^(?:Exit code|Wall time|Output):?/.test(line)) || "";
 // A call in a few words: its files, its command without the leading `cd`, or its pattern, title or description.
 // Arguments with none of those fall back to the tool's name, never raw JSON.
-function summary(tool) {
+function summary(tool: Tool) {
   const files = toolFiles(tool);
   if (files.length) return files.map(base).join(", ");
   const shell = command(tool);
   if (shell) return shell.replace(/^\s*(?:cd\s+(?:"[^"]*"|'[^']*'|\S+)\s*(?:&&|;)\s*)+/, "").replace(/\s+/g, " ");
   const args = parseArgs(tool);
   if (!args) return String(tool.args).replace(/\s+/g, " ");
-  const value = [args.pattern, args.query, args.title, args.description, args.url, args.prompt, args.message].find((item) => typeof item === "string" && item.trim());
+  const value = [args.pattern, args.query, args.title, args.description, args.url, args.prompt, args.message].find((item): item is string => typeof item === "string" && !!item.trim());
   return (value ?? (tool.name.startsWith("mcp__") ? tool.name.split("__").slice(2).join("__") : tool.name)).replace(/\s+/g, " ");
 }
 // The slowest calls first, three of them, then how many more.
-function slowest(slow) {
+type TimedCall = Call & { dur: number };
+function slowest(slow: TimedCall[]) {
   const top = [...slow].sort((a, b) => b.dur - a.dur);
   return `${top.slice(0, 3).map((tool) => `${summary(tool).slice(0, 56)} (${seconds(tool.dur)})`).join(" · ")}${top.length > 3 ? `, and ${top.length - 3} more` : ""}`;
 }
-function seconds(ms) {
+function seconds(ms: number) {
   if (ms < 60_000) return `${Math.round(ms / 1000)}s`;
   if (ms < 3_600_000) return `${Math.floor(ms / 60_000)}m ${String(Math.round(ms % 60_000 / 1000)).padStart(2, "0")}s`;
   return `${Math.floor(ms / 3_600_000)}h ${String(Math.round(ms % 3_600_000 / 60_000)).padStart(2, "0")}m`;
 }
 
 // The findings as Markdown for the Review with an agent prompt.
-export function findingsMarkdown(list, data) {
+export function findingsMarkdown(list: Finding[], data: Session) {
   if (!list.length) return "";
-  const who = (agent) => agent ? ` (subagent: ${data.agents[agent].label})` : "";
+  const who = (agent: number) => agent ? ` (subagent: ${data.agents[agent].label})` : "";
   return `Problems the overlay found, worst first:\n\n${list.map((finding) => `- **${finding.title}**${who(finding.agent)}: ${finding.detail}${finding.tokens ? ` About ${finding.tokens.toLocaleString()} tokens.` : ""}`).join("\n")}`;
 }

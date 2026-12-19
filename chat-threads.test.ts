@@ -160,7 +160,7 @@ test("Needs you keeps final Codex decisions actionable with a background termina
     assert.equal(s.question?.parts?.choice, "Fix scaling first or ship now?");
     assert.match(s.question?.follow || "", /Please follow[\s\S]*Fix scaling first\.$/);
     assert.match(streamDetail(s), /data-reply-key="1"[^>]*><span>Follow recommendation/);
-    assert.equal(withSent(s, { [s.id]: { at: Date.now(), label: "Follow recommendation" } }).state, "queued");
+    assert.equal(withSent(s, { [s.id]: { at: Date.now(), kind: "button", label: "Follow recommendation" } }).state, "queued");
   }
   await write(path, decision + edge("task_started"));
   live = true;

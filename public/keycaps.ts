@@ -5,7 +5,7 @@
 const GLYPHS = /[⌘⌥⇧⌃↑↓←→↵⏎]/;
 const SPLIT = /([⌘⌥⇧⌃↑↓←→↵⏎])/;
 
-export function shapeKeycap(kbd) {
+export function shapeKeycap(kbd: HTMLElement) {
   if (kbd.dataset.keycap || !GLYPHS.test(kbd.textContent) || kbd.children.length) { kbd.dataset.keycap = "1"; return; }
   const text = kbd.textContent;
   kbd.replaceChildren(...text.split(SPLIT).filter(Boolean).map((part) => {
@@ -19,10 +19,10 @@ export function shapeKeycap(kbd) {
   kbd.dataset.keycap = "1";
 }
 
-function shapeWithin(root) {
-  if (root.nodeType !== 1) return;
-  if (root.matches("kbd")) shapeKeycap(root);
-  for (const kbd of root.querySelectorAll("kbd:not([data-keycap])")) shapeKeycap(kbd);
+function shapeWithin(root: Node) {
+  if (!(root instanceof Element)) return;
+  if (root instanceof HTMLElement && root.matches("kbd")) shapeKeycap(root);
+  for (const kbd of root.querySelectorAll<HTMLElement>("kbd:not([data-keycap])")) shapeKeycap(kbd);
 }
 
 if (globalThis.document) {

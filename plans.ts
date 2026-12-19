@@ -326,7 +326,7 @@ export function createPlans(root: string, deps: { repos: () => Promise<string[]>
   function refreshWorktrees(scans: { repo: string; scan: { sha: string; files: string[]; initiatives: Initiative[] } }[], force: boolean) {
     if (treesLoading || (!force && Date.now() - treesAt < LOCAL_TTL_MS)) return;
     treesLoading = (async () => {
-      const every = (await Promise.all(scans.map(async ({ repo, scan }) => (await listCheckouts(repo).catch(() => [])).filter((tree) => !tree.root).map((tree) => ({ tree, scan }))))).flat();
+      const every = (await Promise.all(scans.map(async ({ repo, scan }) => (await listCheckouts(repo).catch<Checkout[]>(() => [])).filter((tree) => !tree.root).map((tree) => ({ tree, scan }))))).flat();
       const live = new Set(every.map(({ tree }) => tree.path));
       for (const path of localScans.keys()) if (!live.has(path)) localScans.delete(path);
       for (let index = 0; index < every.length; index += 8) {
@@ -396,7 +396,7 @@ export function createPlans(root: string, deps: { repos: () => Promise<string[]>
     const results = await Promise.all(repos.map(async (repo) => {
       try {
         const slug = await deps.slug(repo);
-        const [scan, fetched, trees] = await Promise.all([scanRepo(repo), fetchedAt(repo), listCheckouts(repo).catch(() => [])]);
+        const [scan, fetched, trees] = await Promise.all([scanRepo(repo), fetchedAt(repo), listCheckouts(repo).catch<Checkout[]>(() => [])]);
         refreshPrs(slug, force);
         const root = trees.find((tree) => tree.root);
         const local = root ? await scanCheckout(root, scan).catch(() => []) : [];

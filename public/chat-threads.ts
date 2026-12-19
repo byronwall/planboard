@@ -13,14 +13,14 @@ import { whenNotSelecting } from "./selection-hold.ts";
 // agent spawned (a Codex subagent, a Claude side session) sits under its parent, so workers never read as peers.
 
 const apps = { all: "All", codex: "Codex", claude: "Claude" };
-const glyph = (name, className = "code-icon") => drawGlyph(name, className);
+const glyph = (name: string, className = "code-icon") => drawGlyph(name, className);
 
 const CLAUDE_MARK = brandMark("claude", "chat-app-mark is-claude");
 const CODEX_MARK = brandMark("codex", "chat-app-mark is-codex");
-const appMark = (provider) => (provider === "Claude" ? CLAUDE_MARK : CODEX_MARK);
+const appMark = (provider: Thread["provider"]) => (provider === "Claude" ? CLAUDE_MARK : CODEX_MARK);
 
 // The Code view's two-letter repo mark, keyed by folder name so a workspace keeps its color across refreshes.
-function folderMark(name) {
+function folderMark(name: string) {
   const words = name.split(/[-_.\s]+/).filter(Boolean);
   const label = (words.length > 1 ? words[0][0] + words[1][0] : name.replace(/[^a-z0-9]/gi, "").slice(0, 2) || "?").toUpperCase();
   return `<i class="code-repo-mark" style="--hue:${hueOf(name)}" aria-hidden="true">${escapeHtml(label)}</i>`;
@@ -29,15 +29,17 @@ function folderMark(name) {
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 export function renderChatThreads(root: HTMLElement) {
   const params = new URLSearchParams(location.search);
-  let app = params.get("app") in apps ? params.get("app") : "all";
+  const isApp = (value: string | null | undefined): value is keyof typeof apps => !!value && Object.hasOwn(apps, value);
+  const requested = params.get("app");
+  let app: keyof typeof apps = isApp(requested) ? requested : "all";
   let group = params.get("group") === "workspace" || params.get("order") === "workspace" ? "workspace" : "status";
   let order = params.get("order") === "tokens" ? "tokens" : "recent";
-  let inventory: Inventory;
+  let inventory: Inventory | undefined;
   let lastHtml = "";
   // Rows the user opened or closed. Without a choice, a family is open while any of it is live.
   const opened = new Map<string, boolean>();
 
-  const segment = (name, options, selected, label, marks = {}) => `<div class="code-segment" role="group" aria-label="${label}">${Object.entries(options).map(([key, text]) =>
+  const segment = (name: string, options: Record<string, string>, selected: string, label: string, marks: Record<string, string> = {}) => `<div class="code-segment" role="group" aria-label="${label}">${Object.entries(options).map(([key, text]) =>
     `<button type="button" data-chat-${name}="${key}" aria-pressed="${selected === key}">${marks[key] || ""}${text}${name === "app" ? '<span class="code-count" data-count>–</span>' : ""}</button>`).join("")}</div>`;
   root.classList.add("code-page");
   const page = document.createElement("section");
@@ -56,16 +58,23 @@ export function renderChatThreads(root: HTMLElement) {
       <tbody class="chat-thread-list"></tbody></table>
       <p class="code-empty chat-empty"><span class="chat-notice"><i class="chat-spinner"></i>Reading local Codex and Claude sessions…</span><button type="button" class="chat-reset" hidden></button></p></div>`;
   root.replaceChildren(page);
-  new ResizeObserver(([entry]) => page.style.setProperty("--code-bar-h", `${Math.ceil(entry.borderBoxSize[0].blockSize)}px`)).observe(page.querySelector('[data-region="toolbar"]'));
+  const toolbar = page.querySelector('[data-region="toolbar"]');
+  if (!toolbar) throw new Error("Missing thread toolbar");
+  new ResizeObserver(([entry]) => page.style.setProperty("--code-bar-h", `${Math.ceil(entry.borderBoxSize[0].blockSize)}px`)).observe(toolbar);
 
-  const search = page.querySelector("input");
-  const list = page.querySelector(".chat-thread-list");
-  const table = page.querySelector("table");
-  const empty = page.querySelector<HTMLElement>(".chat-empty");
-  const notice = page.querySelector(".chat-notice");
-  const reset = page.querySelector<HTMLButtonElement>(".chat-reset");
-  const summary = page.querySelector(".chat-summary");
-  const issues = page.querySelector(".chat-issues");
+  function control<T extends HTMLElement>(selector: string) {
+    const element = page.querySelector<T>(selector);
+    if (!element) throw new Error(`Missing thread control ${selector}`);
+    return element;
+  }
+  const search = control<HTMLInputElement>("input");
+  const list = control(".chat-thread-list");
+  const table = control<HTMLTableElement>("table");
+  const empty = control(".chat-empty");
+  const notice = control(".chat-notice");
+  const reset = control<HTMLButtonElement>(".chat-reset");
+  const summary = control(".chat-summary");
+  const issues = control(".chat-issues");
   search.value = params.get("find") || "";
 
   function saveParams() {
@@ -83,7 +92,7 @@ export function renderChatThreads(root: HTMLElement) {
   }
 
   function threadCell(thread: Thread, query: string, kids: Thread[], depth: number, open: boolean) {
-    const mark = (value) => {
+    const mark = (value: string) => {
       const text = value || "";
       const at = query ? text.toLowerCase().indexOf(query) : -1;
       if (at < 0) return escapeHtml(text);
@@ -107,7 +116,7 @@ export function renderChatThreads(root: HTMLElement) {
       toggle = `<button type="button" class="chat-kids" data-chat-toggle="${escapeHtml(thread.id)}" aria-expanded="${open}">${glyph("chevron-right", "code-icon chat-caret")}${kids.length} ${noun}${kids.length === 1 ? "" : "s"}${running ? ` <em>${running} live</em>` : ""}</button>`;
     }
     // At most two tasks show, each on one line; the rest fold into "+N more", and every full command is in a tooltip.
-    const tip = (task) => escapeHtml(`${task.kind === "agent" ? "Background agent" : "Background command"} still running\n${task.detail || task.label}`);
+    const tip = (task: NonNullable<Thread["tasks"]>[number]) => escapeHtml(`${task.kind === "agent" ? "Background agent" : "Background command"} still running\n${task.detail || task.label}`);
     const shown = (thread.tasks || []).slice(0, 2);
     const rest = (thread.tasks || []).slice(2);
     const tasks = shown.length
@@ -122,23 +131,24 @@ export function renderChatThreads(root: HTMLElement) {
     const state = STATES[thread.state];
     const tip = running ? `${state.label} its turn · ${running} spawned ${running === 1 ? "thread is" : "threads are"} still running`
       : thread.state === "active" ? "Running · a turn is in progress"
-      : thread.state === "background" ? `Turn finished · waiting on ${thread.tasks.length} background task${thread.tasks.length === 1 ? "" : "s"}`
+      : thread.state === "background" ? `Turn finished · waiting on ${thread.tasks?.length ?? 0} background task${thread.tasks?.length === 1 ? "" : "s"}`
       : state.label;
     const mark = running ? '<i class="chat-spinner is-family"></i>' : state.glyph ? glyph(state.glyph) : '<i class="chat-spinner"></i>';
     return `<td class="chat-state"><span data-tip="${tip}" aria-label="${tip}">${mark}</span></td>`;
   }
 
   function usageCell(thread: Thread) {
-    const known = Number.isSafeInteger(thread.tokens) && thread.tokens >= 0;
+    const tokens = thread.tokens;
+    const known = tokens != null && Number.isSafeInteger(tokens) && tokens >= 0;
     const usage = thread.usage;
     const exact = !known ? "" : usage
-      ? `${thread.tokens.toLocaleString()} tokens: ${usage.input.toLocaleString()} input (${Math.round(100 * usage.cached / (usage.input || 1))}% from cache) and ${usage.output.toLocaleString()} output`
-      : `${thread.tokens.toLocaleString()} tokens reported by Codex`;
-    return `<td class="chat-num chat-usage">${known && thread.session ? `<button type="button" class="chat-usage-button" data-session-key="${escapeHtml(thread.session)}" data-tip="${exact}. Open token use and tool calls.">${compact.format(thread.tokens)}</button>`
-        : known ? `<span data-tip="${exact}">${compact.format(thread.tokens)}</span>` : thread.session ? `<button type="button" class="chat-usage-button is-unknown" data-session-key="${escapeHtml(thread.session)}" data-tip="Open token use and tool calls">—</button>` : '<span class="chat-none is-unknown" data-tip="No usage recorded for this thread">—</span>'}</td>`;
+      ? `${tokens.toLocaleString()} tokens: ${usage.input.toLocaleString()} input (${Math.round(100 * usage.cached / (usage.input || 1))}% from cache) and ${usage.output.toLocaleString()} output`
+      : `${tokens.toLocaleString()} tokens reported by Codex`;
+    return `<td class="chat-num chat-usage">${known && thread.session ? `<button type="button" class="chat-usage-button" data-session-key="${escapeHtml(thread.session)}" data-tip="${exact}. Open token use and tool calls.">${compact.format(tokens)}</button>`
+        : known ? `<span data-tip="${exact}">${compact.format(tokens)}</span>` : thread.session ? `<button type="button" class="chat-usage-button is-unknown" data-session-key="${escapeHtml(thread.session)}" data-tip="Open token use and tool calls">—</button>` : '<span class="chat-none is-unknown" data-tip="No usage recorded for this thread">—</span>'}</td>`;
   }
 
-  function row(thread: Thread, query: string, kids: Thread[], depth: number, parent: Thread, open: boolean, last: boolean) {
+  function row(thread: Thread, query: string, kids: Thread[], depth: number, parent: Thread | undefined, open: boolean, last: boolean) {
     const time = thread.updatedAt ? new Date(thread.updatedAt) : null;
     const age = ago(thread.updatedAt);
     // Under its parent, or in a workspace group, the folder is already said once above the row.
@@ -155,12 +165,11 @@ export function renderChatThreads(root: HTMLElement) {
   }
 
   function isOpen(thread: Thread, kids: Thread[]) {
-    if (opened.has(thread.id)) return opened.get(thread.id);
-    return live(thread) || kids.some(live);
+    return opened.get(thread.id) ?? (live(thread) || kids.some(live));
   }
 
-  function renderSummary(pool: Thread[], roots: Thread[], query: string) {
-    const liveCount = (state) => pool.filter((thread) => thread.state === state).length;
+  function renderSummary(inventory: Inventory, pool: Thread[], roots: Thread[], query: string) {
+    const liveCount = (state: Thread["state"]) => pool.filter((thread) => thread.state === state).length;
     const waiting = liveCount("waiting");
     const running = liveCount("active");
     const background = liveCount("background");
@@ -185,16 +194,17 @@ export function renderChatThreads(root: HTMLElement) {
     const query = search.value.trim().toLowerCase();
     const everything = [...inventory.active, ...inventory.completed];
     const ids = new Set(everything.map((thread) => thread.id));
-    const isRoot = (thread) => !thread.parent || !ids.has(thread.parent);
+    const isRoot = (thread: Thread) => !thread.parent || !ids.has(thread.parent);
     for (const button of page.querySelectorAll<HTMLButtonElement>("[data-chat-app]")) {
       const key = button.dataset.chatApp;
-      button.querySelector("[data-count]").textContent = String(everything.filter((thread) => isRoot(thread) && (key === "all" || thread.provider.toLowerCase() === key)).length);
+      const count = button.querySelector("[data-count]");
+      if (count) count.textContent = String(everything.filter((thread) => isRoot(thread) && (key === "all" || thread.provider.toLowerCase() === key)).length);
     }
     const pool = everything.filter((thread) => app === "all" || thread.provider.toLowerCase() === app);
-    const children = Map.groupBy(pool.filter((thread) => !isRoot(thread)), (thread) => thread.parent);
+    const children = Map.groupBy(pool.filter((thread) => !isRoot(thread)), (thread) => thread.parent ?? "");
     for (const kids of children.values()) kids.sort((a, b) => (a.startedAt || a.updatedAt) - (b.startedAt || b.updatedAt) || a.id.localeCompare(b.id));
     const family = (thread: Thread): Thread[] => [thread, ...(children.get(thread.id) || []).flatMap(family)];
-    const matches = (thread) => !query || [thread.title, thread.nickname, thread.role, folder(thread), thread.branch, thread.provider, thread.source, thread.model, modelInfo(thread.model)?.name, thread.effort, STATES[thread.state].label]
+    const matches = (thread: Thread) => !query || [thread.title, thread.nickname, thread.role, folder(thread), thread.branch, thread.provider, thread.source, thread.model, modelInfo(thread.model)?.name, thread.effort, STATES[thread.state].label]
       .some((value) => value?.toLowerCase().includes(query));
     const roots = pool.filter(isRoot).filter((thread) => family(thread).some(matches));
 
@@ -211,7 +221,7 @@ export function renderChatThreads(root: HTMLElement) {
       return `<tr class="code-group-row chat-group" data-group="${escapeHtml(key)}"><th colspan="6"><span class="chat-group-label"${tip}>${lead}${escapeHtml(label)}</span> <span>${threads.length}</span></th></tr>${threads.map((thread) => rows(thread, 0)).join("")}`;
     }).join("");
 
-    renderSummary(pool, roots, query);
+    renderSummary(inventory, pool, roots, query);
     if (html === lastHtml) return;
     const focused = list.contains(document.activeElement) ? document.activeElement : null;
     const focusRow = focused?.closest("tr")?.dataset.thread;
@@ -225,7 +235,7 @@ export function renderChatThreads(root: HTMLElement) {
   page.addEventListener("click", (event) => {
     if (!(event.target instanceof Element)) return;
     const toggle = event.target.closest<HTMLButtonElement>("[data-chat-toggle]");
-    if (toggle) {
+    if (toggle?.dataset.chatToggle) {
       opened.set(toggle.dataset.chatToggle, toggle.getAttribute("aria-expanded") !== "true");
       render();
       return;
@@ -233,7 +243,7 @@ export function renderChatThreads(root: HTMLElement) {
     const control = event.target.closest<HTMLButtonElement>("[data-chat-app], [data-chat-group], [data-chat-order]");
     if (!control) return;
     const { chatApp, chatGroup, chatOrder } = control.dataset;
-    if (chatApp) app = chatApp;
+    if (isApp(chatApp)) app = chatApp;
     if (chatGroup) group = chatGroup;
     if (chatOrder) order = chatOrder;
     for (const button of page.querySelectorAll<HTMLButtonElement>("[data-chat-app], [data-chat-group], [data-chat-order]")) {
@@ -249,7 +259,7 @@ export function renderChatThreads(root: HTMLElement) {
       saveParams();
       render();
       search.focus();
-    } else page.querySelector<HTMLButtonElement>('[data-chat-app="all"]').click();
+    } else page.querySelector<HTMLButtonElement>('[data-chat-app="all"]')?.click();
   });
 
   // Down from the search field, then Up and Down between conversations; Right and Left open and close a family.
@@ -265,7 +275,7 @@ export function renderChatThreads(root: HTMLElement) {
     if (!(event.target instanceof HTMLElement)) return;
     const onLink = event.target.matches(".chat-thread-link");
     if ((event.key === "ArrowRight" || event.key === "ArrowLeft") && onLink) {
-      const toggle = event.target.closest("tr").querySelector<HTMLButtonElement>(".chat-kids");
+      const toggle = event.target.closest("tr")?.querySelector<HTMLButtonElement>(".chat-kids");
       if (toggle && (toggle.getAttribute("aria-expanded") === "true") !== (event.key === "ArrowRight")) { event.preventDefault(); toggle.click(); }
       return;
     }

@@ -10,11 +10,18 @@ const KEY = "plan-viewer:brief";
 // Reads the brief from the URL, else from this tab's storage. A new brief from the URL replaces the stored one and
 // opens; the same brief keeps its dismissed state, so a reload doesn't bring back what you closed. `page` is the
 // document the brief came with, which its `#anchor` links point into.
-export function loadBrief(search, store) {
+export function loadBrief(search: string, store: Pick<Storage, "getItem" | "setItem">) {
   const params = new URLSearchParams(search);
   const fromUrl = params.get("brief")?.trim();
-  let saved = null;
-  try { saved = JSON.parse(store.getItem(KEY)); } catch {}
+  let saved: { text: string; page: string; dismissed: boolean } | null = null;
+  try {
+    const raw = store.getItem(KEY);
+    const value: unknown = raw && JSON.parse(raw);
+    if (value && typeof value === "object" && "text" in value && typeof value.text === "string" &&
+        "page" in value && typeof value.page === "string" && "dismissed" in value && typeof value.dismissed === "boolean") {
+      saved = { text: value.text, page: value.page, dismissed: value.dismissed };
+    }
+  } catch {}
   if (fromUrl && fromUrl !== saved?.text) saved = { text: fromUrl, page: params.get("path") || "", dismissed: false };
   if (!saved?.text) return null;
   try { store.setItem(KEY, JSON.stringify(saved)); } catch {}
@@ -22,7 +29,7 @@ export function loadBrief(search, store) {
 }
 
 // The first non-empty line is the title (any leading `#` or `**` dropped); the rest is the body.
-export function splitBrief(text) {
+export function splitBrief(text: string) {
   const lines = text.replace(/\r/g, "").split("\n");
   const at = lines.findIndex((line) => line.trim());
   const title = (lines[at] || "").trim().replace(/^#+\s*/, "").replace(/^\*\*(.+)\*\*$/, "$1");
@@ -31,7 +38,7 @@ export function splitBrief(text) {
 
 // Shows the brief, if this tab has one. Links resolve against the document the tab opened on, so `#next-actions`
 // names its section; `follow(path, anchor)` opens a document link in place.
-export function installBrief({ follow }) {
+export function installBrief({ follow }: { follow: (path: string, anchor?: string) => void }) {
   const brief = loadBrief(location.search, sessionStorage);
   // The URL stays clean for favorites and history; the tab remembers the brief.
   if (new URLSearchParams(location.search).has("brief")) {
@@ -69,7 +76,7 @@ export function installBrief({ follow }) {
       return;
     }
     const link = event.target.closest<HTMLElement>(".markdown-document-link");
-    if (!link) return;
+    if (!link?.dataset.documentPath) return;
     event.preventDefault();
     follow(link.dataset.documentPath, link.dataset.documentAnchor);
   });

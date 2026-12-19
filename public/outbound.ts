@@ -1,14 +1,15 @@
 // The approval panel for an outbound draft (a task asset with `outbound:` front matter): what it is, where it goes, and
 // Approve and send / Send back / Drop on the exact text shown. Used on the draft's own page and in the Steps inspector.
+import type { OutboundDraft } from "../outbound.ts";
 import { config } from "./config.ts";
 import { escapeHtml, inlineMarkdown, renderMarkdown, SERVICE_ICONS } from "./markdown.ts";
 
-export const OUTBOUND_KINDS = {
+export const OUTBOUND_KINDS: Record<string, [string, "jira" | "github" | "slack" | ""]> = {
   "jira-issue": ["New Jira issue", "jira"], "jira-comment": ["Jira comment", "jira"], "jira-edit": ["Jira description", "jira"],
   "jira-transition": ["Jira transition", "jira"], "it-ticket": ["New IT ticket", "jira"], "github-issue": ["New GitHub issue", "github"], slack: ["Slack message", "slack"], "pr-comment": ["PR comment", "github"],
   "review-request": ["Review request", "github"], pr: ["Pull request", "github"], email: ["Email", ""],
 };
-const STATUS = {
+const STATUS: Record<string, [string, string]> = {
   draft: ["Drafting", "open"], ready: ["Ready for you", "due"], revise: ["Being revised", "deferred"], approved: ["Sending", "active"],
   sent: ["Sent", "completed"], failed: ["Didn't send", "failed"], dropped: ["Dropped", "open"],
 };
@@ -19,20 +20,24 @@ const REVIEW_VERDICTS = {
 };
 const PLAIN_COMMENT = { value: "plain", label: "PR comment", actionLabel: "PR comment", title: "GitHub will record a comment in the PR conversation." };
 
-export const outboundKindLabel = (kind) => OUTBOUND_KINDS[kind]?.[0] || kind;
-export const outboundIcon = (kind) => SERVICE_ICONS[OUTBOUND_KINDS[kind]?.[1]] || "";
-export const isManual = (draft) => draft.fields.send === "manual";
+export const outboundKindLabel = (kind: string) => OUTBOUND_KINDS[kind]?.[0] || kind;
+export const outboundIcon = (kind: string) => {
+  const service = OUTBOUND_KINDS[kind]?.[1];
+  return service ? SERVICE_ICONS[service] : "";
+};
+export const isManual = (draft: Pick<OutboundDraft, "fields">) => draft.fields.send === "manual";
 
-export function reviewVerdict(draft) {
+export function reviewVerdict(draft: Pick<OutboundDraft, "fields">) {
   if (draft.fields.outbound !== "pr-comment") return null;
   // Keep quoted arguments together so attachment names cannot look like review flags.
-  const flags = draft.fields.send?.match(/(?:[^\s"'\\]|\\.|"(?:[^"\\]|\\.)*"|'[^']*')+/g) || [];
+  const flags: string[] = draft.fields.send?.match(/(?:[^\s"'\\]|\\.|"(?:[^"\\]|\\.)*"|'[^']*')+/g) || [];
   const index = flags.indexOf("--review");
   if (index === -1) return PLAIN_COMMENT;
   // Only `--review <value>` counts: the workspace sender (outbound.py) ignores `--review=value`.
   const value = (flags[index + 1] || "")
     .replace(/^(["'])(.*)\1$/, "$2");
-  if (Object.hasOwn(REVIEW_VERDICTS, value)) return REVIEW_VERDICTS[value];
+  const verdict = Object.values(REVIEW_VERDICTS).find((entry) => entry.value === value);
+  if (verdict) return verdict;
   const label = value || "Missing verdict";
   return { value: "unknown", label, actionLabel: label, title: `Unrecognized GitHub review verdict (${label}).` };
 }
@@ -50,9 +55,9 @@ function stepHtml(step = "", path = "") {
   return task ? `${inlineMarkdown(task, path)} <span class="outbound-step-id">${escapeHtml(item)}</span>` : escapeHtml(step);
 }
 
-function buttons(draft, verdict) {
+function buttons(draft: OutboundDraft, verdict: ReturnType<typeof reviewVerdict>) {
   const { status } = draft.fields;
-  const send = (label, title = "") => {
+  const send = (label: string, title = "") => {
     const enabled = config().outbound.approve.length > 0 || config().outbound.send.length > 0;
     const tooltip = enabled ? title : ["Set outbound.approve or outbound.send in config/viewer.json", title].filter(Boolean).join(". ");
     return `<button type="button" class="outbound-primary" ${enabled ? 'data-outbound-action="approve"' : "disabled"}${tooltip ? ` title="${escapeHtml(tooltip)}"` : ""}>${escapeHtml(label)}</button>`;
@@ -69,7 +74,7 @@ function buttons(draft, verdict) {
   return "";
 }
 
-function note(draft) {
+function note(draft: OutboundDraft) {
   const f = draft.fields;
   if (f.error && (f.status === "failed" || f.status === "ready")) return `<p class="outbound-note is-error">${escapeHtml(f.error)}</p>`;
   if (f.status === "ready") {
@@ -88,7 +93,7 @@ function note(draft) {
 }
 
 // Needs you gets just the display fields, without send commands, forms or approval actions.
-export function outboundPreview(draft) {
+export function outboundPreview(draft: Pick<OutboundDraft, "fields" | "path" | "title" | "body">) {
   const { outbound, target, status } = draft.fields;
   const label = status === "draft" ? "draft · not sent" : STATUS[status]?.[0] || status || "No status";
   return `<section class="nv-draft"><div class="nv-draft-head">
@@ -99,14 +104,14 @@ export function outboundPreview(draft) {
 }
 
 // A peek, the inspector and a live redraw can all show the same draft.
-const pending = new Map();
+const pending = new Map<string, string>();
 const progress = {
   ready: "Checking draft…", approve: "Sending…", drop: "Dropping…",
   "mark-sent": "Marking sent…", "send-back": "Sending back…",
 };
 
 // `showBody` adds the exact text that will go (the Steps inspector); the draft page shows it in its own sections.
-export function outboundPanel(draft, { showBody = false, showStep = true } = {}) {
+export function outboundPanel(draft: OutboundDraft, { showBody = false, showStep = true } = {}) {
   const f = draft.fields;
   const [label, tone] = STATUS[f.status] || [f.status || "No status", "open"];
   const verdict = reviewVerdict(draft);
@@ -137,14 +142,16 @@ export function outboundPanel(draft, { showBody = false, showStep = true } = {})
   </section>`;
 }
 
-async function post(action, body) {
+type Action = keyof typeof progress;
+type Result = { draft: OutboundDraft; changed?: boolean; started?: boolean };
+async function post(action: Action, body: Record<string, string>): Promise<Result> {
   const response = await fetch(`/api/outbound/${action}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
   const data = await response.json();
   if (!response.ok) throw new Error(data.error || "The viewer couldn't do that.");
   return data;
 }
 
-function outcome(action: string, result) {
+function outcome(action: Action, result: Result) {
   const { status, result: receipt, error } = result.draft.fields;
   const failed = Boolean(result.changed || (action === "approve" && status !== "sent"));
   const message = {
@@ -165,19 +172,25 @@ function restoreInput(root: Element, panels: NodeListOf<HTMLElement>, original: 
   const retry = current?.querySelector<HTMLFormElement>(`[data-outbound-form="${form.dataset.outboundForm}"]`);
   if (!retry) return;
   retry.hidden = false;
-  retry.querySelector<HTMLInputElement | HTMLTextAreaElement>("input, textarea").value = field.value;
+  const input = retry.querySelector<HTMLInputElement | HTMLTextAreaElement>("input, textarea");
+  if (input) input.value = field.value;
 }
 
 // One delegated listener for every panel under `root`. `notice(message, error)` reports; `refresh()` redraws.
-export function bindOutbound(root, { notice, refresh, bodyOf }) {
-  async function submit(panel, action, fields, form = undefined) {
+export function bindOutbound(root: HTMLElement, { notice, refresh, bodyOf }: {
+  notice: (message: string, error?: boolean) => void;
+  refresh: () => unknown;
+  bodyOf: (path: string) => string | undefined;
+}) {
+  async function submit(panel: HTMLElement, action: Action, fields: Record<string, string>, form?: HTMLFormElement) {
     const path = panel.dataset.outboundPath;
-    if (pending.has(path)) return;
+    if (!path || pending.has(path)) return;
     const panels = () => document.querySelectorAll<HTMLElement>(`.outbound-panel[data-outbound-path="${CSS.escape(path)}"]`);
-    const field = form?.querySelector("input, textarea");
+    const field = form?.querySelector<HTMLInputElement | HTMLTextAreaElement>("input, textarea");
     pending.set(path, progress[action]);
     for (const view of panels()) {
-      view.querySelector(".outbound-progress button").textContent = progress[action];
+      const button = view.querySelector(".outbound-progress button");
+      if (button) button.textContent = progress[action];
       view.setAttribute("aria-busy", "true");
     }
     let result;
@@ -192,7 +205,7 @@ export function bindOutbound(root, { notice, refresh, bodyOf }) {
           hint.classList.add("is-error");
         }
       }
-      if (field) restoreInput(root, panels(), panel, form, field);
+      if (field && form) restoreInput(root, panels(), panel, form, field);
       if (action !== "ready" || !panel.isConnected) notice(error.message, true);
       return;
     } finally {
@@ -205,27 +218,29 @@ export function bindOutbound(root, { notice, refresh, bodyOf }) {
       view.setAttribute("aria-busy", "false");
       if (failed) continue;
       view.dataset.outboundComplete = "";
-      view.querySelector(".outbound-progress button").textContent = action === "approve" || action === "mark-sent" ? message : STATUS[status]?.[0] || message;
+      const button = view.querySelector(".outbound-progress button");
+      if (button) button.textContent = action === "approve" || action === "mark-sent" ? message : STATUS[status]?.[0] || message;
     }
     notice(message, failed);
     await refresh();
   }
 
   root.addEventListener("click", async (event) => {
-    const button = event.target.closest("[data-outbound-action]");
-    const panel = button?.closest(".outbound-panel");
-    if (!panel) return;
+    if (!(event.target instanceof Element)) return;
+    const button = event.target.closest<HTMLButtonElement>("[data-outbound-action]");
+    const panel = button?.closest<HTMLElement>(".outbound-panel");
+    if (!panel || !button) return;
     const action = button.dataset.outboundAction;
     const path = panel.dataset.outboundPath;
-    if (pending.has(path) || panel.hasAttribute("data-outbound-complete")) return;
-    const show = (name) => {
-      for (const form of panel.querySelectorAll("[data-outbound-form]")) form.hidden = form.dataset.outboundForm !== name;
-      panel.querySelector(`[data-outbound-form="${name}"] textarea, [data-outbound-form="${name}"] input`)?.focus();
+    if (!path || pending.has(path) || panel.hasAttribute("data-outbound-complete")) return;
+    const show = (name: string) => {
+      for (const form of panel.querySelectorAll<HTMLFormElement>("[data-outbound-form]")) form.hidden = form.dataset.outboundForm !== name;
+      panel.querySelector<HTMLElement>(`[data-outbound-form="${name}"] textarea, [data-outbound-form="${name}"] input`)?.focus();
     };
     if (action === "open-feedback") {
       const hint = panel.querySelector("[data-ready-hint]");
-      const field = panel.querySelector('[data-outbound-form="feedback"] textarea');
-      if (hint && (!field.value.trim() || field.value === field.defaultValue)) {
+      const field = panel.querySelector<HTMLTextAreaElement>('[data-outbound-form="feedback"] textarea');
+      if (hint && field && (!field.value.trim() || field.value === field.defaultValue)) {
         const reason = hint.classList.contains("is-error") ? " Resolve this check: " + hint.textContent : "";
         field.defaultValue = field.value = "Finish this draft and verify it against the current evidence. Mark it ready for my approval when the checks pass. Do not send it." + reason;
       }
@@ -242,22 +257,25 @@ export function bindOutbound(root, { notice, refresh, bodyOf }) {
       setTimeout(() => button.classList.remove("is-copied"), 900);
       return notice("Copied the message; paste it, then Mark sent.");
     }
-    if (["ready", "approve", "drop"].includes(action)) return submit(panel, action, { sha: panel.dataset.outboundSha });
+    if ((action === "ready" || action === "approve" || action === "drop") && panel.dataset.outboundSha) return submit(panel, action, { sha: panel.dataset.outboundSha });
   });
   root.addEventListener("keydown", event => {
     if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.isComposing) return;
-    if (!event.target.matches('[data-outbound-form="feedback"] textarea')) return;
+    if (!(event.target instanceof HTMLTextAreaElement) || !event.target.matches('[data-outbound-form="feedback"] textarea')) return;
     event.preventDefault();
     event.stopPropagation();
-    if (!event.repeat) event.target.form.requestSubmit();
+    if (!event.repeat) event.target.form?.requestSubmit();
   });
   root.addEventListener("submit", (event) => {
-    const form = event.target.closest("[data-outbound-form]");
-    const panel = form?.closest(".outbound-panel");
-    if (!panel) return;
+    if (!(event.target instanceof HTMLFormElement)) return;
+    const form = event.target;
+    const panel = form.closest<HTMLElement>(".outbound-panel");
+    if (!form.dataset.outboundForm || !panel) return;
     event.preventDefault();
     if (panel.hasAttribute("data-outbound-complete")) return;
-    if (form.dataset.outboundForm === "feedback") return submit(panel, "send-back", { feedback: form.querySelector("textarea").value }, form);
-    return submit(panel, "mark-sent", { result: form.querySelector("input").value }, form);
+    const field = form.querySelector<HTMLInputElement | HTMLTextAreaElement>("input, textarea");
+    if (!field) return;
+    if (form.dataset.outboundForm === "feedback") return submit(panel, "send-back", { feedback: field.value }, form);
+    return submit(panel, "mark-sent", { result: field.value }, form);
   });
 }

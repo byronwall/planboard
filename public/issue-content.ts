@@ -4,17 +4,17 @@ import { brandMark, glyph } from "./icons.js";
 import { agentName as appName, escapeRegExp } from "./config.ts";
 import { avatar, icon, iconButton, sideFacts, sideHead, sideStatus, when } from "./list-ui.ts";
 import { planning } from "./planning.ts";
-import { ago, heat, DAY_MS as DAY } from "./dates.ts";
+import { ago, heat, groupByDay, DAY_MS as DAY } from "./dates.ts";
 import { planningSection, ciBadge, mentionPatterns } from "./code.ts";
 import {
-  type IssueRow, MIGRATION, SCOPES, activityRows, aliasesFor, byKey, byUpdated,
+  type IssueIndex, type IssuePr, type IssueRow, issueIndex, MIGRATION, SCOPES, activityRows, aliasesFor, byKey, byUpdated,
   childrenOf, codeOf, draftKeys, epicGroups, groupNoun, isSeen, isTriage, issueUrl,
   keyLabel, label, migrationGroups, open, trackerName, ui, visibleIssues,
 } from "./issue-model.ts";
 
 // ---------- marks ----------
 
-const TYPE_ICONS = {
+const TYPE_ICONS: Record<string, [string, string]> = {
   Initiative: ["layers", "initiative"],
   Epic: ["zap", "epic"],
   Story: ["bookmark", "story"],
@@ -27,37 +27,37 @@ const TYPE_ICONS = {
   Project: ["layout-panel-left", "project"],
 };
 // GitHub issues draw as GitHub does: an open circle, a checked one once closed.
-const GITHUB_ICONS = { new: ["circle-dot", "github"], done: ["circle-check", "github-done"] };
-const typeIcon = (issue) => {
+const GITHUB_ICONS: Record<string, [string, string]> = { new: ["circle-dot", "github"], done: ["circle-check", "github-done"] };
+const typeIcon = (issue: IssueRow) => {
   const [name, tone] = issue.source === "github" ? GITHUB_ICONS[issue.category] || GITHUB_ICONS.new : TYPE_ICONS[issue.type] || TYPE_ICONS.Task;
   return `<span class="issue-type issue-type-${tone}" data-tip="${escapeHtml(issue.type || "Issue")}" role="img" aria-label="${escapeHtml(issue.type)}">${glyph(name, "code-icon")}</span>`;
 };
 const PRIORITY_LEGEND = "Priority: ⇈ urgent · ↑ high · = medium · ↓ low · blank when unset";
-const PRIORITY = {
+const PRIORITY: Record<string, [string, string]> = {
   Highest: ["urgent", "chevrons-up"], Urgent: ["urgent", "chevrons-up"], High: ["high", "chevron-up"],
   Medium: ["medium", "equal"], Low: ["low", "chevron-down"], Lowest: ["low", "chevrons-down"],
 };
-const priorityIcon = (issue) => {
+const priorityIcon = (issue: IssueRow) => {
   const [tone, name] = PRIORITY[issue.priority] || [];
   return tone ? `<span class="issue-priority issue-priority-${tone}" data-tip="${escapeHtml(issue.priority)} priority" role="img" aria-label="${escapeHtml(issue.priority)} priority">${glyph(name, "code-icon")}</span>` : '<span class="issue-priority" aria-hidden="true"></span>';
 };
-const statusTag = (issue) => `<span class="code-tag issue-status issue-status-${isTriage(issue) && ui.data.triage.statuses.includes(issue.status) ? "triage" : issue.category}">${escapeHtml(issue.status)}</span>`;
-const firstName = (person) => (person?.name || "").split(" ")[0];
-const personMark = (person, full = false, tip = person?.name) => person ? `<span class="code-side-person" data-tip="${escapeHtml(tip)}">${avatar(person.login || "", person.name, person.email)}<span class="issue-person-name">${escapeHtml(full ? person.name : firstName(person))}</span></span>` : '<span class="code-muted issue-person-name">Unassigned</span>';
+const statusTag = (issue: IssueRow) => `<span class="code-tag issue-status issue-status-${isTriage(issue) && issueIndex().triage.statuses.includes(issue.status) ? "triage" : issue.category}">${escapeHtml(issue.status)}</span>`;
+const firstName = (person: Issue["assignee"]) => (person?.name || "").split(" ")[0];
+const personMark = (person: Issue["assignee"], full = false, tip = person?.name) => person ? `<span class="code-side-person" data-tip="${escapeHtml(tip)}">${avatar(person.login || "", person.name, person.email)}<span class="issue-person-name">${escapeHtml(full ? person.name : firstName(person))}</span></span>` : '<span class="code-muted issue-person-name">Unassigned</span>';
 // List rows show who raised an issue beside who has it: the reporter's picture, an arrow, then the assignee. The
 // reporter slot keeps its width when empty so assignees line up down the column.
-const peopleMark = (issue) => `<span class="issue-people">${issue.reporter ? `<span class="issue-reporter" data-tip="Reported by ${escapeHtml(issue.reporter.name)}" role="img" aria-label="Reported by ${escapeHtml(issue.reporter.name)}">${avatar(issue.reporter.login || "", issue.reporter.name, issue.reporter.email)}</span>` : '<span class="issue-reporter"></span>'}<span class="issue-people-arrow" aria-hidden="true">${issue.reporter ? glyph("arrow-right", "inline-glyph") : ""}</span>${personMark(issue.assignee, false, issue.assignee && `Assigned to ${issue.assignee.name}`)}</span>`;
-const keyMark = (issue) => issue.type === "Project" ? "" : `<code>${escapeHtml(label(issue))}</code>`;
+const peopleMark = (issue: IssueRow) => `<span class="issue-people">${issue.reporter ? `<span class="issue-reporter" data-tip="Reported by ${escapeHtml(issue.reporter.name)}" role="img" aria-label="Reported by ${escapeHtml(issue.reporter.name)}">${avatar(issue.reporter.login || "", issue.reporter.name, issue.reporter.email)}</span>` : '<span class="issue-reporter"></span>'}<span class="issue-people-arrow" aria-hidden="true">${issue.reporter ? glyph("arrow-right", "inline-glyph") : ""}</span>${personMark(issue.assignee, false, issue.assignee ? `Assigned to ${issue.assignee.name}` : undefined)}</span>`;
+const keyMark = (issue: IssueRow) => issue.type === "Project" ? "" : `<code>${escapeHtml(label(issue))}</code>`;
 // Linear projects have no identifier; in list rows the slot says what the row is instead of sitting empty.
-const keyCell = (issue) => keyMark(issue) || `<span class="issue-key-none">${escapeHtml(issue.type)}</span>`;
-function prMark(pr) {
+const keyCell = (issue: IssueRow) => keyMark(issue) || `<span class="issue-key-none">${escapeHtml(issue.type)}</span>`;
+function prMark(pr: IssuePr) {
   const state = pr.state === "MERGED" ? "merged" : pr.state === "CLOSED" ? "closed" : pr.draft ? "draft" : "open";
   const label = pr.number ? `#${pr.number}` : "PR";
   return pr.slug && pr.number
     ? `<button type="button" class="code-pr-chip code-pr-${state === "open" ? "open" : "draft"} issue-pr-${state}" data-issue-pr="${escapeHtml(`${pr.slug}#${pr.number}`)}" data-tip="${escapeHtml(`${pr.slug}#${pr.number} · ${pr.title || "pull request"} · ${state}`)}">${ciBadge(pr)}${label}</button>`
     : `<a class="code-pr-chip code-pr-draft" href="${escapeHtml(pr.url)}" target="_blank" rel="noreferrer">${label}</a>`;
 }
-function codeChips(issue) {
+function codeChips(issue: IssueRow) {
   const { prs, worktrees } = codeOf(issue);
   const open = prs.filter((pr) => pr.state === "OPEN");
   // One PR (the newest open one, else the newest) and a count; the inspector lists them all.
@@ -68,8 +68,8 @@ function codeChips(issue) {
 
 // ---------- lists ----------
 
-const tableHead = (columns) => `<thead><tr>${columns.map(([className, label]) => `<th class="${className}"${className === "issue-col-priority" ? ` data-tip="${PRIORITY_LEGEND}"` : ""}>${label}</th>`).join("")}</tr></thead>`;
-const parentLine = (issue) => {
+const tableHead = (columns: string[][]) => `<thead><tr>${columns.map(([className, label]) => `<th class="${className}"${className === "issue-col-priority" ? ` data-tip="${PRIORITY_LEGEND}"` : ""}>${label}</th>`).join("")}</tr></thead>`;
+const parentLine = (issue: IssueRow) => {
   const parent = byKey().get(issue.parent);
   const aliases = aliasesFor(issue.key);
   const children = issue.level >= 1 ? childrenOf(issue.key) : [];
@@ -82,10 +82,10 @@ const parentLine = (issue) => {
 };
 
 // Under its repository's header a GitHub issue needs only its number; elsewhere the key names the repository too.
-const shortKey = (issue) => issue.source === "github" ? `<code>#${escapeHtml(label(issue).split("#")[1])}</code>` : keyCell(issue);
+const shortKey = (issue: IssueRow) => issue.source === "github" ? `<code>#${escapeHtml(label(issue).split("#")[1])}</code>` : keyCell(issue);
 function issueRow(issue: IssueRow, { columns = COLUMNS, inGroup = false } = {}) {
   const key = issue.key;
-  const cells = {
+  const cells: Record<string, () => string> = {
     "issue-col-check": () => `<input type="checkbox" data-issue-select="${escapeHtml(key)}" aria-label="Select ${escapeHtml(label(issue))}" ${ui.selected.has(key) ? "checked" : ""}>`,
     "code-col-skills": () => skillTrigger([key]),
     "issue-col-priority": () => priorityIcon(issue),
@@ -100,10 +100,10 @@ function issueRow(issue: IssueRow, { columns = COLUMNS, inGroup = false } = {}) 
     ${columns.map(([name]) => `<td class="${name}${name === "code-col-when" ? ` code-heat-${heat(issue.updated)}` : ""}">${cells[name]()}</td>`).join("")}</tr>`;
 }
 
-function emptyState(noun) {
-  const narrowing = [ui.tab !== "triage" && ui.scope !== "all" && SCOPES[ui.scope][0].toLowerCase(), ui.people.size && "picked people", ui.filter && `“${ui.filter}”`].filter(Boolean);
+function emptyState(noun: string) {
+  const narrowing = [ui.tab !== "triage" && ui.scope !== "all" && SCOPES[ui.scope][0].toLowerCase(), ui.people.size && "picked people", ui.filter && `“${ui.filter}”`].filter(value => typeof value === "string" && value !== "");
   if (!narrowing.length) return `<div class="code-empty"><p>No ${noun}.</p></div>`;
-  return `<div class="code-empty"><p>No ${noun} match ${narrowing.map(escapeHtml).join(", ")}.</p><button type="button" class="code-bar-button" data-issue-reset>Clear filters <kbd>Esc</kbd></button></div>`;
+  return `<div class="code-empty"><p>No ${noun} match ${narrowing.map(value => escapeHtml(String(value))).join(", ")}.</p><button type="button" class="code-bar-button" data-issue-reset>Clear filters <kbd>Esc</kbd></button></div>`;
 }
 
 const GROUPS: [string, number][] = [["Last 24 hours", DAY], ["This week", 7 * DAY], ["This month", 30 * DAY], ["Older", Infinity]];
@@ -120,8 +120,8 @@ const PRIORITY_HEAD = `<span class="issue-priority-head" aria-label="Priority">$
 const COLUMNS = [["issue-col-priority", PRIORITY_HEAD], ["issue-col-key", "Issue"], ["code-col-main", "Title"], ["issue-col-status", "Status"], ["issue-col-person", "Assignee"], ["issue-col-code", "Code"], ["code-col-when", "Updated"]];
 // A column that would be blank, or the same, on every row stays out: GitHub issues carry no priority, a solo
 // repository has no assignees, and an all-open list needs no status.
-function columnsFor(issues) {
-  const keep = {
+function columnsFor(issues: IssueRow[]) {
+  const keep: Record<string, boolean> = {
     "issue-col-priority": issues.some((issue) => issue.priority),
     "issue-col-status": new Set(issues.map((issue) => issue.status)).size > 1 || issues.some((issue) => issue.source !== "github"),
     "issue-col-person": issues.some((issue) => issue.assignee || issue.reporter),
@@ -130,13 +130,13 @@ function columnsFor(issues) {
   return COLUMNS.filter(([name]) => keep[name] ?? true);
 }
 // The select box leads every list row and the agent drafts trail it, as on the Code page's PR table.
-const checkHead = (issues) => {
+const checkHead = (issues: IssueRow[]) => {
   const picked = issues.filter((issue) => ui.selected.has(issue.key)).length;
   return `<input type="checkbox" data-issue-select-all aria-label="Select every issue shown" ${picked && picked === issues.length ? "checked" : ""}${picked && picked < issues.length ? " data-indeterminate" : ""}>`;
 };
-const withPicks = (issues, columns) => [["issue-col-check", checkHead(issues)], ...columns, ["code-col-skills", ""]];
-const done = (issue) => issue.category === "done";
-const repoName = (slug) => slug.split("/").pop();
+const withPicks = (issues: IssueRow[], columns: string[][]) => [["issue-col-check", checkHead(issues)], ...columns, ["code-col-skills", ""]];
+const done = (issue: IssueRow) => issue.category === "done";
+const repoName = (slug: string) => slug.slice(slug.lastIndexOf("/") + 1);
 
 // One section per repository (or project), the most recently touched first; open issues above closed ones in each.
 function byProject(issues: IssueRow[], columns: string[][]) {
@@ -147,7 +147,7 @@ function byProject(issues: IssueRow[], columns: string[][]) {
     const closed = sorted.filter(done).length;
     const collapsed = ui.collapsed.has(project);
     const latest = sorted.reduce((last, issue) => (issue.updated > last ? issue.updated : last), "");
-    const home = sorted[0].source === "github" ? sorted[0].url.replace(/\/issues\/\d+$/, "/issues") : "";
+    const home = sorted[0].source === "github" && sorted[0].url ? sorted[0].url.replace(/\/issues\/\d+$/, "/issues") : "";
     const picked = sorted.filter((issue) => ui.selected.has(issue.key)).length;
     const pick = `<th class="issue-col-check"><input type="checkbox" data-issue-select-group="${escapeHtml(project)}" aria-label="Select every ${escapeHtml(project)} issue shown" ${picked === sorted.length ? "checked" : ""}${picked && picked < sorted.length ? " data-indeterminate" : ""}></th>`;
     const head = `<tr class="code-group-row issue-project-row">${pick}<th colspan="${columns.length - 3}"><button type="button" class="issue-project-toggle" data-issue-collapse="${escapeHtml(project)}" aria-expanded="${!collapsed}">${glyph("chevron-right", "code-icon")}<span class="issue-project-name">${escapeHtml(project)}</span><span class="issue-project-count">${[sorted.length - closed && `${sorted.length - closed} open`, closed && `${closed} closed`].filter(Boolean).join(" · ")}</span></button>${home ? `<a class="issue-project-link" href="${escapeHtml(home)}" target="_blank" rel="noreferrer" data-tip="${escapeHtml(project)} issues on GitHub">${brandMark("github", "code-icon")}</a>` : ""}</th><th class="code-col-when code-heat-${heat(latest)}" data-tip="Latest update in ${escapeHtml(project)}">${when(latest)}</th><th class="code-col-skills">${skillTrigger(sorted.map((issue) => issue.key), project)}</th></tr>`;
@@ -156,10 +156,10 @@ function byProject(issues: IssueRow[], columns: string[][]) {
   return `<table class="code-table issue-table">${tableHead(columns)}${sections.map((section) => section.html).join("")}${quietRepos(issues, columns)}</table>`;
 }
 // Tracked repositories with nothing in the list, named once at the foot so the page accounts for every one of them.
-function quietRepos(issues, columns) {
-  if (ui.filter || ui.people.size || ui.scope !== "all" || !(ui.data.githubRepos || []).length) return "";
+function quietRepos(issues: IssueRow[], columns: string[][]) {
+  if (ui.filter || ui.people.size || ui.scope !== "all" || !(issueIndex().githubRepos || []).length) return "";
   const shown = new Set(issues.map((issue) => issue.project));
-  const quiet = ui.data.githubRepos.map(repoName).filter((name) => !shown.has(name)).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
+  const quiet = issueIndex().githubRepos.map(repoName).filter((name) => !shown.has(name)).sort((a, b) => a.localeCompare(b, undefined, { sensitivity: "base" }));
   return quiet.length ? `<tbody><tr class="issue-quiet-repos"><td colspan="${columns.length}">No ${ui.showDone ? "" : "open "}issues in ${quiet.map(escapeHtml).join(", ")}</td></tr></tbody>` : "";
 }
 
@@ -181,21 +181,22 @@ function triageBody() {
 
 // ---------- epics ----------
 
-function progress(children) {
-  const counts = { done: 0, indeterminate: 0, new: 0 };
+function progress(children: IssueRow[]) {
+  const counts: Record<string, number> = { done: 0, indeterminate: 0, new: 0 };
   for (const child of children) counts[child.category] = (counts[child.category] || 0) + 1;
   const total = children.length;
-  const bar = (kind) => `<span class="issue-progress-${kind}" style="width:${total ? (counts[kind] / total) * 100 : 0}%"></span>`;
+  const bar = (kind: string) => `<span class="issue-progress-${kind}" style="width:${total ? (counts[kind] / total) * 100 : 0}%"></span>`;
   return `<span class="issue-progress-wrap" data-tip="${counts.done} done · ${counts.indeterminate} in progress · ${counts.new} to do"><span class="issue-progress">${bar("done")}${bar("indeterminate")}</span><span class="issue-progress-count">${counts.done}/${total}</span></span>`;
 }
-const confidenceMark = (issue) => issue.confidence ? `<span class="issue-confidence" data-tip="${escapeHtml(issue.confidence)}">${escapeHtml([...issue.confidence][0])}</span>` : "";
-const dateRange = (issue) => issue.start || issue.due ? `<span class="issue-dates${issue.due && issue.category !== "done" && Date.parse(`${issue.due}T23:59:59`) < Date.now() ? " is-late" : ""}">${escapeHtml(issue.start ? shortDate(issue.start) : "…")} → ${escapeHtml(issue.due ? shortDate(issue.due) : "…")}</span>` : "";
-const shortDate = (value) => new Date(`${String(value).slice(0, 10)}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
+const confidenceMark = (issue: IssueRow) => issue.confidence ? `<span class="issue-confidence" data-tip="${escapeHtml(issue.confidence)}">${escapeHtml([...issue.confidence][0])}</span>` : "";
+const dateRange = (issue: IssueRow) => issue.start || issue.due ? `<span class="issue-dates${issue.due && issue.category !== "done" && Date.parse(`${issue.due}T23:59:59`) < Date.now() ? " is-late" : ""}">${escapeHtml(issue.start ? shortDate(issue.start) : "…")} → ${escapeHtml(issue.due ? shortDate(issue.due) : "…")}</span>` : "";
+const shortDate = (value: string) => new Date(`${String(value).slice(0, 10)}T12:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric" });
 
-function epicRow(epic) {
+function epicRow(epic: IssueRow) {
   const children = childrenOf(epic.key);
   const expanded = ui.expanded.has(epic.key);
-  const shown = children.filter(open).sort((a, b) => ({ indeterminate: 0, new: 1, done: 2 }[a.category] - { indeterminate: 0, new: 1, done: 2 }[b.category]) || byUpdated(a, b));
+  const order: Record<string, number> = { indeterminate: 0, new: 1, done: 2 };
+  const shown = children.filter(open).sort((a, b) => (order[a.category] - order[b.category]) || byUpdated(a, b));
   const row = `<tr class="code-row issue-row issue-epic-row${epic.inScope ? "" : " is-context"}" data-issue-row="${escapeHtml(epic.key)}" aria-selected="${ui.sel === epic.key}">
     <td class="issue-col-key"><span class="issue-key-cell"><button type="button" class="issue-chevron" data-issue-expand="${escapeHtml(epic.key)}" aria-expanded="${expanded}" aria-label="${expanded ? "Collapse" : "Expand"} ${escapeHtml(label(epic))}" ${children.length ? "" : "disabled"}>${glyph("chevron-right", "code-icon")}</button>${typeIcon(epic)}${keyMark(epic)}</span></td>
     <td class="code-col-main"><div class="code-pr-title">${escapeHtml(epic.summary)}</div></td>
@@ -208,7 +209,7 @@ function epicRow(epic) {
   const kids = expanded ? shown.map((child) => childRow(child)).join("") : "";
   return row + kids;
 }
-function childRow(issue) {
+function childRow(issue: IssueRow) {
   return `<tr class="code-row issue-row issue-child-row${issue.inScope ? "" : " is-context"}" data-issue-row="${escapeHtml(issue.key)}" aria-selected="${ui.sel === issue.key}">
     <td class="issue-col-key"><span class="issue-key-cell issue-indent">${typeIcon(issue)}${keyCell(issue)}</span></td>
     <td class="code-col-main"><div class="issue-child-title">${escapeHtml(issue.summary)}</div></td>
@@ -236,13 +237,14 @@ function epicsBody() {
 
 // ---------- activity ----------
 
-const KIND_TEXT = {
+type Activity = IssueIndex["activity"][number];
+const KIND_TEXT: Record<string, (row: Activity) => string> = {
   created: (row) => `created${row.by ? ` by ${escapeHtml(row.by)}` : ""}`,
-  comment: (row) => `<b>${escapeHtml(row.by || "Someone")}</b> commented: <span class="issue-activity-quote">${escapeHtml(row.text.replace(/\s+/g, " ").slice(0, 160))}</span>`,
+  comment: (row) => `<b>${escapeHtml(row.by || "Someone")}</b> commented: <span class="issue-activity-quote">${escapeHtml((row.text || "").replace(/\s+/g, " ").slice(0, 160))}</span>`,
   labels: (row) => [row.to && `labeled ${escapeHtml(row.to)}`, row.from && `unlabeled ${escapeHtml(row.from)}`].filter(Boolean).join(" · "),
 };
-const changeText = (row) => (KIND_TEXT[row.kind] || ((change) => `${escapeHtml(change.kind)} <span class="code-muted">${escapeHtml(change.from || "none")}</span> → <b>${escapeHtml(change.to || "none")}</b>`))(row);
-const dayLabel = (time) => {
+const changeText = (row: Activity) => (KIND_TEXT[row.kind] || ((change: Activity) => `${escapeHtml(change.kind)} <span class="code-muted">${escapeHtml(change.from || "none")}</span> → <b>${escapeHtml(change.to || "none")}</b>`))(row);
+const dayLabel = (time: string) => {
   const date = new Date(time);
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const diff = Math.round((today.getTime() - new Date(date.getFullYear(), date.getMonth(), date.getDate()).getTime()) / DAY);
@@ -252,11 +254,11 @@ function activityBody() {
   const rows = activityRows();
   if (!rows.length) return emptyState("activity");
   const shown = rows.slice(0, 400); // ponytail: a flat cap; page by day if the feed gets long
-  const days = new Map();
-  for (const row of shown) { const label = dayLabel(row.at); if (!days.has(label)) days.set(label, []); days.get(label).push(row); }
+  const days = groupByDay(shown, row => dayLabel(row.at));
   const issues = byKey();
   const sections = [...days].map(([label, items]) => `<tbody><tr class="code-group-row"><th colspan="4">${escapeHtml(label)} <span>${items.length}</span></th></tr>${items.map((row) => {
     const issue = issues.get(row.key);
+    if (!issue) return "";
     return `<tr class="code-row issue-row" data-issue-row="${escapeHtml(row.key)}" aria-selected="${ui.sel === row.key}"><td class="code-col-when">${new Date(row.at).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" })}</td><td class="issue-col-key"><span class="issue-key-cell">${typeIcon(issue)}${keyCell(issue)}</span></td><td class="code-col-main"><div class="issue-child-title">${escapeHtml(issue.summary)}</div><div class="code-sub issue-activity-change">${changeText(row)}</div></td><td class="issue-col-person">${peopleMark(issue)}</td></tr>`;
   }).join("")}</tbody>`).join("");
   return `<table class="code-table issue-table issue-activity">${sections}</table>${rows.length > shown.length ? `<p class="code-muted issue-more">Showing the newest ${shown.length} of ${rows.length}. Narrow with the filter or a day.</p>` : ""}`;
@@ -266,13 +268,13 @@ function activityBody() {
 
 // `scope` names what the keys are ("explorEDA" for a repository's header); one issue's skills answer to 1–N.
 // Each skill is a labeled row that opens the draft, with a copy button for the bare prompt.
-export function skillList(keys, scope = "") {
+export function skillList(keys: string[], scope = "") {
   const what = scope ? ` all ${keys.length} ${scope} issues` : keys.length > 1 ? ` ${keys.length} issues` : "";
-  const attrs = (skill) => `data-issue-skill="${escapeHtml(skill.id)}" data-keys="${escapeHtml(keys.join(","))}"`;
-  return `<ul class="issue-skill-list code-side-skills">${(ui.data.skills || []).map((skill, index) => `<li><button type="button" class="issue-skill-row" ${attrs(skill)}>${icon(skill.icon || "review")}<span>${escapeHtml(skill.label)}</span>${scope || keys.length > 1 ? "" : `<kbd>${index + 1}</kbd>`}</button>${iconButton("copy", `Copy the ${skill.label}${what} prompt, to paste into an open chat`, `data-copy-prompt ${attrs(skill)}`)}</li>`).join("")}</ul>`;
+  const attrs = (skill: IssueIndex["skills"][number]) => `data-issue-skill="${escapeHtml(skill.id)}" data-keys="${escapeHtml(keys.join(","))}"`;
+  return `<ul class="issue-skill-list code-side-skills">${(issueIndex().skills || []).map((skill, index) => `<li><button type="button" class="issue-skill-row" ${attrs(skill)}>${icon(skill.icon || "review")}<span>${escapeHtml(skill.label)}</span>${scope || keys.length > 1 ? "" : `<kbd>${index + 1}</kbd>`}</button>${iconButton("copy", `Copy the ${skill.label}${what} prompt, to paste into an open chat`, `data-copy-prompt ${attrs(skill)}`)}</li>`).join("")}</ul>`;
 }
 // A row (or a repository header) carries one button; the menu it opens is the labeled list.
-const skillTrigger = (keys, scope = "") => ui.data.skills?.length ? iconButton("session", `Agent skills for ${scope ? `all ${keys.length} ${scope} issues` : keyLabel(keys[0])}: save a note, or open ${appName()}…`, `aria-haspopup="menu" aria-expanded="false" data-issue-skills="${escapeHtml(keys.join(","))}" data-scope="${escapeHtml(scope)}"`) : "";
+const skillTrigger = (keys: string[], scope = "") => issueIndex().skills?.length ? iconButton("session", `Agent skills for ${scope ? `all ${keys.length} ${scope} issues` : keyLabel(keys[0])}: save a note, or open ${appName()}…`, `aria-haspopup="menu" aria-expanded="false" data-issue-skills="${escapeHtml(keys.join(","))}" data-scope="${escapeHtml(scope)}"`) : "";
 function issueStatus(issue: IssueRow) {
   const [tone, symbol] = issue.category === "done" ? ["pass", "pass"] : issue.category === "indeterminate" ? ["progress", "progress"] : ["quiet", "todo"];
   const status = sideStatus(tone, symbol, escapeHtml(issue.status));
@@ -296,14 +298,14 @@ function issueFacts(issue: IssueRow, overlay = false) {
     ["Initiative", (issue.initiatives || []).map((item) => `<a href="${escapeHtml(item.url)}" target="_blank" rel="noreferrer">${escapeHtml(item.name)}</a>`).join("")],
     ["Labels", issue.labels.filter((label) => !aliases.includes(label.toUpperCase())).map((label) => `<span class="code-tag">${escapeHtml(label)}</span>`).join("")],
     ["Was", aliases.map((alias) => `<code>${escapeHtml(alias)}</code>`).join(" ")],
-    [appName(), ui.data.skills?.length ? skillList(keys) : ""],
+    [appName(), issueIndex().skills?.length ? skillList(keys) : ""],
     [trackerName(issue), `<span class="code-side-tools"><a class="code-icon-button" href="${escapeHtml(issueUrl(issue.key))}" target="_blank" rel="noreferrer" data-tip="Open in ${trackerName(issue)} (O)" aria-label="Open in ${trackerName(issue)}">${brandMark(issue.source || "jira", "code-icon")}</a>${iconButton("copy", "Copy link (Y)", `data-issue-copy="${escapeHtml(issueUrl(issue.key))}"`)}${overlay ? "" : iconButton("expand", "Open overview (Enter)", `data-issue-open="${escapeHtml(issue.key)}"`)}</span>`],
   ]);
 }
 
 // One row per PR: CI, number in its state's color, the title without the issue key it opens with, and the author.
-const PR_ORDER = { OPEN: 0, MERGED: 1, CLOSED: 2 };
-function prRow(pr, keys) {
+const PR_ORDER: Record<string, number> = { OPEN: 0, MERGED: 1, CLOSED: 2 };
+function prRow(pr: IssuePr, keys: string[]) {
   const state = pr.state === "MERGED" ? "merged" : pr.state === "CLOSED" ? "closed" : pr.draft ? "draft" : "open";
   const title = (pr.title || pr.url).replace(new RegExp(`^\\[?(${keys.map(escapeRegExp).join("|")})\\]?[:\\s-]+`, "i"), "");
   const inner = `${ciBadge(pr)}<code class="issue-pr-${state}">#${pr.number || "PR"}</code><span>${escapeHtml(title)}</span>${pr.author ? avatar(pr.author) : ""}`;
@@ -330,15 +332,19 @@ function codeSection(issue: IssueRow) {
   return `<section>${sideHead("Code", counts || String(worktrees.length))}<ul class="issue-code-list">${worktrees.map((tree) => `<li><button type="button" class="issue-link-row" data-issue-wt="${escapeHtml(tree.path)}" data-tip="Worktree overview">${icon("branch")}<span>${escapeHtml(tree.branch)}</span></button></li>`).join("")}${shown.map((pr) => prRow(pr, keys)).join("")}${toggle}</ul></section>`;
 }
 
-const linkRow = (key, summary, status, category, label = "") => `<li><button type="button" class="issue-link-row" data-issue-open="${escapeHtml(key)}">${label ? `<span class="code-muted">${escapeHtml(label)}</span>` : ""}${byKey().has(key) ? typeIcon(byKey().get(key)) : ""}<code>${escapeHtml(keyLabel(key))}</code><span>${escapeHtml(summary)}</span><span class="code-tag issue-status issue-status-${escapeHtml(category)}">${escapeHtml(status)}</span></button></li>`;
+const linkRow = (key: string, summary: string, status: string, category: string, label = "") => {
+  const linked = byKey().get(key);
+  return `<li><button type="button" class="issue-link-row" data-issue-open="${escapeHtml(key)}">${label ? `<span class="code-muted">${escapeHtml(label)}</span>` : ""}${linked ? typeIcon(linked) : ""}<code>${escapeHtml(keyLabel(key))}</code><span>${escapeHtml(summary)}</span><span class="code-tag issue-status issue-status-${escapeHtml(category)}">${escapeHtml(status)}</span></button></li>`;
+};
 // Every task and planning document that mentions this key (or a key it used to have), canonical tasks first.
-function issuePlanning(issue) {
+function issuePlanning(issue: IssueRow) {
   const keys = [issue.key, ...aliasesFor(issue.key)].map((key) => key.replace(/^(linear|github):/, ""));
   // Canonical: a task whose title names the key.
-  const canonical = (file) => (keys.some((key) => (file.task.title || "").toUpperCase().includes(key.toUpperCase())) ? 2 : 0);
-  return planningSection("In planning", planning.documents().filter((doc) => doc.issueKeys?.some((key) => keys.includes(key))), { id: `issue:${issue.key}`, ...mentionPatterns({ keys }), canonical });
+  const canonical = (file: ReturnType<typeof planning.documents>[number]) => (keys.some((key) => (file.task?.title || "").toUpperCase().includes(key.toUpperCase())) ? 2 : 0);
+  const { find, mark } = mentionPatterns({ keys });
+  return planningSection("In planning", planning.documents().filter((doc) => doc.issueKeys?.some((key) => keys.includes(key))), { id: `issue:${issue.key}`, find: find ?? undefined, mark: mark ?? undefined, canonical });
 }
-function relationsSection(issue, overlay = false) {
+function relationsSection(issue: IssueRow, overlay = false) {
   const children = childrenOf(issue.key).sort((a, b) => a.category.localeCompare(b.category) || byUpdated(a, b));
   const kids = children.length && !overlay ? `<section>${sideHead("Children", `${children.filter((child) => child.category === "done").length}/${children.length} done`)}${progress(children)}<ul class="issue-code-list">${children.map((child) => linkRow(child.key, child.summary, child.status, child.category)).join("")}</ul></section>` : "";
   const links = issue.links.length ? `<section>${sideHead("Links", String(issue.links.length))}<ul class="issue-code-list">${issue.links.map((link) => linkRow(link.key, link.summary, link.status, link.category, link.label)).join("")}</ul></section>` : "";
@@ -349,22 +355,22 @@ function relationsSection(issue, overlay = false) {
 
 const ROLES = { mirror: ["Linear copy", "Jira original"], import: ["Jira import", "Linear original"], title: ["Same title", "Same title"] };
 // The other side of every pair this issue is in, named by what it is to this one.
-function counterparts(key) {
-  return (ui.data.pairs || []).flatMap((pair) => pair.a === key ? [[pair.b, ROLES[pair.kind][1], pair.kind]] : pair.b === key ? [[pair.a, ROLES[pair.kind][0], pair.kind]] : []);
+function counterparts(key: string) {
+  return (issueIndex().pairs || []).flatMap((pair) => pair.a === key ? [[pair.b, ROLES[pair.kind][1], pair.kind]] : pair.b === key ? [[pair.a, ROLES[pair.kind][0], pair.kind]] : []);
 }
-function counterpartsSection(issue) {
+function counterpartsSection(issue: IssueRow) {
   const items = counterparts(issue.key).filter(([key]) => byKey().has(key));
   if (!items.length) return "";
-  return `<section>${sideHead("In the other tracker", String(items.length))}<ul class="issue-code-list">${items.map(([key, role]) => { const other = byKey().get(key); return linkRow(key, other.summary, other.status, other.category, role); }).join("")}</ul></section>`;
+  return `<section>${sideHead("In the other tracker", String(items.length))}<ul class="issue-code-list">${items.map(([key, role]) => { const other = byKey().get(key); if (!other) return ""; return linkRow(key, other.summary, other.status, other.category, role); }).join("")}</ul></section>`;
 }
 
 // Each group of linked items, plus every open Linear original with no Jira counterpart.
-const memberChip = (issue) => `<button type="button" class="issue-member" data-issue-open="${escapeHtml(issue.key)}" data-tip="${escapeHtml(`${trackerName(issue)} · ${issue.status}${issue.mirrorOf ? " · synced copy" : ""}`)}">${typeIcon(issue)}<code>${escapeHtml(label(issue))}</code><span class="code-tag issue-status issue-status-${issue.category}">${escapeHtml(issue.status)}</span></button>`;
+const memberChip = (issue: IssueRow) => `<button type="button" class="issue-member" data-issue-open="${escapeHtml(issue.key)}" data-tip="${escapeHtml(`${trackerName(issue)} · ${issue.status}${issue.mirrorOf ? " · synced copy" : ""}`)}">${typeIcon(issue)}<code>${escapeHtml(label(issue))}</code><span class="code-tag issue-status issue-status-${issue.category}">${escapeHtml(issue.status)}</span></button>`;
 const RELATION = { mirror: "synced", import: "imported", title: "same title?" };
-function migrationRow(group) {
+function migrationRow(group: ReturnType<typeof migrationGroups>[number]) {
   const { primary, members } = group;
-  const side = (linear) => members.filter((member) => (member.source === "linear") === linear).map(memberChip).join("");
-  const kinds = [...new Set((ui.data.pairs || []).filter((pair) => members.some((member) => member.key === pair.a)).map((pair) => RELATION[pair.kind]))];
+  const side = (linear: boolean) => members.filter((member) => (member.source === "linear") === linear).map(memberChip).join("");
+  const kinds = [...new Set((issueIndex().pairs || []).filter((pair) => members.some((member) => member.key === pair.a)).map((pair) => RELATION[pair.kind]))];
   return `<tr class="code-row issue-row" data-issue-row="${escapeHtml(primary.key)}" aria-selected="${ui.sel === primary.key}">
     <td class="issue-col-check"><input type="checkbox" data-issue-select="${escapeHtml(primary.key)}" aria-label="Select ${escapeHtml(label(primary))}" ${ui.selected.has(primary.key) ? "checked" : ""}></td>
     <td class="code-col-main"><div class="code-pr-title">${escapeHtml(primary.summary)}</div>${parentLine(primary)}</td>
@@ -384,7 +390,7 @@ function migrationBody() {
 
 // A project's or epic's issues in the overview, in progress first, each opening with J/K walking its siblings.
 const STAGES = [["indeterminate", "In progress"], ["new", "To do"], ["done", "Done"]];
-function childrenTable(issue) {
+function childrenTable(issue: IssueRow) {
   const children = childrenOf(issue.key);
   if (!children.length) return "";
   const stages = STAGES.map<[string, IssueRow[]]>(([category, title]) => [title, children.filter((child) => child.category === category).sort(byUpdated)]).filter(([, rows]) => rows.length);
@@ -401,7 +407,7 @@ function childrenTable(issue) {
 
 // Jira and Linear keep single line breaks, so two plain lines in a row are two paragraphs here, not one.
 const PLAIN = /^(?!\s*([-+*]\s|\d+\.\s|>|#|```|\|))\S/;
-function softBreaks(text) {
+function softBreaks(text: string) {
   let fenced = false;
   return text.split(/\r?\n/).map((line, index, lines) => {
     if (line.startsWith("```")) fenced = !fenced;
@@ -412,18 +418,17 @@ const FACT = /^([A-Z][\w’' /-]{0,30}):\s+(?=\S)/;
 const PR_HREF = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/;
 // Issue text read as a page: runs of "Label: value" lines (an import's provenance) become one facts grid, and a list
 // item that is only a link shows its full label, led by the PR's state and CI when the link is one of this issue's PRs.
-function tidyText(html, issue) {
+function tidyText(html: string, issue?: IssueRow) {
   const box = document.createElement("template");
   box.innerHTML = html;
-  let run = [];
+  let run: { p: Element; text: Text; match: RegExpMatchArray }[] = [];
   const flush = () => {
     if (run.length > 1) {
       const grid = document.createElement("dl");
       grid.className = "issue-text-facts";
-      run[0].before(grid);
-      for (const p of run) {
-        const [whole, name] = p.firstChild.textContent.match(FACT);
-        p.firstChild.textContent = p.firstChild.textContent.slice(whole.length);
+      run[0].p.before(grid);
+      for (const { p, text, match: [whole, name] } of run) {
+        text.data = text.data.slice(whole.length);
         const term = document.createElement("dt"), value = document.createElement("dd");
         term.textContent = name;
         value.append(...p.childNodes);
@@ -434,7 +439,9 @@ function tidyText(html, issue) {
     run = [];
   };
   for (const node of [...box.content.children]) {
-    if (node.matches("p") && node.firstChild?.nodeType === Node.TEXT_NODE && FACT.test(node.firstChild.textContent)) run.push(node);
+    const text = node.firstChild;
+    const match = node.matches("p") && text instanceof Text && text.data.match(FACT);
+    if (match) run.push({ p: node, text, match });
     else flush();
   }
   flush();
@@ -445,13 +452,14 @@ function tidyText(html, issue) {
 function decorateLinks(content: DocumentFragment, issue?: IssueRow) {
   const prs = issue ? codeOf(issue).prs : [];
   for (const item of content.querySelectorAll("li")) {
-    const parts = [...item.childNodes].filter((node) => node.nodeType === Node.ELEMENT_NODE || node.textContent.replace(/[\s⁠]/g, ""));
+    const parts = [...item.childNodes].filter((node) => node.nodeType === Node.ELEMENT_NODE || node.textContent?.replace(/[\s⁠]/g, ""));
     const link = parts.length === 1 && parts[0] instanceof HTMLAnchorElement && parts[0].matches("a.markdown-external-link") ? parts[0] : null;
     if (!link) continue;
-    link.querySelector(".link-label-clip")?.replaceWith(...link.querySelector(".link-label-clip").childNodes);
+    const clip = link.querySelector(".link-label-clip");
+    clip?.replaceWith(...clip.childNodes);
     link.removeAttribute("data-tip");
     link.classList.add("is-whole");
-    const [, slug, number] = link.getAttribute("href").match(PR_HREF) || [];
+    const [, slug, number] = link.getAttribute("href")?.match(PR_HREF) || [];
     const pr = slug && prs.find((candidate) => candidate.slug?.toLowerCase() === slug.toLowerCase() && String(candidate.number) === number);
     if (pr) { item.classList.add("issue-text-pr"); item.insertAdjacentHTML("afterbegin", prMark(pr)); }
   }
@@ -475,7 +483,7 @@ function textSections(issue: IssueRow, full: boolean) {
 }
 
 
-const bodies = { all: allBody, epics: epicsBody, triage: triageBody, activity: activityBody, migration: migrationBody };
+const bodies: Record<string, () => string> = { all: allBody, epics: epicsBody, triage: triageBody, activity: activityBody, migration: migrationBody };
 export function issueList() {
   return Object.hasOwn(bodies, ui.tab) ? bodies[ui.tab]() : allBody();
 }

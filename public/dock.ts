@@ -1,3 +1,5 @@
+import type { Chunk, DocumentSummary, loadDocument } from "../server.ts";
+import type { LinkGroup } from "./dock-links.ts";
 import { diagramHref, escapeHtml, parseUpdates, relativeDate, SERVICE_ICONS } from "./markdown.ts";
 import { glyph } from "./icons.js";
 import { taskOfPath } from "./layout.ts";
@@ -23,6 +25,14 @@ const ICONS = {
   diagram: glyph("workflow", "dock-glyph"),
 };
 
+type DockDocument = Awaited<ReturnType<typeof loadDocument>>;
+type RenderBody = (chunk: Chunk) => string;
+type DockDiagram = { path: string; title: string; modified?: number; embedded: boolean };
+type DockOptions = {
+  doc: DockDocument; documents: DocumentSummary[]; links: LinkGroup[]; body: RenderBody;
+  steps?: string; diagrams?: DockDiagram[];
+};
+
 interface DockPanel {
   key: string;
   label: string;
@@ -36,17 +46,17 @@ interface DockPanel {
   bare?: boolean;
 }
 
-function countUpdates(markdown) {
+function countUpdates(markdown: string) {
   const headings = markdown.match(/^###\s/gm)?.length || 0;
   return headings || markdown.match(/^[-*]\s/gm)?.length || 0;
 }
 
-function progressRing(done, total) {
+function progressRing(done: number, total: number) {
   const length = 2 * Math.PI * 5.5;
   return `<svg class="dock-ring" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.5"/><circle cx="8" cy="8" r="5.5" stroke-dasharray="${(done / total) * length} ${length}"/></svg>`;
 }
 
-function actionSummary(listed) {
+function actionSummary(listed: DockDocument["nextActions"]) {
   const ready = listed.filter((action) => !action.blocked).length;
   const count = listed.length;
   const meta = ready ? `${ready} ready of ${count} actions` : `${count} ${count === 1 ? "action" : "actions"}`;
@@ -54,7 +64,7 @@ function actionSummary(listed) {
 }
 
 // Next actions and the work breakdown share one panel. Its header opens the first ready or live item.
-function workPanel(doc, actions, work, steps, body): DockPanel | null {
+function workPanel(doc: DockDocument, actions: Chunk | undefined, work: Chunk | undefined, steps: string, body: RenderBody): DockPanel | null {
   const nodes = doc.work?.nodes || [];
   const parents = new Set(nodes.map((node) => node.parent));
   const leaves = nodes.filter((node) => !parents.has(node.id));
@@ -77,7 +87,7 @@ function workPanel(doc, actions, work, steps, body): DockPanel | null {
   };
 }
 
-function updatesPanel(updates, body): DockPanel | null {
+function updatesPanel(updates: Chunk | undefined, body: RenderBody): DockPanel | null {
   if (!updates) return null;
   const { entries } = parseUpdates(updates.markdown);
   const latest = entries[0]?.date;
@@ -88,17 +98,17 @@ function updatesPanel(updates, body): DockPanel | null {
   };
 }
 
-function diagramsPanel(diagrams, doc, taskId): DockPanel | null {
+function diagramsPanel(diagrams: DockDiagram[], doc: DockDocument, taskId: string): DockPanel | null {
   if (!diagrams.length) return null;
   const meta = `${diagrams.length} ${diagrams.length === 1 ? "diagram" : "diagrams"}${taskId ? ` for ${taskId}` : " on this page"} · opens beside its source`;
   const content = `<div class="dock-diagrams">${diagrams.map((diagram) => `<a class="dock-diagram" href="?${escapeHtml(new URLSearchParams({ path: doc.path, diagram: diagram.path }).toString())}" data-diagram-link="${escapeHtml(diagram.path)}" title="${escapeHtml(diagram.path)}"><span class="dock-diagram-frame"><img src="${escapeHtml(diagramHref(diagram.path, diagram.modified))}" alt="" loading="lazy" decoding="async"></span><span class="dock-diagram-title">${escapeHtml(diagram.title)}</span>${diagram.embedded ? "" : '<span class="dock-diagram-note">Not embedded</span>'}</a>`).join("")}</div>`;
   return { key: "diagrams", label: "Diagrams", icon: ICONS.diagram, badge: String(diagrams.length), title: "Diagrams", meta, content };
 }
 
-function linksPanel(doc, documents, links): DockPanel {
+function linksPanel(doc: DockDocument, documents: DocumentSummary[], links: LinkGroup[]): DockPanel {
   const backlinks = [...(documents.find((candidate) => candidate.path === doc.path)?.backlinks || [])]
     .map((path) => documents.find((candidate) => candidate.path === path))
-    .filter(Boolean)
+    .filter(source => source !== undefined)
     .sort((a, b) => (b.date || b.task?.updated || "").localeCompare(a.date || a.task?.updated || "") || a.path.localeCompare(b.path));
   const linkCount = links.reduce((sum, group) => sum + group.items.length, 0);
   // Links out and the documents that link here share one panel; "Linked from" is its last tab.
@@ -122,9 +132,9 @@ function panelHtml(item: DockPanel) {
 // `body(chunk)` renders a chunk exactly as the page does; the panels reuse it so actions stay launchable.
 // `diagrams` ({ path, title }) are the ones the page embeds, then the rest of the task's; the Diagrams panel shows them as
 // thumbnails that open the viewer.
-export function renderDock({ doc, documents, links, body, steps = "", diagrams = [] }) {
+export function renderDock({ doc, documents, links, body, steps = "", diagrams = [] }: DockOptions) {
   lazyPanels.clear();
-  const chunk = (pattern) => doc.chunks.find((candidate) => pattern.test(candidate.title));
+  const chunk = (pattern: RegExp) => doc.chunks.find((candidate) => pattern.test(candidate.title));
   const actions = chunk(/^(next actions|next steps)$/i);
   const work = chunk(/^work breakdown$/i);
   const updates = chunk(/^updates$/i);
@@ -141,13 +151,13 @@ export function renderDock({ doc, documents, links, body, steps = "", diagrams =
   return `<div class="doc-dock" data-doc-dock><div class="doc-dock-bar${refs ? " has-refs" : ""}">
     <span class="doc-dock-title" aria-hidden="true">${escapeHtml(doc.task ? `${doc.task.id} · ${doc.title}` : doc.title)}</span>
     <div class="doc-dock-buttons" role="toolbar" aria-label="Document overview"><button type="button" class="doc-dock-button doc-dock-draft" data-dock-draft aria-haspopup="dialog" aria-controls="handoff-popover" aria-expanded="false" title="Open an agent draft for ${escapeHtml(doc.path)}"><span class="doc-dock-icon">${ICONS.draft}</span><span class="doc-dock-label">Draft</span></button><span class="doc-dock-divider" aria-hidden="true"></span>${items.map((item) => `<button type="button" class="doc-dock-button" popovertarget="dock-${item.key}" aria-expanded="false" style="anchor-name: --dock-${item.key}" title="${escapeHtml(item.meta)}"><span class="doc-dock-icon">${item.icon}</span><span class="doc-dock-label">${escapeHtml(item.label)}</span>${item.badge && item.badge !== "0" ? `<span class="doc-dock-badge">${escapeHtml(item.badge)}</span>` : ""}</button>`).join("")}</div>${refs}
-  </div>${items.map(panelHtml).join("")}${refs ? `<div class="doc-dock-panel doc-dock-panel-refs" id="dock-refs" popover style="position-anchor: --dock-refs" role="dialog" aria-label="Canonical references"><div class="doc-dock-panel-body">${referencePanel(doc.task.refs)}</div></div>` : ""}</div>`;
+  </div>${items.map(panelHtml).join("")}${refs ? `<div class="doc-dock-panel doc-dock-panel-refs" id="dock-refs" popover style="position-anchor: --dock-refs" role="dialog" aria-label="Canonical references"><div class="doc-dock-panel-body">${referencePanel(doc.task?.refs)}</div></div>` : ""}</div>`;
 }
 
 // Links and Updates repeat the page's own content, thousands of nodes on a long task, and most visits never open them:
 // their bodies are built when the panel first opens. The page hears `dock-panel-filled` to finish a body it fills.
 const LAZY_PANELS = new Set(["links", "updates"]);
-const lazyPanels = new Map();
+const lazyPanels = new Map<string, string>();
 // The server imports this module too, where there is no document.
 globalThis.document?.addEventListener("beforetoggle", (event) => {
   if (!(event.target instanceof Element)) return;
@@ -155,9 +165,9 @@ globalThis.document?.addEventListener("beforetoggle", (event) => {
   if (event.newState !== "open" || !panel.matches?.(".doc-dock-panel")) return;
   fillDockPanel(panel);
 }, true);
-export function fillDockPanel(panel) {
+export function fillDockPanel(panel: Element | null) {
   const body = panel?.querySelector(".doc-dock-panel-body[data-lazy]");
-  if (!body) return;
+  if (!panel || !body) return;
   body.innerHTML = lazyPanels.get(panel.id) || "";
   body.removeAttribute("data-lazy");
   panel.dispatchEvent(new CustomEvent("dock-panel-filled", { bubbles: true }));

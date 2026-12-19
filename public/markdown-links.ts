@@ -1,4 +1,4 @@
-function safeDecode(value) {
+function safeDecode(value: string) {
   try {
     return decodeURIComponent(value);
   } catch {
@@ -18,7 +18,7 @@ function claudeSession(url: URL) {
   return !url.search && /^(?:claude\.ai\/epitaxy|session)\/local_[a-z0-9-]+\/?$/i.test(`${url.hostname}${url.pathname}`);
 }
 
-function chatProvider(url: URL) {
+function chatProvider(url: URL): "Codex" | "Claude Code" | "ChatGPT" | null {
   if (url.protocol === "codex:" && codexThread(url)) return "Codex";
   if (url.protocol === "claude:" && claudeSession(url)) return "Claude Code";
   if (url.protocol === "https:" && ["chatgpt.com", "chat.openai.com"].includes(url.hostname)
@@ -27,7 +27,7 @@ function chatProvider(url: URL) {
 }
 
 // Only existing conversations qualify; new-chat and shared-snapshot URLs do not.
-export function chatLink(href) {
+export function chatLink(href: string) {
   try {
     const url = new URL(href);
     if (url.username || url.password || url.port) return null;
@@ -38,7 +38,7 @@ export function chatLink(href) {
 }
 
 // "codex:<thread id>" or "claude:<desktop or CLI id>" for a Codex or Claude chat link; null for anything else.
-export function sessionKey(href) {
+export function sessionKey(href: string | null | undefined) {
   const codex = /^codex:\/\/threads\/([a-f0-9-]{36})\/?$/i.exec(href || "");
   if (codex) return `codex:${codex[1]}`;
   const claude = /^claude:\/\/(?:claude\.ai\/epitaxy|session)\/(local_[a-f0-9-]{36})\/?$/i.exec(href || "") || /^claude:\/\/resume\?session=([a-f0-9-]{36})$/i.exec(href || "");
@@ -46,7 +46,7 @@ export function sessionKey(href) {
 }
 
 export function extractChatLinks(markdown = "") {
-  const links = new Map();
+  const links = new Map<string, NonNullable<ReturnType<typeof chatLink>> & { label: string }>();
   // Examples and executable prompts must not create apparent chat associations.
   const prose = markdown.replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1[^\n]*(?:\n|$)/gm, "").replace(/`[^`\n]*`/g, "");
   for (const match of prose.matchAll(/(?<!!)\[([^\]]+)\]\(([^\s)]+)\)/g)) {
@@ -68,14 +68,17 @@ function markdownUrl(value: string, currentPath: string) {
   }
 }
 
-function webLink(url: URL) {
+type Unavailable = { kind: "unavailable" };
+type MarkdownLink = Unavailable | { kind: "document"; path: string; anchor: string } | { kind: "external" | "app"; href: string };
+
+function webLink(url: URL): MarkdownLink {
   if (url.origin !== WORKSPACE) return { kind: "external", href: url.href };
   const path = safeDecode(url.pathname.slice(1));
   if (!/^(daily|reference)\/.+\.(md|txt)$/.test(path) && !/^tasks\/TASK-\d{4}\/.+\.(md|txt)$/.test(path)) return { kind: "unavailable" };
   return { kind: "document", path, anchor: safeDecode(url.hash.slice(1)) };
 }
 
-export function resolveMarkdownLink(href: string, currentPath: string) {
+export function resolveMarkdownLink(href: string, currentPath: string): MarkdownLink {
   const value = href.trim();
   const url = markdownUrl(value, currentPath);
   if (!url) return { kind: "unavailable" };
@@ -94,7 +97,11 @@ function localPath(value: string, currentPath: string) {
 // Linear uploads need the API key, so the server downloads them once into the workspace's tmp/ and serves the copy.
 const LINEAR_UPLOAD = /^https:\/\/uploads\.linear\.app\/[\w./-]+$/;
 
-export function resolveMarkdownAsset(href, currentPath) {
+type MarkdownAsset = Unavailable | { kind: "remote"; href: string; diagram?: never; path?: never }
+  | { kind: "asset"; path: string; diagram: true; href: string }
+  | { kind: "asset"; path: string; diagram?: never; href?: never };
+
+export function resolveMarkdownAsset(href: string, currentPath: string): MarkdownAsset {
   const value = href.trim();
   if (LINEAR_UPLOAD.test(value)) return { kind: "remote", href: `/api/linear-image?${new URLSearchParams({ url: value })}` };
   if (/^\/api\/github-image\?[\w=&%./-]+$/.test(value)) return { kind: "remote", href: value };
@@ -104,13 +111,13 @@ export function resolveMarkdownAsset(href, currentPath) {
   return { kind: "asset", path };
 }
 
-export function resolveMarkdownAttachment(href, currentPath) {
+export function resolveMarkdownAttachment(href: string, currentPath: string): Unavailable | { kind: "asset"; path: string } {
   const path = localPath(href.trim(), currentPath);
   if (!/^(daily|tasks|reference)\/.+\.(?:png|jpe?g|gif|webp|svg|dot|draft)$/i.test(path)) return { kind: "unavailable" };
   return { kind: "asset", path };
 }
 
-export function documentHref(path, anchor) {
+export function documentHref(path: string, anchor?: string) {
   const query = new URLSearchParams({ path });
   return `?${query}${anchor ? `#${encodeURIComponent(anchor)}` : ""}`;
 }
@@ -118,8 +125,8 @@ export function documentHref(path, anchor) {
 // Every asset and diagram URL carries a version: the file's modification time when a listing knows it, or the moment
 // the live stream last said it changed. A browser keeps decoded images in memory by URL for the life of the page and
 // reuses them on re-render without asking the server, so an unversioned URL showed the old picture until a reload.
-const assetVersions = new Map();
-const versioned = (base, path, modified) => {
+const assetVersions = new Map<string, number>();
+const versioned = (base: string, path: string, modified?: number) => {
   const version = Math.max(assetVersions.get(path) || 0, Number(modified) || 0);
   return `${base}?${new URLSearchParams(version ? { path, v: String(Math.round(version)) } : { path })}`;
 };
@@ -135,10 +142,10 @@ export function diagramHref(path: string, modified?: number) {
 
 // A file changed on disk: later URLs for it get a new version, and every picture of it already on the page (any view,
 // overlay or thumbnail) reloads in place.
-export function refreshAssetImages(path) {
+export function refreshAssetImages(path: string) {
   assetVersions.set(path, Date.now());
   for (const img of document.querySelectorAll<HTMLImageElement>('img[src*="/api/asset?"], img[src*="/api/diagram?"]')) {
-    const url = new URL(img.getAttribute("src"), location.href);
+    const url = new URL(img.src, location.href);
     if (url.searchParams.get("path") !== path) continue;
     url.searchParams.set("v", String(assetVersions.get(path)));
     img.src = `${url.pathname}?${url.searchParams}`;

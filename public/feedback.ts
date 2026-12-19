@@ -29,7 +29,7 @@ export function copied(button: HTMLElement) {
   void button.offsetWidth;
   button.classList.add("is-copied");
   const svg = button.querySelector(".code-icon");
-  const original = svg?.innerHTML;
+  const original = svg?.innerHTML ?? "";
   if (svg) svg.innerHTML = GLYPHS.check;
   window.setTimeout(() => { button.classList.remove("is-copied"); if (svg) svg.innerHTML = original; }, 1100);
 }
@@ -56,7 +56,7 @@ function revealTip(target: HTMLElement | SVGElement, instant: boolean) {
   // A popover sits in the top layer; reopening it puts it above any overlay opened since.
   if (!tip.classList.contains("is-visible")) { if (tip.matches(":popover-open")) tip.hidePopover(); tip.showPopover(); }
   tip.classList.toggle("is-instant", instant);
-  tip.textContent = target.dataset.tip;
+  tip.textContent = target.dataset.tip ?? "";
   const anchor = target.getBoundingClientRect();
   const box = tip.getBoundingClientRect();
   const left = Math.max(8, Math.min(innerWidth - box.width - 8, anchor.left + anchor.width / 2 - box.width / 2));

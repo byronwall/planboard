@@ -6,23 +6,35 @@
 import { taskOfPath } from "./layout.ts";
 import { formatDateTime } from "./dates.ts";
 
+import type { ActivityExtras } from "../activity.ts";
+import type { Thread } from "../chat-threads.ts";
+
+type Span = number[] & { segments?: number[][] };
+export type TaskEvent = {
+  at: number; kind: "work" | "doc" | "ask"; what: "save" | "asked" | "run"; label: string; ref: string;
+};
+type EventSources = {
+  extras: ActivityExtras | null; threads?: Thread[]; taskOf?: (title: string) => string;
+};
+type Block = Pick<TaskEvent, "kind" | "what" | "label"> & { first: number; last: number; events: TaskEvent[] };
+
 export const RANGES = { day: "Today", week: "7d", month: "30d" };
 export const DEFAULT_RANGE = "week";
 // The Tasks page adds 3d, the last three working days, and opens on it: little happens at weekends.
 export const TASK_RANGES = { day: "Today", work: "3d", week: "7d", month: "30d" };
 export const TASK_DEFAULT_RANGE = "work";
-export const rangeWords = (range) => range === "day" ? "today" : range === "work" ? "in the last 3 working days" : `in ${TASK_RANGES[range]}`;
+export const rangeWords = (range: string) => range === "day" ? "today" : range === "work" ? "in the last 3 working days" : `in ${range === "month" ? TASK_RANGES.month : TASK_RANGES.week}`;
 const DAY = 86_400_000;
 const HOUR = 3_600_000;
 const SLOTS = 240; // ticks closer than 1/SLOTS of the strip merge into one, so a busy task draws at most this many
 
-export const localDay = (time) => { const date = new Date(time); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`; };
-export const dayStart = (key) => new Date(`${key}T00:00:00`).getTime();
-const nextMidnight = (time) => dayStart(localDay(dayStart(localDay(time)) + DAY + 2 * HOUR));
+export const localDay = (time: number) => { const date = new Date(time); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`; };
+export const dayStart = (key: string) => new Date(`${key}T00:00:00`).getTime();
+const nextMidnight = (time: number) => dayStart(localDay(dayStart(localDay(time)) + DAY + 2 * HOUR));
 
 // The strip's [start, end] for a range. Today runs from 7am (from midnight until 8am, so the first hour is not a blank
 // strip) to now; 7d and 30d reach back from now; a picked day (`YYYY-MM-DD`) covers that day, up to now if it is today.
-export function rangeWindow(range, day = "", now = Date.now()) {
+export function rangeWindow(range: string, day = "", now = Date.now()): Span {
   if (day) return [dayStart(day), Math.min(now, nextMidnight(dayStart(day)))];
   if (range === "day") {
     const midnight = dayStart(localDay(now));
@@ -31,7 +43,7 @@ export function rangeWindow(range, day = "", now = Date.now()) {
   }
   if (range === "work") {
     // Today (when a weekday) and the working days before it, three in all; Saturday and Sunday are left out of the strip.
-    const days = [];
+    const days: number[] = [];
     for (let day = dayStart(localDay(now)); days.length < 3; day = dayStart(localDay(day - HOUR))) if (![0, 6].includes(new Date(day).getDay())) days.unshift(day);
     return Object.assign([days[0], now], { segments: days.map((day) => [day, Math.min(now, nextMidnight(day))]) });
   }
@@ -40,31 +52,31 @@ export function rangeWindow(range, day = "", now = Date.now()) {
 
 // Where a time sits across a strip (0 to 1, or null when it falls in a gap such as a weekend), the time at a point,
 // and the day lines: one at each midnight on a window of two to ten days, none on a longer one (30 lines are noise).
-export function axisOf(span) {
+export function axisOf(span: Span) {
   const [start, end] = span;
   const segments = span.segments || [[start, end]];
-  const offsets = [];
+  const offsets: number[] = [];
   let total = 0;
   for (const [from, to] of segments) { offsets.push(total); total += Math.max(0, to - from); }
   total = Math.max(1, total);
-  const at = (time) => {
+  const at = (time: number) => {
     for (let i = 0; i < segments.length; i += 1) if (time >= segments[i][0] && time <= segments[i][1]) return (offsets[i] + time - segments[i][0]) / total;
     return null;
   };
-  const timeAt = (fraction) => {
+  const timeAt = (fraction: number) => {
     let left = fraction * total;
     for (const [from, to] of segments) { if (left <= to - from) return from + left; left -= to - from; }
     return end;
   };
   const lines = [];
   if (span.segments) for (let i = 1; i < segments.length; i += 1) lines.push(offsets[i] / total);
-  else if (end - start > DAY + HOUR && end - start <= 10 * DAY + HOUR) for (let time = nextMidnight(start); time < end; time = nextMidnight(time)) lines.push(at(time));
+  else if (end - start > DAY + HOUR && end - start <= 10 * DAY + HOUR) for (let time = nextMidnight(start); time < end; time = nextMidnight(time)) lines.push((time - start) / total);
   return { at, timeAt, lines, multiDay: end - start > DAY + HOUR };
 }
 
 // The labels under a strip: where it starts and where it ends.
 export function windowLabels([start, end]: number[], now = Date.now()) {
-  const hour = (time) => { const h = new Date(time).getHours(); return h === 0 ? "12a" : h < 12 ? `${h}a` : h === 12 ? "12p" : `${h - 12}p`; };
+  const hour = (time: number) => { const h = new Date(time).getHours(); return h === 0 ? "12a" : h < 12 ? `${h}a` : h === 12 ? "12p" : `${h - 12}p`; };
   const sameDay = localDay(start) === localDay(Math.max(start, end - 1));
   const from = sameDay ? hour(start) : formatDateTime(start, "en-US", { month: "short", day: "numeric" });
   return [from, end >= now - 60_000 ? "now" : sameDay ? hour(end) : formatDateTime(end, "en-US", { month: "short", day: "numeric" })];
@@ -72,12 +84,12 @@ export function windowLabels([start, end]: number[], now = Date.now()) {
 
 // A working file (anything in a task subfolder, or not a Markdown document or diagram) draws as a short tick; the
 // task's own documents and diagrams as a taller one; a chat you asked in as the tallest.
-const kindOf = (path, id) => { const rel = path.slice(`tasks/${id}/`.length); return !rel.includes("/") && /\.(md|draft)$/.test(rel) ? "doc" : "work"; };
+const kindOf = (path: string, id: string) => { const rel = path.slice(`tasks/${id}/`.length); return !rel.includes("/") && /\.(md|draft)$/.test(rel) ? "doc" : "work"; };
 // Desktop sessions include orchestrated side chats. Headless reviews, subagents and automations count as work.
-export const isChatRequest = (thread) => thread.source === "Desktop" && thread.kind !== "subagent" && thread.kind !== "automation";
-const timeOf = (value) => typeof value === "number" ? value : new Date(value || 0).getTime() || 0;
+export const isChatRequest = (thread: Pick<Thread, "source" | "kind">) => thread.source === "Desktop" && thread.kind !== "subagent" && thread.kind !== "automation";
+const timeOf = (value: number | string | undefined) => typeof value === "number" ? value : new Date(value || 0).getTime() || 0;
 
-function addFileEvents(extras, add) {
+function addFileEvents(extras: EventSources["extras"], add: (id: string, at: number, kind: TaskEvent["kind"], what: "save", label: string) => void) {
   const saves: Record<string, number[]> = extras?.saves || {};
   const seen = new Set();
   for (const file of extras?.files || []) {
@@ -98,12 +110,17 @@ function addFileEvents(extras, add) {
 
 // Map of task ID → [{ at, kind }] oldest first, for every event in [start, end]. `taskOf` names the task a chat title
 // belongs to (the Activity page also matches PR and issue keys); by default, a TASK-NNNN in the title.
-export function taskEvents({ extras, threads = [], taskOf = (title) => title.match(/TASK-\d{4}/)?.[0] || "" }, span) {
+export function taskEvents({ extras, threads = [], taskOf = (title) => title.match(/TASK-\d{4}/)?.[0] || "" }: EventSources, span: Span) {
   const [start, end] = span;
-  const out = new Map();
+  const out = new Map<string, TaskEvent[]>();
   const axis = axisOf(span);
   // Each event says what it was (a save of a file, a chat) for the strip's hover card.
-  const add = (id, at, kind, what, label, ref = "") => { if (!id || !(at >= start && at <= end) || axis.at(at) === null) return; if (!out.has(id)) out.set(id, []); out.get(id).push({ at, kind, what, label, ref }); };
+  const add = (id: string, at: number, kind: TaskEvent["kind"], what: TaskEvent["what"], label: string, ref = "") => {
+    if (!id || !(at >= start && at <= end) || axis.at(at) === null) return;
+    const events = out.get(id) ?? [];
+    events.push({ at, kind, what, label, ref });
+    out.set(id, events);
+  };
   addFileEvents(extras, add);
   for (const thread of threads) {
     const id = taskOf(thread.title || "");
@@ -123,25 +140,25 @@ export function taskEvents({ extras, threads = [], taskOf = (title) => title.mat
 const RANK = { work: 0, doc: 1, ask: 2 };
 // One task's events across the window as ticks (the caller's container sets the size), with a line at each midnight
 // when the window spans days. Ticks in the same slot merge, keeping the tallest kind.
-export function stripHtml(events = [], span) {
+export function stripHtml(events: Pick<TaskEvent, "at" | "kind">[] = [], span: Span) {
   const axis = axisOf(span);
   let html = axis.lines.map((line) => `<b style="left:${(line * 100).toFixed(2)}%"></b>`).join("");
-  const slots = new Map();
+  const slots = new Map<number, { kind: TaskEvent["kind"]; fraction: number }>();
   for (const event of events) {
     const fraction = axis.at(event.at);
     if (fraction === null) continue;
     const slot = Math.min(SLOTS - 1, Math.floor(fraction * SLOTS));
     const held = slots.get(slot);
-    if (!held || RANK[event.kind] > RANK[held.kind]) slots.set(slot, event);
+    if (!held || RANK[event.kind] > RANK[held.kind]) slots.set(slot, { kind: event.kind, fraction });
   }
-  for (const event of slots.values()) html += `<i class="is-${event.kind}" style="left:${(axis.at(event.at) * 100).toFixed(2)}%"></i>`;
+  for (const event of slots.values()) html += `<i class="is-${event.kind}" style="left:${(event.fraction * 100).toFixed(2)}%"></i>`;
   return html;
 }
 
 // The Events view of a strip: one block per touch in time order with the gaps left out, so a quiet stretch takes no
 // room. Back-to-back touches of the same file or chat are one block. Events must be in time order (taskEvents sorts).
-export function eventBlocks(events = []) {
-  const blocks = [];
+export function eventBlocks(events: TaskEvent[] = []) {
+  const blocks: Block[] = [];
   for (const event of events) {
     const last = blocks[blocks.length - 1];
     if (last && last.label === event.label && last.what === event.what) {
@@ -153,7 +170,7 @@ export function eventBlocks(events = []) {
   return blocks;
 }
 // The newest `cap` blocks, newest at the right; each knows its index for the hover card.
-export function blocksHtml(blocks, cap) {
+export function blocksHtml(blocks: Block[], cap: number) {
   const shown = blocks.slice(-cap);
   const offset = blocks.length - shown.length;
   return shown.map((block, i) => `<i class="is-${block.kind}" data-block="${offset + i}"></i>`).join("");
@@ -168,7 +185,7 @@ export function taskFileCounts(files: { tasks: Record<string, { files: { kind: s
     const drafts = new Set(entry.files.filter((file) => file.kind === "diagram").map((file) => file.path.replace(/\.draft$/, "")));
     for (const file of entry.files) {
       if (file.kind === "image" && drafts.has(file.path.replace(/\.[^./]+$/, ""))) continue;
-      if (file.kind in counts) counts[file.kind] += 1;
+      if (file.kind === "document" || file.kind === "diagram" || file.kind === "image") counts[file.kind] += 1;
     }
     return [id, counts];
   }));

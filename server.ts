@@ -8,14 +8,14 @@ import { basename, dirname, extname, join, normalize, posix, relative, resolve, 
 import { homedir, tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { parseActions, parseWorkBreakdown, REFERENCE_ROLES, stalledTaskReason } from "./public/actions.ts";
+import { parseActions, parseWorkBreakdown, REFERENCE_ROLES, stalledTaskReason, type WorkNode } from "./public/actions.ts";
 import { extractChatLinks, inlineMarkdown, plainInline, pullRequestRefs } from "./public/markdown.ts";
 import { deckKind, draftMeta, isDiffDiagram, parseGitFileKey } from "./public/diagram.ts";
 import { metadataKey } from "./public/dock.ts";
 import { CodexDesktopClient, taskTitle, withImages } from "./codex-desktop.ts";
 import { createLinkMetadataStore, slackChannelNames } from "./link-metadata.ts";
 import { createCodeDashboard, githubImage } from "./code-dashboard.ts";
-import { buildStreams, mergeRequest, selectedMergeLayers, resolveArtifacts, draftRows, streamFiles, streamNames } from "./streams.ts";
+import { buildStreams, mergeRequest, selectedMergeLayers, resolveArtifacts, draftRows, streamFiles, streamNames, type StreamPlan } from "./streams.ts";
 import { runMergeCommand } from "./merge-command.ts";
 import { createChatThreads, createStreamThreads, sampleThreads } from "./chat-threads.ts";
 import { createSessionReader, streamScreenshot } from "./agent-session.ts";
@@ -833,23 +833,25 @@ export function buildActionPrompt(document: Awaited<ReturnType<typeof loadDocume
   return fill("next-action", { action: action.title, source: sourceLines(document, document.absolutePath), direction: directionFor(commentary, true), stored: action.prompt });
 }
 
-type WorkNode = { id: string; title: string; status: string; deps: string[]; parent: string; ready: boolean };
-
 // One work breakdown item, either carried out ("run") or rewritten in the task file ("update"). Items that are not ready
 // can be sent too; the prompt says what they still wait on so the agent confirms before acting.
 export function buildWorkItemPrompt(document: Awaited<ReturnType<typeof loadDocument>>, node: WorkNode, mode: "run" | "update" | "note", commentary: string) {
-  const nodes = document.work.nodes as WorkNode[];
+  const nodes = document.work.nodes;
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const line = (n: WorkNode) => `${n.id}: ${n.title} [${n.status}]`;
+  const dependency = (id: string) => {
+    const dep = byId.get(id);
+    return dep ? line(dep) : id;
+  };
   const parent = byId.get(node.parent);
   const waiting = node.deps.filter((id) => byId.get(id)?.status !== "completed");
   const action = document.nextActions.find((a) => a.workItem === node.id);
-  const facts = `Planning workspace: ${ROOT}\nSource file: ${document.absolutePath}\nTask: ${document.task?.id || document.title} · ${document.task?.title || document.title}\nWork item: ${line(node)}${parent ? `\nPart of: ${line(parent)}` : ""}${node.deps.length ? `\nAfter: ${node.deps.map((id) => byId.get(id) ? line(byId.get(id)!) : id).join("; ")}` : ""}${action ? `\nLinked next action: ${action.title}` : ""}`;
+  const facts = `Planning workspace: ${ROOT}\nSource file: ${document.absolutePath}\nTask: ${document.task?.id || document.title} · ${document.task?.title || document.title}\nWork item: ${line(node)}${parent ? `\nPart of: ${line(parent)}` : ""}${node.deps.length ? `\nAfter: ${node.deps.map(dependency).join("; ")}` : ""}${action ? `\nLinked next action: ${action.title}` : ""}`;
   const base = { id: node.id, item: node.title, facts };
   // A note on a step: a decision, an approval, or direction, in the user's own words, for an agent to act on later.
   if (mode === "note") return fill("work-note", { ...base, task: document.task?.id || "", note: commentary.trim() });
   if (mode === "update") return fill("work-update", { ...base, direction: directionFor(commentary, false) });
-  const frontier = node.ready ? "" : `\nThis item is not ready: ${waiting.length ? `it waits on ${waiting.map((id) => byId.get(id) ? line(byId.get(id)!) : id).join("; ")}` : `its status is ${node.status}`}. Check whether that still holds before acting. If it does, do only the preparation that is safe now and report what remains blocked.\n`;
+  const frontier = node.ready ? "" : `\nThis item is not ready: ${waiting.length ? `it waits on ${waiting.map(dependency).join("; ")}` : `its status is ${node.status}`}. Check whether that still holds before acting. If it does, do only the preparation that is safe now and report what remains blocked.\n`;
   return fill("work-run", { ...base, frontier, direction: directionFor(commentary, true), stored: action ? `Stored action prompt:\n${action.prompt}\n\n` : "" });
 }
 
@@ -884,7 +886,7 @@ async function dispatchToCodex(path: string, scope: string, chunkId: string, com
   }
   if (scope === "work") {
     const document = await loadDocument(path);
-    const node = (document.work.nodes as WorkNode[]).find((n) => n.id === workItem);
+    const node = document.work.nodes.find((n) => n.id === workItem);
     if (!node) throw new Error(`Work item ${workItem} is no longer in this task. Reload it and try again.`);
     if (mode !== "run" && mode !== "update" && mode !== "note") throw new Error("Choose to run, update or note the work item.");
     if (mode === "note" && !commentary.trim()) throw new Error("Write the note before saving it.");
@@ -1262,7 +1264,8 @@ async function readStreams() {
   const sample = process.env.PLAN_VIEWER_SAMPLE_STREAMS;
   const [{ documents, routines, suggestions, drafts, stepFiles, mergeNotes, work, replies }, metadata] = await Promise.all([documentIndex(), lookupLinkMetadata.cached()]);
   const context = { root: ROOT, documents, suggestions, drafts, stepFiles, mergeNotes, metadata, changes: recentChanges, runs: codeDashboard.allRuns() };
-  let result, initiatives, chatWarning = "", knownPrs = [];
+  let initiatives: StreamPlan[];
+  let result, chatWarning = "", knownPrs = [];
   if (sample) {
     const { threads, prs, now, plans: samplePlans, me } = JSON.parse(await readFile(join(sample, "streams.json"), "utf8"));
     const inventory = await sampleThreads(join(sample, "claude"), threads);
@@ -1666,7 +1669,7 @@ export async function handleRequest(request: IncomingMessage, response: ServerRe
     }
     if (request.method === "POST" && url.pathname === "/api/link-metadata") {
       const body = await readJson(request);
-      const keys = Array.isArray(body.keys) ? body.keys.map(String).slice(0, 1000) : [];
+      const keys: string[] = Array.isArray(body.keys) ? body.keys.map(String).slice(0, 1000) : [];
       // Wait about a second for titles never fetched; the page asks again for the `pending` ones.
       const metadata = { ...await lookupLinkMetadata(keys, { waitMs: 1000 }), ...issueTracker.aliasMetadata(keys) };
       return json(response, 200, { metadata, pending: lookupLinkMetadata.pending(keys.filter((key) => !metadata[key])) });

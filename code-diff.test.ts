@@ -79,7 +79,7 @@ test('change map fills the area, keeps files apart and ghosts each rename at its
   ];
   const map = layoutMap(files, { before: { 'docs/a.md': 40, 'docs/b.md': 40, 'src/c.ts': 100 }, after: { 'new/a.md': 40, 'new/b.md': 41, 'src/c.ts': 100 } }, 400, 300);
   assert.deepEqual(map.tiles.filter((t) => t.ghost).map((t) => t.path).sort(), ['docs/a.md', 'docs/b.md']);
-  assert.equal(map.tiles.find((t) => t.path === 'src/c.ts').value, 100);
+  assert.equal(map.tiles.find((t) => t.path === 'src/c.ts')?.value, 100);
   assert.deepEqual(map.ribbons.map((r) => [r.from, r.to, r.count]), [['docs', 'new', 2]]);
   assert.deepEqual(map.moves.map((m) => [m.from, m.to, m.count, m.within]), [['docs', 'new', 2, '']]);
   const { mapSvg } = await import('./public/diff-map.ts');

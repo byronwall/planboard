@@ -25,10 +25,11 @@ export function listToolbar(row: string, controls = "") {
 // group appeared before it. Never move focus from outside this page's bar.
 export function updateToolbar(host: HTMLElement, paint: () => void) {
   const active = document.activeElement;
-  const bar = active?.closest(".list-toolbar, .activity-toolbar");
+  if (!active) return paint();
+  const bar = active.closest(".list-toolbar, .activity-toolbar");
   const action = bar && host.contains(bar) && active.getAttributeNames().find(name => name.startsWith("data-") && name !== "data-tip");
   if (!action) return paint();
-  const selector = `[${action}="${CSS.escape(active.getAttribute(action))}"]`;
+  const selector = `[${action}="${CSS.escape(active.getAttribute(action) ?? "")}"]`;
   const input = active instanceof HTMLInputElement ? active : null;
   const start = input?.selectionStart;
   const end = input?.selectionEnd;
@@ -37,7 +38,7 @@ export function updateToolbar(host: HTMLElement, paint: () => void) {
   if (active.isConnected) return;
   const next = host.querySelector(".list-toolbar, .activity-toolbar")?.querySelector<HTMLElement>(selector);
   next?.focus({ preventScroll: true });
-  if (next instanceof HTMLInputElement && next.type === "search" && start != null) next.setSelectionRange(start, end, direction);
+  if (next instanceof HTMLInputElement && next.type === "search" && start != null) next.setSelectionRange(start, end ?? start, direction ?? undefined);
 }
 
 // Native activation wins over the page's "open row" and "select row" shortcuts.

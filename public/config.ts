@@ -1,6 +1,36 @@
 // Per-workspace preferences, read from `<planning root>/config/viewer.json` and merged over these defaults.
 // Shared by the server (which loads the file) and the browser (which fetches /api/config before rendering).
-export const DEFAULT_CONFIG = {
+type Skill = { id: string; label: string; icon?: string };
+type RepoCommand = { requires: string[]; command: string[] };
+type Config = {
+  title: string; startPage: string; sidebarPages: string[]; user: string; port: number;
+  exclude: string[]; checkInDays: number; traceUrl: string;
+  people: { names?: string[]; emails?: string[]; github?: string; avatar?: string }[];
+  github: { owner: string; defaultRepo: string; repos: string[] };
+  trackers: { prefix: string; service: string; url: string }[];
+  streams: { days: number; deliver: string; mergeCommand: string[]; hideTitles: string[]; titlePattern: string };
+  code: {
+    reposFile: string; checkoutsDir: string; prNotesDir: string; worktreeDir: string;
+    editor: string[]; terminal: { label: string; command: string[] };
+    prSkills: Skill[]; postNotesSkill: string; planSkill: string;
+    reviewMove: { label: string; ask: string } | null;
+    prPreview: RepoCommand | null; run: (RepoCommand & { worktree?: string[] }) | null;
+  };
+  issues: {
+    jql: string; command: string[]; hideLabels: string[]; triage: { statuses: string[]; labels: string[] };
+    skills: (Skill & { prompt: string })[]; workspace: string; refreshMinutes: number;
+    fields: Partial<Record<"start" | "confidence" | "statusUpdate" | "epicLink", string>>;
+    linear: { teams: string[] }; github: boolean;
+  };
+  diagrams: { command: string[] };
+  outbound: Record<"check" | "approve" | "send" | "revise" | "mark", string[]>;
+  steps: {
+    start: string[]; slots: number; refill: boolean; run: string[]; settingsFile: string;
+    followUp: boolean; requireSizeFrom: string; groundReferencesFrom: string; forbiddenInPrompts: string[];
+  };
+  slack: { codex: string[]; people: string };
+};
+export const DEFAULT_CONFIG: Config = {
   // Browser tab and startup banner.
   title: "Planboard",
   startPage: "",
@@ -79,7 +109,7 @@ export const DEFAULT_CONFIG = {
     workspace: "",
     refreshMinutes: 5,
     // Site-specific custom field ids: { start, confidence, statusUpdate, epicLink }.
-    fields: {} as Partial<Record<"start" | "confidence" | "statusUpdate" | "epicLink", string>>,
+    fields: {},
     // Linear teams (by key) whose issues and projects sit beside the Jira ones, read with the Linear API key.
     linear: { teams: [] },
     // true reads the GitHub issues of every repository the Code page tracks, through `gh`.
@@ -138,7 +168,8 @@ export const DEFAULT_CONFIG = {
   },
 };
 
-const merge = (overrides: { [K in keyof typeof DEFAULT_CONFIG]?: Partial<typeof DEFAULT_CONFIG[K]> } = {}) => ({
+type Overrides = { [K in keyof Config]?: Config[K] extends unknown[] ? Config[K] : Partial<Config[K]> };
+const merge = (overrides: Overrides = {}): Config => ({
   ...DEFAULT_CONFIG,
   ...overrides,
   streams: { ...DEFAULT_CONFIG.streams, ...overrides.streams },
@@ -152,9 +183,9 @@ const merge = (overrides: { [K in keyof typeof DEFAULT_CONFIG]?: Partial<typeof 
 });
 
 let current = merge();
-let references = null;
+let references: ReturnType<typeof buildReferences> | null = null;
 
-export function setConfig(overrides) {
+export function setConfig(overrides: Overrides) {
   current = merge(overrides);
   references = null;
   return current;
@@ -167,15 +198,18 @@ export const issuesOn = () => Boolean(current.issues.jql || current.issues.linea
 
 // A comment typed into a launch button's note popover rides on top of the prompt it goes with, the same way whether the
 // prompt is saved as an Up next note, copied, or opened in the agent app.
-export const withNote = (prompt, note = "", user = current.user) => note.trim() ? `${user}'s note: ${note.trim()}\n\n${prompt}`.trim() : prompt;
-export const escapeRegExp = (text) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+export const withNote = (prompt: string, note = "", user = current.user) => note.trim() ? `${user}'s note: ${note.trim()}\n\n${prompt}`.trim() : prompt;
+export const escapeRegExp = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 
 // Lookup tables and regex sources for document references, rebuilt when the config changes.
 export function referenceConfig() {
-  if (references) return references;
+  return references ??= buildReferences();
+}
+
+function buildReferences() {
   const { github, trackers } = current;
   const repos = Object.fromEntries([github.defaultRepo, ...github.repos].filter(Boolean).map((name) => [name.toLowerCase(), name]));
-  references = {
+  return {
     owner: github.owner,
     defaultRepo: github.defaultRepo,
     repos,
@@ -186,18 +220,21 @@ export function referenceConfig() {
     defaultSlug: github.owner && github.defaultRepo ? `${github.owner}/${github.defaultRepo}` : "",
     traceUrl: current.traceUrl,
   };
-  return references;
 }
 
-export const githubSlug = (repo) => `${current.github.owner}/${repo}`;
+export const githubSlug = (repo: string) => `${current.github.owner}/${repo}`;
 
 // The desktop agent every handoff opens in, chosen in the library rail and kept per browser.
 export const AGENTS = { codex: "Codex", claude: "Claude" };
 export function agentApp() {
-  try { return AGENTS[localStorage.getItem("code-agent-app")] ? localStorage.getItem("code-agent-app") : "codex"; } catch { return "codex"; }
+  try {
+    const value = localStorage.getItem("code-agent-app");
+    if (value === "claude" || value === "codex") return value;
+  } catch {}
+  return "codex";
 }
 export const agentName = () => AGENTS[agentApp()];
-export function setAgentApp(app) {
+export function setAgentApp(app: string) {
   try { localStorage.setItem("code-agent-app", app); } catch {}
 }
 
@@ -205,7 +242,7 @@ export function setAgentApp(app) {
 export const STREAM_HEADER_KEYS = 9;
 
 // Only a bare opening uses the workspace preference. Preserve deep links and explicit filters.
-export function startView(search, views) {
+export function startView(search: string, views: object) {
   const page = config().startPage;
   return !search && typeof page === "string" && Object.hasOwn(views, page) ? page : "";
 }

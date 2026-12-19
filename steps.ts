@@ -247,7 +247,11 @@ export async function pickChoice(root: string, path: string, choiceId: string, p
   if (!choice || !CHOICES.has(choice.kind)) throw new Error(`${choiceId} isn't a choice.`);
   if (choice.status === "completed") throw new Error(`${choiceId} is already decided.`);
   const options = nodes.filter((n: { parent: string }) => n.parent === choiceId);
-  if (picked.some((id) => !options.some((o: { id: string }) => o.id === id))) throw new Error("Pick one of the choice's options.");
+  const selected = picked.map(id => {
+    const option = options.find(o => o.id === id);
+    if (!option) throw new Error("Pick one of the choice's options.");
+    return option;
+  });
   if (choice.kind === "pick-one" && picked.length !== 1) throw new Error("Pick exactly one option.");
   const rewrite = (id: string, status: string, addFlag = "") => {
     markdown = markdown.replace(new RegExp(`^(\\s*-\\s+${id.replace(/\./g, "\\.")}:\\s.*?)\\[(open|active|waiting|deferred|completed)\\](.*)$`, "m"), (_line, head, _status, tail) => {
@@ -258,7 +262,7 @@ export async function pickChoice(root: string, path: string, choiceId: string, p
   };
   rewrite(choiceId, "completed");
   for (const option of options) if (!picked.includes(option.id)) rewrite(option.id, "deferred", "not picked");
-  const names = picked.map((id) => `${id} (${splitOption(options.find((o: { id: string }) => o.id === id).title).title})`).join(", ") || "none of the options";
+  const names = selected.map(({ id, title }) => `${id} (${splitOption(title).title})`).join(", ") || "none of the options";
   const line = `- **${today} — Picked ${names} for ${choiceId} (${user}, in the viewer):** ${splitOption(choice.title).title}.\n`;
   markdown = withUpdate(markdown, line).replace(/^updated: .*$/m, `updated: ${today}`);
   await writeFile(absolute, markdown);

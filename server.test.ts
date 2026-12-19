@@ -213,7 +213,7 @@ test("renders internal and external links with distinct safe behavior", () => {
 });
 
 test("links commit SHAs to GitHub, inferring the repository from earlier references", () => {
-  const commits = (source) => [...inlineMarkdown(source, "tasks/TASK-0001/TASK-0001.md").matchAll(/href="https:\/\/github\.com\/acme\/([\w.-]+)\/commit\/(\w+)"/g)].map(([, repo, sha]) => `${repo}@${sha}`);
+  const commits = (source: string) => [...inlineMarkdown(source, "tasks/TASK-0001/TASK-0001.md").matchAll(/href="https:\/\/github\.com\/acme\/([\w.-]+)\/commit\/(\w+)"/g)].map(([, repo, sha]) => `${repo}@${sha}`);
   assert.deepEqual(commits("[#1831](https://github.com/acme/atlas/pull/1831) is at head 052702c8234c."), ["atlas@052702c8234c"]);
   assert.deepEqual(commits("Orbit#3072 landed as 1a2b3c4d and `9f8e7d6`."), ["Orbit@1a2b3c4d", "Orbit@9f8e7d6"]);
   assert.deepEqual(commits("Merged Orbit@abcdef1, then atlas head 0a1b2c3d4e5f."), ["Orbit@abcdef1", "Orbit@0a1b2c3d4e5f"]);
@@ -231,7 +231,7 @@ test("links 32-character trace IDs to the trace viewer, not GitHub", () => {
 });
 
 test("links every item of a slash list with the first reference's prefix", () => {
-  const hrefs = (source) => [...inlineMarkdown(source, "tasks/TASK-0001/TASK-0001.md").matchAll(/(?:href|data-document-path)="([^"?]+)"/g)].map(([, href]) => href.replace(/^https:\/\/[^/]+\//, ""));
+  const hrefs = (source: string) => [...inlineMarkdown(source, "tasks/TASK-0001/TASK-0001.md").matchAll(/(?:href|data-document-path)="([^"?]+)"/g)].map(([, href]) => href.replace(/^https:\/\/[^/]+\//, ""));
   assert.deepEqual(hrefs("Preserve TASK-0016/0017/0024."), ["tasks/TASK-0016/TASK-0016.md", "tasks/TASK-0017/TASK-0017.md", "tasks/TASK-0024/TASK-0024.md"]);
   assert.deepEqual(hrefs("plus ATL-2733/2734 and OPS-54562/54852"), ["acme/issue/ATL-2733", "acme/issue/ATL-2734", "browse/OPS-54562", "browse/OPS-54852"]);
   assert.deepEqual(hrefs("#1831/#1872, Orbit#2738/2740"), ["acme/atlas/pull/1831", "acme/atlas/pull/1872", "acme/Orbit/pull/2738", "acme/Orbit/pull/2740"]);
@@ -763,7 +763,7 @@ test("a PR overview's Linked documents count bare and repo-named PR references, 
 });
 
 test("a PR's own text links bare #N and SHAs in that PR's repository, as GitHub does", () => {
-  const hrefs = (html) => [...html.matchAll(/href="([^"]+)"/g)].map(([, href]) => href);
+  const hrefs = (html: string) => [...html.matchAll(/href="([^"]+)"/g)].map(([, href]) => href);
   assert.deepEqual(hrefs(renderMarkdownInRepo("other/tool", "Fixes #12 and #1831/#1872 at abc1234def; Orbit#77.")), [
     "https://github.com/other/tool/pull/12", "https://github.com/other/tool/pull/1831", "https://github.com/other/tool/pull/1872",
     "https://github.com/other/tool/commit/abc1234def", "https://github.com/acme/Orbit/pull/77",
@@ -915,7 +915,7 @@ test("action handoff needs no extra typing and includes source, bounded prompt a
 
 test("action rendering escapes titles, prompts and graph labels", async () => {
   const { renderActions, renderWorkGraph, parseWorkBreakdown } = await import('./public/actions.ts');
-  const html = renderActions([{ title: '<script>bad</script>', prompt: '<img src=x onerror=bad>', sourcePath: 'tasks/TASK-0001/TASK-0001.md' }], 'next');
+  const html = renderActions([{ id: 'action-1', workItem: '', title: '<script>bad</script>', prompt: '<img src=x onerror=bad>', sourcePath: 'tasks/TASK-0001/TASK-0001.md' }], 'next');
   assert.doesNotMatch(html, /<script>|<img/);
   assert.match(html, /Draft action/);
   const graph = renderWorkGraph(parseWorkBreakdown('- W1: <script>bad</script> [open]'), [], 'work');
@@ -949,7 +949,7 @@ test("a task's steps say what they wait on beside the graph arrows", async () =>
 test("a waiting action stays openable and says what it waits on", async () => {
   const { renderActions, parseWorkBreakdown } = await import('./public/actions.ts');
   const { taskStepsHtml } = await import('./public/steps-page.ts');
-  const action = { title: 'Fix it', prompt: 'Apply the fix.', sourcePath: 'tasks/TASK-0001/TASK-0001.md', workItem: 'W2', blocked: true, blockedReason: 'After W1' };
+  const action = { id: 'action-1', title: 'Fix it', prompt: 'Apply the fix.', sourcePath: 'tasks/TASK-0001/TASK-0001.md', workItem: 'W2', blocked: true, blockedReason: 'After W1' };
   const list = renderActions([action], 'next');
   assert.doesNotMatch(list, /disabled/);
   assert.match(list, /class="action-card is-waiting"[^>]*data-action-index="0"/);

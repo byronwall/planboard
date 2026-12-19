@@ -36,8 +36,8 @@ test("notes round-trip through readable Markdown and keep hand-written text", as
 });
 
 test("a note follows its quoted code, and is outdated once the code is gone", () => {
-  const add = (text, at) => ({ kind: "add", text, new: at });
-  const note = { side: "new", line: 3, end: 4, quote: "  b = 2\nc = 3", sig: "" };
+  const add = (text: string, at: number) => ({ kind: "add", text, new: at });
+  const note: Parameters<typeof anchorNote>[0] = { side: "new", line: 3, end: 4, quote: "  b = 2\nc = 3", sig: "" };
   const lines = [add("a = 1", 1), add("", 2), add("b = 2", 3), add("c = 3", 4)];
   assert.deepEqual(anchorNote(note, lines, "s1"), { state: "current", line: 3, end: 4 });
   const shifted = [add("z = 0", 1), add("z = 0", 2), ...lines.map((line) => ({ ...line, new: line.new + 2 }))];

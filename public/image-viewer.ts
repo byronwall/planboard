@@ -33,7 +33,7 @@ export const DIFF_LAYOUTS = [["inline", "Inline", "as one drawing with change ma
 
 // Inline, side by side or stacked, for a diff diagram. The pressed one is what is drawn.
 function panelsToggle(item: ViewerItem, layout: string) {
-  const panels = layout || comparePanels(item.source);
+  const panels = layout || comparePanels(item.source ?? "");
   return `<span class="image-viewer-segmented" role="group" aria-label="How the changes are drawn">${DIFF_LAYOUTS.map(([value, label, how]) => `<button class="image-viewer-text" type="button" data-image-action="panels" data-panels="${value}" aria-pressed="${panels === value}" data-tip="Draw the changes ${how} (L cycles)">${label}</button>`).join("")}</span>`;
 }
 
@@ -54,7 +54,7 @@ export function viewerHeader(item: ViewerItem, count: number, deck: boolean, set
         <p>${deck ? `← → pages${count > 1 ? " · ↑ ↓ diagrams" : ""} · Scroll to zoom · Drag to pan` : item.diagram ? "Scroll to zoom · Drag to pan · Hover a box to find its line" : `<span data-image-dimensions>${dimensions}</span> · Scroll to zoom · Drag to pan`}</p>
       </div>
       <div class="image-viewer-controls" aria-label="Image controls">
-        ${item.diagram && isDiffDiagram(item.source) ? panelsToggle(item, settings.panels) : ""}
+        ${item.diagram && isDiffDiagram(item.source ?? "") ? panelsToggle(item, settings.panels) : ""}
         ${item.diagram ? `<button class="image-viewer-text" type="button" data-image-action="toggle-source" aria-pressed="${settings.showSource}" data-tip="Show the .draft source beside the drawing (S)">Source</button><button class="image-viewer-text" type="button" data-image-action="copy-png" data-tip="Copy the drawing as a PNG that carries its source (C)">Copy PNG</button><button class="image-viewer-text" type="button" data-image-action="report-diagram" data-tip="Report a bad drawing to draftably: opens its report page with this diagram, words hidden, to mark what is wrong (R)">Report</button>${isReadOnlyDiagram(item.diagram) ? "" : `<button class="image-viewer-text image-viewer-edit" type="button" data-image-action="edit-diagram" data-tip="Open ${escapeHtml(item.diagram.split("/").pop())} in the draftably editor; saves redraw here (E)">Edit</button>`}` : ""}
         <button type="button" data-image-action="zoom-out" aria-label="Zoom out">${glyph("minus", "control-glyph")}</button>
         <button class="image-viewer-reset" type="button" data-image-action="reset" aria-label="Reset image to fit"><span data-image-zoom>Fit</span><span>Reset</span></button>
@@ -65,6 +65,7 @@ export function viewerHeader(item: ViewerItem, count: number, deck: boolean, set
 }
 
 export function viewerSource(item: ViewerItem, name: string, draft: string) {
+  if (!item.diagram) return "";
   return `<aside class="diagram-source" aria-label="Diagram source">
         <header><span data-tip="${escapeHtml(item.diagram)}">${escapeHtml(item.diagram.split("/").pop())}</span><button type="button" data-image-action="copy-source" data-tip="Copy the source">${glyph("copy")}<span>Copy</span></button></header>
         <pre>${item.source === undefined ? `<span class="draft-loading">Loading…</span>` : item.source === null ? `<span class="draft-loading">Could not load the diagram. <button type="button" data-image-action="retry-diagram">Retry</button></span>` : sourceHtml(item.source)}</pre>
@@ -96,8 +97,8 @@ export function viewerShortcut(event: Key, total: number, diagram: Diagram | nul
   if (event.key === "ArrowDown" && total > 1) return "next-image";
   if (!diagram) return;
   const key = event.key.toLowerCase();
-  if (key === "e" && !isReadOnlyDiagram(diagram.diagram)) return "edit-diagram";
-  if (key === "l" && isDiffDiagram(diagram.source)) return "cycle-panels";
+  if (key === "e" && !isReadOnlyDiagram(diagram.diagram ?? "")) return "edit-diagram";
+  if (key === "l" && isDiffDiagram(diagram.source ?? "")) return "cycle-panels";
   return diagramKeys.get(key);
 }
 

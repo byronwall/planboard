@@ -11,7 +11,7 @@ test("app-wide keys are unique", () => {
   const seen = new Map<string, string>();
   for (const { key, entry } of globalKeys()) {
     assert.ok(!seen.has(key), `${key} is bound to both ${seen.get(key)} and ${entry.id}`);
-    seen.set(key, entry.id);
+    seen.set(key, entry.id ?? entry.label);
   }
 });
 
@@ -27,7 +27,8 @@ for (const [view, page] of Object.entries(PAGE_SHORTCUTS)) {
         const key = keyName(display);
         assert.ok(!seen.has(key), `${page.title} binds ${display} twice`);
         seen.add(key);
-        if (global.has(key)) assert.ok("shadows" in entry && entry.shadows, `${page.title} takes ${display} (app-wide: ${global.get(key).label || global.get(key).id}) without saying why in \`shadows\``);
+        const shortcut = global.get(key);
+        if (shortcut) assert.ok("shadows" in entry && entry.shadows, `${page.title} takes ${display} (app-wide: ${shortcut.label || shortcut.id}) without saying why in \`shadows\``);
       }
     }
   });
@@ -49,15 +50,15 @@ test("Activity's task picker and completed toggle take no app-wide key", () => {
 
 test("Activity dispatches every declared id and nothing else", async () => {
   const source = await readFile(new URL("./public/activity.ts", import.meta.url), "utf8");
-  const block = source.slice(source.indexOf("  const actions = {\n    next:"), source.indexOf('const id = pageAction("activity"'));
+  const block = source.slice(source.search(/^  const actions\b.* = \{\n    next:/m), source.indexOf('const id = pageAction("activity"'));
   const handled = new Set([...block.matchAll(/(?:^|,)\s*"?([a-z-]+)"?: \(\) =>/gm)].map((match) => match[1]));
   const declared = new Set(PAGE_SHORTCUTS.activity.keys.map((entry) => entry.id).filter((id) => id !== "lane"));
   assert.deepEqual([...handled].sort(), [...declared].sort());
 });
 
 test("A opens Activity and V opens Tasks", () => {
-  assert.equal(global.get("a").id, "activity");
-  assert.equal(global.get("v").id, "tasks");
+  assert.equal(global.get("a")?.id, "activity");
+  assert.equal(global.get("v")?.id, "tasks");
 });
 
 for (const [name, overlay] of Object.entries(OVERLAY_SHORTCUTS)) {

@@ -13,7 +13,7 @@ export const STAGES = [
   { id: "build", label: "Build" },
   { id: "done", label: "Done" },
 ];
-export const PHASE_STAGE = { intent: 0, brainstorm: 0, shape: 1, plan: 2, planning: 2, execution: 3, implementation: 3, build: 3, verify: 3, reconciliation: 4 };
+export const PHASE_STAGE: Record<string, number> = { intent: 0, brainstorm: 0, shape: 1, plan: 2, planning: 2, execution: 3, implementation: 3, build: 3, verify: 3, reconciliation: 4 };
 const DONE_STATES = new Set(["completed", "complete", "done", "closed", "proven"]);
 const ACTIVE_STATES = /progress|start|partial|active|gated/;
 export const milestoneState = (status: string) => (DONE_STATES.has(status) ? "done" : ACTIVE_STATES.test(status) ? "active" : status === "deferred" || status === "cancelled" ? "skipped" : "todo");
@@ -55,10 +55,10 @@ export function milestoneAnchor(headings: { title: string; anchor: string }[], m
   const title = words(milestone.title);
   const id = words(milestone.id);
   const number = /^(m|milestone)? ?(\d+)$/.exec(id)?.[2];
-  const tests = [
-    (heading) => title && words(heading.title).includes(title),
-    (heading) => id && ` ${words(heading.title)} `.includes(` ${id} `),
-    (heading) => number && new RegExp(`(^| )milestone ${number}( |$)`).test(words(heading.title)),
+  const tests: ((heading: typeof headings[number]) => boolean)[] = [
+    (heading) => Boolean(title) && words(heading.title).includes(title),
+    (heading) => Boolean(id) && ` ${words(heading.title)} `.includes(` ${id} `),
+    (heading) => Boolean(number) && new RegExp(`(^| )milestone ${number}( |$)`).test(words(heading.title)),
   ];
   for (const test of tests) {
     const hit = headings.find(test);
