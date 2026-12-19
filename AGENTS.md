@@ -4,7 +4,7 @@ For agents changing the viewer. Content lives in separate planning workspaces; n
 
 ## Setup
 
-Use Node.js 22.15 or later. Run `ppnpm install --frozen-lockfile`, `ppnpm run typecheck`, `ppnpm test` and `ppnpm run dev:demo`. If you are setting up a planning workspace for someone rather than changing the viewer, follow `docs/setup.md`.
+Use Node.js 22.15 or later. Run `pnpm install --frozen-lockfile`, `pnpm run typecheck`, `pnpm test` and `pnpm run dev:demo`. If you are setting up a planning workspace for someone rather than changing the viewer, follow `docs/setup.md`.
 
 ## Docs
 
@@ -23,7 +23,7 @@ Use Node.js 22.15 or later. Run `ppnpm install --frozen-lockfile`, `ppnpm run ty
 
 ## Layout
 
-The server is TypeScript run by `node --experimental-strip-types`. The server and demo recorder use `browser-module.ts` for the same JavaScript URLs. Write browser imports with a relative path and a .ts extension. Run `ppnpm run build:site` for the two static site scripts. Edit `bin.ts` for the installed CLI. The prepare and prepack scripts generate `bin.js`.
+The server is TypeScript run by `node --experimental-strip-types`. The server and demo recorder use `browser-module.ts` for the same JavaScript URLs. Write browser imports with a relative path and a .ts extension. Run `pnpm run build:site` for the two static site scripts. Edit `bin.ts` for the installed CLI. The prepare and prepack scripts generate `bin.js`.
 
 | Feature | Files |
 | --- | --- |
