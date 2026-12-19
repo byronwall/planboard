@@ -4,10 +4,10 @@
 import { readFile, readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { inlineMarkdown } from "./public/markdown.js";
-import { metadataKey } from "./public/dock.js";
-import { referenceConfig } from "./public/config.js";
-import { taskFile } from "./public/layout.js";
+import { inlineMarkdown } from "./public/markdown.ts";
+import { metadataKey } from "./public/dock.ts";
+import { referenceConfig } from "./public/config.ts";
+import { taskFile } from "./public/layout.ts";
 import { parseTaskDocument, ROOT } from "./server.ts";
 
 export type CachedPr = { slug: string; number: number; title: string; branch: string; state: string };

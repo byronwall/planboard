@@ -130,7 +130,7 @@ The session overlay reads one Codex or Claude Code session's log in full, so you
 - **Inspector.** The selected request: the findings it is part of, what the agent said, and every tool call laid out for its kind (a shell command with one statement per line and colors for commands, flags, strings, paths and operators, a `cd` line dimmed; an edit as a diff, a written file, a subagent's prompt, a search), with its duration, result tokens, result and your notes on it. Hover the line under the heading for the full token breakdown. A selected turn shows your message, the agent's last word and every call it made.
 - **Review with an agent.** Opens the note popover with a prompt (`prompts/session-review.md`) that hands an agent the log's path, the findings and your notes, and asks it to explain each one and propose the smallest lasting fix: an AGENTS.md rule, a skill, a script, a tool permission or a better prompt. **Save note** queues it for Up next; the clipboard icon copies it.
 
-The filter (`/`) narrows the current tab by tool name, arguments, file path, message text or what the agent said. Up and Down move between rows. Claude Code sessions include each Agent-tool subagent's own transcript; Codex sessions include subagent threads from the state database. The overlay reads only this computer's logs (`~/.claude/projects` and `~/.codex/sessions`, or `CLAUDE_CONFIG_DIR` and `CODEX_HOME`); `examples/agent-logs/` holds fictional ones for the demo, made by `scripts/agent-logs-sample.mjs`.
+The filter (`/`) narrows the current tab by tool name, arguments, file path, message text or what the agent said. Up and Down move between rows. Claude Code sessions include each Agent-tool subagent's own transcript; Codex sessions include subagent threads from the state database. The overlay reads only this computer's logs (`~/.claude/projects` and `~/.codex/sessions`, or `CLAUDE_CONFIG_DIR` and `CODEX_HOME`); `examples/agent-logs/` holds fictional ones for the demo, made by `scripts/agent-logs-sample.ts`.
 
 ### Setup
 
@@ -182,6 +182,8 @@ The reader is an overlay (`?plan=<repo>:<folder>&doc=<path>`) with the facts in 
 The same reader opens from anywhere else: ⌘K, Recently viewed, the sidebar's Plans hover card, and any GitHub link in a document to a file or folder inside an initiative (`github.com/<owner>/<repo>/blob/<branch>/docs/intent/<slug>/…`), which opens at that document. A modified click still goes to GitHub. Scans are cached by commit in the workspace's `tmp/plans-cache.json`, and open PRs with their changed files refresh every two minutes in the background.
 
 ## Issues
+
+If the tracker is off or unavailable, a link can still open the original issue outside Planboard.
 
 The Issues route (`I`, `?view=issues`) shows the Jira issues in `issues.jql`, the Linear teams in `issues.linear.teams`, and, with `issues.github`, the GitHub issues of the tracked repositories the way the Code page shows PRs: a dense list newest first, an inspector for the selected row, and a full-screen overview on `Enter` or a double-click (`?issue=KEY`), where the key at the top left links to the issue in its tracker, as a PR number does. It is read-only; every change goes through an editable agent draft. See [docs/issues-plan.md](docs/issues-plan.md) for the design.
 

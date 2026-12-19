@@ -33,5 +33,5 @@ test("planboard init sets up a workspace once and then changes nothing", async t
   assert.ok(!stdout.includes("✓"));
 
   // Run from the viewer checkout by mistake, init must refuse instead of writing into the viewer.
-  await assert.rejects(promisify(execFile)(process.execPath, ["--experimental-strip-types", "--no-warnings", "cli.ts", "init"], { env: { ...env, PLANNING_ROOT: "." } }), error => error.stderr.includes("planboard checkout"));
+  await assert.rejects(promisify(execFile)(process.execPath, ["--experimental-strip-types", "--no-warnings", "cli.ts", "init"], { env: { ...env, PLANNING_ROOT: "." } }), { stderr: /planboard checkout/ });
 });

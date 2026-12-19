@@ -5,7 +5,7 @@ import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CONFIG_DOC, integrationPrompt, listConfigFiles, probeIntegrations, readConfigFile, settingKeys, settingMeanings, writeSetting, type Deps } from "./setup.ts";
-import { DEFAULT_CONFIG, setConfig } from "./public/config.js";
+import { DEFAULT_CONFIG, setConfig } from "./public/config.ts";
 
 const deps = (codes: Record<string, number>): Deps => ({
   run: async (command) => ({ code: codes[command] ?? 0, out: codes[command] ? "" : "Logged in to github.com account ada-acme" }),

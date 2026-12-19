@@ -32,7 +32,7 @@ test("an expired reflog falls back to comparing the branch tip with the worktree
 });
 
 test("parsePatch flags symlinks by their 120000 mode", async () => {
-  const { parsePatch } = await import("./public/code.js");
+  const { parsePatch } = await import("./public/code.ts");
   const [link, plain] = parsePatch("diff --git a/s b/s\nnew file mode 120000\nindex 0000000..1111111\n--- /dev/null\n+++ b/s\n@@ -0,0 +1 @@\n+../t\n\\ No newline at end of file\ndiff --git a/n.md b/n.md\nnew file mode 100644\n--- /dev/null\n+++ b/n.md\n@@ -0,0 +1 @@\n+hi\n");
   assert.equal(link.symlink, true);
   assert.equal(link.lines.at(-1).text, "../t");
@@ -40,7 +40,7 @@ test("parsePatch flags symlinks by their 120000 mode", async () => {
 });
 
 test("parsePatch numbers lines and reads file status", async () => {
-  const { parsePatch } = await import("./public/code.js");
+  const { parsePatch } = await import("./public/code.ts");
   const [added, changed] = parsePatch("diff --git a/n.md b/n.md\nnew file mode 100644\n--- /dev/null\n+++ b/n.md\n@@ -0,0 +1 @@\n+hi\ndiff --git a/x.ts b/x.ts\n--- a/x.ts\n+++ b/x.ts\n@@ -3,2 +3,2 @@\n a\n-b\n+c\n");
   assert.equal(added.status, "A");
   assert.equal(added.additions, 1);
@@ -48,7 +48,7 @@ test("parsePatch numbers lines and reads file status", async () => {
 });
 
 test("splitHighlightedLines reopens spans that cross line breaks", async () => {
-  const { splitHighlightedLines } = await import("./public/code.js");
+  const { splitHighlightedLines } = await import("./public/code.ts");
   assert.deepEqual(splitHighlightedLines('<span class="c">/* a\nb */</span> x\ny'), ['<span class="c">/* a</span>', '<span class="c">b */</span> x', "y"]);
 });
 
@@ -109,7 +109,7 @@ test("checkoutPr adds a worktree for a branch only on origin, then reuses it", a
   await assert.rejects(dashboard.checkoutPr(repo, "acme/local"), /missing or belongs to another checkout/);
   assert.throws(() => git(local.path, "rev-parse", "@{u}"));
 
-  const { config, setConfig } = await import("./public/config.js");
+  const { config, setConfig } = await import("./public/config.ts");
   const previous = config();
   t.after(() => setConfig(previous));
   const customDir = join(base, "custom");
@@ -162,7 +162,7 @@ test("shortstat reads files, insertions and deletions, and zero for what git lea
 });
 
 test("a commit trail runs base, then commits oldest first, then head, with sizes against the largest", async () => {
-  const { commitTrail, commitSize } = await import("./public/code.js");
+  const { commitTrail, commitSize } = await import("./public/code.ts");
   const commits = [
     { sha: "a".repeat(40), subject: "First", time: 1, author: "Alex", additions: 10, deletions: 0 },
     { sha: "b".repeat(40), subject: "Merge main", time: 2, author: "Alex", merge: true, additions: 9000, deletions: 9000 },
@@ -178,7 +178,7 @@ test("a commit trail runs base, then commits oldest first, then head, with sizes
 });
 
 test("Linked mentions find a PR by URL, repo#N or bare #N, and snippets mark it in the plain line", async () => {
-  const { mentionPatterns, mentionSnippet, mentionSections } = await import("./public/code.js");
+  const { mentionPatterns, mentionSnippet, mentionSections } = await import("./public/code.ts");
   const { find, mark } = mentionPatterns({ slug: "acme/atlas", number: 2433, keys: ["MOD-12"] });
   assert.ok(find.test("See [the fix](https://github.com/acme/atlas/pull/2433)."));
   assert.ok(find.test("atlas#2433 landed"));

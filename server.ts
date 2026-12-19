@@ -1,3 +1,4 @@
+import { browserModule } from "./browser-module.ts";
 import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { execFile, spawn } from "node:child_process";
@@ -7,10 +8,10 @@ import { basename, dirname, extname, join, normalize, posix, relative, resolve, 
 import { homedir, tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { parseActions, parseWorkBreakdown, REFERENCE_ROLES, stalledTaskReason } from "./public/actions.js";
-import { extractChatLinks, inlineMarkdown, plainInline, pullRequestRefs } from "./public/markdown.js";
-import { deckKind, draftMeta, isDiffDiagram, parseGitFileKey } from "./public/diagram.js";
-import { metadataKey } from "./public/dock.js";
+import { parseActions, parseWorkBreakdown, REFERENCE_ROLES, stalledTaskReason } from "./public/actions.ts";
+import { extractChatLinks, inlineMarkdown, plainInline, pullRequestRefs } from "./public/markdown.ts";
+import { deckKind, draftMeta, isDiffDiagram, parseGitFileKey } from "./public/diagram.ts";
+import { metadataKey } from "./public/dock.ts";
 import { CodexDesktopClient, taskTitle, withImages } from "./codex-desktop.ts";
 import { createLinkMetadataStore, slackChannelNames } from "./link-metadata.ts";
 import { createCodeDashboard, githubImage } from "./code-dashboard.ts";
@@ -24,10 +25,10 @@ import { createIssueTracker } from "./issues.ts";
 import { createPlans } from "./plans.ts";
 import { createSlackThreads, slackThreadRef } from "./slack-thread.ts";
 import { linearImage } from "./linear.ts";
-import { config, setConfig, withNote } from "./public/config.js";
+import { config, setConfig, withNote } from "./public/config.ts";
 import { customizePrompt, fillPrompt, listPrompts, resetPrompt } from "./prompts.ts";
 import { filePrompt, firstTaskPrompt, integrationPrompt, promptEditPrompt, routinePrompt, listConfigFiles, probeIntegrations, readConfigFile, readRawConfig, setupData, settingMeanings, listSettings, settingPrompt, writeSetting, CONFIG_DOC } from "./setup.ts";
-import { CONFIG_FILE, DOC_ROOTS, dailyFile, isTaskAsset, isTaskFile, taskDir, taskFile, taskOfPath } from "./public/layout.js";
+import { CONFIG_FILE, DOC_ROOTS, dailyFile, isTaskAsset, isTaskFile, taskDir, taskFile, taskOfPath } from "./public/layout.ts";
 import { applyRule, closeNote, followUpNote, stageHandoffImages, saveLaunchNote, loadSteps, markStepDone, pickChoice, planMentions, runStatement, saveNote, setStepNext, setTaskPriority, startStep } from "./steps.ts";
 import { editStep } from "./steps.ts"; // the Steps table's inline edits
 import { walkFiles } from "./task-files.ts";
@@ -159,7 +160,7 @@ export function markdownHeadingId(value: string) {
     .replace(/\s/g, "-");
 }
 
-type DocumentSummary = {
+export type DocumentSummary = {
   path: string;
   title: string;
   group: "Today" | "Daily" | "Tasks" | "Task documents" | "Reference";
@@ -526,7 +527,7 @@ export function repositoryLinkPath(from: string, target: string) {
 const slackHosts = new Map<string, string>();
 
 // Every Slack thread the planning documents link, with the documents that cite it and what the cache knows about it.
-async function slackIndex() {
+export async function slackIndex() {
   const threads = new Map<string, { key: string; channel: string; thread: string; host: string; docs: string[] }>();
   for (const doc of await listDocuments()) for (const link of doc.slackLinks || []) {
     const [channel, thread] = link.split("/");
@@ -540,7 +541,7 @@ async function slackIndex() {
   // Threads opened from elsewhere (a link in a Slack message) stay listed once read.
   for (const key of Object.keys(cached)) if (!threads.has(key)) threads.set(key, { key, channel: key.split("/")[0], thread: key.split("/")[1], host, docs: [] });
   const listed = await slackChannelNames(ROOT);
-  const named = new Map(Object.entries(cached).map(([key, summary]) => [key.split("/")[0], summary.channelName]).filter(([, name]) => name));
+  const named = new Map(Object.entries(cached).map(([key, summary]) => [key.split("/")[0], summary.channelName] as const).filter(([, name]) => name));
   return {
     threads: [...threads.values()].map((entry) => ({ ...entry, host: entry.host || host, channelName: cached[entry.key]?.channelName || named.get(entry.channel) || listed.get(entry.channel) || "", summary: cached[entry.key] || null })),
     syncing: slackThreads.status(),
@@ -1757,7 +1758,7 @@ export async function handleRequest(request: IncomingMessage, response: ServerRe
       if (action === "approve") {
         const sent = await approveOutbound(ROOT, path, String(body.sha || ""));
         const fields = sent.draft?.fields;
-        if (!sent.followedThrough && fields?.status === "sent" && fields.result !== "dry-run") await followThroughDraft(path, fields, `approved and sent the ${fields.outbound} to ${fields.target}`);
+        if (!("followedThrough" in sent && sent.followedThrough) && fields?.status === "sent" && fields.result !== "dry-run") await followThroughDraft(path, fields, `approved and sent the ${fields.outbound} to ${fields.target}`);
         return json(response, 200, sent);
       }
       if (action === "send-back") return json(response, 200, await sendBackOutbound(ROOT, path, String(body.feedback || "")));
@@ -1791,6 +1792,11 @@ export async function handleRequest(request: IncomingMessage, response: ServerRe
     const requested = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
     const file = resolve(PUBLIC, requested);
     if (!file.startsWith(PUBLIC + sep)) return json(response, 404, { error: "Not found." });
+    if (requested.endsWith(".js") && requested !== "icons.js" && !requested.includes("/")) {
+      const script = await browserModule(file.slice(0, -3) + ".ts");
+      response.writeHead(200, { "content-type": contentTypes[".js"] });
+      return response.end(script);
+    }
     await stat(file);
     response.writeHead(200, { "content-type": contentTypes[extname(file)] || "application/octet-stream" });
     response.end(await readFile(file));
@@ -1837,7 +1843,9 @@ export function startServer(port = PORT) {
     process.exit(1);
   });
   server.listen(port, "127.0.0.1", () => {
-    console.log(`${config().title} is ready for ${ROOT} at http://127.0.0.1:${server.address().port}`);
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing TCP address");
+    console.log(`${config().title} is ready for ${ROOT} at http://127.0.0.1:${address.port}`);
   });
   return server;
 }

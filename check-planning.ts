@@ -4,11 +4,11 @@ import { access, readFile } from "node:fs/promises";
 import { relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { parseActions, parseWorkBreakdown, stalledTaskReason } from "./public/actions.js";
-import { markdownFenceWarnings, parseUpdates } from "./public/markdown.js";
+import { parseActions, parseWorkBreakdown, stalledTaskReason } from "./public/actions.ts";
+import { markdownFenceWarnings, parseUpdates } from "./public/markdown.ts";
 import { isViewableDocumentPath, parseChunks, parseTaskDocument, ROOT } from "./server.ts";
-import { config } from "./public/config.js";
-import { isTaskFile, taskDir, taskFile, taskOfPath } from "./public/layout.js";
+import { config } from "./public/config.ts";
+import { isTaskFile, taskDir, taskFile, taskOfPath } from "./public/layout.ts";
 import { outboundBody, outboundFields } from "./outbound.ts";
 
 const STEP_KINDS = new Set(["agent", "check-in", "decision", "byron", "pick-one", "pick-any", "do-all", "jira-issue", "jira-comment", "jira-edit", "jira-transition", "it-ticket", "github-issue", "slack", "pr", "pr-comment", "review-request", "email"]);

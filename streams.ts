@@ -2,14 +2,14 @@ import type { ReviewDraft } from "./code-dashboard.ts";
 import type { Thread, Inventory } from "./chat-threads.ts";
 import type { LinkMetadata } from "./link-metadata.ts";
 import { fillPrompt } from "./prompts.ts";
-import { config, referenceConfig, STREAM_HEADER_KEYS } from "./public/config.js";
+import { config, referenceConfig, STREAM_HEADER_KEYS } from "./public/config.ts";
 import { mkdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
 import { randomUUID } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { afterSending, draftFromText, outboundFields, type OutboundDraft } from "./outbound.ts";
-import { isTaskAsset, notesFolder, taskFile, taskOfPath } from "./public/layout.js";
-import { resolveMarkdownAttachment } from "./public/markdown.js";
+import { isTaskAsset, notesFolder, taskFile, taskOfPath } from "./public/layout.ts";
+import { resolveMarkdownAttachment } from "./public/markdown.ts";
 
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 export const emptyReport = () => ({

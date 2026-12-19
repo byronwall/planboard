@@ -5,9 +5,9 @@ import { mkdtemp, readFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { createSessionReader } from "./agent-session.ts";
 import { createSessionNotes } from "./session-notes.ts";
-import { findings } from "./public/session-findings.js";
+import { findings } from "./public/session-findings.ts";
 
-// examples/agent-logs holds fictional logs written by scripts/agent-logs-sample.mjs.
+// examples/agent-logs holds fictional logs written by scripts/agent-logs-sample.ts.
 const logs = join(import.meta.dirname, "examples/agent-logs");
 const read = createSessionReader({ home: "/nonexistent", claudeConfig: join(logs, "claude"), codexHome: join(logs, "codex") });
 

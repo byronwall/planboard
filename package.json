@@ -21,9 +21,10 @@
     "bin.js",
     "*.ts",
     "!*.test.ts",
+    "!bin.ts",
     "public/",
     "scripts/icons.json",
-    "scripts/icons.mjs",
+    "scripts/icons.ts",
     "scripts/codex.svg",
     "prompts/",
     "hooks/",
@@ -36,15 +37,23 @@
     "node": ">=22.15"
   },
   "scripts": {
-    "icons": "node scripts/icons.mjs",
+    "icons": "node --experimental-strip-types scripts/icons.ts",
     "test": "PLANNING_ROOT=fixtures/planning node --experimental-strip-types --test --test-timeout=30000 --test-force-exit --test-reporter=dot '*.test.*'",
     "dev:demo": "PLANNING_ROOT=examples/workspace PLAN_VIEWER_SAMPLE_STREAMS=examples/agent-logs node --experimental-strip-types cli.ts serve",
     "hooks:install": "git config core.hooksPath .githooks",
-    "prepare": "git rev-parse --git-dir >/dev/null 2>&1 && git config core.hooksPath .githooks || true",
-    "changeset:add": "node scripts/add-changeset.mjs",
-    "changeset:check": "node scripts/check-changeset.mjs",
+    "prepare": "node --experimental-strip-types scripts/build-bin.ts && (git rev-parse --git-dir >/dev/null 2>&1 && git config core.hooksPath .githooks || true)",
+    "changeset:add": "node --experimental-strip-types scripts/add-changeset.ts",
+    "changeset:check": "node --experimental-strip-types scripts/check-changeset.ts",
     "changeset:status": "npx --yes @changesets/cli@2.31.1 status",
     "changeset:version": "npx --yes @changesets/cli@2.31.1 version",
-    "release": "npm pack --dry-run && npx --yes @changesets/cli@2.31.1 publish"
+    "release": "npm pack --dry-run && npx --yes @changesets/cli@2.31.1 publish",
+    "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.site.json --noEmit",
+    "build:site": "tsc -p tsconfig.site.json",
+    "prepack": "node --experimental-strip-types scripts/build-bin.ts"
+  },
+  "devDependencies": {
+    "@types/node": "^22.20.8",
+    "playwright-core": "1.58.2",
+    "typescript": "5.9.3"
   }
 }

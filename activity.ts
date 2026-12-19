@@ -5,8 +5,8 @@ import { execFile } from "node:child_process";
 import { readFile, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { parseUpdates, plainInline } from "./public/markdown.js";
-import { taskFile } from "./public/layout.js";
+import { parseUpdates, plainInline } from "./public/markdown.ts";
+import { taskFile } from "./public/layout.ts";
 import { taskFolderFiles } from "./task-files.ts";
 
 const run = promisify(execFile);

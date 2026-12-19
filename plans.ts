@@ -5,8 +5,8 @@ import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { claudeNewSessionUrl as claudeUrl, codexNewTaskUrl } from "./codex-desktop.ts";
 import { fillPrompt } from "./prompts.ts";
-import { config } from "./public/config.js";
-import { draftMeta, parseGitFileKey } from "./public/diagram.js";
+import { config } from "./public/config.ts";
+import { draftMeta, parseGitFileKey } from "./public/diagram.ts";
 
 // Plans: the initiatives (`initiative-map.json` plus the briefs beside it) on each tracked repo's origin/main, read
 // straight from git so the hundreds of worktree copies never matter, plus the open PRs that touch or propose them,
@@ -400,7 +400,7 @@ export function createPlans(root: string, deps: { repos: () => Promise<string[]>
         refreshPrs(slug, force);
         const root = trees.find((tree) => tree.root);
         const local = root ? await scanCheckout(root, scan).catch(() => []) : [];
-        return { repo, slug, scan, fetched, local, heads: new Map(trees.map((tree) => [tree.path, tree.head])) };
+        return { repo, slug, scan, fetched, local, heads: new Map(trees.map((tree) => [tree.path, tree.head] as const)) };
       } catch (error) {
         errors.push(`${repo}: ${(error as Error).message.split("\n")[0]}`);
         return null;

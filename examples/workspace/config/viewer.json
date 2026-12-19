@@ -9,7 +9,7 @@
   ],
   "issues": {
     "jql": "component = Atlas",
-    "command": ["node", "../../fixtures/jira/fake-acli.js"],
+    "command": ["node", "--experimental-strip-types", "../../fixtures/jira/fake-acli.ts"],
     "hideLabels": ["security"],
     "triage": { "statuses": ["Needs Triage"], "labels": ["linear-migration"] },
     "skills": [

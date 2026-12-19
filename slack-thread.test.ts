@@ -4,7 +4,7 @@ import { mkdtemp, readFile, writeFile, mkdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createSlackThreads, parseSlackThread, parseSlackUsers, slackThreadRef } from "./slack-thread.ts";
-import { slackMarkdown, slackReactions } from "./public/slack.js";
+import { slackMarkdown, slackReactions } from "./public/slack.ts";
 
 test("a reply's permalink reads its whole thread", () => {
   assert.deepEqual(slackThreadRef("https://acme.slack.com/archives/C0123/p1791473238675079?thread_ts=1791473016.225909&cid=C0123"),

@@ -5,8 +5,8 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { draftFromText } from "./outbound.ts";
 import { activeRuns, applyRule, closeNote, deriveSteps, downstreamCount, followUpNote, planMentions, scoreParts, scoreStep, totalOf, withTaskPriority, listNotes, loadSteps, pickChoice, runStatement, saveLaunchNote, saveNote, startStep, withStepFlag, withStepStatus, withUpdate } from "./steps.ts";
-import { setConfig } from "./public/config.js";
-import { stepKey, stepListHtml, stepsTableHtml } from "./public/steps-page.js";
+import { setConfig } from "./public/config.ts";
+import { stepKey, stepListHtml, stepsTableHtml } from "./public/steps-page.ts";
 
 const TASK = `---
 id: TASK-0001

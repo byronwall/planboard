@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { activityExtras } from "./activity.ts";
-import { workBursts } from "./public/activity-model.js";
+import { workBursts } from "./public/activity-model.ts";
 
 test("An agent run can bridge two file saves, but a gap of 45 minutes starts a new burst", () => {
   const task = "TASK-0001";

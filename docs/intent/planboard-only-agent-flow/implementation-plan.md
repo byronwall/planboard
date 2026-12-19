@@ -23,7 +23,7 @@ Every milestone leaves Planboard working: the new page sits beside the old ones 
 - **First proof:** the Needs you page, read-only, one card per work stream, with Open thread as the only action.
 - **Primary seam:** `deliver(streamId, text, kind)` on the server. Planboard writes, and an implementation delivers: the router (orchestrator mailbox) first, direct resume if the spike passes.
 - **Fast local loop:** `PLANNING_ROOT=fixtures/planning node --experimental-strip-types --test streams.test.ts`, then `npm run dev:demo` and open `?view=needs`.
-- **Local dependencies:** fictional Claude logs in `examples/agent-logs/` (extended with wrap-up calls by `scripts/agent-logs-sample.mjs`) and test fixtures under the `acme` organization; `PLAN_VIEWER_DRY_RUN=1` for delivery.
+- **Local dependencies:** fictional Claude logs in `examples/agent-logs/` (extended with wrap-up calls by `scripts/agent-logs-sample.ts`) and test fixtures under the `acme` organization; `PLAN_VIEWER_DRY_RUN=1` for delivery.
 - **Live confirmation:** Byron's own workspace through the `workspace` launch config (4177), read-only until milestone 3.
 - **Rollout and rollback:** new page and route only; `startPage` config picks the landing page (default unchanged); delivery off unless `streams.deliver` is set.
 
@@ -45,14 +45,14 @@ This milestone answers the main question with no agent changes and no writes.
   - `/api/streams` (GET); tests in `streams.test.ts` over fictional logs: extraction, orchestrator hiding, lineage, keys.
 - **Change — From others: review requests**
   - Add the open PRs that `code-dashboard.ts` already marks `requestedOfMe` as cards with no session: author, size, CI, when the review was requested, and a re-request after new commits. A PR that a live stream names (a review session started for it) folds into that stream's card.
-  - Start review is the PR's existing review launch (note popover), so it needs no delivery seam: reuse `startReview`, `prReviewPrompt` and its "Note queued" state from `public/code.js` rather than copying them; the saved prompt carries the PR link, which is how the review session's stream is traced back to the PR.
+  - Start review is the PR's existing review launch (note popover), so it needs no delivery seam: reuse `startReview`, `prReviewPrompt` and its "Note queued" state from `public/code.ts` rather than copying them; the saved prompt carries the PR link, which is how the review session's stream is traced back to the PR.
   - "Re-requested after new commits" needs the time of Byron's last review and the PR's commit dates, which the Code view's PR data doesn't hold yet; add them to the scan or show the plain request time until it does. The PR scan must keep running while Planboard is open. `code-dashboard.ts` already refreshes open PRs every 10 minutes in the background for ⌘K (`BACKGROUND_MS`); confirm that this pass carries `requestedOfMe`, else extend it, and consider a shorter interval for the review-requested query alone.
   - Test: a fixture PR with `requestedOfMe` appears as a card and disappears once a stream names it.
-- **Change — `public/needs-you.js` (client)**
+- **Change — `public/needs-you.ts` (client)**
   - R2-A's list and detail pane. Sections: Waiting on you, From others, New since you looked (seen state per stream and stop time, in localStorage; the header names the "since" time), Running (one line each).
   - Detail pane: name, key chips (existing PR, issue and task overlays), from-line, what changed, the question and its buttons (shown, not yet clickable), age, Open thread (the existing `claude://` link). A question with no four parts is the common case until milestone 4, so the raw-question look (the question as written, Explain more prominent) is first class, not a fallback.
   - The selection lives in the URL (`?view=needs&stream=`); J and K move it. Page keys (1–9 for the buttons, E, R, O, U) shadow app-wide ones in `shortcuts.js` with reasons; C stays the app-wide Draft key, so Comment is R.
-  - One `VIEWS` entry, a rail button with the count of things waiting, a key in `shortcuts.js`; `pages.test.js` and `rail.test.js` pass.
+  - One `VIEWS` entry, a rail button with the count of things waiting, a key in `shortcuts.js`; `pages.test.ts` and `rail.test.ts` pass.
 - **Change — docs and demo**
   - `docs/guide.md` section, `docs/configuration.md` keys (`streams.hideTitles`, `startPage`), AGENTS.md layout row, a changeset; `record-demo.mjs` records `/api/streams`.
 

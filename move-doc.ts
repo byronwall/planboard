@@ -6,7 +6,7 @@ import { access, mkdir, readFile, rename, stat, writeFile } from "node:fs/promis
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { listDocuments, repositoryLinkPath, ROOT } from "./server.ts";
-import { taskDir, taskFile, taskOfPath } from "./public/layout.js";
+import { taskDir, taskFile, taskOfPath } from "./public/layout.ts";
 
 const [fromArg, target, extra] = process.argv.slice(2);
 if (!fromArg || !target || extra) {

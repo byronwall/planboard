@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
 import { readdir, rename, unlink, writeFile } from "node:fs/promises";
-import { configPath, notesFolder, routineDir, routineId, routineIndex, routineRecords, routineReport, taskFile } from "./public/layout.js";
+import { configPath, notesFolder, routineDir, routineId, routineIndex, routineRecords, routineReport, taskFile } from "./public/layout.ts";
 import { outboundFields } from "./outbound.ts";
 import { createOnce, localPath, readLocal } from "./routine-files.ts";
 import { saveNote } from "./steps.ts";
@@ -20,7 +20,7 @@ type Action = { id: string; title: string; evidence: string };
 type Report = { run: string; published: string; revision: string; title: string; summary: string; recommendations: Action[] };
 type Claim = { key: string; digest: string; at: string; task: string; decision: "queue" | "disregard" };
 type Item = Action & { key: string; digest: string; path: string; anchor: string; routine: string; run: string; published: string; revision: string;
-  receipt?: Awaited<ReturnType<typeof receipt>>; edit?: Edit; feedback: string[] };
+  receipt?: Awaited<ReturnType<typeof receipt>> | { status: string; broken: true }; edit?: Edit; feedback: string[] };
 type Edit = { prompt: string; before: string; after: string; rationale: string; created: string; applied?: string; firstRun?: string; stale?: boolean };
 type Run = { run: string; path: string; title: string; published: string; revision: string; expected: string[]; items: Item[]; error?: string; history?: boolean };
 
@@ -84,7 +84,7 @@ function notePath(c: Claim) {
   return `${notesFolder(c.task)}/${noteStem(c.key)}.md`;
 }
 
-async function receipt(root: string, id: string, key: string, digest: string) {
+async function receipt(root: string, id: string, key: string, digest: string): Promise<(Claim & { status: string; broken?: boolean; retry?: boolean; note?: string }) | undefined> {
   const path = base(id, key);
   const c: Claim = await readRecord(root, path);
   if (!c) return;

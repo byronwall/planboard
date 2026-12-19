@@ -7,7 +7,7 @@ import { execFile } from "node:child_process";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import { config } from "./public/config.js";
+import { config } from "./public/config.ts";
 import { linearClient } from "./linear.ts";
 import { searchSlackPeople } from "./slack-thread.ts";
 

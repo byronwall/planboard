@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { buildStreams } from "./streams.ts";
-import { streamDetail, withSent } from "./public/needs-you.js";
+import { streamDetail, withSent } from "./public/needs-you.ts";
 import { codexProcesses, createStreamThreads, codexTasks, commandLabel, createChatThreads, openAgentFiles, processTable } from "./chat-threads.ts";
 
 const id = (num: number) => `00000000-0000-4000-8000-${String(num).padStart(12, "0")}`;

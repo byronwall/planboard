@@ -3,9 +3,9 @@
 // the documents that reference the task, so a resuming agent need not read the whole history.
 import { access, readdir } from "node:fs/promises";
 import { join } from "node:path";
-import { parseUpdates } from "./public/markdown.js";
+import { parseUpdates } from "./public/markdown.ts";
 import { listDocuments, loadDocument, ROOT } from "./server.ts";
-import { taskDir, taskFile } from "./public/layout.js";
+import { taskDir, taskFile } from "./public/layout.ts";
 
 const id = process.argv[2]?.toUpperCase();
 if (!id || !/^TASK-\d{4}$/.test(id)) {

@@ -1,0 +1,293 @@
+// Takes the screenshots for the Pages site (site/images/*.webp) from the example workspace.
+//
+//   npm install --no-save playwright-core && node scripts/site-screenshots.ts [name,name…]
+//
+// Like screenshots.ts, it drives installed Chrome against a temporary copy of examples/workspace. The Code view and
+// Plans page track a temporary `atlas` repository built from fixtures/plans, so every row is fictional. Diagrams draw
+// through `npx draftably`. Numbered marks on a shot match the numbered list under it on pages.html. The landing page
+// (index.html) draws its own callouts; this script writes where each one points. Needs `cwebp`.
+import { execFileSync, spawn } from "node:child_process";
+import { mkdir, readFile, rm, writeFile } from "node:fs/promises";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium } from "playwright-core";
+import { sampleChatThreads } from "./chat-threads-sample.ts";
+import { git, makeDemoWorkspace } from "./demo-workspace.ts";
+
+const repo = fileURLToPath(new URL("..", import.meta.url));
+const out = join(repo, "site/images");
+const port = 4198;
+const base = `http://127.0.0.1:${port}`;
+const only = process.argv[2]?.split(",");
+
+const { root, workspace, atlas, wt } = await makeDemoWorkspace();
+const pngs = join(root, "png");
+await mkdir(pngs);
+
+const server = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", join(repo, "server.ts")], { env: { ...process.env, CLAUDE_CONFIG_DIR: join(repo, "examples/agent-logs/claude"), CODEX_HOME: join(repo, "examples/agent-logs/codex"), PLANNING_ROOT: workspace, PLAN_VIEWER_PORT: String(port), PLAN_VIEWER_DRY_RUN: "1" }, stdio: ["ignore", "pipe", "inherit"] });
+await new Promise<void>((resolve) => server.stdout.on("data", (chunk) => /is ready/.test(chunk) && resolve()));
+
+const browser = await chromium.launch({ channel: "chrome", args: ["--use-mock-keychain", "--password-store=basic"] });
+// Most shots are 1440×900 at 1.5x. The landing page shows some larger, so those are 1280×800 at 2x.
+const wide = await browser.newPage({ viewport: { width: 1440, height: 900 }, deviceScaleFactor: 1.5, colorScheme: "light" });
+const close = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 2, colorScheme: "light" });
+const closeShots = ["chats"];
+let page = wide;
+// The Setup page reports the signed-in GitHub login and other local names; the shots show a fictional one.
+const me = (await import("node:os")).userInfo().username;
+for (const each of [wide, close]) await each.route(/\/api\/(?!events)/, async (route) => {
+  try {
+    const response = await route.fetch();
+    const body = (await response.text()).replaceAll(me, "alex");
+    await route.fulfill({ response, body });
+  } catch {} // The page moved on before the answer came.
+});
+const settle = (ms = 900) => page.waitForTimeout(ms);
+const go = async (path: string, wait?: string) => { await page.goto(`${base}${path}`); if (wait) await page.waitForSelector(wait, { timeout: 90000 }); await settle(); };
+const click = async (selector: string) => { await page.locator(selector).first().click(); await settle(); };
+
+// Numbered marks: a small accent badge at an element's top-left corner and a thin outline around it.
+async function mark(list: [selector: string, number: number, corner?: "tl" | "tr" | "bl" | "br"][]) {
+  const missing = await page.evaluate((items) => {
+    const lost: string[] = [];
+    const layer = document.createElement("div");
+    layer.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147483647";
+    items.forEach(([selector, number, corner = "tl"]) => {
+      const el = [...document.querySelectorAll(selector)].find((node) => node.getClientRects().length && node.getBoundingClientRect().width > 0);
+      if (!el) return lost.push(selector);
+      const r = el.getBoundingClientRect();
+      const box = document.createElement("div");
+      box.style.cssText = `position:absolute;left:${r.left - 3}px;top:${r.top - 3}px;width:${r.width + 6}px;height:${r.height + 6}px;border:2px solid #e8590c;border-radius:6px;box-sizing:border-box`;
+      const badge = document.createElement("div");
+      const x = corner.includes("r") ? r.right - 10 : r.left - 12;
+      const y = corner.includes("b") ? r.bottom - 10 : r.top - 12;
+      badge.textContent = String(number);
+      badge.style.cssText = `position:absolute;left:${Math.max(2, Math.min(innerWidth - 24, x))}px;top:${Math.max(2, y)}px;width:22px;height:22px;border-radius:11px;background:#e8590c;color:#fff;font:600 12px/22px system-ui;text-align:center;box-shadow:0 0 0 2px #fff`;
+      layer.append(box, badge);
+    });
+    document.body.append(layer);
+    return lost;
+  }, list);
+  if (missing.length) console.warn(`  no element for: ${missing.join(", ")}`);
+}
+
+const task = "/?path=tasks%2FTASK-0101%2FTASK-0101.md";
+const shots = {
+  today: async () => {
+    await go("/");
+    await mark([["#new-item", 1], ["#global-handoff", 2], ["nav.view-navigation", 3], ["section.document-group", 4], [".document-header", 5], [".chunk-card", 6], [".doc-dock", 7, "tr"]]);
+  },
+  task: async () => {
+    await go(task);
+    await mark([[".document-header", 1], [".doc-dock", 2, "tr"], [".chunk-card", 3]]);
+  },
+  step: async () => {
+    await go(task);
+    await click(".chunk-card .task-steps .step-layer:not([inert]) .step-row:visible");
+  },
+  graph: async () => {
+    await go(`/?path=tasks%2FTASK-0101%2FTASK-0101.md&step=TASK-0101:W2.2&graph=1`);
+  },
+  tasks: async () => {
+    await go("/?view=tasks");
+    await click("tbody tr");
+  },
+  steps: async () => {
+    await go("/?view=steps&move=all"); await click("tbody tr td:nth-child(2)");
+    await mark([[".step-segs", 1], ["select.step-kind", 2], ["label.show-done", 3], ["span.step-slots", 4, "tr"], [".step-table tbody tr:first-child .step-score", 5]]);
+  },
+  outbox: async () => { await go("/?view=steps&kind=outbound&move=all"); await click("tbody tr td:nth-child(2)"); },
+  outbound: async () => { await go("/?path=tasks%2FTASK-0105%2Fflaky-spec-comment.md"); },
+  activity: async () => { await go("/?view=activity&range=all"); await page.keyboard.press("j"); await settle(); },
+  routines: async () => { await go("/?view=routines&routine=delivery-audit"); await page.waitForSelector(".rt-run"); },
+  reference: async () => { await go("/?view=reference"); },
+  diagrams: async () => { await go("/?view=diagrams"); await settle(6000); },
+  diagram: async () => { await go("/?path=tasks%2FTASK-0101%2FTASK-0101.md&diagram=tasks%2FTASK-0101%2Finvite-flow.draft"); await settle(6000); await page.keyboard.press("s"); await settle(1500); },
+  plans: async () => { await go("/?view=plans"); await settle(2000); },
+  "plan-reader": async () => { await go("/?view=plans"); await settle(1500); await click("tbody tr td:nth-child(2)"); await settle(1500); },
+  worktrees: async () => { await go("/?view=code&tab=worktrees", '[data-code-state="ready"]'); await settle(2000); await click(".code-surface tbody tr td:nth-child(3)"); },
+  "worktree-overview": async () => { await go("/?view=code&tab=worktrees", '[data-code-state="ready"]'); await settle(2000); await click(".code-surface tbody tr td:nth-child(3)"); await page.keyboard.press("Enter"); await settle(3000); },
+  commits: async () => { await go("/?view=code&tab=commits", '[data-code-state="ready"]'); await page.waitForSelector('[data-commits-state="ready"]', { timeout: 60000 }); await settle(); },
+  diff: async () => {
+    await go("/?view=code&tab=commits", '[data-code-state="ready"]'); await settle(2000);
+    await page.waitForSelector('[data-commits-state="ready"]', { timeout: 60000 }); await settle();
+    await page.locator(".code-surface tbody tr td:nth-child(4)").first().click(); await settle(); await page.keyboard.press("Enter"); await settle(3000);
+  },
+  issues: async () => { await go("/?view=issues", '[data-issues-state="ready"]'); await click("text=Template picker on first open"); },
+  "issue-overview": async () => { await go("/?view=issues&issue=OPS-110", '[data-issues-state="ready"]'); await settle(1500); },
+  chats: async () => {
+    await page.route("**/api/chat-threads", (route) => route.fulfill({ json: sampleChatThreads() }));
+    await go("/?view=chat-threads", '[data-chat-threads-state="ready"]');
+    await page.unroute("**/api/chat-threads");
+  },
+  session: async () => { await go("/?view=chat-threads&session=claude:5e55a0c1-0103-4a11-9c3e-ac0e00000101&session-agent=all", '[data-session-state="ready"]'); },
+  setup: async () => { await go("/?view=setup"); await settle(4000); },
+  palette: async () => { await go("/"); await page.keyboard.press("Meta+k"); await settle(300); await page.keyboard.type("invite"); await settle(); },
+  shortcuts: async () => { await go("/"); await page.keyboard.press("Shift+/"); await settle(); },
+  recent: async () => {
+    await page.evaluate(() => localStorage.clear());
+    for (const path of ["/?view=issues&issue=OPS-110", "/?view=tasks", "/?path=tasks%2FTASK-0101%2FTASK-0101.md&step=TASK-0101:W2.2", "/?view=plans", task]) await go(path);
+    await page.keyboard.press("h"); await settle();
+  },
+  table: async () => { await go("/?path=reference%2Fteam.md&table=1"); await settle(1500); },
+  composer: async () => { await go(task); await click("#global-handoff"); },
+};
+
+// The landing page (site/index.html). Each moment has a desktop shot and a phone shot (the app at 520 px wide, not a
+// shrunken desktop). No marks are drawn: `marks` names what each callout points at, in the callouts' order, and the
+// script writes those boxes into the page, so a callout follows its target when the app's layout changes.
+const first = (selector: string) => page.locator(selector).first();
+const union = async (selectors: string[]) => {
+  const boxes = (await Promise.all(selectors.map(async (selector: string) => (await page.locator(selector).count()) ? first(selector).boundingBox() : null))).filter((box) => box !== null);
+  if (!boxes.length) return null;
+  const x = Math.min(...boxes.map((b) => b.x)), y = Math.min(...boxes.map((b) => b.y));
+  return { x, y, width: Math.max(...boxes.map((b) => b.x + b.width)) - x, height: Math.max(...boxes.map((b) => b.y + b.height)) - y };
+};
+type Box = { x: number; y: number; width: number; height: number };
+type Shoot = (name: string, clip: Box, marks: (string[] | null)[]) => Promise<void>;
+type Size = [width: number, height: number];
+type Callouts = Record<string, Partial<Record<"" | "m", [number, number, number, number]>>>;
+const view = (): Box => {
+  const viewport = page.viewportSize();
+  if (!viewport) throw new Error("The screenshot needs a fixed viewport");
+  return { x: 0, y: 0, ...viewport };
+};
+const padded = (box: Box | null, px: number, py = px) => {
+  if (!box) throw new Error("No visible element to crop");
+  const { width, height } = view();
+  const x = Math.max(0, box.x - px), y = Math.max(0, box.y - py);
+  return { x, y, width: Math.min(width, box.x + box.width + px) - x, height: Math.min(height, box.y + box.height + py) - y };
+};
+const step = `${task}&step=TASK-0101:W2.2`;
+const openSend = async () => { await go(step); await click('[data-work-agent="run"]'); await page.locator(".composer textarea").fill("Jordan's quota check is done. Retry twice on a 5xx."); await settle(300); };
+const openFind = async () => { await go("/"); await page.keyboard.press("Meta+k"); await settle(300); await page.keyboard.type("invite"); await settle(); };
+const openCode = async () => { await go("/?view=code&tab=worktrees", '[data-code-state="ready"]'); await settle(2000); await click(".code-surface tbody tr td:nth-child(3)"); await page.keyboard.press("Enter"); await settle(3000); };
+const openThreads = async () => {
+  await page.route("**/api/chat-threads", (route) => route.fulfill({ json: sampleChatThreads() }));
+  await go("/?view=chat-threads", '[data-chat-threads-state="ready"]');
+  await page.unroute("**/api/chat-threads");
+};
+const scrollToSteps = () => page.evaluate(() => {
+  const heading = [...document.querySelectorAll(".chunk-card h2")].find((el) => el.textContent === "Steps");
+  window.scrollTo({ top: (heading?.getBoundingClientRect().top ?? 0) + scrollY - 84, behavior: "instant" });
+});
+const taskFilePath = join(workspace, "tasks/TASK-0101/TASK-0101.md");
+// An agent finishes W2.2: the task file changes on disk and the open page shows it. Shoots both sides of the edit.
+const live = async (shoot: Shoot) => {
+  await go(task); await scrollToSteps(); await settle();
+  await shoot("before", view(), []);
+  const text = await readFile(taskFilePath, "utf8");
+  await writeFile(taskFilePath, text
+    .replace("- W2.2: Send through the transactional mailer [active]", "- W2.2: Send through the transactional mailer [completed]")
+    .replace("## Updates\n\n", "## Updates\n\n- **2026-10-23 — Mailer wired (W2.2):** POST /invites sends through the transactional mailer, one message per invite, with a test. PR atlas#1861.\n"));
+  await page.waitForSelector(".toast"); await settle(1500);
+  await shoot("live", view(), [[".toast"], ["text=Mailer wired (W2.2)", "text=POST /invites sends"]]);
+  await writeFile(taskFilePath, text);
+  await settle(1500);
+};
+
+// [desktop viewport, phone viewport, run(shoot, phone)]; `shoot(name, clip, marks)` writes day-name.webp or m-name.webp.
+const moments: Record<string, [Size, Size, (shoot: Shoot, phone: boolean) => Promise<void>]> = {
+  today: [[1280, 660], [520, 900], async (shoot, phone) => {
+    await go("/");
+    if (phone) {
+      const box = await union([".document-header", ".chunk-card"]);
+      if (!box) throw new Error("No document to scroll to");
+      await page.evaluate((top) => window.scrollTo({ top, behavior: "instant" }), box.y - 12);
+      await settle(300);
+      await shoot("today", padded(await union([".document-header", ".chunk-card"]), 20, 12), [[".step-rows.scheduled-tasks"], null]);
+    } else await shoot("today", view(), [[".step-rows.scheduled-tasks"], ["section.document-group"]]);
+  }],
+  step: [[1280, 800], [520, 820], async (shoot, phone) => {
+    await go(step);
+    const marks = [[".work-item-actions button >> nth=0", ".work-item-actions button >> nth=-1"], [".work-item-facts dd >> nth=1 >> button >> nth=0", ".work-item-facts dd >> nth=1 >> button >> nth=-1"], [".work-item-section >> nth=-1"]];
+    await shoot("step", phone ? padded(await union([".work-item-heading", ".work-item-section >> nth=-1"]), 18, 16) : padded(await union(["dialog[open]"]), 8), marks);
+  }],
+  send: [[1280, 800], [520, 760], async (shoot, phone) => {
+    await openSend();
+    await shoot("send", padded(await union([".handoff-popover"]), phone ? 4 : 120, phone ? 4 : 80), [[".action-prompt-preview"], [".composer-field textarea"], [".composer-actions .send-button", ".composer-actions .note-button"]]);
+  }],
+  find: [[1280, 640], [520, 640], async (shoot, phone) => {
+    await openFind();
+    await shoot("find", phone ? padded(await union(["dialog.search-dialog"]), 0) : padded(await union(["dialog.search-dialog"]), 130, 20), [[".search-result >> nth=0"]]);
+  }],
+  live: [[1280, 600], [520, 700], async (shoot, phone) => {
+    await live((name, clip, marks) => shoot(name, phone ? clip : { x: 256, y: 0, width: 1024, height: 600 }, marks));
+  }],
+  code: [[1280, 460], [900, 560], async (shoot, phone) => {
+    await openCode();
+    // A phone shows the diff itself; the desktop shot keeps the branch beside it.
+    if (phone) await shoot("code", padded(await union([".code-diff-file-head", ".code-diff-body table"]), 0, 0), [[".code-diff-body table"], null]);
+    else await shoot("code", view(), [[".code-diff-body table"], [".code-diff-pr section"]]);
+  }],
+  threads: [[1280, 760], [520, 760], async (shoot, phone) => {
+    await openThreads();
+    await shoot("threads", phone ? view() : { x: 256, y: 0, width: 1024, height: 760 }, [["text=/^\\d+ waiting$/", "text=/^\\d+ background$/"], ["tr:has-text('Kepler')", "tr:has-text('Pascal')"]]);
+  }],
+  session: [[1280, 640], [520, 760], async (shoot) => {
+    await go("/?view=chat-threads&session=claude:5e55a0c1-0103-4a11-9c3e-ac0e00000101&session-agent=all", '[data-session-state="ready"]');
+    await shoot("session", view(), [[".session-chart"], [".session-findings tr >> nth=1", ".session-findings tr >> nth=3"]]);
+  }],
+};
+
+// Writes each callout's boxes (percent of its shot) into the page: --x --y --w --h on desktop, --mx… on phones.
+async function placeCallouts(found: Callouts) {
+  const file = join(repo, "site/index.html");
+  let html = await readFile(file, "utf8");
+  for (const [key, boxes] of Object.entries(found)) {
+    const at = new RegExp(`(data-mark="${key}"[^>]*? style=")([^"]*)(")`);
+    if (!at.test(html)) { console.warn(`  no callout ${key} in site/index.html`); continue; }
+    html = html.replace(at, (_, head: string, style: string, tail: string) => {
+      const vars = Object.fromEntries(style.split(";").filter(Boolean).map((pair) => pair.split(":")));
+      for (const [prefix, box] of Object.entries(boxes)) ["x", "y", "w", "h"].forEach((name, index) => { vars[`--${prefix}${name}`] = String(box[index]); });
+      return head + Object.entries(vars).map(([name, value]) => `${name}:${value}`).join(";") + tail;
+    });
+  }
+  await writeFile(file, html);
+}
+
+async function landing(id: string, found: Callouts) {
+  const [desktop, mobile, run] = moments[id];
+  for (const phone of [false, true]) {
+    page = close;
+    const [width, height] = phone ? mobile : desktop;
+    await page.setViewportSize({ width, height });
+    await run(async (name, clip, marks) => {
+      const file = `${phone ? "m" : "day"}-${name}`;
+      const png = join(pngs, `${file}.png`);
+      await page.screenshot({ path: png, clip });
+      for (const [index, selectors] of marks.entries()) {
+        if (!selectors) continue;
+        const box = await union(selectors);
+        const percent = (value: number, size: number) => Math.round(Math.min(100, Math.max(0, (value / size) * 100)) * 10) / 10;
+        if (!box || box.y >= clip.y + clip.height || box.x >= clip.x + clip.width) { console.warn(`  ${file}: nothing to mark for callout ${index + 1}`); continue; }
+        const x = percent(box.x - clip.x, clip.width), y = percent(box.y - clip.y, clip.height);
+        (found[`${name}:${index + 1}`] ||= {})[phone ? "m" : ""] = [x, y, Math.min(100 - x, percent(box.width, clip.width)), Math.min(100 - y, percent(box.height, clip.height))];
+      }
+      execFileSync("cwebp", ["-quiet", "-q", "82", png, "-o", join(out, `${file}.webp`)]);
+      console.log(`site/images/${file}.webp ${Math.round(clip.width * 2)}×${Math.round(clip.height * 2)}`);
+    }, phone);
+  }
+  await close.setViewportSize({ width: 1280, height: 800 });
+}
+
+try {
+  for (const [name, run] of Object.entries(shots)) {
+    if (only && !only.includes(name)) continue;
+    page = closeShots.includes(name) ? close : wide;
+    await run();
+    const png = join(pngs, `${name}.png`);
+    await page.screenshot({ path: png });
+    execFileSync("cwebp", ["-quiet", "-q", "82", png, "-o", join(out, `${name}.webp`)]);
+    console.log(`site/images/${name}.webp`);
+  }
+  // `landing` takes every landing moment; `day-find` takes one.
+  const found = {};
+  for (const id of Object.keys(moments)) if (!only || only.includes("landing") || only.includes(`day-${id}`)) await landing(id, found);
+  await placeCallouts(found);
+} finally {
+  await browser.close();
+  server.kill();
+  for (const dir of [join(root, "atlas-pending-invites")]) { try { git(atlas, "worktree", "remove", "--force", dir); } catch {} }
+  await rm(root, { recursive: true, force: true });
+}

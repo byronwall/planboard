@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
-import { config } from "./public/config.js";
+import { config } from "./public/config.ts";
 import { taskFolderFiles } from "./task-files.ts";
 
 export type OutboundFields = Record<string, string>;

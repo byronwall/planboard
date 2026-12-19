@@ -6,7 +6,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
-import { configPath } from "./public/layout.js";
+import { configPath } from "./public/layout.ts";
 
 export const DEFAULTS = fileURLToPath(new URL("prompts", import.meta.url));
 export const OVERRIDES = configPath("prompts");

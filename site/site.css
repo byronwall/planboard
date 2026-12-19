@@ -208,7 +208,7 @@ footer { margin-top: 48px; padding-top: 16px; border-top: 1px solid var(--line);
 .shot img { width: 100%; height: auto; }
 @media (hover: hover) { .stage-img:has(.shot:hover) { box-shadow: 0 0 0 2px var(--action), var(--float); } }
 .stage-img:has(.shot:active) { box-shadow: 0 0 0 3px var(--action), var(--float); }
-/* A mark is the box of the thing a callout names (percent of the shot, written by scripts/site-screenshots.mjs). */
+/* A mark is the box of the thing a callout names (percent of the shot, written by scripts/site-screenshots.ts). */
 .mark { position: absolute; left: calc(var(--x) * 1%); top: calc(var(--y) * 1%); width: calc(var(--w) * 1%); height: calc(var(--h) * 1%); border-radius: 6px; pointer-events: none; }
 .mark:has(.pin:focus-visible) { z-index: 2; box-shadow: 0 0 0 2px var(--action), 0 0 0 9999px rgb(15 20 30 / 46%); }
 @media (hover: hover) { .mark:has(.pin:hover) { z-index: 2; box-shadow: 0 0 0 2px var(--action), 0 0 0 9999px rgb(15 20 30 / 46%); } }

@@ -8,10 +8,10 @@ import { conversationLine, streamScreenshot } from "./agent-session.ts";
 import { draftContext, buildStreams, mergeRequest, emptyReport, readReportLine, reports, resolveArtifacts, draftRows, draftPulls, streamFiles, streamNames } from "./streams.ts";
 import { createStreamThreads, openAgentFiles, sampleThreads, type Thread } from "./chat-threads.ts";
 import { prTiming, reviewDrafts } from "./code-dashboard.ts";
-import { outboundPreview } from "./public/outbound.js";
-import { setConfig } from "./public/config.js";
-import { standaloneDrafts, streamDetail, streamRow, withSent } from "./public/needs-you.js";
-import { prReviewPrompt } from "./public/pr-review.js";
+import { outboundPreview } from "./public/outbound.ts";
+import { setConfig } from "./public/config.ts";
+import { standaloneDrafts, streamDetail, streamRow, withSent } from "./public/needs-you.ts";
+import { prReviewPrompt } from "./public/pr-review.ts";
 
 const wrap = (ask: string) => ({ type: "tool_use", name: "mcp__ccd_turn__wrap_up", input: { ask, recap: "Recap", actions: ["Continue", "Pause"] } });
 const say = (text: string) => ({ type: "text", text });
@@ -212,7 +212,7 @@ test("report and recap links, last-turn writes, safe workspace previews and copy
   assert.equal(streams[0].paths[dir + "notes.md"], dir + "notes.md");
   assert.deepEqual(arts.map(a => a.kind), ["outbound", "image", "diagram", "image", "server", "server", "document"]);
   assert.deepEqual(arts.flatMap(a => "path" in a ? [a.path] : []), [draft, dir + "after.png", dir + "flow.draft", dir + "screen one.png", dir + "notes.md"]);
-  assert.deepEqual(arts.filter(a => a.kind === "server").map(a => a.running), [true, false]);
+  assert.deepEqual(arts.flatMap(a => a.kind === "server" ? [a.running] : []), [true, false]);
   assert.equal(streams[0].keys.find(a => a.kind === "pr")?.ci, "SUCCESS");
   assert.match(streamRow(streams[0]), /data-tip="7 artifacts"/);
   assert.match(streamDetail(streams[0]), /nv-draft[\s\S]*nv-thumbs[\s\S]*Running[\s\S]*notes.md/);
@@ -806,7 +806,7 @@ test("routine recommendations and chat questions with the same wording keep inde
   const { threads, prs, now } = JSON.parse(await readFile(root + "/streams.json", "utf8"));
   const inventory = await sampleThreads(root + "/claude", threads);
   const chat = buildStreams(inventory, { prs, now, documents:[], metadata:{} }).streams.find(s => s.question)!;
-  const { recommendationRows } = await import("./public/routines.js");
+  const { recommendationRows } = await import("./public/routines.ts");
   const [row] = recommendationRows([{id:"delivery",title:"Delivery",errors:[],edits:[],runs:[{items:[{
     key:"delivery:first:batch", title:chat.question.ask, routine:"delivery", run:"first", digest:"abc", evidence:"Retry logs",
     path:"reference/delivery/runs/first.md",anchor:"recommendation-batch",published:"2026-10-21T08:00:00Z",feedback:[],

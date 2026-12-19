@@ -3,7 +3,7 @@ import test from "node:test";
 import { parseTaskDocument } from "./server.ts";
 import { planningErrors } from "./check-planning.ts";
 import { referenceFindings } from "./task-refs.ts";
-import { parseWorkBreakdown } from "./public/actions.js";
+import { parseWorkBreakdown } from "./public/actions.ts";
 
 const path = "tasks/TASK-0042/TASK-0042.md";
 const task = (front: string, body = "") => `---
