@@ -49,9 +49,11 @@ export const KIND_FILTERS = {
   none: ["No kind yet", (s) => !s.kind],
 };
 const KIND_LABELS = { agent: "Agent", "check-in": "Check-in", decision: "Decision", "pick-one": "Choice", "pick-any": "Choice", "do-all": "Group", byron: "Only you", note: "Note", flag: "Agent flag" };
-const noteLike = (step) => step.kind === "note" || step.kind === "flag";
+export const noteLike = (step) => step.kind === "note" || step.kind === "flag";
 export const kindLabel = (kind) => KIND_LABELS[kind] || (OUTBOUND.has(kind) ? outboundKindLabel(kind) : kind || "—");
-export const stepKey = (step) => `${step.task}:${step.id}`;
+// Work links use TASK:W. Notes and flags can share that display ID, so keep their file-specific server keys.
+export const workItemKey = (task, id) => `${task}:${id}`;
+export const stepKey = (step) => noteLike(step) ? step.key : workItemKey(step.task, step.id);
 
 // Priority: the server scores every step (`scoreStep` in steps.ts), sends the parts behind each score, and sends steps
 // highest first. A row shows the score with a thin bar and its tier sets how loud the row is (top rows read first, low ones
@@ -119,16 +121,7 @@ export const SORTS = {
   small: ["Smallest first", (a, b) => ("SML".indexOf(a.size || "M") - "SML".indexOf(b.size || "M"))],
   oldest: ["Oldest first", (a, b) => b.age - a.age],
 };
-// Groups for the Steps table. Groups appear in the order of their highest-ranked step, except status and next move,
-// which keep their own order; rows inside a group keep the sort.
 const STATUS_ORDER = ["active", "open", "waiting", "deferred"];
-export const GROUPS = {
-  none: ["No grouping", null],
-  task: ["Task", (step) => step.task || "Notes"],
-  move: ["Next move", (step) => step.move],
-  kind: ["Kind", (step) => step.kind || ""],
-  status: ["Status", (step) => step.status],
-};
 export const sortSteps = (steps, sort = "priority") => [...steps].sort((a, b) => pinNext(a, b) || (SORTS[sort] || SORTS.priority)[1](a, b) || (b.score || 0) - (a.score || 0));
 
 // Facets: each narrows the table to the values ticked in its menu (`&task=TASK-0101,TASK-0102`; `none` is the empty value).
@@ -143,6 +136,14 @@ export const FACETS = {
   status: { label: "Status", value: (s) => s.status || "", text: capital, order: STATUS_ORDER },
   age: { label: "Age", value: (s) => !s.age ? "new" : s.age <= 7 ? "week" : s.age <= 14 ? "fortnight" : "older", text: (v) => AGE_BUCKETS[v], order: Object.keys(AGE_BUCKETS) },
   draft: { label: "Draft", value: (s) => s.draft?.fields?.status || "", text: (v) => v ? DRAFT_STATUS[v] || capital(v) : "No draft", order: Object.keys(DRAFT_STATUS), outbox: true },
+};
+// Group on the facet value so "Only this" also works for the empty task and kind.
+export const GROUPS = {
+  none: ["No grouping", null],
+  task: ["Task", FACETS.task.value],
+  move: ["Next move", (step) => step.move],
+  kind: ["Kind", FACETS.kinds.value],
+  status: ["Status", FACETS.status.value],
 };
 // The Kind menu's shortcuts, which tick a set of kinds at once (and what an old `&kind=decision` link opens).
 export const presetKinds = { decision: ["decision", "pick-one", "pick-any"], agent: ["agent", "check-in"], byron: ["byron"], none: [""] };
@@ -229,7 +230,7 @@ export function stepRowCells(step, { withTask = true, query = "" } = {}) {
   const kindCell = note ? kindLabel(step.kind) : select("kind", step.kind, [["", "—"], ...EDIT_KINDS.map((k) => [k, kindLabel(k)])], "Kind");
   const sizeCell = note ? "" : select("size", step.size, [["", "—"], ["S", "S"], ["M", "M"], ["L", "L"]], "Size");
   const statusCell = note ? "" : select("status", step.status, STATUS_ORDER.map((st) => [st, st[0].toUpperCase() + st.slice(1)]), "Status");
-  const done = `<input type="checkbox" class="step-done-box" data-step-done aria-label="Mark ${escapeHtml(step.id)} done" title="Mark done">`;
+  const done = `<input type="checkbox" class="step-done-box" data-step-done aria-label="Mark ${escapeHtml(note ? step.title : step.id)} done" title="Mark done">`;
   const next = `<button type="button" class="step-next-cell" data-step-next aria-pressed="${Boolean(step.next)}" title="${step.next ? "On Up next: click to take it off" : "Queue it as Up next"}" aria-label="Up next">●</button>`;
   return `<td class="step-col-done">${done}</td>
     <td class="step-col-score">${scoreHtml(step)}</td>
@@ -378,10 +379,10 @@ export function taskStepsHtml({ taskId = "", work, steps = [], actions = [], not
   // A step is a leaf, a choice (its options show inside it), or a live item whose children are all settled.
   const isRow = (n) => !CHOICE_KINDS.has(byId.get(n.parent)?.kind) && (CHOICE_KINDS.has(n.kind) || !kids(n.id).length || (!settled.has(n.id) && kids(n.id).every((c) => settled.has(c.id))));
   const topOf = (n) => { while (byId.get(n.parent)) n = byId.get(n.parent); return n; };
-  const stepOf = (id) => steps.find((step) => step.id === id);
+  const stepOf = (id) => steps.find((step) => stepKey(step) === workItemKey(taskId, id));
   const rows = nodes.filter(isRow);
   const inLayer = (n, layer) => layer === "all" || (!settled.has(n.id) && MOVE_FILTERS[layer].includes(stepOf(n.id)?.move));
-  const key = (n) => `${taskId}:${n.id}`;
+  const key = (n) => workItemKey(taskId, n.id);
   const meta = (n) => {
     const step = stepOf(n.id);
     const waiting = n.deps.filter((dep) => byId.get(dep)?.status !== "completed");

@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { draftFromText } from "./outbound.ts";
 import { activeRuns, applyRule, closeNote, deriveSteps, downstreamCount, followUpNote, planMentions, scoreParts, scoreStep, totalOf, withTaskPriority, listNotes, loadSteps, pickChoice, runStatement, saveLaunchNote, saveNote, startStep, withStepFlag, withStepStatus, withUpdate } from "./steps.ts";
 import { setConfig } from "./public/config.js";
+import { stepKey, stepListHtml, stepsTableHtml } from "./public/steps-page.js";
 
 const TASK = `---
 id: TASK-0001
@@ -128,6 +129,22 @@ test("a saved note keeps its prompt and images, waits under Up next, and leaves 
   const listed = (await loadSteps(root, tasks, [])).steps;
   const w3 = listed.filter((s) => s.key === "TASK-0001 W3" || s.path === decided.path);
   assert.deepEqual(w3.map((s) => [s.key, s.kind, s.status, s.move, s.reason, s.next, s.notes]), [["TASK-0001 W3", "pick-one", "open", "agent", "notes to process", true, [{ path: decided.path, title: "Go with the fast path" }]]]);
+  // Two notes on the same completed step must open and close independently.
+  const first = await saveNote(root, { commentary: "Check domains", prompt: "Domains", task: "TASK-0001", step: "TASK-0001 W1" }, now);
+  const second = await saveNote(root, { commentary: "Check duplicates", prompt: "Duplicates", task: "TASK-0001", step: "TASK-0001 W1" }, now);
+  const rows = (await loadSteps(root, tasks, [])).steps;
+  const target = rows.find((s) => s.path === second.path)!;
+  const table = stepsTableHtml(rows, { move: "next", group: "task" }, stepKey(target));
+  const selected = [...table.matchAll(/data-select-step="([^"]+)" aria-selected="true"/g)];
+  assert.equal(selected.length, 1);
+  const selectedRow = rows.find((s) => stepKey(s) === selected[0][1])!;
+  assert.equal(selectedRow.path, second.path);
+  assert.ok(stepListHtml(rows, { move: "next", only: true }).stack.includes(`data-open-step="${selected[0][1]}"`));
+  assert.match(table, /data-step-only="task" data-value="none"/);
+  assert.match(table, /data-select-step="TASK-0001:W3"/);
+  await closeNote(root, selectedRow.path, "Pat", "2026-11-14");
+  assert.deepEqual((await listNotes(root)).filter((s) => s.id === "W1").map((s) => s.path), [first.path]);
+  await closeNote(root, first.path, "Pat", "2026-11-14");
   await closeNote(root, decided.path, "Pat", "2026-11-14");
   assert.equal((await loadSteps(root, tasks, [])).steps.find((s) => s.key === "TASK-0001 W3")?.move, "you-decide");
   await closeNote(root, task.path, "Pat", "2026-11-14");
