@@ -677,7 +677,9 @@ function moveSelection(event) {
   const rows = [...dialog.querySelectorAll('[data-s="list"] tr[data-s-pick], [data-s="list"] tr[data-s-agent-row]')];
   if (!rows.length) return;
   event.preventDefault();
-  const current = rows.findIndex((row) => row.classList.contains("is-picked"));
+  // Arrow keys move focus in Agents. Selecting an agent opens its timeline.
+  const focused = rows.indexOf(event.target.closest("[data-s-agent-row]"));
+  const current = focused >= 0 ? focused : rows.findIndex((row) => row.classList.contains("is-picked"));
   const next = rows[Math.max(0, Math.min(rows.length - 1, current + (event.key === "ArrowDown" ? 1 : -1)))];
   if (next.dataset.sAgentRow) { next.focus(); return; }
   ui.pick = next.dataset.sPick;
