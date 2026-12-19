@@ -73,7 +73,8 @@ export function windowLabels([start, end], now = Date.now()) {
 // A working file (anything in a task subfolder, or not a Markdown document or diagram) draws as a short tick; the
 // task's own documents and diagrams as a taller one; a chat you asked in as the tallest.
 const kindOf = (path, id) => { const rel = path.slice(`tasks/${id}/`.length); return !rel.includes("/") && /\.(md|draft)$/.test(rel) ? "doc" : "work"; };
-const asked = (thread) => thread.source === "Desktop" && thread.kind !== "subagent" && thread.kind !== "automation";
+// Desktop sessions include orchestrated side chats. Headless reviews, subagents and automations count as work.
+export const isChatRequest = (thread) => thread.source === "Desktop" && thread.kind !== "subagent" && thread.kind !== "automation";
 const timeOf = (value) => typeof value === "number" ? value : new Date(value || 0).getTime() || 0;
 
 // Map of task ID → [{ at, kind }] oldest first, for every event in [start, end]. `taskOf` names the task a chat title
@@ -103,7 +104,7 @@ export function taskEvents({ extras, threads = [], taskOf = (title) => title.mat
   for (const thread of threads) {
     const id = taskOf(thread.title || "");
     if (!id) continue;
-    const kind = asked(thread) ? "ask" : "work";
+    const kind = isChatRequest(thread) ? "ask" : "work";
     const last = timeOf(thread.updatedAt);
     const first = timeOf(thread.startedAt);
     const what = kind === "ask" ? "asked" : "run";

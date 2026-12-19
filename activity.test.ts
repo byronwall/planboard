@@ -5,6 +5,23 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { activityExtras } from "./activity.ts";
+import { workBursts } from "./public/activity-model.js";
+
+test("An agent run can bridge two file saves, but a gap of 45 minutes starts a new burst", () => {
+  const task = "TASK-0001";
+  const minute = 60_000;
+  const files = [
+    { path: "tasks/TASK-0001/notes/draft.md", modified: minute },
+    { path: "tasks/TASK-0001/logs/check.txt", modified: 89 * minute },
+    { path: "tasks/TASK-0001/report.md", modified: 90 * minute },
+    { path: "tasks/TASK-0001/logs/figure.draft", modified: 91 * minute },
+  ];
+  const runs = [{ task, at: 45 * minute }, { task, at: 134 * minute }];
+  assert.deepEqual(workBursts(files, runs), [
+    { task, at: 134 * minute, from: 134 * minute, files: 0, runs: 1, dirs: new Set() },
+    { task, at: 89 * minute, from: minute, files: 2, runs: 1, dirs: new Set(["logs/", "notes/"]) },
+  ]);
+});
 
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
 

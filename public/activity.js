@@ -1,3 +1,4 @@
+import { LANES, activityModel, isDone, taskLinks, topLevelMarkdown, workBursts } from "./activity-model.js";
 import { filterField, segments, toolbarKey, updateToolbar } from "./toolbar.js";
 import { reportHeader } from "./routines.js";
 // Activity page: one newest-first feed of what happened across every task, one row per entity: each document once
@@ -7,7 +8,7 @@ import { reportHeader } from "./routines.js";
 import { SERVICE_ICONS, diagramHref, documentHref, escapeHtml, plainInline, renderMarkdown, sessionKey } from "./markdown.js";
 import { glyph } from "./icons.js";
 import { config, issuesOn } from "./config.js";
-import { isTaskAsset, isTaskFile, notesFolder, taskFile, taskOfPath } from "./layout.js";
+import { isTaskAsset, notesFolder, taskDir, taskFile, taskOfPath } from "./layout.js";
 import { handleIssueClick, issueInspector, issueLink, loadIssueDetail, loadIssues, openIssue } from "./issues.js";
 import { channelLabel, docsFor, fresh, lastActive, opener, permalink, threadDetail } from "./slack-page.js";
 import { openSlackThread } from "./slack.js";
@@ -17,19 +18,14 @@ import { formatDateTime } from "./dates.js";
 import { chatThreadItem, diagramItem, docItem, issueItem, prItem, slackItem } from "./chat-item.js";
 import { keyFor, pageAction } from "./shortcuts.js";
 import { whenNotSelecting } from "./selection-hold.js";
-import { DEFAULT_RANGE, RANGES, rangeWindow, stripHtml, taskEvents, windowLabels } from "./task-activity.js";
+import { DEFAULT_RANGE, RANGES, dayStart, isChatRequest, localDay, rangeWindow, stripHtml, taskEvents, windowLabels } from "./task-activity.js";
 
 const DAY = 86_400_000;
-const BURST = 45 * 60_000; // working files closer together than this fold into one row
-const LANES = 5;
-const OWN = new Set(["docs", "tasks", "diagrams", "asked", "fold", "notes"]);
 export const SOURCES = { all: "All", docs: "Docs", diagrams: "Diagrams", asked: "You asked", tasks: "Tasks", prs: "PRs", notes: "Notes", issues: "Issues", slack: "Slack" };
 const stroke = (name) => glyph(name, "service-icon is-stroke");
 const TYPE_ICONS = { docs: stroke("file-text"), diagrams: stroke("workflow"), asked: stroke("message-square"), tasks: SERVICE_ICONS.task, prs: SERVICE_ICONS.github, notes: stroke("flag"), fold: stroke("folder"), jira: SERVICE_ICONS.jira, linear: SERVICE_ICONS.linear, github: SERVICE_ICONS.github, slack: SERVICE_ICONS.slack };
 const TYPE_TIPS = { docs: "Document", diagrams: "Diagram", asked: "You asked, in a chat", tasks: "Task", prs: "Pull request", notes: "Note", fold: "Agent working files", jira: "Jira issue", linear: "Linear issue", github: "GitHub issue", slack: "Slack thread" };
 const glyphOf = (row) => row.type === "issues" ? row.source : row.type;
-// Lane colors, by how recently each task was active; the first five draw lanes, the rest color the picker's dots.
-const PALETTE = ["#4d6fd8", "#c0793a", "#2f8f74", "#9b59b6", "#c2477a", "#5f8a2f", "#3a8fb0", "#8a6d3b", "#6b7bb8", "#b05a5a"];
 const TASK_TONES = { active: "progress", open: "quiet", waiting: "wait", blocked: "fail", completed: "pass", done: "pass", cancelled: "quiet", deferred: "quiet" };
 const ISSUE_TONES = { new: "quiet", indeterminate: "progress", done: "pass" };
 const PR_STATES = { APPROVED: ["Approved", "pass"], CHANGES_REQUESTED: ["Changes requested", "fail"], REVIEW_REQUIRED: ["Needs review", "wait"] };
@@ -39,16 +35,9 @@ const THREAD_STAGES = { active: ["working", "progress"], background: ["backgroun
 // A rough kind for a task update, until updates carry one of their own.
 const UPDATE_KINDS = [["merged", /^Merged|\bmerged\b/i], ["draft ready", /drafts? (is |are )?ready|drafted|review draft/i], ["decision", /approved|chose|said yes|picked|belongs in/i], ["posted", /^(posted|sent|commented)/i], ["review gate", /\bgate\b|shaken down|break-it/i], ["finding", /found|ruled out|reconciled|checked|\bRCA\b/i], ["created", /^(task )?created/i]];
 const updateKind = (text) => UPDATE_KINDS.find(([, re]) => re.test(text))?.[0] || "note";
-// A completed task drops out of the feed (its rows, lane and counts) until U shows completed tasks again; the task
-// picked in the picker always shows, whatever its status.
-const DONE = new Set(["completed", "done"]);
-const isDone = (entry) => DONE.has(entry.doc?.task.status);
-
 const PAGE = 150;
 const ui = { host: null, done: false, documents: [], changes: [], diagrams: null, extras: null, threads: null, openDiagram: () => {}, issues: null, prs: null, slack: null, type: "all", task: "", range: DEFAULT_RANGE, day: "", query: "", sel: "", visible: [], limit: 0, picker: false, pickerQuery: "", pickerAt: 0, model: null, docCache: new Map(), prCache: new Map(), openDocument: () => {}, timer: 0, extrasSince: 0 };
 
-const localDay = (time) => { const date = new Date(time); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`; };
-const dayStart = (key) => new Date(`${key}T00:00:00`).getTime();
 const dayLabel = (time) => {
   const diff = Math.round((dayStart(localDay(Date.now())) - dayStart(localDay(time))) / DAY);
   return diff === 0 ? "Today" : diff === 1 ? "Yesterday" : formatDateTime(time, "en-US", { weekday: "short", month: "short", day: "numeric" });
@@ -71,30 +60,9 @@ function syncUrl() {
 
 // ---------- the model: entities, folded working files, task joins ----------
 
-// Tasks named by a PR or issue key, from the documents that mention them: a task whose title names the PR wins, then
-// one whose task file mentions it, then the most recently saved.
-function joins() {
-  const tasks = new Map();
-  const mentions = new Map();
-  const add = (key, id, doc) => { if (!mentions.has(key)) mentions.set(key, new Map()); const best = mentions.get(key).get(id) || 0; mentions.get(key).set(id, Math.max(best, (isTaskFile(doc.path) ? 2 : 1) * 1e13 + (doc.modified || 0))); };
-  for (const doc of ui.documents) {
-    const id = doc.task?.id || taskOfPath(doc.path);
-    if (doc.task) tasks.set(id, doc);
-    if (!id) continue;
-    for (const ref of doc.pullRequests || []) add(`#${ref.split("#").pop()}`, id, doc);
-    for (const key of doc.issueKeys || []) add(key, id, doc);
-  }
-  const pick = (key) => {
-    const found = mentions.get(key);
-    if (!found) return "";
-    const named = [...found.keys()].find((id) => tasks.get(id)?.task.title.includes(key));
-    return named || [...found].sort((a, b) => b[1] - a[1])[0][0];
-  };
-  const taskOfText = (text) => text.match(/TASK-\d{4}/)?.[0] || pick(text.match(/#(\d+)/)?.[0] || "") || [...text.matchAll(/\b[A-Z][A-Z0-9]+-\d+\b/g)].map(([key]) => pick(key)).find(Boolean) || "";
-  return { tasks, pick, taskOfText };
-}
-
-const docLabel = (path) => path.startsWith("daily/") ? "Daily" : path.startsWith(`${notesFolder("")}/`) ? "Notes" : "Reference";
+const isNote = (path) => path.startsWith(`${notesFolder("")}/`);
+const docLabel = (path) => path.startsWith("daily/") ? "Daily" : isNote(path) ? "Notes" : "Reference";
+const relativePath = (path, id) => id ? path.slice(taskDir(id).length + 1) : path;
 
 function savesText(path, modified, created, [start, end]) {
   const times = (ui.extras?.saves?.[path] || []).filter((time) => time >= start && time < end);
@@ -103,50 +71,62 @@ function savesText(path, modified, created, [start, end]) {
   return created >= start && Math.abs(modified - created) < 5 * 60_000 ? "created" : "saved";
 }
 
-function buildRows() {
-  const out = [];
+function taskUpdate(id) {
+  const entry = ui.extras?.updates?.[id]?.[0];
+  if (!entry) return "";
+  const update = [entry.title, entry.body].filter(Boolean).join(": ");
+  if (!update) return "";
+  const kind = updateKind(update);
+  return ` · <b class="activity-kind is-${kind.replace(" ", "-")}">${kind}</b> ${escapeHtml(update)}`;
+}
+
+function appendDocuments(out, tasks) {
   const range = window_();
-  const { tasks, pick, taskOfText } = joins();
-  const byPath = new Map(ui.documents.map((doc) => [doc.path, doc]));
   const changeOf = new Map();
   for (const change of ui.changes) if (change.kind !== "deleted" && !changeOf.has(change.path)) changeOf.set(change.path, change);
-  const updates = ui.extras?.updates || {};
-  const latestUpdate = (id) => { const entry = updates[id]?.[0]; return entry ? [entry.title, entry.body].filter(Boolean).join(": ") : ""; };
   for (const doc of ui.documents) {
     if (!doc.modified) continue;
     const id = doc.task?.id || taskOfPath(doc.path);
-    const rel = id ? doc.path.slice(`tasks/${id}/`.length) : doc.path;
-    if (isTaskAsset(doc.path) && (rel.includes("/") || !doc.path.endsWith(".md"))) continue; // a working file: folded below
+    const rel = relativePath(doc.path, id);
+    if (isTaskAsset(doc.path) && !topLevelMarkdown(rel)) continue;
     const change = changeOf.get(doc.path);
-    const type = doc.task ? "tasks" : id ? "docs" : doc.path.startsWith(`${notesFolder("")}/`) ? "notes" : "docs";
+    const label = id ? "" : docLabel(doc.path);
+    const type = doc.task ? "tasks" : isNote(doc.path) ? "notes" : "docs";
     const saved = savesText(doc.path, doc.modified, doc.created || 0, range);
-    const update = doc.task ? latestUpdate(id) : "";
+    const detail = doc.task ? taskUpdate(id) : ` · <span class="activity-path">${escapeHtml(rel)}</span>`;
     out.push({
-      id: `doc:${doc.path}`, type, task: id, label: id ? "" : docLabel(doc.path), at: doc.modified, doc, change,
+      id: `doc:${doc.path}`, type, task: id, label, at: doc.modified, doc, change,
       title: doc.task ? doc.task.title : doc.title.replace(/^🚩\s*/u, ""),
-      sub: `${saved}${update ? ` · <b class="activity-kind is-${updateKind(update).replace(" ", "-")}">${updateKind(update)}</b> ${escapeHtml(update)}` : doc.task ? "" : ` · <span class="activity-path">${escapeHtml(rel)}</span>`}`,
+      sub: saved + detail,
       state: doc.task ? stateHtml(doc.task.status, TASK_TONES[doc.task.status] || "quiet") : "",
       text: `${id} ${doc.task?.title || doc.title} ${doc.path} ${doc.task?.status || ""} ${tasks.get(id)?.task.title || ""}`,
     });
   }
+}
+
+function appendDiagrams(out) {
+  const byPath = new Map(ui.documents.map((doc) => [doc.path, doc]));
   for (const diagram of ui.diagrams || []) {
     const owner = diagram.task && byPath.get(taskFile(diagram.task));
+    const rel = relativePath(diagram.path, diagram.task);
     out.push({
       id: `diagram:${diagram.path}`, type: "diagrams", task: diagram.task || "", label: diagram.task ? "" : docLabel(diagram.path), at: diagram.modified, diagram, owner,
       href: `?${new URLSearchParams({ ...(owner ? { path: owner.path } : {}), diagram: diagram.path })}`, title: diagram.title,
-      sub: `${diagram.subtitle ? `${escapeHtml(diagram.subtitle)} · ` : ""}<span class="activity-path">${escapeHtml(diagram.task ? diagram.path.slice(`tasks/${diagram.task}/`.length) : diagram.path)}</span>`, state: "",
+      sub: `${diagram.subtitle ? `${escapeHtml(diagram.subtitle)} · ` : ""}<span class="activity-path">${escapeHtml(rel)}</span>`, state: "",
       text: `${diagram.title} ${diagram.subtitle} ${diagram.path} ${diagram.task} ${owner?.task?.title || ""}`,
     });
   }
-  // Chat requests: a top-level thread is something you asked for; a spawned one (a review, a side session) is an agent
-  // run and folds with the task's working files.
+}
+
+function appendChats(out, taskOfText) {
   const runs = [];
   for (const thread of ui.threads || []) {
     if (!thread.updatedAt) continue;
     const id = taskOfText(thread.title);
-    // A request is a chat you hold in the desktop app, side sessions an orchestrator started for you included. Headless
-    // and command-line runs (second-model reviews, `-p` prompts), subagents and scheduled automations are agent runs.
-    if (thread.source !== "Desktop" || thread.kind === "subagent" || thread.kind === "automation") { if (id) runs.push({ task: id, at: thread.updatedAt }); continue; }
+    if (!isChatRequest(thread)) {
+      if (id) runs.push({ task: id, at: thread.updatedAt });
+      continue;
+    }
     const [stage, tone] = threadStage(thread);
     const started = thread.startedAt || thread.updatedAt;
     out.push({
@@ -155,67 +135,91 @@ function buildRows() {
       state: stateHtml(stage, tone), text: `${thread.title} ${thread.provider} ${id} ${stage}`,
     });
   }
+  return runs;
+}
+
+function appendPullRequests(out, taskOfText) {
   for (const pr of ui.prs?.prs || []) {
     if (!pr.updatedAt) continue; // only open PRs carry timestamps
     const [label, tone] = pr.draft ? ["Draft", "quiet"] : PR_STATES[pr.reviewDecision] || ["Open", "quiet"];
-    const id = pr.title.match(/TASK-\d{4}/)?.[0] || pick(`#${pr.number}`) || taskOfText(pr.title);
+    const id = taskOfText(pr.title, pr);
+    const at = new Date(pr.updatedAt).getTime();
     out.push({
-      id: `pr:${pr.slug}#${pr.number}`, type: "prs", task: id, label: id ? "" : pr.slug.split("/").pop(), at: new Date(pr.updatedAt).getTime(), pr,
+      id: `pr:${pr.slug}#${pr.number}`, type: "prs", task: id, label: id ? "" : pr.slug.split("/").pop(), at, pr,
       title: `#${pr.number} ${pr.title}`,
-      sub: `${escapeHtml(pr.author)} · ${new Date(pr.updatedAt) - new Date(pr.createdAt) < 60_000 ? "opened" : "updated"} <span class="activity-delta"><ins>+${pr.additions ?? 0}</ins> <del>−${pr.deletions ?? 0}</del></span>${pr.comments ? ` · ${plural(pr.comments, "comment")}` : ""} <span class="activity-branch">${escapeHtml(pr.branch)}</span>`,
+      sub: `${escapeHtml(pr.author)} · ${at - new Date(pr.createdAt) < 60_000 ? "opened" : "updated"} <span class="activity-delta"><ins>+${pr.additions ?? 0}</ins> <del>−${pr.deletions ?? 0}</del></span>${pr.comments ? ` · ${plural(pr.comments, "comment")}` : ""} <span class="activity-branch">${escapeHtml(pr.branch)}</span>`,
       state: `${ciBadge(pr)}${stateHtml(label, tone)}`, text: `#${pr.number} ${pr.title} ${pr.branch} ${pr.author} ${pr.slug} ${label} ${id}`,
     });
   }
-  if (ui.issues) {
-    const latest = new Map();
-    for (const row of ui.issues.activity || []) if (!latest.has(row.key) || latest.get(row.key).at < row.at) latest.set(row.key, row);
-    for (const issue of ui.issues.issues || []) {
-      if (!issue.inScope || issue.mirrorOf || issue.bot) continue;
-      const row = latest.get(issue.key);
-      const at = Math.max(new Date(issue.updated || 0).getTime() || 0, row ? new Date(row.at).getTime() : 0);
-      const id = pick(issue.key);
-      out.push({
-        id: `issue:${issue.key}`, type: "issues", source: issue.source || "jira", task: id, label: id ? "" : issue.label || issue.key, at, issue,
-        title: `${issue.label || issue.key} ${issue.summary}`,
-        sub: row && Math.abs(new Date(row.at).getTime() - at) < 60 * 60_000 ? issueEvent(row) : `updated · ${escapeHtml(issue.type || "")}`,
-        state: stateHtml(issue.status, ISSUE_TONES[issue.category] || "quiet"),
-        text: `${issue.label || issue.key} ${issue.summary} ${issue.status} ${issue.assignee?.name || ""} ${id}`,
-      });
-    }
+}
+
+function latestIssueActivity() {
+  const latest = new Map();
+  for (const row of ui.issues.activity || []) {
+    const previous = latest.get(row.key);
+    if (!previous || previous.at < row.at) latest.set(row.key, row);
   }
+  return latest;
+}
+
+function appendIssues(out, pick) {
+  if (!ui.issues) return;
+  const latest = latestIssueActivity();
+  for (const issue of ui.issues.issues || []) {
+    if (!issue.inScope || issue.mirrorOf || issue.bot) continue;
+    const row = latest.get(issue.key);
+    const changed = row ? new Date(row.at).getTime() : 0;
+    const at = Math.max(new Date(issue.updated || 0).getTime() || 0, changed);
+    const id = pick(issue.key);
+    const label = issue.label || issue.key;
+    out.push({
+      id: `issue:${issue.key}`, type: "issues", source: issue.source || "jira", task: id, label: id ? "" : label, at, issue,
+      title: `${label} ${issue.summary}`,
+      sub: row && Math.abs(changed - at) < 60 * 60_000 ? issueEvent(row) : `updated · ${escapeHtml(issue.type || "")}`,
+      state: stateHtml(issue.status, ISSUE_TONES[issue.category] || "quiet"),
+      text: `${label} ${issue.summary} ${issue.status} ${issue.assignee?.name || ""} ${id}`,
+    });
+  }
+}
+
+function appendSlack(out) {
   for (const entry of ui.slack?.threads || []) {
     const summary = entry.summary;
     if (!summary) continue; // not synced yet: no opener or activity time to show
+    const channel = channelLabel(entry);
     const docs = docsFor(entry);
     const text = opener(entry);
     const id = docs.map((doc) => doc.task?.id || taskOfPath(doc.path || "")).find(Boolean) || "";
     out.push({
-      id: `slack:${entry.key}`, type: "slack", task: id, label: id ? "" : channelLabel(entry), at: lastActive(entry), slack: entry, href: `?slack=${encodeURIComponent(permalink(entry))}`,
+      id: `slack:${entry.key}`, type: "slack", task: id, label: id ? "" : channel, at: lastActive(entry), slack: entry, href: `?slack=${encodeURIComponent(permalink(entry))}`,
       title: `${summary.author}: ${text.length > 90 ? `${text.slice(0, 90)}…` : text}`, state: "",
-      sub: `${fresh(entry) ? "<b>New replies</b> · " : ""}${summary.replies ? plural(summary.replies, "reply").replace("replys", "replies") : "no replies"} · ${escapeHtml(channelLabel(entry))}`,
-      text: `${channelLabel(entry)} ${summary.author} ${text} ${summary.people.join(" ")} ${id}`,
+      sub: `${fresh(entry) ? "<b>New replies</b> · " : ""}${summary.replies ? plural(summary.replies, "reply").replace("replys", "replies") : "no replies"} · ${escapeHtml(channel)}`,
+      text: `${channel} ${summary.author} ${text} ${summary.people.join(" ")} ${id}`,
     });
   }
-  // Working files: one row per task per burst, with the task's agent runs in that burst counted beside them.
-  const work = new Map();
-  const push = (id, at, file) => { if (!work.has(id)) work.set(id, []); work.get(id).push({ at, file }); };
-  for (const file of ui.extras?.files || []) {
-    const id = taskOfPath(file.path);
-    const rel = file.path.slice(`tasks/${id}/`.length);
-    if (isTaskFile(file.path) || file.path.endsWith(".draft") || (!rel.includes("/") && file.path.endsWith(".md"))) continue;
-    push(id, file.modified, rel);
+}
+
+// The final sort is stable. Append sources in the order they should appear at the same timestamp.
+function buildRows() {
+  const out = [];
+  const { tasks, pick, taskOfText } = taskLinks(ui.documents);
+  appendDocuments(out, tasks);
+  appendDiagrams(out);
+  const runs = appendChats(out, taskOfText);
+  appendPullRequests(out, taskOfText);
+  appendIssues(out, pick);
+  appendSlack(out);
+  for (const burst of workBursts(ui.extras?.files || [], runs)) {
+    const { task, at } = burst;
+    out.push({
+      id: `fold:${task}:${Math.round(at)}`, type: "fold", label: "", ...burst,
+      text: `${task} ${tasks.get(task)?.task.title || ""} working`,
+    });
   }
-  for (const run of runs) push(run.task, run.at, "");
-  for (const [id, events] of work) {
-    events.sort((a, b) => b.at - a.at);
-    let fold = null;
-    for (const event of events) {
-      if (!fold || fold.from - event.at >= BURST) { fold = { id: `fold:${id}:${Math.round(event.at)}`, type: "fold", task: id, label: "", at: event.at, from: event.at, files: 0, runs: 0, dirs: new Set(), text: `${id} ${tasks.get(id)?.task.title || ""} working` }; out.push(fold); }
-      fold.from = event.at;
-      if (event.file) { fold.files++; if (event.file.includes("/")) fold.dirs.add(`${event.file.split("/")[0]}/`); } else fold.runs++;
-    }
+  for (const row of out) {
+    row.taskDoc = tasks.get(row.task);
+    if (!row.taskDoc && row.task && !/^TASK-\d{4}$/.test(row.task)) row.task = "";
   }
-  for (const row of out) { row.taskDoc = tasks.get(row.task); if (!row.taskDoc && row.task && !/^TASK-\d{4}$/.test(row.task)) row.task = ""; }
   return out.sort((a, b) => b.at - a.at);
 }
 
@@ -224,36 +228,8 @@ const issueEvent = (row) => row.kind === "comment" ? `<b>${escapeHtml(row.by || 
   : row.kind === "created" ? `created${row.by ? ` by <b>${escapeHtml(row.by)}</b>` : ""}`
   : `${escapeHtml(row.kind)} <s>${escapeHtml(row.from || "none")}</s> → <b>${escapeHtml(row.to || "none")}</b>${row.by ? ` · ${escapeHtml(row.by)}` : ""}`;
 
-// Every list the page draws comes from here, so each count matches the rows under the filters already set.
 function model() {
-  const all = buildRows();
-  const [start, end] = window_();
-  const inTime = all.filter((row) => row.at >= start && row.at < end);
-  // Task ranks (lane order and colors) by each task's newest row in the range, whatever the type, task or text filter.
-  const tasks = [];
-  const seen = new Map();
-  for (const row of inTime) {
-    if (!row.task) continue;
-    if (!seen.has(row.task)) { const entry = { id: row.task, doc: row.taskDoc, last: row.at, rows: [] }; seen.set(row.task, entry); tasks.push(entry); }
-    seen.get(row.task).rows.push(row);
-  }
-  // Your own work ranks first: a task's documents, chats and working files, not someone else's PR or issue update.
-  for (const entry of tasks) entry.touched = entry.rows.find((row) => OWN.has(row.type))?.at || 0;
-  tasks.sort((a, b) => (b.touched - a.touched) || (b.last - a.last));
-  for (const entry of tasks) entry.last = entry.touched || entry.last;
-  const hidden = new Set(ui.done ? [] : tasks.filter((entry) => isDone(entry) && entry.id !== ui.task).map((entry) => entry.id));
-  const open = tasks.filter((entry) => !hidden.has(entry.id));
-  // Ranks and colors follow the tasks the feed shows, so lane 1 is always the newest shown task.
-  [...open, ...tasks.filter((entry) => hidden.has(entry.id))].forEach((entry, index) => { entry.rank = hidden.has(entry.id) ? Infinity : index; entry.color = PALETTE[index % PALETTE.length]; });
-  const doneCount = tasks.filter(isDone).length;
-  const words = ui.query.toLowerCase().split(/\s+/).filter(Boolean);
-  const scoped = inTime.filter((row) => !hidden.has(row.task) && (!ui.task || row.task === ui.task) && words.every((word) => row.text.toLowerCase().includes(word)));
-  const counts = { all: scoped.filter((row) => row.type !== "fold").length };
-  for (const row of scoped) counts[row.type] = (counts[row.type] || 0) + 1;
-  const shown = scoped.filter((row) => ui.type === "all" || row.type === ui.type);
-  // Lanes: the five most recently active tasks, or the one task filtered to, in fixed slots so nothing shifts.
-  const lanes = ui.task ? (seen.has(ui.task) ? [seen.get(ui.task)] : []) : open.slice(0, LANES);
-  return { all, inTime, tasks, open, doneCount, byTask: seen, scoped, counts, shown, lanes };
+  return activityModel(buildRows(), window_(), ui);
 }
 
 // ---------- rendering ----------
@@ -305,7 +281,7 @@ function pickerHtml(m) {
   ui.pickerList = list.map((entry) => entry.id);
   ui.pickerAt = Math.min(ui.pickerAt, Math.max(0, list.length - 1));
   const span = rangeWindow(ui.range, ui.day);
-  const events = taskEvents({ extras: ui.extras, threads: ui.threads || [], taskOf: joins().taskOfText }, span);
+  const events = taskEvents({ extras: ui.extras, threads: ui.threads || [], taskOf: taskLinks(ui.documents).taskOfText }, span);
   const [from, to] = windowLabels(span);
   const rows = list.map((entry, index) => {
     const ticks = stripHtml([...(events.get(entry.id) || []), ...entry.rows.filter((row) => OUTSIDE.has(row.type)).map((row) => ({ at: row.at, kind: "doc" }))], span);
@@ -323,33 +299,23 @@ function taskButton(m) {
   return `<span class="activity-task-anchor"><button type="button" class="activity-task-button" data-activity-picker-toggle aria-expanded="${ui.picker}" aria-pressed="${Boolean(ui.task)}">${inner}</button>${ui.task ? `<button type="button" class="activity-task-clear" data-activity-task-clear aria-label="Clear the task" data-tip="Show every task (Esc)">${glyph("x", "glyph")}</button>` : ""}${ui.picker ? pickerHtml(m) : ""}</span>`;
 }
 
-function render() {
-  // The host is the shared page container: a fetch that lands after you leave Activity must not paint over the next page.
-  if (!ui.host?.isConnected || !ui.host.classList.contains("activity-page")) return;
-  const m = ui.model = model();
-  const { shown, counts, lanes } = m;
-  const loading = [!ui.extras && "files", !ui.changes && "edits", !ui.diagrams && "diagrams", !ui.threads && "chats", !ui.issues && issuesOn() && "issues", !ui.prs && "PRs", !ui.slack && config().slack.codex?.length && "Slack"].filter(Boolean);
-  // The first paint waits for every source (3 s at most), so rows don't land in the middle of a list you are reading.
-  const holding = loading.length > 0 && Date.now() < ui.holdUntil;
-  // The newest PAGE rows first, more on request. A selected row further down (from the URL, or arrowing past the end)
-  // widens the window to reach it.
-  const at = ui.sel ? shown.findIndex((row) => row.id === ui.sel) : -1;
-  ui.limit = Math.max(ui.limit || PAGE, at >= 0 ? Math.ceil((at + 1) / PAGE) * PAGE : 0);
-  ui.visible = shown.slice(0, ui.limit);
-  // Each lane's line runs between its task's newest and oldest rows on screen.
-  const spans = lanes.map((lane, slot) => [slot, { id: lane.id, color: lane.color, first: ui.visible.findIndex((row) => row.task === lane.id), last: ui.visible.findLastIndex((row) => row.task === lane.id) }]);
-  const colors = new Map(lanes.map((lane) => [lane.id, lane.color]));
-  const issues = config().issues;
-  const on = { issues: Boolean(issues.jql || issues.linear?.teams?.length || issues.github), slack: Boolean(config().slack.codex?.length) };
+function activityToolbar(m, loading, holding) {
+  const { counts } = m;
+  const on = { issues: issuesOn(), slack: Boolean(config().slack.codex?.length) };
   const tabs = segments("Activity type", "data-activity-type", ui.type, Object.fromEntries(Object.entries(SOURCES)
     .filter(([type]) => !(type in on) || on[type])
     .map(([type, label]) => [type, `${label} <span class="code-count">${holding ? "" : counts[type] || 0}</span>`])), "activity-types");
   const ranges = segments("Activity range", "data-activity-range", ui.day ? "" : ui.range, RANGES);
-  const toolbar = `<div class="activity-toolbar" data-region="toolbar">${tabs}${taskButton(m)}<div class="code-segment activity-done" role="group" aria-label="Completed tasks"><button type="button" data-activity-done aria-pressed="${ui.done}" data-tip="${ui.done ? "Hide" : "Show"} completed tasks (${keyFor("activity", "toggle-done")})">Done <span class="code-count">${holding ? "" : m.doneCount}</span></button></div>${filterField("data-activity-filter", "Filter activity", ui.query)}${ranges}<span class="code-muted activity-status">${loading.length ? `Loading ${loading.join(", ")}…` : ui.day ? `${new Date(`${ui.day}T12:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })} · <button type="button" class="activity-clear-day" data-activity-day-clear>clear day</button>` : ""}</span></div>`;
+  return `<div class="activity-toolbar" data-region="toolbar">${tabs}${taskButton(m)}<div class="code-segment activity-done" role="group" aria-label="Completed tasks"><button type="button" data-activity-done aria-pressed="${ui.done}" data-tip="${ui.done ? "Hide" : "Show"} completed tasks (${keyFor("activity", "toggle-done")})">Done <span class="code-count">${holding ? "" : m.doneCount}</span></button></div>${filterField("data-activity-filter", "Filter activity", ui.query)}${ranges}<span class="code-muted activity-status">${loading.length ? `Loading ${loading.join(", ")}…` : ui.day ? `${new Date(`${ui.day}T12:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })} · <button type="button" class="activity-clear-day" data-activity-day-clear>clear day</button>` : ""}</span></div>`;
+}
+
+function dayRows(lanes) {
+  // Each lane's line runs between its task's newest and oldest rows on screen.
+  const spans = lanes.map((lane, slot) => [slot, { id: lane.id, color: lane.color, first: ui.visible.findIndex((row) => row.task === lane.id), last: ui.visible.findLastIndex((row) => row.task === lane.id) }]);
+  const colors = new Map(lanes.map((lane) => [lane.id, lane.color]));
   const days = new Map();
   ui.visible.forEach((row, index) => { const label = dayLabel(row.at); if (!days.has(label)) days.set(label, []); days.get(label).push([row, index]); });
-  const head = `<thead><tr><th>When</th><th></th><th>Task</th><th></th><th>What happened</th><th>State</th></tr></thead>`;
-  const groups = [...days].map(([label, items]) => {
+  return [...days].map(([label, items]) => {
     const firstIndex = items[0][1];
     // Lines carry on through the day header to the rows below it.
     const through = spans.filter(([, lane]) => lane.first >= 0 && lane.first < firstIndex && lane.last >= firstIndex).map(([slot, lane]) => `<b class="activity-lane" style="left:${laneX(slot)}px;--lane:${lane.color}"></b>`).join("");
@@ -357,16 +323,48 @@ function render() {
     const real = items.filter(([row]) => row.type !== "fold").length;
     return `<tbody><tr class="code-group-row activity-day-row"><th colspan="6"><span class="activity-day-lanes">${through}</span>${escapeHtml(label)} <span>${real}</span>${folded ? ` <em>· ${plural(folded, "working file")} folded</em>` : ""}</th></tr>${items.map(([row, index]) => rowHtml(row, index, spans, colors)).join("")}</tbody>`;
   }).join("");
-  const typeName = ui.type === "all" ? "activity" : SOURCES[ui.type].toLowerCase();
-  const taskName = ui.task ? `${ui.task} ${m.byTask.get(ui.task)?.doc?.task.title || ""}`.trim() : "";
-  const empty = holding || (loading.length && !ui.extras) ? "Loading…"
-    : ui.task || ui.type !== "all" ? `No ${typeName}${taskName ? ` on ${escapeHtml(taskName)}` : ""} ${ui.day ? "that day" : RANGES[ui.range] === "Today" ? "today" : `in ${RANGES[ui.range]}`}.${ui.type !== "all" ? ` <button type="button" class="activity-clear-day" data-activity-type="all">Show all types</button>` : ""}${ui.task ? `${ui.type !== "all" ? " · " : " "}<button type="button" class="activity-clear-day" data-activity-task-clear>Clear the task</button>` : ""}`
-    : `Nothing ${ui.day ? "that day" : RANGES[ui.range] === "Today" ? "today" : `in ${RANGES[ui.range]}`}${ui.query ? " matches the filter" : ""}.${ui.day || ui.range !== "month" ? ` <button type="button" class="activity-clear-day" data-activity-range="${ui.range === "day" && !ui.day ? "week" : "month"}">Show ${ui.range === "day" && !ui.day ? "7" : "30"} days</button>` : ""}`;
-  const emptyHead = `<tbody><tr class="code-group-row activity-day-row"><th colspan="6">${ui.day ? escapeHtml(dayLabel(dayStart(ui.day) + DAY / 2)) : RANGES[ui.range] === "Today" ? "Today" : RANGES[ui.range]} <span>${holding ? "" : 0}</span></th></tr><tr><td colspan="6" class="activity-empty">${empty}</td></tr></tbody>`;
-  const table = `<table class="code-table activity-table">${head}${ui.visible.length && !holding ? groups : emptyHead}</table>${!holding && shown.length > ui.visible.length ? `<p class="code-muted activity-more">Showing the newest ${ui.visible.length} of ${shown.length} · <button type="button" class="activity-clear-day" data-activity-more>Show ${Math.min(PAGE, shown.length - ui.visible.length)} more</button>${shown.length - ui.visible.length > PAGE ? ` · <button type="button" class="activity-clear-day" data-activity-more="all">Show all ${shown.length}</button>` : ""}</p>` : ""}`;
-  const scroll = ui.host.querySelector(".activity-inspector")?.scrollTop || 0;
-  const hadInspector = ui.host.querySelector(".activity-inspector");
-  if (!hadInspector) ui.host.innerHTML = `<section class="activity-surface"><div data-region="toolbar"></div><div class="activity-split"><div class="activity-list code-list" data-region="list"></div><aside class="activity-inspector code-detail" aria-live="polite"></aside></div></section>`;
+}
+
+function emptyMessage(m) {
+  const range = ui.day ? "that day" : ui.range === "day" ? "today" : `in ${RANGES[ui.range]}`;
+  if (!ui.task && ui.type === "all") {
+    const message = `Nothing ${range}${ui.query ? " matches the filter" : ""}.`;
+    if (!ui.day && ui.range === "month") return message;
+    const week = !ui.day && ui.range === "day";
+    return `${message} <button type="button" class="activity-clear-day" data-activity-range="${week ? "week" : "month"}">Show ${week ? "7" : "30"} days</button>`;
+  }
+  const type = ui.type === "all" ? "activity" : SOURCES[ui.type].toLowerCase();
+  const task = ui.task ? `${ui.task} ${m.byTask.get(ui.task)?.doc?.task.title || ""}`.trim() : "";
+  const actions = [];
+  if (ui.type !== "all") actions.push('<button type="button" class="activity-clear-day" data-activity-type="all">Show all types</button>');
+  if (ui.task) actions.push('<button type="button" class="activity-clear-day" data-activity-task-clear>Clear the task</button>');
+  return `No ${type}${task ? ` on ${escapeHtml(task)}` : ""} ${range}. ${actions.join(" · ")}`;
+}
+
+function activityTable(m, loading, holding) {
+  const { shown, lanes } = m;
+  // The newest PAGE rows first, more on request. A selected row further down (from the URL, or arrowing past the end)
+  // widens the window to reach it.
+  const at = ui.sel ? shown.findIndex((row) => row.id === ui.sel) : -1;
+  ui.limit = Math.max(ui.limit || PAGE, at >= 0 ? Math.ceil((at + 1) / PAGE) * PAGE : 0);
+  ui.visible = shown.slice(0, ui.limit);
+  const head = `<thead><tr><th>When</th><th></th><th>Task</th><th></th><th>What happened</th><th>State</th></tr></thead>`;
+  let rows;
+  if (ui.visible.length && !holding) {
+    rows = dayRows(lanes);
+  } else {
+    const empty = holding || (loading.length && !ui.extras) ? "Loading…" : emptyMessage(m);
+    const label = ui.day ? escapeHtml(dayLabel(dayStart(ui.day) + DAY / 2)) : RANGES[ui.range];
+    rows = `<tbody><tr class="code-group-row activity-day-row"><th colspan="6">${label} <span>${holding ? "" : 0}</span></th></tr><tr><td colspan="6" class="activity-empty">${empty}</td></tr></tbody>`;
+  }
+  const table = `<table class="code-table activity-table">${head}${rows}</table>`;
+  const remaining = shown.length - ui.visible.length;
+  if (holding || remaining <= 0) return table;
+  const all = remaining > PAGE ? ` · <button type="button" class="activity-clear-day" data-activity-more="all">Show all ${shown.length}</button>` : "";
+  return `${table}<p class="code-muted activity-more">Showing the newest ${ui.visible.length} of ${shown.length} · <button type="button" class="activity-clear-day" data-activity-more>Show ${Math.min(PAGE, remaining)} more</button>${all}</p>`;
+}
+
+function paintToolbar(toolbar) {
   const pickScroll = ui.host.querySelector(".activity-pick-list")?.scrollTop || 0;
   updateToolbar(ui.host, () => { ui.host.querySelector('[data-region="toolbar"]').outerHTML = toolbar; });
   const list = ui.host.querySelector(".activity-pick-list");
@@ -374,8 +372,26 @@ function render() {
   // The picker opens under the Task button and shifts left only as far as it must to stay on screen.
   const picker = ui.host.querySelector(".activity-picker");
   if (picker) { const over = picker.getBoundingClientRect().right - (document.documentElement.clientWidth - 16); if (over > 0) picker.style.left = `${-over}px`; }
-  ui.host.querySelector('[data-region="list"]').innerHTML = table;
   ui.host.style.setProperty("--code-bar-h", `${ui.host.querySelector(".activity-toolbar").offsetHeight}px`);
+}
+
+function loadingSources() {
+  return [!ui.extras && "files", !ui.changes && "edits", !ui.diagrams && "diagrams", !ui.threads && "chats", !ui.issues && issuesOn() && "issues", !ui.prs && "PRs", !ui.slack && config().slack.codex?.length && "Slack"].filter(Boolean);
+}
+
+function render() {
+  // The host is the shared page container: a fetch that lands after you leave Activity must not paint over the next page.
+  if (!ui.host?.isConnected || !ui.host.classList.contains("activity-page")) return;
+  const m = ui.model = model();
+  const loading = loadingSources();
+  // The first paint waits for every source (3 s at most), so rows don't land in the middle of a list you are reading.
+  const holding = loading.length > 0 && Date.now() < ui.holdUntil;
+  const table = activityTable(m, loading, holding);
+  const scroll = ui.host.querySelector(".activity-inspector")?.scrollTop || 0;
+  const hadInspector = ui.host.querySelector(".activity-inspector");
+  if (!hadInspector) ui.host.innerHTML = `<section class="activity-surface"><div data-region="toolbar"></div><div class="activity-split"><div class="activity-list code-list" data-region="list"></div><aside class="activity-inspector code-detail" aria-live="polite"></aside></div></section>`;
+  paintToolbar(activityToolbar(m, loading, holding));
+  ui.host.querySelector('[data-region="list"]').innerHTML = table;
   ui.host.dataset.activityState = loading.length ? "loading" : "ready";
   if (holding) { ui.inspected = null; ui.host.querySelector(".activity-inspector").innerHTML = ""; return; }
   if (ui.picker && ui.pickerFresh) { ui.pickerFresh = false; ui.host.querySelector("[data-activity-pick-filter]")?.focus(); }
@@ -438,6 +454,12 @@ function loadPanel(row, again) {
 }
 
 // A task as a work stream: what it is, what you asked for, its updates, and the documents worth reading.
+function updatesInRange(id) {
+  const [start] = window_();
+  const firstDay = dayStart(localDay(start));
+  return (ui.extras?.updates?.[id] || []).filter(update => dayStart(update.date) >= firstDay);
+}
+
 function taskPanel(id, m, from = null) {
   const doc = m.all.find((row) => row.task === id)?.taskDoc;
   const entry = m.byTask.get(id);
@@ -446,8 +468,7 @@ function taskPanel(id, m, from = null) {
   const asked = rows.filter((row) => row.type === "asked");
   const reading = rows.filter((row) => row.type === "docs" || row.type === "diagrams");
   const working = rows.filter((row) => row.type === "fold").reduce((sum, row) => sum + row.files, 0);
-  const [start] = window_();
-  const updates = (ui.extras?.updates?.[id] || []).filter((update) => dayStart(update.date) >= dayStart(localDay(start)));
+  const updates = updatesInRange(id);
   const rangeWord = ui.day ? "that day" : ui.range === "day" ? "today" : `in ${RANGES[ui.range]}`;
   const item = (row, iconHtml, extra = "") => `<button type="button" class="activity-stream-item${row.id === ui.sel ? " is-on" : ""}" data-activity-select="${escapeHtml(row.id)}" data-activity-peek="${escapeHtml(row.id)}">${iconHtml}<span class="activity-stream-text">${escapeHtml(row.title)}</span>${extra}<span class="activity-stream-ago">${ago(row.at)}</span></button>`;
   const more = (list, limit) => list.length > limit ? `<p class="code-muted activity-stream-more">+${list.length - limit} more</p>` : "";
@@ -611,7 +632,7 @@ export function renderActivityPage(container, documents, { openDocument, openDia
 
 // Working files, save counts and updates reach back to the start of the range: 30 days at most.
 function loadExtras() {
-  const since = ui.day ? dayStart(ui.day) : ui.range === "day" ? dayStart(localDay(Date.now())) : Date.now() - (ui.range === "week" ? 7 : 30) * DAY;
+  const [since] = window_();
   const need = Math.floor(since / 60_000) * 60_000;
   if (ui.extras && ui.extrasSince <= need && ui.extrasLoaded > Date.now() - 50_000) return;
   fetch(`/api/activity?since=${need}`).then((response) => response.json()).then((body) => { ui.extras = body; ui.extrasSince = need; ui.extrasLoaded = Date.now(); render(); }).catch(() => {});
@@ -695,8 +716,7 @@ function taskPeek(row) {
   const doc = row.taskDoc || ui.model?.all.find((candidate) => candidate.task === row.task)?.taskDoc;
   const task = doc?.task;
   const rows = entry?.rows || [];
-  const [start] = window_();
-  const updates = (ui.extras?.updates?.[row.task] || []).filter((update) => dayStart(update.date) >= dayStart(localDay(start)));
+  const updates = updatesInRange(row.task);
   const asked = rows.filter((candidate) => candidate.type === "asked");
   const reading = rows.filter((candidate) => candidate.type === "docs" || candidate.type === "diagrams");
   const head = peekMeta(row, [peekTask(row), row.type === "fold" ? "Agent working files" : "Task", entry ? `touched ${since(entry.last)}` : ""], task?.status ? stateHtml(task.status, TASK_TONES[task.status] || "quiet") : "");
