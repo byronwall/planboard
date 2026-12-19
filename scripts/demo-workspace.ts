@@ -50,7 +50,7 @@ export async function makeDemoWorkspace({ now }: { now?: number } = {}) {
 
   await writeFile(join(workspace, "config/code-repos.json"), JSON.stringify({ repos: [atlas] }));
   const config = JSON.parse(await readFile(join(workspace, "config/viewer.json"), "utf8"));
-  config.issues.command = ["node", join(repo, "fixtures/jira/fake-acli.ts")];
+  config.issues.command = [process.execPath, "--experimental-strip-types", join(repo, "fixtures/jira/fake-acli.ts")];
   config.diagrams = { command: ["npx", "-y", "draftably@0.17.0"] };
   await writeFile(join(workspace, "config/viewer.json"), JSON.stringify(config, null, 2));
 

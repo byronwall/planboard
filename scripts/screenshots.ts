@@ -23,7 +23,7 @@ const workspace = await mkdtemp(join(tmpdir(), "plan-viewer-shots-"));
 await cp(join(repo, "examples/workspace"), workspace, { recursive: true });
 await writeFile(join(workspace, "config/code-repos.json"), JSON.stringify({ repos: [repo] }));
 const config = JSON.parse(await readFile(join(workspace, "config/viewer.json"), "utf8"));
-config.issues.command = ["node", join(repo, "fixtures/jira/fake-acli.ts")];
+config.issues.command = [process.execPath, "--experimental-strip-types", join(repo, "fixtures/jira/fake-acli.ts")];
 await writeFile(join(workspace, "config/viewer.json"), JSON.stringify(config, null, 2));
 
 const server = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", join(repo, "server.ts")], { env: { ...process.env, CLAUDE_CONFIG_DIR: join(repo, "examples/agent-logs/claude"), CODEX_HOME: join(repo, "examples/agent-logs/codex"), PLANNING_ROOT: workspace, PLAN_VIEWER_PORT: String(port) }, stdio: ["ignore", "pipe", "inherit"] });
