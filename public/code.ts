@@ -494,7 +494,7 @@ function nextStep(pr: PullRequest): [string, string] {
   if (backToMe(pr) && !pr.draft) return ["mine", "Your review again"];
   if (pr.reviewDecision === "CHANGES_REQUESTED") return ["fix", "Address requested changes"];
   if (pr.draft) return ["draft", "Draft: mark ready"];
-  if (pr.reviewDecision === "APPROVED") return parent ? ["wait", `Approved; lands after #${parent.number}`] : ["merge", "Approved: merge"];
+  if (pr.reviewDecision === "APPROVED") return parent ? ["blocked", `Approved; lands after #${parent.number}`] : ["merge", "Approved: merge"];
   if (pr.requestedOfMe) return ["mine", myRequest(pr) === "needed" ? `Your approval: ${otherApprovers(pr).map(personName).join(", ")} approved, needs another` : "Your review"];
   const people = humanReviewers(pr);
   if (people.length) return ["wait", `Waiting on ${people.map(personName).join(", ")}`];
@@ -545,7 +545,7 @@ const sizeBar = (pr: PullRequest) => {
 const actorOf = (pr: PullRequest, column: string) => {
   const [tone] = nextStep(pr);
   if (tone === "mine") return myLogin();
-  if (tone !== "wait" || pr.reviewDecision === "APPROVED") return pr.author;
+  if (tone !== "wait") return pr.author;
   const reviewers = humanReviewers(pr);
   return reviewers.includes(column) ? column : reviewers[0] || pr.author;
 };
@@ -586,6 +586,7 @@ const chainHtml = (stack: PullRequest[], column: string) => stack.length > 1
 // One section's header: its move, count and the button that drafts the move for every PR in it.
 const moveHead = (move: string, stacks: PullRequest[][], column: string) => {
   const count = stacks.reduce((sum, stack) => sum + stack.length, 0);
+  if (move === "blocked") return `<h4><span class="code-lane-label">Waiting on base PR</span><span class="code-lane-count">${count}</span></h4>`;
   const label = move === "review" ? (column === reviewColumn() ? "Your review" : "Their review") : MOVES[move].label;
   return `<h4>${glyph(MOVES[move].glyph, "code-icon")}<span class="code-lane-label">${label}</span><span class="code-lane-count">${count}</span><button type="button" class="code-lane-move" data-board-move="${move}" data-board-column="${escapeHtml(column)}">${escapeHtml(moveVerb(move, column))}</button></h4>`;
 };
@@ -602,7 +603,7 @@ function boardGroups(prs: PullRequest[]) {
     const stack = stackOf(pr, dashboard().prs).filter((item) => visible.has(item));
     stack.forEach((item) => seen.add(item));
     const [login, move] = placeOf(stack);
-    moves[move] += stack.length;
+    moves[move] = (moves[move] ?? 0) + stack.length;
     if (ui.boardMove !== "all" && ui.boardMove !== move) continue;
     if (ui.stackedOnly && stack.length < 2) continue;
     let column = columns.get(login);
@@ -643,7 +644,7 @@ function stacksBody(prs: PullRequest[]) {
   // You first, then whoever has the most to move, then drafts.
   const rank = (column: BoardColumn) => column.login === reviewColumn() ? 0 : column.login.startsWith("draft:") ? 2 : 1;
   const order = [...columns.values()].sort((a, b) => rank(a) - rank(b) || b.count - a.count || personName(a.login).localeCompare(personName(b.login)));
-  const moveOrder = Object.keys(MOVES);
+  const moveOrder = [...Object.keys(MOVES), "blocked"];
   const board = order.map((column) => {
     const draftOf = column.login.startsWith("draft:") && column.login.slice(6);
     const who = draftOf || column.login;

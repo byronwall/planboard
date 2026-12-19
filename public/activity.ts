@@ -16,7 +16,7 @@ import { openSession } from "./session.ts";
 import { avatar, icon, iconButton, sideFacts, sideHead, sideStatus, when } from "./list-ui.ts";
 import { copied, fadeIn, hideTip, showTip } from "./feedback.ts";
 import { ciBadge, commitOpen, diffSize, inspectorTrail, loadPrIndex, openPrOverlay, prBodyHtml, prefetchPr, reviewTag } from "./code.ts";
-import { formatDateTime, ago } from "./dates.ts";
+import { formatDateTime, ago, groupByDay } from "./dates.ts";
 import { chatThreadItem, diagramItem, docItem, issueItem, prItem, slackItem } from "./chat-item.ts";
 import { keyFor, pageAction } from "./shortcuts.ts";
 import { whenNotSelecting } from "./selection-hold.ts";
@@ -361,7 +361,7 @@ function dayRows(lanes: Model["lanes"]) {
   // Each lane's line runs between its task's newest and oldest rows on screen.
   const spans = lanes.map<Span>((lane, slot) => [slot, { id: lane.id, color: lane.color, first: ui.visible.findIndex((row) => row.task === lane.id), last: ui.visible.findLastIndex((row) => row.task === lane.id) }]);
   const colors = new Map(lanes.map((lane) => [lane.id, lane.color]));
-  const days = Map.groupBy(ui.visible.entries(), ([, row]) => dayLabel(row.at));
+  const days = groupByDay(ui.visible.entries(), ([, row]) => dayLabel(row.at));
   return [...days].map(([label, items]) => {
     const firstIndex = items[0][0];
     // Lines carry on through the day header to the rows below it.

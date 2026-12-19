@@ -61,3 +61,14 @@ export function heat(time: string | number | Date) {
   const age = Date.now() - new Date(time).getTime();
   return age < 2 * HOUR_MS ? "hot" : age < DAY_MS ? "warm" : age < 7 * DAY_MS ? "week" : "cold";
 }
+
+export function groupByDay<T>(rows: Iterable<T>, dayLabel: (row: T) => string) {
+  const days = new Map<string, T[]>();
+  for (const row of rows) {
+    const label = dayLabel(row);
+    const day = days.get(label);
+    if (day) day.push(row);
+    else days.set(label, [row]);
+  }
+  return days;
+}

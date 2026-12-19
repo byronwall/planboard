@@ -4,7 +4,7 @@ import { brandMark, glyph } from "./icons.js";
 import { agentName as appName, escapeRegExp } from "./config.ts";
 import { avatar, icon, iconButton, sideFacts, sideHead, sideStatus, when } from "./list-ui.ts";
 import { planning } from "./planning.ts";
-import { ago, heat, DAY_MS as DAY } from "./dates.ts";
+import { ago, heat, groupByDay, DAY_MS as DAY } from "./dates.ts";
 import { planningSection, ciBadge, mentionPatterns } from "./code.ts";
 import {
   type IssueIndex, type IssuePr, type IssueRow, issueIndex, MIGRATION, SCOPES, activityRows, aliasesFor, byKey, byUpdated,
@@ -254,7 +254,7 @@ function activityBody() {
   const rows = activityRows();
   if (!rows.length) return emptyState("activity");
   const shown = rows.slice(0, 400); // ponytail: a flat cap; page by day if the feed gets long
-  const days = Map.groupBy(shown, row => dayLabel(row.at));
+  const days = groupByDay(shown, row => dayLabel(row.at));
   const issues = byKey();
   const sections = [...days].map(([label, items]) => `<tbody><tr class="code-group-row"><th colspan="4">${escapeHtml(label)} <span>${items.length}</span></th></tr>${items.map((row) => {
     const issue = issues.get(row.key);
