@@ -88,6 +88,23 @@ async function save(options, comment) {
   options.notify(`Saved a note for Up next: ${note}`);
 }
 
+function startSaving(options, kind: string, textarea: HTMLTextAreaElement) {
+  if (options.anchor.closest(".nv-page")) {
+    pop.setAttribute("aria-busy", "true");
+    pop.querySelector(".note-pop-save").textContent = options.reply ? "Queuing…" : kind === "send" ? "Opening…" : "Saving…";
+  }
+  textarea.readOnly = true;
+  for (const control of pop.querySelectorAll("footer button")) control.disabled = true;
+}
+
+function restoreEditor(options, textarea: HTMLTextAreaElement) {
+  pop.removeAttribute("aria-busy");
+  pop.querySelector(".note-pop-save").textContent = options.reply ? "Send" : options.newWork ? "Save item" : "Save note";
+  textarea.readOnly = false;
+  textarea.focus();
+  for (const control of pop.querySelectorAll("footer button")) control.disabled = false;
+}
+
 async function act(kind, button?: HTMLButtonElement) {
   const options = current, textarea = pop.querySelector("textarea");
   if (!options || textarea.readOnly) return;
@@ -104,22 +121,13 @@ async function act(kind, button?: HTMLButtonElement) {
     } catch (error) { hint(error.message); }
     return;
   }
-  if (options.anchor.closest(".nv-page")) {
-    pop.setAttribute("aria-busy", "true");
-    pop.querySelector(".note-pop-save").textContent = options.reply ? "Queuing…" : kind === "send" ? "Opening…" : "Saving…";
-  }
-  textarea.readOnly = true;
-  for (const control of pop.querySelectorAll("footer button")) control.disabled = true;
+  startSaving(options, kind, textarea);
   try {
     await (kind === "send" ? options.send.run(comment) : save(options, comment));
     if (current === options) closeNotePopover(); // a save that finishes after the popover was reopened leaves it be
   } catch (error) {
     if (current !== options) return;
-    pop.removeAttribute("aria-busy");
-    pop.querySelector(".note-pop-save").textContent = options.reply ? "Send" : options.newWork ? "Save item" : "Save note";
-    textarea.readOnly = false;
-    textarea.focus();
-    for (const control of pop.querySelectorAll("footer button")) control.disabled = false;
+    restoreEditor(options, textarea);
     hint(error.message);
   }
 }

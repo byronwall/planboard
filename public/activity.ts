@@ -678,6 +678,16 @@ const peekMd = (markdown, path, cls = "") => `<div class="markdown peek-md ${cls
 const peekLoading = `<div class="hover-card-skeleton"></div><div class="hover-card-skeleton"></div><div class="hover-card-skeleton"></div>`;
 const peekLabel = (label, extra = "") => `<div class="peek-label">${label}${extra ? ` <span>${extra}</span>` : ""}</div>`;
 
+function changedContent(doc, change, markdown: string, fields: Set<string>) {
+  // What changed, rendered under its own heading; a new or headless document shows its opening instead.
+  const sections = change && change.kind !== "created" ? change.sections.map((section) => [section.title, sectionOf(markdown, section.title)]).filter(([, text]) => text).slice(0, 2) : [];
+  const loose = change && change.kind !== "created" && !sections.length ? change.lines.filter((line) => !fields.has(line.trim())).join("\n").trim() : "";
+  const opening = markdown.replace(/^---\n[\s\S]*?\n---\n/, "").replace(/^\s*# .*\n/, "").trim();
+  return sections.length ? sections.map(([title, text]) => `${peekLabel(escapeHtml(title))}${peekMd(text, doc.path)}`).join("")
+    : loose ? `${peekLabel("Changed lines")}${peekMd(loose, doc.path)}`
+    : opening ? peekMd(opening, doc.path, "is-long") : `<p class="peek-none">Empty document.</p>`;
+}
+
 function docPeek(row) {
   const { doc, change } = row;
   const body = ui.docCache.get(`${doc.path}@${doc.modified}`);
@@ -692,13 +702,7 @@ function docPeek(row) {
   const verb = change ? `${change.kind === "created" ? "Created" : change.source === "agent" ? "Agent edit" : "Edited"} ${since(change.at)}` : `Saved ${since(doc.modified)}`;
   const event = `<div class="peek-event">${verb}${set.length ? `<span class="peek-dot">·</span>${set.join('<span class="peek-dot">·</span>')}` : ""}</div>`;
   if (!body) return `${head}<div class="peek-title">${escapeHtml(row.title)}</div>${context}${event}${peekLoading}`;
-  // What changed, rendered under its own heading; a new or headless document shows its opening instead.
-  const sections = change && change.kind !== "created" ? change.sections.map((section) => [section.title, sectionOf(markdown, section.title)]).filter(([, text]) => text).slice(0, 2) : [];
-  const loose = change && change.kind !== "created" && !sections.length ? change.lines.filter((line) => !fields.has(line.trim())).join("\n").trim() : "";
-  const opening = markdown.replace(/^---\n[\s\S]*?\n---\n/, "").replace(/^\s*# .*\n/, "").trim();
-  const content = sections.length ? sections.map(([title, text]) => `${peekLabel(escapeHtml(title))}${peekMd(text, doc.path)}`).join("")
-    : loose ? `${peekLabel("Changed lines")}${peekMd(loose, doc.path)}`
-    : opening ? peekMd(opening, doc.path, "is-long") : `<p class="peek-none">Empty document.</p>`;
+  const content = changedContent(doc, change, markdown, fields);
   return `${head}<div class="peek-title">${escapeHtml(row.title)}</div>${context}${event}${content}<div class="peek-foot"><code>${escapeHtml(doc.path)}</code></div>`;
 }
 
@@ -836,12 +840,57 @@ function toggleDone() {
   render();
 }
 
+function inspectorClick(event: MouseEvent, target: Element) {
+  if (target.closest("[data-activity-expand], [data-slack-open-row]")) return openFull();
+  const copy = target.closest<HTMLElement>("[data-activity-copy]");
+  if (copy) return navigator.clipboard.writeText(copy.dataset.activityCopy).then(() => copied(copy));
+  if (target.closest("[data-issue-open], [data-issue-copy], [data-issue-skill], [data-issue-pr], [data-issue-wt], a[data-planning-path]")) return handleIssueClick(event);
+}
+
+function applyFilter(data: DOMStringMap) {
+  ui.limit = PAGE;
+  if (data.activityType) ui.type = data.activityType;
+  if (data.activityRange) ui.range = data.activityRange;
+  if (data.activityRange || "activityDayClear" in data) {
+    ui.day = "";
+    loadExtras();
+  }
+  syncUrl();
+  render();
+}
+
+function rowClick(event: MouseEvent, target: Element) {
+  const tr = target.closest<HTMLElement>("[data-activity-id]");
+  if (!tr) return;
+  if (target.closest("[data-activity-open]")) {
+    if (event.metaKey || event.ctrlKey || event.shiftKey) return; // a modified click opens the link in a new tab
+    event.preventDefault();
+  }
+  select(tr.dataset.activityId);
+  if (!ui.host.querySelector(".activity-inspector").offsetWidth) openFull(); // too narrow for the inspector: open it in full
+}
+
+function pickerKey(event: KeyboardEvent, key: string) {
+  const list = ui.pickerList || [];
+  const handled = { arrowdown: () => { ui.pickerAt = Math.min(list.length - 1, ui.pickerAt + 1); render(); }, arrowup: () => { ui.pickerAt = Math.max(0, ui.pickerAt - 1); render(); }, enter: () => list[ui.pickerAt] && setTask(list[ui.pickerAt]), escape: () => togglePicker(false) }[key];
+  if (!handled && /^[1-5]$/.test(key) && !ui.pickerQuery) { const entry = ui.model?.open[Number(key) - 1]; if (entry) { event.preventDefault(); setTask(entry.id); } return; }
+  if (handled) { event.preventDefault(); event.stopPropagation(); handled(); }
+}
+
+function filterKey(event: KeyboardEvent, target: Element) {
+  if (!(target instanceof HTMLInputElement) || !target.matches("[data-activity-filter]")) return;
+  if (event.key === "Escape") { ui.query = ""; target.value = ""; target.blur(); syncUrl(); render(); event.preventDefault(); }
+  if (event.key === "ArrowDown" || event.key === "Enter") { target.blur(); move(event.key === "Enter" ? 0 : 1); event.preventDefault(); }
+}
+
 const live = () => ui.host?.isConnected && ui.host.querySelector(".activity-surface");
 
 document.addEventListener("click", (event) => {
-    if (!(event.target instanceof Element)) return;
-  if (!live()) return;
-  if (ui.picker && !event.target.closest?.(".activity-task-anchor")) { ui.picker = false; render(); if (!ui.host.contains(event.target)) return; }
+  if (!(event.target instanceof Element) || !live()) return;
+  if (ui.picker && !event.target.closest(".activity-task-anchor")) {
+    ui.picker = false;
+    render();
+  }
   if (!ui.host.contains(event.target)) return;
   const pick = event.target.closest<HTMLElement>("[data-activity-pick]");
   if (pick) return setTask(pick.dataset.activityPick);
@@ -850,37 +899,15 @@ document.addEventListener("click", (event) => {
   if (event.target.closest("[data-activity-picker]")) return;
   const pickSelect = event.target.closest<HTMLElement>("[data-activity-select]");
   if (pickSelect) return select(pickSelect.dataset.activitySelect, true);
-  const inspector = event.target.closest<HTMLElement>(".activity-inspector");
-  if (inspector) {
-    if (event.target.closest("[data-activity-expand], [data-slack-open-row]")) return openFull();
-    const copy = event.target.closest<HTMLElement>("[data-activity-copy]");
-    if (copy) return navigator.clipboard.writeText(copy.dataset.activityCopy).then(() => copied(copy));
-    if (event.target.closest("[data-issue-open], [data-issue-copy], [data-issue-skill], [data-issue-pr], [data-issue-wt], a[data-planning-path]")) return handleIssueClick(event);
-    return;
-  }
+  if (event.target.closest(".activity-inspector")) return inspectorClick(event, event.target);
   const more = event.target.closest<HTMLElement>("[data-activity-more]");
   if (more) { ui.limit = more.dataset.activityMore === "all" ? Infinity : ui.limit + PAGE; return render(); }
   if (event.target.closest("[data-activity-done]")) return toggleDone();
   const key = event.target.closest<HTMLElement>("[data-activity-task]");
   if (key) return setTask(key.dataset.activityTask);
   const control = event.target.closest<HTMLElement>("[data-activity-type], [data-activity-range], [data-activity-day-clear]");
-  if (control) {
-    ui.limit = PAGE;
-    const { activityType, activityRange } = control.dataset;
-    if (activityType) ui.type = activityType;
-    if (activityRange) { ui.range = activityRange; ui.day = ""; loadExtras(); }
-    if ("activityDayClear" in control.dataset) { ui.day = ""; loadExtras(); }
-    syncUrl();
-    return render();
-  }
-  const tr = event.target.closest<HTMLElement>("[data-activity-id]");
-  if (!tr) return;
-  if (event.target.closest("[data-activity-open]")) {
-    if (event.metaKey || event.ctrlKey || event.shiftKey) return; // a modified click opens the link in a new tab
-    event.preventDefault();
-  }
-  select(tr.dataset.activityId);
-  if (!ui.host.querySelector(".activity-inspector").offsetWidth) openFull(); // too narrow for the inspector: open it in full
+  if (control) return applyFilter(control.dataset);
+  rowClick(event, event.target);
 });
 document.addEventListener("dblclick", (event) => {
     if (!(event.target instanceof Element)) return;
@@ -910,19 +937,8 @@ window.addEventListener("keydown", (event) => {
   const key = event.key.toLowerCase();
   if (toolbarKey(event)) return;
   // The picker: arrows walk it, Enter picks, Esc closes; every other key types into its filter.
-  if (ui.picker) {
-    const list = ui.pickerList || [];
-    const handled = { arrowdown: () => { ui.pickerAt = Math.min(list.length - 1, ui.pickerAt + 1); render(); }, arrowup: () => { ui.pickerAt = Math.max(0, ui.pickerAt - 1); render(); }, enter: () => list[ui.pickerAt] && setTask(list[ui.pickerAt]), escape: () => togglePicker(false) }[key];
-    if (!handled && /^[1-5]$/.test(key) && !ui.pickerQuery) { const entry = ui.model?.open[Number(key) - 1]; if (entry) { event.preventDefault(); setTask(entry.id); } return; }
-    if (handled) { event.preventDefault(); event.stopPropagation(); handled(); }
-    return;
-  }
-  if (event.target.closest?.("input, textarea, select, [contenteditable]")) {
-    if (!(event.target instanceof HTMLInputElement) || !event.target.matches("[data-activity-filter]")) return;
-    if (event.key === "Escape") { ui.query = ""; event.target.value = ""; event.target.blur(); syncUrl(); render(); event.preventDefault(); }
-    if (event.key === "ArrowDown" || event.key === "Enter") { event.target.blur(); move(event.key === "Enter" ? 0 : 1); event.preventDefault(); }
-    return;
-  }
+  if (ui.picker) return pickerKey(event, key);
+  if (event.target.closest("input, textarea, select, [contenteditable]")) return filterKey(event, event.target);
   const row = selectedRow();
   const actions = {
     next: () => move(1), previous: () => move(-1),

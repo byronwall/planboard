@@ -1,3 +1,4 @@
+import { rowIndex } from "./row-navigation.ts";
 import { reconcileParts, enhanceTaskReferences, type Part, type DrawnPart } from "./document-parts.ts";
 import { composerTemplate, COMPOSER_HINT } from "./composer-template.ts";
 import { cleanChatTitle, stripCardHtml } from "./task-strip-card.ts";
@@ -992,11 +993,11 @@ document.addEventListener("keydown", (event) => {
   // J/K and the arrows walk the rows; Enter or O opens the selected task.
   const key = event.key.toLowerCase();
   const rows = [...elements.chunks.querySelectorAll<HTMLTableRowElement>("tr[data-select-task]")];
-  if (["j", "k", "arrowdown", "arrowup"].includes(key) && rows.length) {
+  const at = rows.findIndex((row) => row.dataset.selectTask === selectedTaskPath);
+  const next = rows[rowIndex(key, at, rows.length)];
+  if (next) {
     event.preventDefault();
     event.stopPropagation();
-    const at = rows.findIndex((row) => row.dataset.selectTask === selectedTaskPath);
-    const next = rows[at < 0 ? 0 : Math.max(0, Math.min(rows.length - 1, at + (key === "j" || key === "arrowdown" ? 1 : -1)))];
     selectedTaskPath = next.dataset.selectTask;
     updateTasksUrl("replace");
     for (const row of rows) row.setAttribute("aria-selected", String(row === next));

@@ -1,3 +1,4 @@
+import { rowIndex } from "./row-navigation.ts";
 import type { slackIndex } from "../server.ts";
 import { filterField, listToolbar, segments, toolbarKey, updateToolbar } from "./toolbar.ts";
 import { escapeHtml, renderMarkdown, SERVICE_ICONS } from "./markdown.ts";
@@ -185,22 +186,17 @@ function star(node: HTMLTableRowElement) {
   render();
 }
 
-function handleKey(event: KeyboardEvent) {
-  if (!(event.target instanceof HTMLElement)) return;
-  if (!host?.querySelector(".slack-surface") || !host.isConnected || document.querySelector("dialog[open]") || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
-  if (toolbarKey(event)) return;
-  const key = event.key.toLowerCase();
-  if (event.target.closest?.("input, textarea")) {
-    if (key === "escape" && event.target.matches("[data-slack-filter]")) { event.preventDefault(); if (ui.filter) { ui.filter = ""; render(); } else event.target.blur(); }
-    else if (key === "enter" && event.target.matches("[data-slack-filter]")) { event.preventDefault(); event.target.blur(); select(rows()[0]?.dataset.slackRow || "", true); }
-    return;
-  }
+function filterKey(event: KeyboardEvent, target: HTMLElement, key: string) {
+  if (key === "escape" && target.matches("[data-slack-filter]")) { event.preventDefault(); if (ui.filter) { ui.filter = ""; render(); } else target.blur(); }
+  else if (key === "enter" && target.matches("[data-slack-filter]")) { event.preventDefault(); target.blur(); select(rows()[0]?.dataset.slackRow || "", true); }
+}
+
+function threadListKey(event: KeyboardEvent, key: string) {
   const list = rows();
   const at = list.findIndex((node) => node.dataset.slackRow === ui.sel);
-  const step = { j: 1, arrowdown: 1, k: -1, arrowup: -1 }[key];
-  if (step && list.length) select(list[Math.max(0, Math.min(list.length - 1, at < 0 ? 0 : at + step))].dataset.slackRow, true);
-  else if (key === "enter" && at >= 0) open(list[at]);
-  else if (key === "o" && at >= 0) open(list[at]);
+  const next = rowIndex(key, at, list.length);
+  if (next >= 0) select(list[next].dataset.slackRow, true);
+  else if ((key === "enter" || key === "o") && at >= 0) open(list[at]);
   else if (key === "s" && at >= 0) star(list[at]);
   else if (key === "f" || key === "/") host.querySelector<HTMLInputElement>("[data-slack-filter]")?.focus();
   else if (key === "g") { ui.group = ui.group === "channel" ? "recent" : "channel"; syncUrl(); render({ animate: true }); }
@@ -209,6 +205,15 @@ function handleKey(event: KeyboardEvent) {
   else return;
   event.preventDefault();
   event.stopPropagation();
+}
+
+function handleKey(event: KeyboardEvent) {
+  if (!(event.target instanceof HTMLElement)) return;
+  if (!host?.querySelector(".slack-surface") || !host.isConnected || document.querySelector("dialog[open]") || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
+  if (toolbarKey(event)) return;
+  const key = event.key.toLowerCase();
+  if (event.target.closest("input, textarea")) return filterKey(event, event.target, key);
+  threadListKey(event, key);
 }
 
 export function renderSlackPage(container: HTMLElement, nextHelpers: Helpers) {

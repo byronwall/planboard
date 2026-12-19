@@ -144,7 +144,20 @@ async function post(action, body) {
   return data;
 }
 
-// One delegated listener for every panel under `root`. `notice(message, error)` reports; `refresh()` redraws.
+function outcome(action: string, result) {
+  const { status, result: receipt, error } = result.draft.fields;
+  const failed = Boolean(result.changed || (action === "approve" && status !== "sent"));
+  const message = {
+    ready: "Ready for approval. Nothing sent.",
+    approve: result.changed ? "The draft changed. Read it again before approving."
+      : failed ? error || "It didn't send." : receipt === "dry-run" ? "Sent as a dry run. Nothing left the machine." : "Sent.",
+    drop: "Dropped.",
+    "mark-sent": "Marked sent.",
+    "send-back": result.started ? "Sent back. An agent is revising it." : "Sent back. No revision run started (dry run or no outbound.revise).",
+  }[action];
+  return { status, failed, message };
+}
+
 // A redraw can replace the form during a failed request. Never put feedback on a different draft revision.
 function restoreInput(root: Element, panels: NodeListOf<HTMLElement>, original: HTMLElement, form: HTMLFormElement, field: HTMLInputElement | HTMLTextAreaElement) {
   if (original.isConnected) return field.focus();
@@ -155,6 +168,7 @@ function restoreInput(root: Element, panels: NodeListOf<HTMLElement>, original: 
   retry.querySelector<HTMLInputElement | HTMLTextAreaElement>("input, textarea").value = field.value;
 }
 
+// One delegated listener for every panel under `root`. `notice(message, error)` reports; `refresh()` redraws.
 export function bindOutbound(root, { notice, refresh, bodyOf }) {
   async function submit(panel, action, fields, form = undefined) {
     const path = panel.dataset.outboundPath;
@@ -185,16 +199,7 @@ export function bindOutbound(root, { notice, refresh, bodyOf }) {
       pending.delete(path);
     }
 
-    const { status, result: receipt, error } = result.draft.fields;
-    const failed = Boolean(result.changed || (action === "approve" && status !== "sent"));
-    const message = {
-      ready: "Ready for approval. Nothing sent.",
-      approve: result.changed ? "The draft changed. Read it again before approving."
-        : failed ? error || "It didn't send." : receipt === "dry-run" ? "Sent as a dry run. Nothing left the machine." : "Sent.",
-      drop: "Dropped.",
-      "mark-sent": "Marked sent.",
-      "send-back": result.started ? "Sent back. An agent is revising it." : "Sent back. No revision run started (dry run or no outbound.revise).",
-    }[action];
+    const { status, failed, message } = outcome(action, result);
     // The write finished. Keep stale controls out of reach while the list reloads.
     for (const view of panels()) {
       view.setAttribute("aria-busy", "false");

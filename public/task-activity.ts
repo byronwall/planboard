@@ -77,14 +77,7 @@ const kindOf = (path, id) => { const rel = path.slice(`tasks/${id}/`.length); re
 export const isChatRequest = (thread) => thread.source === "Desktop" && thread.kind !== "subagent" && thread.kind !== "automation";
 const timeOf = (value) => typeof value === "number" ? value : new Date(value || 0).getTime() || 0;
 
-// Map of task ID → [{ at, kind }] oldest first, for every event in [start, end]. `taskOf` names the task a chat title
-// belongs to (the Activity page also matches PR and issue keys); by default, a TASK-NNNN in the title.
-export function taskEvents({ extras, threads = [], taskOf = (title) => title.match(/TASK-\d{4}/)?.[0] || "" }, span) {
-  const [start, end] = span;
-  const out = new Map();
-  const axis = axisOf(span);
-  // Each event says what it was (a save of a file, a chat) for the strip's hover card.
-  const add = (id, at, kind, what, label, ref = "") => { if (!id || !(at >= start && at <= end) || axis.at(at) === null) return; if (!out.has(id)) out.set(id, []); out.get(id).push({ at, kind, what, label, ref }); };
+function addFileEvents(extras, add) {
   const saves: Record<string, number[]> = extras?.saves || {};
   const seen = new Set();
   for (const file of extras?.files || []) {
@@ -101,6 +94,17 @@ export function taskEvents({ extras, threads = [], taskOf = (title) => title.mat
     const id = !seen.has(path) && taskOfPath(path);
     if (id) for (const at of commits) add(id, at, kindOf(path, id), "save", path);
   }
+}
+
+// Map of task ID → [{ at, kind }] oldest first, for every event in [start, end]. `taskOf` names the task a chat title
+// belongs to (the Activity page also matches PR and issue keys); by default, a TASK-NNNN in the title.
+export function taskEvents({ extras, threads = [], taskOf = (title) => title.match(/TASK-\d{4}/)?.[0] || "" }, span) {
+  const [start, end] = span;
+  const out = new Map();
+  const axis = axisOf(span);
+  // Each event says what it was (a save of a file, a chat) for the strip's hover card.
+  const add = (id, at, kind, what, label, ref = "") => { if (!id || !(at >= start && at <= end) || axis.at(at) === null) return; if (!out.has(id)) out.set(id, []); out.get(id).push({ at, kind, what, label, ref }); };
+  addFileEvents(extras, add);
   for (const thread of threads) {
     const id = taskOf(thread.title || "");
     if (!id) continue;
