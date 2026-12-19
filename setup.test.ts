@@ -14,12 +14,19 @@ const deps = (codes: Record<string, number>): Deps => ({
 
 test("a signed-out gh and a missing acli that a Jira tracker needs show as not working", async () => {
   const root = await mkdtemp(join(tmpdir(), "setup-"));
-  const cfg = setConfig({ trackers: [{ prefix: "OPS", service: "jira", url: "https://acme.test/{id}" }] });
+  const cfg = setConfig({
+    trackers: [{ prefix: "OPS", service: "jira", url: "https://acme.test/{id}" }],
+    slack: { people: "acme.test" },
+    diagrams: {},
+  });
   const rows = await probeIntegrations(root, cfg, deps({ gh: 1, acli: 127 }));
   const by = Object.fromEntries(rows.map((row) => [row.id, row]));
   assert.deepEqual([by.github.state, by.github.detail], ["missing", "gh is not signed in"]);
   assert.deepEqual([by.jira.state, by.jira.detail], ["missing", "acli is not installed"]);
   assert.equal(by.linear.state, "unused");
+  assert.equal(by.codex.state, "unused");
+  assert.equal(by.draftably.state, "ok");
+  assert.equal(cfg.slack.people, "acme.test");
   assert.equal(by.agents.state, "missing");
   // The helper never asks the agent to handle the secret itself.
   assert.match(integrationPrompt(root, by.jira), /ask them to run a sign-in or paste a token themselves/);
