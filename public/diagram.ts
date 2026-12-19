@@ -1,6 +1,13 @@
 // The image viewer's diagram mode: a `.draft` drawn inline beside its source, each statement linked to what it draws.
 import { escapeHtml } from "./markdown.ts";
 
+function diagramSize(svg: Element) {
+  const box = svg.getAttribute("viewBox")?.split(/[\s,]+/).map(Number);
+  const width = Number(svg.getAttribute("width")) || box?.[2] || 800;
+  const height = Number(svg.getAttribute("height")) || box?.[3] || 600;
+  return { width, height };
+}
+
 // The server draws the SVG with draftably; it is placed inline (so hover can link it to the source), minus anything
 // that could run. Returns the markup, its intrinsic size, and `fonts`, a promise that settles once its fonts can draw.
 export function inlineSvg(text) {
@@ -30,9 +37,7 @@ export function inlineSvg(text) {
       if (/^on/i.test(name) || (/href$/i.test(name) && /^\s*javascript:/i.test(value))) node.removeAttribute(name);
     }
   }
-  const box = svg.getAttribute("viewBox")?.split(/[\s,]+/).map(Number);
-  const width = Number(svg.getAttribute("width")) || box?.[2] || 800;
-  const height = Number(svg.getAttribute("height")) || box?.[3] || 600;
+  const { width, height } = diagramSize(svg);
   return { html: new XMLSerializer().serializeToString(svg), width, height, fonts };
 }
 

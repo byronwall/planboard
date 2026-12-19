@@ -1,3 +1,4 @@
+import { rowIndex } from "./row-navigation.ts";
 // The Setup page (`?view=setup&tab=…&item=…`): integrations and whether they work, every setting in config/viewer.json,
 // every prompt the viewer sends, and the config files. Each tab is one list in the shared row grid (status rail, name
 // over one line of detail, value, one action) beside an inspector for the selected row, the same toolbar, list and
@@ -444,6 +445,12 @@ function help(button) {
 
 // One set of listeners on document, scoped to the page (and its narrow-screen inspector dialog) by class, so redraws
 // never stack handlers.
+function filterKey(event: KeyboardEvent, filter: HTMLInputElement) {
+  const key = event.key;
+  if (key === "Escape") { event.stopPropagation(); if (filter.value) { filter.value = ""; filter.dispatchEvent(new Event("input", { bubbles: true })); } else filter.blur(); }
+  else if (key === "Enter" || key === "ArrowDown") { event.preventDefault(); filter.blur(); }
+}
+
 function install() {
   if (installed) return;
   installed = true;
@@ -505,19 +512,13 @@ function install() {
     const key = event.key;
     if (event.target instanceof HTMLInputElement && event.target.matches(".setup-page input.setup-input") && key === "Enter") { event.target.blur(); return; }
     const filter = event.target.closest<HTMLInputElement>("[data-setup-filter]");
-    if (filter) {
-      if (key === "Escape") { event.stopPropagation(); if (filter.value) { filter.value = ""; filter.dispatchEvent(new Event("input", { bubbles: true })); } else filter.blur(); }
-      else if (key === "Enter" || key === "ArrowDown") { event.preventDefault(); filter.blur(); }
-      return;
-    }
+    if (filter) return filterKey(event, filter);
     if (document.querySelector("dialog[open]") || event.target.closest?.("input, textarea, select, [contenteditable]")) return;
     if (key === "f" || key === "/") { event.preventDefault(); host.querySelector("[data-setup-filter]")?.select(); return; }
-    const step = { j: 1, k: -1, ArrowDown: 1, ArrowUp: -1 }[key];
-    if (!step) return;
     const ids = visible().map((item) => item.id);
-    if (!ids.length) return;
+    const next = rowIndex(key, ids.indexOf(ui.item), ids.length);
+    if (next < 0) return;
     event.preventDefault();
-    const at = ids.indexOf(ui.item);
-    select(ids[at < 0 ? 0 : Math.min(ids.length - 1, Math.max(0, at + step))], { reveal: true });
+    select(ids[next], { reveal: true });
   });
 }

@@ -2052,11 +2052,15 @@ function diffViews() {
 }
 
 // The PR facts and action rows, shared by the overview's left column and the Code page inspector.
+function prAuthor(pr) {
+  return pr.author ? `<span class="code-side-person">${avatar(pr.author)}${escapeHtml(pr.author)}</span>${pr.createdAt ? `<span class="code-muted" data-tip="Opened ${escapeHtml(new Date(pr.createdAt).toLocaleString())}${pr.updatedAt ? ` · updated ${escapeHtml(new Date(pr.updatedAt).toLocaleString())}` : ""}">${ago(pr.updatedAt || pr.createdAt)} ago</span>` : ""}` : "";
+}
+
 function prFacts(pr, tree, wtPath, overlay = false) {
   const open = pr.url && pr.repo && (!pr.state || pr.state === "OPEN"); // the Code page list holds only open PRs, without a state
   return sideFacts([
     ["Status", prStatus(pr)],
-    ["Author", pr.author ? `<span class="code-side-person">${avatar(pr.author)}${escapeHtml(pr.author)}</span>${pr.createdAt ? `<span class="code-muted" data-tip="Opened ${escapeHtml(new Date(pr.createdAt).toLocaleString())}${pr.updatedAt ? ` · updated ${escapeHtml(new Date(pr.updatedAt).toLocaleString())}` : ""}">${ago(pr.updatedAt || pr.createdAt)} ago</span>` : ""}` : ""],
+    ["Author", prAuthor(pr)],
     ["Branch", pr.branch ? `${branchChip(pr.branch)}${pr.base ? `<span class="code-muted code-side-base" data-tip="Merges into ${escapeHtml(pr.base)}">→ ${escapeHtml(pr.base)}</span>` : ""}` : ""],
     ["Size", pr.additions !== undefined ? `<span class="code-side-size"><span class="code-add">+${pr.additions}</span><span class="code-del">−${pr.deletions}</span></span>${labelDots(pr)}` : ""],
     ["Reviews", prReviewers(pr)],
@@ -2460,6 +2464,12 @@ function clearStaleNotes(button, kind) {
 }
 
 // The PR's notes, or (kind "stack", with the stack bottom first) the stack's notes on its final code.
+function noteActions(pr, workspace: string, stackPrs, drafts: number) {
+  const target = `data-url="${escapeHtml(pr.url || "")}" data-path="${escapeHtml(workspace)}"${stackPrs ? ` data-stack="${stackNumbers(stackPrs).join(",")}"` : ""}`;
+  const what = stackPrs ? "on the PRs that brought in their code" : "as a pending GitHub review";
+  return drafts && pr.url ? iconButton("comment", `Post ${drafts} draft${drafts === 1 ? "" : "s"} ${what}: save a note, or open ${appName()} · ${altKey}-click copies the prompt`, `data-code-skill="${stackPrs ? "stack-" : ""}notes-post" ${target}`) + iconButton("discuss", `Work through the drafts: save a note, or open ${appName()} · ${altKey}-click copies the prompt`, `data-code-skill="${stackPrs ? "stack-" : ""}notes-work" ${target}`) : "";
+}
+
 function notesSection(pr, workspace, stackPrs = null) {
   const kind = stackPrs ? "stack" : "pr";
   const all = stackPrs ? stackNotes() : prNotes();
@@ -2472,9 +2482,7 @@ function notesSection(pr, workspace, stackPrs = null) {
   const bar = stale ? `<div class="code-notes-bar" data-note-kind="${kind}">${segments("Note status", "data-note-filter", filter, { all: `All ${all.length}`, stale: `Stale ${stale}` })}<button type="button" class="code-notes-clear" data-note-clear="${kind}" data-tip="Delete every edited, outdated and file-changed note">Clear ${stale} stale</button></div>` : "";
   const path = stackPrs ? diff.stackNotes?.path : diff.notes?.path;
   const file = path && notes.length ? `<a class="code-icon-button" href="${escapeHtml(documentHref(path, ""))}" data-planning-path="${escapeHtml(path)}" data-tip="Open the notes file" aria-label="Open the notes file">${icon("doc")}</a>` : "";
-  const target = `data-url="${escapeHtml(pr.url || "")}" data-path="${escapeHtml(workspace)}"${stackPrs ? ` data-stack="${stackNumbers(stackPrs).join(",")}"` : ""}`;
-  const what = stackPrs ? "on the PRs that brought in their code" : "as a pending GitHub review";
-  const actions = drafts && pr.url ? iconButton("comment", `Post ${drafts} draft${drafts === 1 ? "" : "s"} ${what}: save a note, or open ${appName()} · ${altKey}-click copies the prompt`, `data-code-skill="${stackPrs ? "stack-" : ""}notes-post" ${target}`) + iconButton("discuss", `Work through the drafts: save a note, or open ${appName()} · ${altKey}-click copies the prompt`, `data-code-skill="${stackPrs ? "stack-" : ""}notes-work" ${target}`) : "";
+  const actions = noteActions(pr, workspace, stackPrs, drafts);
   const meta = all.length ? `${drafts} draft${drafts === 1 ? "" : "s"}${all.length > drafts ? `, ${all.length - drafts} posted` : ""}` : stackPrs ? "on the final code · in Stack, press <kbd>C</kbd>" : "select code, press <kbd>C</kbd>";
   const title = stackPrs ? `<span data-tip="${escapeHtml(`Notes on the whole stack's final code, #${stackPrs[0].number}–#${stackPrs[stackPrs.length - 1].number} against ${stackPrs[0].base}, kept apart from any one PR`)}">Stack notes</span>` : "Notes";
   return `<section>${sideHead(title, meta, `<span class="code-side-tools">${actions}${file}</span>`)}${bar}${list ? `<ol class="code-diff-scopes code-notes-list">${list}</ol>` : ""}</section>`;
@@ -3410,6 +3418,15 @@ async function pollServers() {
   servers.timer = window.setTimeout(pollServers, servers.list.some((run) => run.state === "starting") ? 1000 : 2500);
 }
 
+function updateServerLog(detail: Element, run) {
+  const log = detail.querySelector('[data-s="log"]');
+  const text = run.log.join("\n");
+  if (log.textContent === text) return;
+  const pinned = !log.textContent || log.scrollHeight - log.scrollTop - log.clientHeight < 24; // follow the tail unless scrolled up
+  log.textContent = text;
+  if (pinned) log.scrollTop = log.scrollHeight;
+}
+
 function renderServers() {
   const list = servers.list;
   const live = list?.filter((run) => run.state !== "exited").length || 0;
@@ -3438,12 +3455,7 @@ function renderServers() {
       </dl>
       <pre class="servers-log" data-s="log"></pre>`;
   } else detail.querySelector('[data-s="state"]').textContent = runState(run);
-  const log = detail.querySelector('[data-s="log"]');
-  const text = run.log.join("\n");
-  if (log.textContent === text) return;
-  const pinned = !log.textContent || log.scrollHeight - log.scrollTop - log.clientHeight < 24; // follow the tail unless scrolled up
-  log.textContent = text;
-  if (pinned) log.scrollTop = log.scrollHeight;
+  updateServerLog(detail, run);
 }
 
 function syncUrl() {

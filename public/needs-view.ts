@@ -7,7 +7,7 @@ import { taskFile } from "./layout.ts";
 import { formatDateTime } from "./dates.ts";
 import { avatar } from "./list-ui.ts";
 import { personName } from "./code.ts";
-import { modelCell } from "./chat-threads.ts";
+import { modelCell } from "./model-cell.ts";
 import { mergeNotes, mergeStatus } from "./needs-merge.ts";
 
 export const g = name => glyph(name, "nvg");

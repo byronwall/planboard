@@ -3,7 +3,7 @@ import type { Session, Tool, Request, Message } from "../agent-session.ts";
 import type { Finding } from "./session-findings.ts";
 import { escapeHtml } from "./markdown.ts";
 import { glyph as drawGlyph } from "./icons.js";
-import { modelInfo } from "./chat-threads.ts";
+import { modelInfo } from "./model-cell.ts";
 
 type Call = Tool & { index: number };
 export type View = {

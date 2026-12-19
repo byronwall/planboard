@@ -78,6 +78,34 @@ export function refreshSlackStars() {
 // `?slack=<permalink>` keeps the overlay open across a refresh, like `?issue=`.
 const syncSlackUrl = (href) => setOverlayParams({ slack: href });
 
+function threadFieldKey(event: KeyboardEvent, field: HTMLInputElement | HTMLTextAreaElement, key: string) {
+  if (field.matches("[data-slack-find]")) {
+    if (key === "enter") { event.preventDefault(); stepMatch(event.shiftKey ? -1 : 1); }
+    else if (key === "escape") { event.preventDefault(); field.value ? (field.value = "", find("")) : field.blur(); }
+    return;
+  }
+  if (key === "enter" && !event.shiftKey) { event.preventDefault(); discuss(); }
+}
+
+function threadShortcut(event: KeyboardEvent, key: string) {
+  if (key === "o") openInSlack();
+  else if (key === "r") load(true);
+  else if (key === "f" || key === "/") dialog.querySelector<HTMLInputElement>("[data-slack-find]")?.focus();
+  else if (key === "d") dialog.querySelector<HTMLTextAreaElement>(".slack-composer textarea")?.focus();
+  else if (key === "l") dialog.querySelector<HTMLElement>("#slack-links").togglePopover();
+  else if (key === "n") jumpToNew();
+  else if ((key === "j" || key === "k") && walk.list.length > 1) step(key === "j" ? 1 : -1);
+  else return;
+  event.preventDefault();
+  event.stopPropagation();
+}
+
+function threadName(thread: SlackThread) {
+  const me = normalName(config().user);
+  const others = thread ? [...new Set(thread.messages.map((message) => message.author))].filter((author) => normalName(author) !== me && !normalName(author).startsWith(`${me} `)) : [];
+  return thread?.channelName || current.channelHint || (current.channel.startsWith("D") ? (others.length ? `DM with ${others.join(", ")}` : "Direct message") : "Slack thread");
+}
+
 function ensureDialog() {
   if (dialog) return;
   dialog = createOverlay("issue-overview slack-overview", { keepOpen: () => !!dialog.querySelector<HTMLTextAreaElement>(".slack-composer textarea")?.value.trim() });
@@ -130,25 +158,8 @@ function ensureDialog() {
     if (event.metaKey || event.ctrlKey || event.altKey) return;
     const key = event.key.toLowerCase();
     const field = event.target.closest<HTMLInputElement | HTMLTextAreaElement>("input, textarea");
-    if (field?.matches("[data-slack-find]")) {
-      if (key === "enter") { event.preventDefault(); stepMatch(event.shiftKey ? -1 : 1); }
-      else if (key === "escape") { event.preventDefault(); field.value ? (field.value = "", find("")) : field.blur(); }
-      return;
-    }
-    if (field) {
-      if (key === "enter" && !event.shiftKey) { event.preventDefault(); discuss(); }
-      return;
-    }
-    if (key === "o") openInSlack();
-    else if (key === "r") load(true);
-    else if (key === "f" || key === "/") dialog.querySelector<HTMLInputElement>("[data-slack-find]")?.focus();
-    else if (key === "d") dialog.querySelector<HTMLTextAreaElement>(".slack-composer textarea")?.focus();
-    else if (key === "l") dialog.querySelector<HTMLElement>("#slack-links").togglePopover();
-    else if (key === "n") jumpToNew();
-    else if ((key === "j" || key === "k") && walk.list.length > 1) step(key === "j" ? 1 : -1);
-    else return;
-    event.preventDefault();
-    event.stopPropagation();
+    if (field) return threadFieldKey(event, field, key);
+    threadShortcut(event, key);
   });
 }
 
@@ -193,9 +204,7 @@ const docLink = (doc, title = true) => `<a href="?${new URLSearchParams({ path: 
 
 function renderHead(state, detail = "") {
   const thread = current.thread;
-  const me = normalName(config().user);
-  const others = thread ? [...new Set(thread.messages.map((message) => message.author))].filter((author) => normalName(author) !== me && !normalName(author).startsWith(`${me} `)) : [];
-  const name = thread?.channelName || current.channelHint || (current.channel.startsWith("D") ? (others.length ? `DM with ${others.join(", ")}` : "Direct message") : "Slack thread");
+  const name = threadName(thread);
   const parent = thread?.messages[0];
   const replies = thread ? thread.messages.length - 1 : 0;
   const people = thread ? [...thread.messages.reduce((all, message) => all.set(message.author, { ...message, count: (all.get(message.author)?.count || 0) + 1 }), new Map<string, SlackMessage & { count: number }>()).values()].sort((a, b) => b.count - a.count) : [];
@@ -219,6 +228,16 @@ function renderThread(scrollToLinked = true) {
   // Mentions read as people; the authors cover most names, and the raw text adds anyone only mentioned.
   const names = [...new Set([...thread.messages.map((message) => message.author), ...thread.messages.flatMap((message) => [...message.text.matchAll(/<@\w+\|([^>]+)>/g)].map((match) => match[1]))])].filter(Boolean).sort((a, b) => b.length - a.length);
   const mentions = (html: string) => names.reduce((out, name) => out.replaceAll(`@${escapeHtml(name)}`, `<span class="slack-mention">@${escapeHtml(name)}</span>`), html);
+  function messageRow(message: SlackMessage, index: number, continued: boolean, unread: boolean) {
+    const seconds = Number(message.ts);
+    const marks = index ? (cited.get(message.ts) || []).map((doc) => docLink(doc, false)).join("") : ""; // the parent's citers are the strip
+    const reactions = slackReactions(message.reactions).map((reaction) => `<span data-tip="${escapeHtml(`:${reaction.name}: · ${reaction.count}`)}">${escapeHtml(reaction.emoji)}<small>${reaction.count}</small></span>`).join("");
+    const cites = marks ? `<span class="slack-cites">${marks}</span>` : "";
+    const head = continued ? `<span class="slack-gutter-time">${clock(seconds)}</span>${cites}` : `${avatar("", message.author, message.email)}<header><b>${escapeHtml(message.author || "Unknown")}</b>${stamp(seconds)}${cites}</header>`;
+    const classes = [index === 0 && "is-parent", continued && "is-continued", message.ts === linked && "is-linked", unread && "is-new"].filter(Boolean).join(" ");
+    return `<li class="slack-message ${classes}" data-ts="${message.ts}">${head}<div class="slack-message-body">${message.text ? `<div class="markdown issue-markdown">${mentions(renderMarkdown(slackMarkdown(message.text), ""))}</div>` : ""}${message.files?.length ? `<div class="slack-files">${message.files.map((file) => `<span data-tip="Attached in Slack; open the message to see it">${icon("doc")}${escapeHtml(file)}</span>`).join("")}</div>` : ""}${(message.forwards || []).map((forward) => forwardCard(forward, mentions)).join("")}${reactions ? `<div class="slack-reactions">${reactions}</div>` : ""}</div><span class="slack-message-actions"><button type="button" class="code-icon-button slack-star" data-slack-star="${escapeHtml(permalink(message.ts))}" aria-pressed="false" data-tip="Add this message to favorites">${glyph("star")}</button>${iconButton("external", "Open this message in Slack", `data-slack-open="${escapeHtml(permalink(message.ts))}"`)}</span></li>`;
+  }
+
   let previous: SlackMessage | null = null;
   let newShown = false;
   const rows = thread.messages.map((message, index) => {
@@ -226,14 +245,10 @@ function renderThread(scrollToLinked = true) {
     const out = [];
     if (!previous || day(Number(previous.ts)) !== day(seconds)) out.push(`<li class="slack-day" role="separator"><span>${day(seconds)}</span></li>`);
     if (index === 1) out.push(`<li class="slack-replies-rule" role="separator"><span>${thread.messages.length - 1} ${thread.messages.length === 2 ? "reply" : "replies"}</span></li>`);
-    if (lastRead && !newShown && index > 0 && message.ts > lastRead) { newShown = true; out.push(`<li class="slack-new" role="separator" data-slack-new-rule><span>New since you last read</span></li>`); }
+    const unread = Boolean(lastRead && index > 0 && message.ts > lastRead);
+    if (unread && !newShown) { newShown = true; out.push(`<li class="slack-new" role="separator" data-slack-new-rule><span>New since you last read</span></li>`); }
     const continued = previous && index > 1 && previous.author === message.author && seconds - Number(previous.ts) < GROUP_GAP && !out.length;
-    const marks = index ? (cited.get(message.ts) || []).map((doc) => docLink(doc, false)).join("") : ""; // the parent's citers are the strip
-    const reactions = slackReactions(message.reactions).map((reaction) => `<span data-tip="${escapeHtml(`:${reaction.name}: · ${reaction.count}`)}">${escapeHtml(reaction.emoji)}<small>${reaction.count}</small></span>`).join("");
-    const cites = marks ? `<span class="slack-cites">${marks}</span>` : "";
-    const head = continued ? `<span class="slack-gutter-time">${clock(seconds)}</span>${cites}` : `${avatar("", message.author, message.email)}<header><b>${escapeHtml(message.author || "Unknown")}</b>${stamp(seconds)}${cites}</header>`;
-    const classes = [index === 0 && "is-parent", continued && "is-continued", message.ts === linked && "is-linked", lastRead && index > 0 && message.ts > lastRead && "is-new"].filter(Boolean).join(" ");
-    out.push(`<li class="slack-message ${classes}" data-ts="${message.ts}">${head}<div class="slack-message-body">${message.text ? `<div class="markdown issue-markdown">${mentions(renderMarkdown(slackMarkdown(message.text), ""))}</div>` : ""}${message.files?.length ? `<div class="slack-files">${message.files.map((file) => `<span data-tip="Attached in Slack; open the message to see it">${icon("doc")}${escapeHtml(file)}</span>`).join("")}</div>` : ""}${(message.forwards || []).map((forward) => forwardCard(forward, mentions)).join("")}${reactions ? `<div class="slack-reactions">${reactions}</div>` : ""}</div><span class="slack-message-actions"><button type="button" class="code-icon-button slack-star" data-slack-star="${escapeHtml(permalink(message.ts))}" aria-pressed="false" data-tip="Add this message to favorites">${glyph("star")}</button>${iconButton("external", "Open this message in Slack", `data-slack-open="${escapeHtml(permalink(message.ts))}"`)}</span></li>`);
+    out.push(messageRow(message, index, continued, unread));
     previous = message;
     return out.join("");
   }).join("");
