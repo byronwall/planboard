@@ -1,3 +1,4 @@
+import { filterField, listToolbar, segments, toolbarKey, updateToolbar } from "./toolbar.ts";
 import { isRowKey, rowIndex } from "./row-navigation.ts";
 // The Setup page (`?view=setup&tab=…&item=…`): integrations and whether they work, every setting in config/viewer.json,
 // every prompt the viewer sends, and the config files. Each tab is one list in the shared row grid (status rail, name
@@ -303,11 +304,12 @@ function tabsHtml() {
     if (tab === "prompts") return `<span class="code-count">${data.prompts.length + data.configured.length}</span>`;
     return `<span class="code-count">${data.files.filter((row) => row.exists).length}/${data.files.length}</span>`;
   };
-  return Object.entries(TABS).map(([id, label]) => `<button type="button" data-setup-tab="${id}" aria-pressed="${ui.tab === id}">${label} ${count(id)}</button>`).join("");
+  const tabs = Object.fromEntries(Object.entries(TABS).map(([id, label]) => [id, label + " " + count(id)]));
+  return segments("Setup section", "data-setup-tab", ui.tab, tabs, "code-tabs");
 }
 
 function controlsHtml() {
-  if (ui.tab === "settings") return `<span class="code-group-pick"><span class="setup-pick-label">Show</span><div class="code-segment">${[["all", "All"], ["set", "Set in file"]].map(([id, label]) => `<button type="button" data-setup-only="${id}" aria-pressed="${ui.only === id}">${label}</button>`).join("")}</div></span><span class="code-muted">Text, number and on/off keys save as you change them; lists and commands go through <b>Edit…</b>.</span>`;
+  if (ui.tab === "settings") return `<span class="code-group-pick"><span class="setup-pick-label">Show</span>${segments("Show settings", "data-setup-only", ui.only, { all: "All", set: "Set in file" })}</span><span class="code-muted">Text, number and on/off keys save as you change them; lists and commands go through <b>Edit…</b>.</span>`;
   if (ui.tab === "integrations") return `<span class="code-muted">Tools and tokens the viewer reads. A helper drafts the setup for an agent; sign-ins and tokens stay with you.</span>`;
   if (ui.tab === "prompts") return `<span class="code-muted"><b>Start…</b> fills a routine in for today. <b>Edit…</b> copies a prompt into <code>config/prompts/</code>, where your copy wins.</span>`;
   return `<span class="code-muted">Files in <code>config/</code> and the others the tooling reads. They are not in the library, so read them here.</span>`;
@@ -317,20 +319,21 @@ function draw() {
   if (!record()) ui.item = visible()[0]?.id || "";
   host.innerHTML = `<section class="setup code-surface" data-setup-state="ready">
     <div data-region="start">${startHtml()}</div>
-    <div data-region="toolbar"><div class="code-toolbar"><div class="code-toolbar-row">
-      <div class="code-segment code-tabs" data-region="tabs">${tabsHtml()}</div>
-      <label class="code-filter">${glyph("search")}<input type="search" data-setup-filter placeholder="Filter every tab  (F)" aria-label="Filter every tab" value="${escapeHtml(ui.query)}" spellcheck="false" autocomplete="off"></label>
+    <div data-region="toolbar">${listToolbar(`${tabsHtml()}
+      ${filterField("data-setup-filter", "Filter every tab", ui.query, "Filter every tab  (F)")}
       <span class="code-spacer"></span>
-      <button type="button" class="code-icon-button setup-recheck${loading ? " is-spinning" : ""}" data-setup-recheck data-tip="Run the integration checks again" aria-label="Recheck integrations">${glyph("refresh-cw", "code-icon")}</button>
-    </div><div class="code-controls" data-region="controls">${controlsHtml()}</div></div></div>
+      <button type="button" class="code-icon-button setup-recheck${loading ? " is-spinning" : ""}" data-setup-recheck data-tip="Run the integration checks again" aria-label="Recheck integrations">${glyph("refresh-cw", "code-icon")}</button>`, controlsHtml())}</div>
     <div class="code-split setup-split"><div class="code-list setup-list" role="listbox" aria-label="${TABS[ui.tab]}" data-region="list"></div><aside class="code-detail setup-detail" data-region="detail" aria-live="polite"></aside></div>
   </section>`;
   drawList();
 }
 
 function drawTabs() {
-  const tabs = host.querySelector('[data-region="tabs"]');
-  if (tabs) tabs.innerHTML = tabsHtml();
+  const tabs = host.querySelector(".code-tabs");
+  if (tabs) updateToolbar(host, () => {
+    tabs.outerHTML = tabsHtml();
+    host.querySelector(".code-controls").innerHTML = controlsHtml();
+  });
   host.querySelector(".setup-recheck")?.classList.toggle("is-spinning", loading);
 }
 
@@ -339,7 +342,6 @@ function drawList() {
   const list = host.querySelector('[data-region="list"]');
   list.setAttribute("aria-label", TABS[ui.tab]);
   list.innerHTML = listHtml(visible());
-  host.querySelector('[data-region="controls"]').innerHTML = controlsHtml();
   drawTabs();
   drawDetail();
   highlight();
@@ -514,6 +516,7 @@ function install() {
     const filter = event.target.closest<HTMLInputElement>("[data-setup-filter]");
     if (filter) return filterKey(event, filter);
     if (document.querySelector("dialog[open]") || event.target.closest?.("input, textarea, select, [contenteditable]")) return;
+    if (toolbarKey(event)) return;
     if (key === "f" || key === "/") { event.preventDefault(); host.querySelector("[data-setup-filter]")?.select(); return; }
     if (!data || !isRowKey(key)) return;
     const ids = visible().map((item) => item.id);
