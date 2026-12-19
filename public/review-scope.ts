@@ -1,3 +1,5 @@
+import type { ReviewDraft } from "../code-dashboard.ts";
+
 // "Review requested" means a ready PR that asks for me. GitHub keeps a pending request (often a CODEOWNERS one) when an
 // author converts a PR to a draft, and drafts aren't reviewed, so they leave the scope and are counted beside it.
 export const waitsOnMyReview = (pr) => !!pr.requestedOfMe && !pr.draft;
@@ -17,30 +19,46 @@ const VERDICTS = { approve: "approve", changes: "request changes", comment: "com
 // [tone, the short label the column fits, what you did]
 const POSTED = { APPROVED: ["approved", "Approved", "approved"], CHANGES_REQUESTED: ["changes", "Changes", "requested changes"], COMMENTED: ["commented", "Commented", "commented"], DISMISSED: ["quiet", "Dismissed", "were dismissed"] };
 const UNSENT = new Set(["draft", "ready", "revise", "approved"]);
-export function myReview(pr, me) {
+type ReviewSummary = {
+  kind: string; label: string; detail: string; tip: string; path: string; drafts: ReviewDraft[];
+  modified?: number; at?: string; posted?: boolean;
+};
+
+export function myReview(pr, me): ReviewSummary | null {
   const drafts = pr.myDrafts || [];
   const live = drafts.filter((draft) => draft.status !== "dropped");
   const posted = me ? (pr.reviews || []).find((review) => review.login === me && review.state !== "PENDING") : null;
   const sent = live.find((draft) => draft.status === "sent");
   if (!live.length && !posted) return drafts.length ? { kind: "dropped", label: "Dropped", detail: plural(drafts.length, "draft"), tip: "Your review draft was dropped", path: drafts[0].path, drafts } : null;
   const unsent = live.find((draft) => UNSENT.has(draft.status));
+  if (unsent) return draftReview(unsent, posted, sent, drafts);
+  return postedReview(pr, posted, sent, live, drafts);
+}
+
+function draftReview(unsent, posted, sent, drafts) {
   const verdict = (draft) => VERDICTS[draft.verdict] || "verdict open";
   const earlier = posted ? ` · you ${POSTED[posted.state]?.[2] || "reviewed"} before` : sent ? " · an earlier one was sent" : "";
   // Status is what the draft's own front matter says, not whether anything is running: `ready` means the agent finished
   // and only your approval is left; `draft` means it stopped short of ready (a verdict or a send-or-not call left to
   // you, or still being written); `revise` means you sent it back and an agent is revising it.
-  if (unsent) {
-    const ready = unsent.status === "ready" || unsent.status === "approved";
-    const revising = unsent.status === "revise";
-    const why = ready ? `Ready to send: the agent finished and recommends ${verdict(unsent)}; only your approval is left`
-      : revising ? "An agent is revising it after you sent it back; it returns as ready to send"
-      : unsent.verdict ? `Drafted, not marked ready to send: it recommends ${verdict(unsent)}, and its notes may leave you a choice (or an agent is still writing it)`
-      : "Drafted, not marked ready to send: it leaves the verdict, or whether to send it at all, to you";
-    return { kind: ready ? "ready" : revising ? "revising" : "draft", label: ready ? "Ready to send" : revising ? "Revising" : "Draft", detail: verdict(unsent), tip: `${why}${earlier}`, path: unsent.path, modified: unsent.modified, drafts };
-  }
+  const ready = unsent.status === "ready" || unsent.status === "approved";
+  const revising = unsent.status === "revise";
+  const why = ready ? `Ready to send: the agent finished and recommends ${verdict(unsent)}; only your approval is left`
+    : revising ? "An agent is revising it after you sent it back; it returns as ready to send"
+    : unsent.verdict ? `Drafted, not marked ready to send: it recommends ${verdict(unsent)}, and its notes may leave you a choice (or an agent is still writing it)`
+    : "Drafted, not marked ready to send: it leaves the verdict, or whether to send it at all, to you";
+  return { kind: ready ? "ready" : revising ? "revising" : "draft", label: ready ? "Ready to send" : revising ? "Revising" : "Draft", detail: verdict(unsent), tip: `${why}${earlier}`, path: unsent.path, modified: unsent.modified, drafts };
+}
+
+// GitHub returns full hashes. A local draft can carry just the prefix.
+function differentCommit(readAt: string, head: string) {
+  return readAt && head && !head.startsWith(readAt) && !readAt.startsWith(head);
+}
+
+function postedReview(pr, posted, sent, live, drafts) {
   // New commits since: the commit GitHub recorded for my review, else the head a sent draft names.
   const readAt = posted?.commit || sent?.head || "";
-  const moved = Boolean(readAt && pr.head && !pr.head.startsWith(readAt) && !readAt.startsWith(pr.head) && (!pr.state || pr.state === "OPEN"));
+  const moved = (!pr.state || pr.state === "OPEN") && differentCommit(readAt, pr.head);
   const [tone, said, did] = posted ? POSTED[posted.state] || ["quiet", "Reviewed", "reviewed"] : sent?.verdict === "approve" ? POSTED.APPROVED : sent?.verdict === "changes" ? POSTED.CHANGES_REQUESTED : POSTED.COMMENTED;
   const at = posted?.at || sent?.sent || "";
   const base = { path: (sent || live[0])?.path || "", at, drafts, posted: Boolean(posted) };
