@@ -84,7 +84,8 @@ export const avatar = (login: string, name = login, email = "") => {
 };
 
 // A real name reads better than a handle: the person's name when it has a space, else their longest known full name.
-export const displayName = (login: string) => {
+export const displayName = (login: string, me?: string) => {
+  if (login === me) return "you";
   const person = personFor(login);
   const full = (person?.keys || []).filter((key) => key.startsWith("n:") && key.includes(" ") && !key.includes("@")).map((key) => key.slice(2)).sort((a, b) => b.length - a.length)[0];
   return person?.name?.includes(" ") ? person.name : full ? full.replace(/\b\p{L}/gu, (letter) => letter.toUpperCase()) : person?.name || login.replace(/^app\//, "");

@@ -10,7 +10,7 @@ import { formatDateTime, localTodayKey, ago } from "./dates.ts";
 import { chatThreadItem, docItem, prItem } from "./chat-item.ts";
 import { avatar, icon } from "./list-ui.ts";
 import { hideTip, showTip } from "./feedback.ts";
-import { openPrOverlay, personName, skillNote } from "./code.ts";
+import { myLogin, openPrOverlay, personName, skillNote } from "./code.ts";
 import { post, keepSavedNotes, queuedReviewButton, reviewMove, startReview } from "./pr-review.ts";
 import { openNewItem, openNotePopover } from "./note-popover.ts";
 import { pageAction } from "./shortcuts.ts";
@@ -19,10 +19,10 @@ import { checkedMarkup, createReader, modified } from "./needs-reader.ts";
 import { mergeBody, mergeChoices, mergeRows, mergeStatus, directMerges, queuingMerges, requestMerge } from "./needs-merge.ts";
 import {
   artifacts, draftAction, draftReason, expanded, facts, g, header, keys, plural,
-  progress, replyTip, reviewState, sending, sessionDetail, streamRow, time, why, type Reply,
+  progress, renderRow, replyTip, reviewState, sessionDetail, time, why, type Reply,
 } from "./needs-view.ts";
 
-export { streamRow };
+export const streamRow = s => renderRow(s, myLogin());
 
 const groups = { merge: "Ready to merge", waiting: "Waiting on you", others: "From others", new: "New since you looked", running: "Running", queued: "Waiting on agent" };
 const sections = { all: "All", ...groups };
@@ -171,7 +171,7 @@ function reviewDetail(pr) {
     `Save the ${esc(reviewMove().label || "review")} prompt as an Up next note, or draft it in ${agentName()}.`;
   const skillButtons = skills.map(skill => `<button class="code-icon-button nv-skill" data-needs-skill="${esc(skill.id)}" aria-label="${esc(skill.label)}" data-tip="${esc(skill.label)} · save a note or draft in ${agentName()}">${icon(skill.icon || skill.id)}</button>`).join("");
   const others = (pr.reviewers || []).map(login => `<span class="nv-by">${avatar(login)} ${esc(personName(login))}</span>`).join("");
-  return header(pr, facts(pr), keys(pr, true)) + `<div class="nv-body"><div class="nv-strip nv-review">
+  return header(pr, facts(pr, myLogin()), keys(pr, true)) + `<div class="nv-body"><div class="nv-strip nv-review">
     <div><p class="nv-label">Why it needs you</p>${why(pr)}${others ? `<div class="nv-line nv-reviewers">Also requested ${others}</div>` : ""}</div>
     <div><p class="nv-label">${draft ? "Your review" : review ? "Current step" : "Start review"}</p>${step}</div></div>
     <div class="nv-actions" data-review>${open}${reviewSession(pr)}<span class="nv-skillset">${skillButtons}</span>
@@ -188,7 +188,10 @@ export function streamDetail(s) {
   if (s.workNote) return header(s, "", `<button class="nv-more" data-task-peek="${esc(s.workNote)}">Open note</button>`) +
     `<div class="nv-body"><div class="nv-status is-sent">${g("clock")}Awaiting pickup in Up next</div><p class="nv-recap nv-request">${esc(s.recap)}</p>${artifacts(s)}</div>`;
   if (s.outbound) return header(s, keys(s), "") + `<div class="nv-body">${draftReason(s.context)}${outboundPanel(s.outbound, { showBody: true, showStep: false })}</div>`;
-  if (s.layers) return header(s, facts(s), keys(s)) + mergeBody(s, workflow);
+  if (s.layers) {
+    const me = myLogin();
+    return header(s, facts(s, me), keys(s)) + mergeBody(s, workflow, me);
+  }
   if (s.number) return reviewDetail(s);
   return sessionDetail(s, workflow(s));
 }
@@ -292,6 +295,7 @@ const storageKey = "needs-seen";
 function readStored(key = storageKey) {
   try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; }
 }
+const sending = new Map<string, Reply>();
 let sends: Record<string, Reply> = {};
 function saveSends() {
   try { localStorage.setItem("needs-sent", JSON.stringify(sends)); } catch {}
@@ -311,7 +315,8 @@ export function withSent(s, replies, inFlight = sending) {
   const sent = pendingReply(s, replies, inFlight);
   if (!sent && replies[s.id]) delete replies[s.id];
   const state = sent && s.state !== "running" ? (sent.closed ? "resolved" : "queued") : s.state === "stopped" ? "new" : s.state;
-  return { ...s, state, sent };
+  // A newer stop hides the old answer but cannot release a request still in flight.
+  return { ...s, state, sent, replyPending: inFlight.has(s.id) };
 }
 
 function refreshList(updateCounts: () => void) {

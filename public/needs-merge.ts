@@ -1,6 +1,6 @@
 import type { MergeRow } from "../streams.ts";
 import { escapeHtml as esc } from "./markdown.ts";
-import { personName } from "./code.ts";
+import { displayName } from "./list-ui.ts";
 import { glyph } from "./icons.js";
 
 const g = (name: string) => glyph(name, "nvg");
@@ -100,14 +100,14 @@ function mergeHint(note: Scope["mergeNote"]) {
   return `<span>${note.claimed ? "Claimed by " + esc(note.claimed) : "Awaiting pickup · no agent has claimed this request"}</span>`;
 }
 
-function approvalSummary(pr: MergeItem, scope: Scope) {
+function approvalSummary(pr: MergeItem, scope: Scope, me: string | undefined) {
   if (pr.forked) return "Multiple branches above this point";
   if (scope.stack) return `${scope.ready} of ${pr.layers.length} ready · bottom first`;
-  const approvers = pr.approvers.map(login => esc(personName(login))).join(", ");
+  const approvers = pr.approvers.map(login => esc(displayName(login, me))).join(", ");
   return (approvers || "Review approved") + " · No conflicts";
 }
 
-export function mergeBody(pr: MergeItem, workflow: (pr: MergeItem) => string) {
+export function mergeBody(pr: MergeItem, workflow: (pr: MergeItem) => string, me: string | undefined) {
   const scope = mergeScope(pr);
   const { stack, approved, end, mergeNote, previous } = scope;
   const { layers, directMerge, mergeResult } = pr;
@@ -117,7 +117,7 @@ export function mergeBody(pr: MergeItem, workflow: (pr: MergeItem) => string) {
     <span>${l.blocker ? esc(l.blocker) : i <= end && approved ? g("check") + " Included" : "Excluded"}</span></li>`).join("")}</ol>` : "";
   return `<div class="nv-body">
     <div class="nv-strip nv-merge">
-      <div><p class="nv-label">${stack ? "Stack" : "Approved"}</p>${approvalSummary(pr, scope)}</div>
+      <div><p class="nv-label">${stack ? "Stack" : "Approved"}</p>${approvalSummary(pr, scope, me)}</div>
       <div><p class="nv-label">Merge target</p>${esc(pr.branch)} → <b>${esc(pr.base)}</b> · <code>${esc(pr.head.slice(0, 8))}</code></div>
     </div>
     <div class="nv-actions" role="status">
