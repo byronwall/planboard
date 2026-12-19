@@ -122,6 +122,8 @@ const setChartMode = (mode) => { try { localStorage.setItem(CHART_KEY, mode); } 
 export function openSession(key, { tab = "", agent = "", pick = "" } = {}) {
   if (!dialog) build();
   ui = { tab: TABS[tab] ? tab : "", agent: agent === "all" ? -1 : Number(agent) || 0, pick: pick || null, find: "", focus: null, menu: false, only: ui.only };
+  // A second open can even be for the same key. Each open owns a new ui object.
+  const opened = ui;
   dialog.dataset.key = key;
   setOverlayParams({ session: key });
   dialog.querySelector('[data-s="head"]').hidden = false;
@@ -133,9 +135,11 @@ export function openSession(key, { tab = "", agent = "", pick = "" } = {}) {
     const body = await response.json();
     if (!response.ok) throw new Error(body.error || "Could not read this session.");
     return body;
-  }), loadNotes(key)]).then(([body]) => {
-    if (dialog.dataset.key !== key) return;
+  }), loadNotes(key)]).then(([body, saved]) => {
+    if (!dialog.open || ui !== opened) return;
     data = body;
+    notes = saved.notes || [];
+    notesPath = saved.path || "";
     found = findings(data);
     if (ui.agent >= data.agents.length) ui.agent = 0;
     ui.tab ||= found.length ? "findings" : "timeline";
@@ -144,7 +148,7 @@ export function openSession(key, { tab = "", agent = "", pick = "" } = {}) {
     reveal();
     dialog.dataset.sessionState = "ready";
   }).catch((error) => {
-    if (dialog.dataset.key !== key) return;
+    if (!dialog.open || ui !== opened) return;
     dialog.querySelector('[data-s="head"]').hidden = false;
     dialog.querySelector('[data-s="head"]').innerHTML = `<div class="session-title"><h3>Session not found</h3><p class="code-muted">${escapeHtml(key)}</p></div><span class="code-spacer"></span>${closeButton()}`;
     dialog.querySelector('[data-s="main"]').innerHTML = `<p class="session-note">${escapeHtml(error.message)} Planboard reads Claude Code and Codex logs from this computer's ~/.claude and ~/.codex folders.</p>`;
@@ -152,20 +156,32 @@ export function openSession(key, { tab = "", agent = "", pick = "" } = {}) {
   });
 }
 
+// A reopen needs a fresh read after its own pending write has reached disk.
+const noteWrites = new Map();
+
 async function loadNotes(key) {
-  const body = await fetch(`/api/session-notes?key=${encodeURIComponent(key)}`).then((response) => response.json()).catch(() => ({}));
-  notes = body.notes || [];
-  notesPath = body.path || "";
+  const pending = noteWrites.get(key);
+  if (pending) await pending.catch(() => {});
+  return fetch(`/api/session-notes?key=${encodeURIComponent(key)}`).then((response) => response.json()).catch(() => ({}));
 }
 
 async function changeNote(change) {
-  const response = await fetch("/api/session-notes", { method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ key: dialog.dataset.key, title: data.title, log: home(data.path), ...change }) });
+  const opened = ui;
+  const key = dialog.dataset.key;
+  const write = fetch("/api/session-notes", { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ key, title: data.title, log: home(data.path), ...change }) });
+  noteWrites.set(key, write);
+  const response = await write.finally(() => {
+    if (noteWrites.get(key) === write) noteWrites.delete(key);
+  });
   const body = await response.json();
   if (!response.ok) throw new Error(body.error || "Couldn't save the note.");
-  notes = body.notes;
-  notesPath = body.path;
-  renderBody();
+  if (dialog.open && ui === opened) {
+    notes = body.notes;
+    notesPath = body.path;
+    renderBody();
+  }
+  return body.path;
 }
 
 const closeButton = () => `<button type="button" class="code-icon-button" data-s-close aria-label="Close (Esc)">${glyph("x")}</button>`;
@@ -863,8 +879,8 @@ function addNote(anchor, tool) {
     required: true,
     notify,
     save: async (body) => {
-      await changeNote({ op: "add", note: tool ? { call: tool.id, name: tool.name, time: clock(tool.t), quote: argSummary(tool).slice(0, 300), body } : { body } });
-      notify(`Saved the note in ${notesPath}`);
+      const path = await changeNote({ op: "add", note: tool ? { call: tool.id, name: tool.name, time: clock(tool.t), quote: argSummary(tool).slice(0, 300), body } : { body } });
+      notify(`Saved the note in ${path}`);
     },
   });
 }

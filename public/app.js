@@ -687,7 +687,7 @@ function renderTasksPage() {
   renderTaskDetail();
   if (!contentCountsAsked) loadContentCounts();
   if (!taskActivityKey) { taskActivityKey = "loading"; loadTaskActivity(); }
-  if (!stepsData) loadSteps().then(() => state.view === "tasks" && renderTasksPage());
+  if (!stepsData) loadSteps().then((data) => data && state.view === "tasks" && renderTasksPage());
 }
 
 // What a waiting task is waiting for: its check-in date and the items its Next actions name, moved ones first.
@@ -2162,7 +2162,7 @@ function openWorkItem(id, doc = state.document) {
   const node = nodes.find(n => n.id === id);
   if (!node) return void (workItemDialog.open && workItemDialog.close());
   if (!openViewerDialog(workItemDialog, { stack: true })) return;
-  if (!stepsData) loadSteps().then(() => { if (workItemDialog.open && workItemDialog.dataset.item === id && dialogDoc === doc) openWorkItem(id, doc); });
+  if (!stepsData) loadSteps().then((data) => { if (data && workItemDialog.open && workItemDialog.dataset.item === id && dialogDoc === doc) openWorkItem(id, doc); });
   dialogDoc = doc;
   const path = doc.path;
   const byId = new Map(nodes.map(n => [n.id, n]));
@@ -2571,7 +2571,7 @@ const chunkTitle = (doc, chunk) => showsSteps(doc) && /^work breakdown$/i.test(c
 function scheduledTasksHtml(doc, chunk) {
   const { rows, rest } = scheduledTasks(chunk.markdown);
   if (!rows.length) return `<div class="markdown">${renderMarkdownSource(chunk.markdown, doc.path)}</div>`;
-  if (!stepsData) loadSteps().then(() => { if (state.view === "document" && state.document === doc) renderDocument(); });
+  if (!stepsData) loadSteps().then((data) => { if (data && state.view === "document" && state.document === doc) renderDocument(); });
   const html = rows.map(({ id, note }) => {
     const task = state.documents.find((candidate) => candidate.task?.id === id)?.task;
     // The task's own state reads as words, apart from the step counts: a waiting task says when it checks in, and still
@@ -3065,25 +3065,31 @@ let selectedStep = "";
 // Callers that ask while a load is running share it (boot, the opening plan and the nav counts all ask at once).
 // After a write, `fresh` starts a new load, since one already running may have read the files before it.
 let stepsLoading = null;
+let stepsVersion = 0;
 function loadSteps(fresh = false) {
-  if (fresh) stepsLoading = null;
-  const load = (stepsLoading ??= (async () => {
-    try {
-      const response = await fetch("/api/steps");
-      if (response.ok) stepsData = await response.json();
-    } catch {}
-    updateNavCounts();
-    return stepsData;
-  })());
-  load.finally(() => { if (stepsLoading === load) stepsLoading = null; });
-  return load;
+  if (stepsLoading && !fresh) return stepsLoading;
+  const version = ++stepsVersion;
+  stepsLoading = fetch("/api/steps")
+    .then((response) => response.ok ? response.json() : null)
+    .catch(() => null) // Keep the last list on failure.
+    .then((data) => {
+      // Callers waiting for an older read need the replacement, even if it is still in flight.
+      if (version !== stepsVersion) return stepsLoading ?? stepsData;
+      stepsLoading = null;
+      if (data) stepsData = data;
+      updateNavCounts();
+      return stepsData;
+    });
+  return stepsLoading;
 }
 
 async function refreshSteps() {
-  await loadSteps(true);
-  if (state.view !== "steps") return;
+  const load = loadSteps(true);
+  const version = stepsVersion;
+  await load;
+  if (version !== stepsVersion || state.view !== "steps") return;
   const y = window.scrollY;
-  renderStepsPage();
+  renderLoadedSteps();
   window.scrollTo({ top: y, behavior: "instant" });
 }
 
@@ -3117,7 +3123,7 @@ const LEAD_ROWS = 8;
 const leadMove = () => { const move = new URLSearchParams(location.search).get("move"); return move in MOVE_FILTERS || move === "next" ? move : "you"; };
 function todayLeadHtml() {
   if (!stepsData) {
-    loadSteps().then(() => { if (state.view === "document" && state.document?.path === state.defaultPath) renderDocument(); });
+    loadSteps().then((data) => { if (data && state.view === "document" && state.document?.path === state.defaultPath) renderDocument(); });
     return "";
   }
   const { toggle, stack } = stepListHtml(stepsData.steps, { move: leadMove(), cap: LEAD_ROWS, withTask: true,
@@ -3146,6 +3152,13 @@ function stepCountsHtml(taskId, separator = " · ") {
 
 const stepContext = () => ({ startConfigured: Boolean(stepsData?.startConfigured), runConfigured: Boolean(config().steps.run?.length), freeSlots: (stepsData?.slots || 0) - (stepsData?.runs?.length || 0) });
 
+// A failed first read must stop here. Rendering the loading state again starts another read.
+function renderLoadedSteps() {
+  if (state.view !== "steps") return;
+  if (stepsData) return renderStepsPage();
+  elements.chunks.innerHTML = `<section class="task-browser"><p class="task-empty" role="alert">Could not load steps. <button type="button" class="step-empty-clear" data-retry-steps>Retry</button></p></section>`;
+}
+
 function renderStepsPage() {
   state.view = "steps";
   resetPageNavigation();
@@ -3157,7 +3170,7 @@ function renderStepsPage() {
   if (!stepsData) {
     elements.count.textContent = "";
     elements.chunks.innerHTML = `<section class="task-browser"><p class="task-empty">Loading steps…</p></section>`;
-    loadSteps().then(() => state.view === "steps" && renderStepsPage());
+    loadSteps().then(renderLoadedSteps);
     return;
   }
   const { steps } = stepsData;
@@ -3349,7 +3362,7 @@ function showSteps({ historyMode = "push", kind } = {}) {
   updateStepsUrl(historyMode);
   renderStepsPage();
   window.scrollTo({ top: 0, behavior: "instant" });
-  loadSteps().then(() => state.view === "steps" && renderStepsPage());
+  if (stepsData) loadSteps().then(renderLoadedSteps);
 }
 
 elements.stepsButton.addEventListener("click", () => showSteps({ kind: "any" }));
@@ -3376,6 +3389,7 @@ elements.chunks.addEventListener("click", (event) => {
 elements.outboxButton.addEventListener("click", () => showSteps({ kind: "outbound" }));
 elements.chunks.addEventListener("click", (event) => {
   if (state.view !== "steps") return;
+  if (event.target.closest("[data-retry-steps]")) return renderStepsPage();
   const move = event.target.closest("[data-step-move]");
   if (move) { stepsFilters.move = move.dataset.stepMove; updateStepsUrl("replace"); renderStepsPage(); return; }
   if (event.target.closest("[data-step-clear]")) { clearStepFilters(); updateStepsUrl("replace"); return renderStepsPage(); }

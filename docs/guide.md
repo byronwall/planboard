@@ -106,6 +106,8 @@ The list shows every live thread and the 50 most recent finished top-level threa
 
 ### Session analysis
 
+When you switch sessions, the log and its notes appear together. A late reply from the previous session cannot replace them.
+
 The session overlay reads one Codex or Claude Code session's log in full, so you can see what the agents did, where the tokens and time went, and what went wrong. Open it from a thread's **Tokens** number on Chat Threads, or from the chart button beside a Codex or Claude Code chat link in a document (a task's `## Chats` list, for example). The URL keeps it open: `?session=claude:<session id>` or `?session=codex:<thread id>`, with `session-tab`, `session-agent` and `session-pick` for the tab, agent and selected row.
 
 - **Header.** The chart runs to the top of the overlay. On its left sit the session's title, the models and effort levels it used in order (`Opus 5.5 · medium → high`), its folder, branch and start time, and the totals. The bar above the chart starts with **Review with an agent** and **Open in Claude** or **Open in Codex**, then the chart buttons, then the key, with × at the far right.
@@ -211,6 +213,8 @@ A plain link to an image in the workspace (`[Proposal gallery](gallery.png)`) al
 
 ## Steps and the Outbox
 
+If the first read fails, select **Retry** to load Steps or the Outbox again. A failed refresh keeps the last list.
+
 The Steps page (sidebar, `?view=steps`) lists every open step of every unfinished task, highest priority first (see Priority below), filtered by **Next move**: **You decide** (approvals, decisions and choices), **You act · friction** (something only you can do; the group header lists, once each, the fixes that would remove it), **Agent**, and **Others**, with **Blocked** (prerequisites not done) and **Needs a kind** behind a toggle in the All view. Step titles in lists read as plain text: a Markdown link shows its label (a file name without its folder or `.md`), and a parenthetical that is only a link is left out; the inspector's heading keeps the real links. A step is a work-breakdown line; a leaf step, or a choice. It may end in `{kind, size}`:
 
 ```markdown
@@ -221,6 +225,8 @@ The Steps page (sidebar, `?view=steps`) lists every open step of every unfinishe
 ```
 
 Kinds are `agent`, `check-in`, `decision`, `byron` (only you can do it), an outbound kind, or a choice: `pick-one`, `pick-any` (options as children, each `{option}` with a ` — trade-off`, one `recommended`) and `do-all` (an ordinary group). Sizes are `S`, `M` and `L`. Without a kind, a step takes its outbound draft's kind (a task asset whose front matter has `step: TASK-0101 W2.1`), else `agent` when a Next action names it, else `check-in` when it is waiting with a prompt. `waiting` means waiting on someone else. An outbound step is **You decide** while its draft is ready, **You act** when it is `send: manual`, and leaves the list once sent or dropped.
+
+If two refreshes overlap after an edit, the latest request supplies the list and sidebar counts.
 
 **Priority.** Every step gets a score from 0 to 99, and every list of steps (the Steps page, today's plan, `planboard next`) is sorted by it, with **Up next** steps pinned above all. The score adds: the task's `priority:` front matter (`p1` +30, `p2` the default 0, `p3` −20); +25 when today's plan names the step (`TASK-0140 W3.2`, or a `W1.2` later on a line that names its task) or +8 when it only names the task; up to about +35 for what finishing the step unblocks (`10 × log2(1 + n)`, where `n` counts the open steps whose `after:` names it or one of its scope parents, followed transitively); +10 when the next move is yours, since you hold everyone else up; +10 for `S`, +4 for `M` or no size, 0 for `L`; and a point a day of age, up to 14. Each row shows the score with a thin bar. Hovering the score (or focusing its row with the keyboard) opens a waterfall of where it comes from: one row per part (base, task priority, today's plan, unblocks with the names of the steps it unblocks, waits on you, size, age) with its signed points and a bar stepping from the running total before it to the one after, then the total. Rows of 70 and up are in the accent with a heavier title, and rows under 50 recede to gray, so the most important step is the first one read. The Steps page's **Sort** menu switches to **Unblocks most**, **Smallest first** or **Oldest first** (`&sort=`), and its **Group** menu groups the table by **Task**, **Next move**, **Kind** or **Status** (`&group=`; the last choice is remembered in this browser). A task group's header names the task, its step count and top score, and carries the task's **P1 · P2 · P3**; groups follow their highest-ranked step.
 
