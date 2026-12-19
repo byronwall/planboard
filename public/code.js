@@ -1,3 +1,4 @@
+import { count, filterField, listToolbar, segments, toolbarKey, updateToolbar } from "./toolbar.js";
 import { documentHref, escapeHtml, plainInline, renderMarkdown, renderMarkdownInRepo, SERVICE_ICONS } from "./markdown.js";
 import { brandMark, glyph, GLYPHS } from "./icons.js";
 import { commitItem, prItem, worktreeItem } from "./chat-item.js";
@@ -918,7 +919,7 @@ function authorTrigger() {
   const marks = picked.length ? `<i class="code-avatar-stack">${picked.slice(0, 3).map((entry) => avatar(entry.login, entry.key)).join("")}</i>` : icon("person");
   return `<button type="button" class="code-branch-trigger code-author-trigger${picked.length ? " is-active" : ""}" popovertarget="code-authors" data-code-author-trigger>${marks}<span class="code-trigger-label">${escapeHtml(label)}</span><span class="code-count">${stats.length}</span><kbd>A</kbd></button>`
     // Mine is the one-click "just my work / everyone's" switch; Clear stays for any other pick.
-    + (!myLogin() ? "" : `<div class="code-segment code-mine"><button type="button" data-code-mine aria-pressed="${mineOnly()}" data-tip="${mineOnly() ? "Show everyone's" : "Show only yours"}  (M)">Mine</button></div>`)
+    + (!myLogin() ? "" : `<div class="code-segment code-mine" role="group" aria-label="My contributions"><button type="button" data-code-mine aria-pressed="${mineOnly()}" data-tip="${mineOnly() ? "Show everyone's" : "Show only yours"}  (M)">Mine</button></div>`)
     + (picked.length && !mineOnly() ? `<button type="button" class="code-more" data-code-author-clear>Clear</button>` : "");
 }
 const mineOnly = () => ui.authors.size === 1 && ui.authors.has(myLogin());
@@ -1027,7 +1028,7 @@ function commitControls() {
   const picked = ui.branches.size > 3 ? "" : [...ui.branches].map((branch) => `<span class="code-picked"><button type="button" data-code-branch-filter="${escapeHtml(branch)}" data-tip="Remove ${escapeHtml(branch)}">${escapeHtml(branch)}${glyph("x", "inline-glyph")}</button></span>`).join("");
   const label = ui.branches.size === 1 ? [...ui.branches][0] : ui.branches.size ? `${ui.branches.size} branches` : "Branches";
   const any = ui.branches.size || ui.prefixes.size;
-  return `<div class="code-segment">${Object.entries(COMMIT_SCOPES).map(([id, label]) => `<button type="button" data-code-commit-scope="${id}" aria-pressed="${ui.commitScope === id}">${label}</button>`).join("")}</div>
+  return `${segments("Commit scope", "data-code-commit-scope", ui.commitScope, COMMIT_SCOPES)}
     ${authorTrigger()}
     <button type="button" class="code-branch-trigger${ui.branches.size ? " is-active" : ""}" popovertarget="code-branches" data-code-branch-trigger>${icon("branch")}<span>${escapeHtml(label)}</span><span class="code-count">${branchStats().length}</span><kbd>B</kbd></button>
     ${facets ? `<div class="code-facets">${facets}</div>` : ""}${picked}${any ? `<button type="button" class="code-more" data-code-branch-clear>Clear</button>` : ""}`;
@@ -2422,7 +2423,7 @@ function notesSection(pr, workspace, stackPrs = null) {
   const notes = filter === "stale" ? all.filter(isStaleNote) : all;
   const remove = glyph("x", "code-icon");
   const list = notes.map((note) => `<li><button type="button" class="code-diff-scope" data-note-jump="${note.id}"><b>${note.status === "draft" ? "" : glyph("check", "inline-glyph")}</b><span><code>${escapeHtml(note.file.split("/").pop())}${note.line ? `:${note.line}` : ""}</code>${noteState(noteAt(note))} ${escapeHtml(note.body)}</span></button><button type="button" class="code-notes-x" data-note-delete="${note.id}" data-tip="Delete this note" aria-label="Delete this note">${remove}</button></li>`).join("");
-  const bar = stale ? `<div class="code-notes-bar" data-note-kind="${kind}">${diffSegment("data-note-filter", filter, { all: `All ${all.length}`, stale: `Stale ${stale}` })}<button type="button" class="code-notes-clear" data-note-clear="${kind}" data-tip="Delete every edited, outdated and file-changed note">Clear ${stale} stale</button></div>` : "";
+  const bar = stale ? `<div class="code-notes-bar" data-note-kind="${kind}">${segments("Note status", "data-note-filter", filter, { all: `All ${all.length}`, stale: `Stale ${stale}` })}<button type="button" class="code-notes-clear" data-note-clear="${kind}" data-tip="Delete every edited, outdated and file-changed note">Clear ${stale} stale</button></div>` : "";
   const path = stackPrs ? diff.stackNotes?.path : diff.notes?.path;
   const file = path && notes.length ? `<a class="code-icon-button" href="${escapeHtml(documentHref(path, ""))}" data-planning-path="${escapeHtml(path)}" data-tip="Open the notes file" aria-label="Open the notes file">${icon("doc")}</a>` : "";
   const target = `data-url="${escapeHtml(pr.url || "")}" data-path="${escapeHtml(workspace)}"${stackPrs ? ` data-stack="${stackNumbers(stackPrs).join(",")}"` : ""}`;
@@ -2487,7 +2488,6 @@ function splitTable(file) {
   return `<table class="code-diff-table code-diff-split-table"><colgroup><col><col><col><col></colgroup><tbody>${top}${rows.join("")}</tbody></table>`;
 }
 
-const diffSegment = (attr, current, options) => `<div class="code-segment">${Object.entries(options).map(([id, label]) => `<button type="button" ${attr}="${id}" aria-pressed="${current === id}">${label}</button>`).join("")}</div>`;
 const viewedBox = (file) => subject() ? `<label class="code-diff-viewed${changedSinceViewed(file) ? " is-changed" : ""}" data-tip="${viewedTip(file)}"><input type="checkbox" data-diff-viewed="${diff.files.indexOf(file)}" ${isViewed(file) ? "checked" : ""}> Viewed</label>` : "";
 const fileHeadInner = (file, controls = "") => `<b>${escapeHtml(file.path)}</b>${file.symlink ? '<span class="code-muted">symlink</span>' : ""}${file.status === "R" ? `<span class="code-muted code-diff-from" title="from ${escapeHtml(file.old)}">from ${escapeHtml(file.old)}</span>` : ""}${copyButton(file.path, "Copy path")}${isGenerated(file) ? '<span class="code-muted">generated</span>' : ""}<span class="code-spacer"></span>${controls}${diff.pr && !file.binary ? iconButton("comment", "Note on the whole file", `data-note-file="${diff.files.indexOf(file)}"`) : ""}<span class="code-ftree-delta"><b class="code-file-add">+${file.additions}</b><b class="code-file-del">−${file.deletions}</b></span>`;
 let lastBodyKey = "";
@@ -2503,7 +2503,7 @@ function renderDiffFiles() {
   toggle.setAttribute("aria-pressed", String(hideViewed));
   toggle.dataset.tip = `${hideViewed ? "Show" : "Hide"} viewed files (U)`;
   toggle.innerHTML = `${icon("review")}${hidingViewed() ? `${hidden} hidden` : "All shown"}`;
-  diffRegion("listmode", diffSegment("data-diff-list", fileListMode, { list: "List", map: "Map" }));
+  diffRegion("listmode", segments("File list", "data-diff-list", fileListMode, { list: "List", map: "Map" }));
   const map = fileListMode === "map";
   diffDialog.querySelector(".code-diff-split").classList.toggle("is-map", map);
   if (map && files?.length) {
@@ -2782,13 +2782,13 @@ function renderDiff() {
     ? ` · <span class="code-diff-progress${viewedCount === files.length ? " is-done" : viewedCount ? "" : " is-none"}">${viewedCount === files.length ? `All ${files.length} viewed` : `${viewedCount} of ${files.length} viewed`}</span>` : "";
   const keys = [["J K", "next / previous file"], ...(subject() ? [["X", "mark viewed"], ["U", "unviewed only"], ["D", wt ? "next view" : "description"], ["N P", wt ? "next / previous scope" : "next / previous commit"]] : []), ["/", "filter files"], ["T", "change map"], ["V", "one file / all files"], ["S", "split / unified"], ["G", "full width"], ...(subject() ? [["R", wt ? "re-read this worktree" : "re-read this PR"]] : []), ...(markdown ? [["M", "rendered markdown"]] : []), ...(pr ? [["C", "note on selected lines"]] : []), ...(pr && prStack().stack.length > 1 ? [["[ ]", "down / up the stack"]] : [])];
   const hints = `<button type="button" class="code-diff-keys" data-tip="${escapeHtml(keys.map(([key, what]) => `${key} — ${what}`).join("\n"))}" aria-label="Keyboard shortcuts">${icon("keyboard")}</button>`;
-  diffRegion("head", `<div class="code-diff-title"><h3>${title}</h3><p class="code-muted">${sub}${files && !description && !local && !progress ? ` · ${files.length} ${files.length === 1 ? "file" : "files"}` : ""}${progress}</p></div>${diffViews()}${diffSegment("data-diff-view", diffView, { single: "One file", all: "All files" })}${diffSegment("data-diff-layout", diffLayout, { split: "Split", unified: "Unified" })}${subject() ? iconButton("refresh", wt ? "Re-read this worktree (R)" : "Re-read this PR from GitHub (R)", "data-diff-refresh").replace('class="code-icon-button"', `class="code-icon-button${diff.refreshing ? " is-spinning" : ""}"`) : ""}${iconButton(diffWide ? "minimize" : "expand", diffWide ? "Restore size (G)" : "Full width (G)", `data-diff-wide aria-pressed="${diffWide}"`)}${hints}<button type="button" class="code-icon-button" data-diff-close aria-label="Close (Esc)">${icon("fail")}</button>`);
+  diffRegion("head", `<div class="code-diff-title"><h3>${title}</h3><p class="code-muted">${sub}${files && !description && !local && !progress ? ` · ${files.length} ${files.length === 1 ? "file" : "files"}` : ""}${progress}</p></div>${diffViews()}${segments("Files shown", "data-diff-view", diffView, { single: "One file", all: "All files" })}${segments("Diff layout", "data-diff-layout", diffLayout, { split: "Split", unified: "Unified" })}${subject() ? iconButton("refresh", wt ? "Re-read this worktree (R)" : "Re-read this PR from GitHub (R)", "data-diff-refresh").replace('class="code-icon-button"', `class="code-icon-button${diff.refreshing ? " is-spinning" : ""}"`) : ""}${iconButton(diffWide ? "minimize" : "expand", diffWide ? "Restore size (G)" : "Full width (G)", `data-diff-wide aria-pressed="${diffWide}"`)}${hints}<button type="button" class="code-icon-button" data-diff-close aria-label="Close (Esc)">${icon("fail")}</button>`);
   diffDialog.toggleAttribute("data-wide", diffWide);
   diffDialog.querySelector(".code-diff-split").classList.toggle("has-pr", Boolean(subject()));
   diffDialog.toggleAttribute("data-notes", Boolean(pr));
   diffRegion("pr", wt ? wtColumn() : pr ? prColumn() : "");
   renderDiffFiles();
-  diffRegion("filehead", file && !all ? `<div class="code-diff-file-head">${fileHeadInner(file, markdown ? diffSegment("data-diff-mode", rendered ? "rendered" : "diff", { rendered: "Rendered", diff: "Diff" }) : "")}${viewedBox(file)}</div>` : "");
+  diffRegion("filehead", file && !all ? `<div class="code-diff-file-head">${fileHeadInner(file, markdown ? segments("File view", "data-diff-mode", rendered ? "rendered" : "diff", { rendered: "Rendered", diff: "Diff" }) : "")}${viewedBox(file)}</div>` : "");
   const body = local ? localFilesBody()
     : description ? (info.discussion ? `<div class="markdown code-diff-markdown">${info.body ? prBodyHtml(pr.slug, pr.number, info.body) : `<p class="code-muted">No description.</p>`}</div>${discussionHtml(pr, info)}` : `<p class="code-muted">Loading…</p>`)
     : !files ? `<p class="code-muted">Loading diff…</p>`
@@ -2832,7 +2832,7 @@ function cleanupControls() {
     ? `<div class="code-progress"><span style="transform:scaleX(${ui.removing.done / ui.removing.total})"></span></div><span class="code-progress-label">Removing ${ui.removing.done} of ${ui.removing.total}…</span>`
     : ui.removed.size ? `<span class="code-progress-label">${ui.removed.size} removed this session</span>` : "";
   return `<div class="code-cleanup-counts"><span class="code-count-safe"><b>${count("safe")}</b> safe</span><span class="code-count-review"><b>${count("review")}</b> review</span><span class="code-count-fresh"><b>${count("fresh")}</b> too new</span><span class="code-count-keep"><b>${count("keep")}</b> keep</span>${count("pending") ? `<span><b>${count("pending")}</b> checking</span>` : ""}</div>
-    <div class="code-segment" data-tip="Keep worktrees created or touched recently out of the removable groups">${Object.entries({ off: "Any age", day: "Older than 1d", week: "Older than 1w" }).map(([id, label]) => `<button type="button" data-code-guard="${id}" aria-pressed="${cleanupGuard === id}">${label}</button>`).join("")}</div>
+    <span data-tip="Keep worktrees created or touched recently out of the removable groups">${segments("Minimum age", "data-code-guard", cleanupGuard, { off: "Any age", day: "Older than 1d", week: "Older than 1w" })}</span>
     <label class="code-check"><input type="checkbox" data-code-keep ${ui.showKeep ? "checked" : ""}> Show kept</label>
     <span class="code-spacer"></span>${progress}
     <button type="button" class="code-bar-button" data-code-select-level="safe">Select all safe</button>
@@ -3074,46 +3074,43 @@ function renderDetail({ animate = false } = {}) {
 // ---------- page ----------
 
 function toolbar() {
-  // A count that changes with the filters reserves the digits of the largest value it can reach (`most`), so toggling
-  // a filter never moves the controls after it.
-  const count = (value, most) => ` <span class="code-count"${most === undefined ? "" : ` style="display: inline-block; min-width: ${String(most).length}ch"`}>${value}</span>`;
   const most = ui.data.prs.length;
-  const segment = (attr, current, options) => `<div class="code-segment">${Object.entries(options).map(([id, label]) => `<button type="button" ${attr}="${id}" aria-pressed="${current === id}">${label}</button>`).join("")}</div>`;
   const trees = ui.data.worktrees.filter((tree) => !ui.removed.has(tree.path));
   const counts = { worktrees: trees.length, prs: ui.data.prs.length, commits: commitsInScope()?.length ?? "…", cleanup: trees.filter((tree) => level(tree) === "safe").length };
-  const tabs = `<div class="code-segment code-tabs">${Object.entries(TABS).map(([id, label]) => `<button type="button" data-code-tab="${id}" aria-pressed="${ui.tab === id}">${label}${count(counts[id])}</button>`).join("")}</div>`;
+  const tabs = segments("Code view", "data-code-tab", ui.tab, Object.fromEntries(Object.entries(TABS).map(([id, label]) => [id, label + count(counts[id])])), "code-tabs");
   // Scope counts replace the old stat tiles; uncommitted counts wait for the scan.
   const pending = ui.data.scanning && trees.some((tree) => tree.dirty === null);
   let controls = "";
-  if (ui.tab === "worktrees") controls = segment("data-code-tree-scope", ui.treeScope, {
+  if (ui.tab === "worktrees") controls = segments("Worktree scope", "data-code-tree-scope", ui.treeScope, {
     all: `All${count(trees.length)}`,
     today: `24h${count(trees.filter((tree) => Date.now() - tree.activity < DAY).length)}`,
     week: `Week${count(trees.filter((tree) => Date.now() - tree.activity < 7 * DAY).length)}`,
     dirty: `Uncommitted${count(pending ? "…" : trees.filter((tree) => tree.dirty > 0).length)}`,
     pr: `Open PR${count(trees.filter((tree) => prFor(tree)).length)}`,
-  }) + `<span class="code-group-pick"><span class="plan-group-label">Group</span>${segment("data-code-tree-group", ui.treeGroup, TREE_GROUPS)}</span>`;
+  }) + `<span class="code-group-pick"><span class="plan-group-label">Group</span>${segments("Group worktrees", "data-code-tree-group", ui.treeGroup, TREE_GROUPS)}</span>`;
   const done = ui.prState === "done";
   // Drafts that still carry my request sit outside the count; the figure ignores every filter so toggling one never resizes the tab.
   const draftNote = () => { const drafts = draftsKeepingMyRequest(ui.data.prs); return drafts ? ` <span class="code-count code-count-drafts" data-tip="${drafts} draft ${drafts === 1 ? "PR keeps" : "PRs keep"} a review request. Drafts are not counted here; All lists them.">+${drafts} draft</span>` : ""; };
-  if (ui.tab === "prs") controls = segment("data-code-pr-state", ui.prState, {
+  if (ui.tab === "prs") controls = segments("Pull request state", "data-code-pr-state", ui.prState, {
     open: `Open${count(ui.data.prs.length)}`,
     done: `Merged & closed${count((ui.data.donePrs || []).length)}`,
   })
-    + (done ? "" : segment("data-code-scope", ui.prScope, {
+    + (done ? "" : segments("Review scope", "data-code-scope", ui.prScope, {
       all: `All${count(facetCount({ prScope: "all" }), most)}`,
       requested: `Review requested${count(facetCount({ prScope: "requested" }), most)}${draftNote()}`,
       reviewed: `<span data-tip="PRs you have drafted or posted a review on">Your reviews</span>${count(facetCount({ prScope: "reviewed" }), most)}`,
     }))
     + authorTrigger()
-    + (done ? "" : segment("data-code-pr-layout", ui.prLayout, { list: "List", stacks: "Stacks" }))
+    + (done ? "" : segments("Pull request layout", "data-code-pr-layout", ui.prLayout, { list: "List", stacks: "Stacks" }))
     + (done || ui.prLayout !== "stacks" ? "" : boardControls())
-    + segment("data-code-sort", ui.prSort, { updated: done ? "Closed" : "Updated", created: "Oldest", size: "Largest" })
+    + segments("Sort pull requests", "data-code-sort", ui.prSort, { updated: done ? "Closed" : "Updated", created: "Oldest", size: "Largest" })
     + (done ? "" : `<label class="code-check"><input type="checkbox" data-code-drafts ${ui.hideDrafts ? "checked" : ""}> No drafts</label><label class="code-check"><input type="checkbox" data-code-failing ${ui.failingOnly ? "checked" : ""}> Failing CI${count(facetCount({ failingOnly: true }), most)}</label><label class="code-check" data-tip="Approved, not a draft, no conflicts, checks green, and not waiting on a stack parent"><input type="checkbox" data-code-ready ${ui.readyOnly ? "checked" : ""}> Ready to merge${count(facetCount({ readyOnly: true }), most)}</label>`);
   if (ui.tab === "commits") controls = commitControls();
   if (ui.tab === "cleanup") controls = cleanupControls();
   controls = repoTrigger() + controls;
   // Tabs and the filter on top, this tab's controls below; scanning shows as the spinning refresh icon, so nothing shifts.
-  return `<div class="code-toolbar"><div class="code-toolbar-row">${tabs}<label class="code-filter">${glyph("search")}<input type="search" data-code-filter placeholder="Filter  (F)" value="${escapeHtml(ui.filter)}" spellcheck="false"></label><span class="code-spacer"></span>${iconButton("refresh", ui.data.scanning ? "Scanning worktrees, CI, and PR history…" : "Refresh everything  (R)", `data-code-refresh class="code-icon-button${ui.data.scanning ? " is-spinning" : ""}"`)}${iconButton("settings", `Tracked repositories (${ui.data.repos.length})`, 'popovertarget="code-settings" data-code-settings')}</div><div class="code-controls">${controls}</div></div>`;
+  return listToolbar(`${tabs}${filterField("data-code-filter", "Filter code", ui.filter)}<span class="code-spacer"></span>${iconButton("refresh", ui.data.scanning ? "Scanning worktrees, CI, and PR history…" : "Refresh everything  (R)", `data-code-refresh class="code-icon-button${ui.data.scanning ? " is-spinning" : ""}"`)}${iconButton("settings", `Tracked repositories (${ui.data.repos.length})`, 'popovertarget="code-settings" data-code-settings')}`,
+    controls);
 }
 
 // The board's own filter: one move at a time (counts are before the filter), and stacks of two or more only.
@@ -3121,7 +3118,7 @@ function boardControls() {
   const { moves } = boardGroups(visiblePrs());
   const total = Object.values(moves).reduce((sum, count) => sum + count, 0);
   const options = [["all", "All moves", total], ...Object.entries(MOVES).map(([move, { label }]) => [move, move === "idle" ? "Idle" : label, moves[move]])];
-  return `<div class="code-segment code-move-filter">${options.map(([id, label, count]) => `<button type="button" data-board-filter="${id}" data-move="${id}" aria-pressed="${ui.boardMove === id}" data-tip="${escapeHtml(id === "all" ? "Every move" : `Only ${label}`)}" aria-label="${escapeHtml(label)}" ${count || id === "all" ? "" : "disabled"}>${id === "all" ? "All " : glyph(MOVES[id].glyph, "code-icon")}<span class="code-count">${count}</span></button>`).join("")}</div><label class="code-check"><input type="checkbox" data-board-stacked ${ui.stackedOnly ? "checked" : ""}> Stacked only</label>`;
+  return `<div class="code-segment code-move-filter" role="group" aria-label="Next move">${options.map(([id, label, count]) => `<button type="button" data-board-filter="${id}" data-move="${id}" aria-pressed="${ui.boardMove === id}" data-tip="${escapeHtml(id === "all" ? "Every move" : `Only ${label}`)}" aria-label="${escapeHtml(label)}" ${count || id === "all" ? "" : "disabled"}>${id === "all" ? "All " : glyph(MOVES[id].glyph, "code-icon")}<span class="code-count">${count}</span></button>`).join("")}</div><label class="code-check"><input type="checkbox" data-board-stacked ${ui.stackedOnly ? "checked" : ""}> Stacked only</label>`;
 }
 
 // Tracked repositories live in a settings popover opened from the toolbar gear.
@@ -3158,23 +3155,16 @@ function render({ animate = false } = {}) {
     // The toolbar stays stuck at the top; table headers and the inspector stick just below its live height.
     new ResizeObserver(([entry]) => host.style.setProperty("--code-bar-h", `${Math.ceil(entry.borderBoxSize[0].blockSize)}px`)).observe(host.querySelector('[data-region="toolbar"]'));
   }
-  const filter = host.querySelector("[data-code-filter]");
-  const focused = document.activeElement === filter;
-  const caret = filter?.selectionStart;
   if (ui.tab === "commits") loadCommits();
   const body = ui.tab === "prs" ? prsBody() : ui.tab === "commits" ? commitsBody() : ui.tab === "cleanup" ? cleanupBody() : worktreesBody();
   hideTip();
-  patch("toolbar", toolbar());
+  updateToolbar(host, () => patch("toolbar", toolbar()));
   patch("errors", ui.data.errors.map((error) => `<p class="work-warning">${escapeHtml(error)}</p>`).join(""));
   host.querySelector("[data-code-dashboard]").classList.toggle("is-board", ui.tab === "prs" && ui.prState !== "done" && ui.prLayout === "stacks");
   const list = patch("list", body);
   if (list && animate) fadeIn(list);
   patch("repos", repoBar());
   renderDetail();
-  if (focused) {
-    const next = host.querySelector("[data-code-filter]");
-    if (next !== document.activeElement) { next.focus(); next.setSelectionRange(caret, caret); }
-  }
 }
 
 async function load(refresh = false) {
@@ -3616,6 +3606,7 @@ function move(step) {
 // Page keys run before the global shortcuts (which skip prevented events), so J/K move rows here instead of sections.
 function handleKey(event) {
   if (!host?.querySelector("[data-code-dashboard]") || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
+  if (toolbarKey(event)) return;
   if (document.querySelector("dialog[open], :popover-open:not(.code-tip):not(.tab-brief)")) return;
   const filter = event.target.matches?.("[data-code-filter]");
   if (event.target.closest?.("input, textarea, select, [contenteditable]")) {

@@ -1,3 +1,4 @@
+import { count, filterField, listToolbar, segments, toolbarKey, updateToolbar } from "./toolbar.js";
 import { escapeHtml, renderMarkdown } from "./markdown.js";
 import { brandMark, glyph } from "./icons.js";
 import { agentApp, agentName as appName, config, escapeRegExp } from "./config.js";
@@ -726,14 +727,14 @@ function peoplePopover() {
 }
 
 function toolbar() {
-  const count = (value) => ` <span class="code-count">${value}</span>`;
-  const segment = (attr, current, options) => `<div class="code-segment">${Object.entries(options).map(([id, label]) => `<button type="button" ${attr}="${id}" aria-pressed="${current === id}">${label}</button>`).join("")}</div>`;
   const scoped = base();
   const both = ["jira", "linear"].every((source) => ui.data.sources?.includes(source));
   const groups = both ? migrationGroups() : [];
   const counts = { all: scoped.filter(open).length, triage: scoped.filter(isTriage).length, epics: epicGroups().reduce((sum, [, epics]) => sum + epics.length, 0), activity: "", migration: groups.filter((group) => ["drift", "copies", "title"].includes(group.kind)).length };
   // A tab or scope with nothing in it (Epics for GitHub issues, Mine when everything is mine) stays out unless it is the one open.
-  const tabs = `<div class="code-segment code-tabs">${Object.entries(TABS).filter(([id]) => (id !== "migration" || both) && (counts[id] !== 0 || ui.tab === id || ui.filter || ui.people.size)).map(([id, label]) => `<button type="button" data-issue-tab="${id}" aria-pressed="${ui.tab === id}">${label}${counts[id] === "" ? "" : count(counts[id])}</button>`).join("")}</div>`;
+  const tabs = segments("Issue view", "data-issue-tab", ui.tab, Object.fromEntries(Object.entries(TABS)
+    .filter(([id]) => (id !== "migration" || both) && (counts[id] !== 0 || ui.tab === id || ui.filter || ui.people.size))
+    .map(([id, label]) => [id, label + (counts[id] === "" ? "" : count(counts[id], ui.data.issues.length))])), "code-tabs");
   const people = `<button type="button" class="code-bar-button issue-people-trigger${ui.people.size ? " is-active" : ""}" popovertarget="issue-people" data-issue-people-trigger>${icon("person")}${ui.people.size === 1 ? escapeHtml([...ui.people][0] || "Unassigned") : ui.people.size ? `${ui.people.size} people` : "Everyone"} <kbd>A</kbd></button>`;
   let controls = "";
   let selection = "";
@@ -741,19 +742,20 @@ function toolbar() {
     const total = scoped.filter(open).length;
     const scopes = Object.entries(SCOPES).map(([id, [label, test]]) => [id, label, scoped.filter(open).filter(test).length]).filter(([id, , value]) => id === "all" || id === ui.scope || (value > 0 && value < total));
     const noun = groupNoun(scoped);
-    controls = segment("data-issue-group", ui.group, { repo: `By ${noun}`, recent: "By update" }) + (scopes.length > 1 ? segment("data-issue-scope", ui.scope, Object.fromEntries(scopes.map(([id, label, value]) => [id, `${label}${count(value)}`]))) : "");
+    controls = segments("Group issues", "data-issue-group", ui.group, { repo: `By ${noun}`, recent: "By update" }) + (scopes.length > 1 ? segments("Issue scope", "data-issue-scope", ui.scope, Object.fromEntries(scopes.map(([id, label, value]) => [id, `${label}${count(value, ui.data.issues.length)}`]))) : "");
     selection = bulkBar();
   }
   if (ui.tab === "triage") controls = `<label class="code-check"><input type="checkbox" data-issue-hide-seen-box ${ui.hideSeen ? "checked" : ""}> Hide seen <kbd>U</kbd>${count(scoped.filter(isTriage).filter(isSeen).length)}</label>${bulkBar() || '<span class="code-muted">Space selects rows for one draft about several issues.</span>'}`;
-  if (ui.tab === "migration") controls = segment("data-issue-migration", ui.migration, Object.fromEntries(Object.entries(MIGRATION).map(([id, label]) => [id, `${label}${count(groups.filter((group) => group.kind === id).length)}`]))) + bulkBar();
-  if (ui.tab === "activity") controls = segment("data-issue-activity", ui.activityScope, ACTIVITY_SCOPES) + `<label class="code-check">Since <input type="date" data-issue-since value="${escapeHtml(ui.since)}"></label>`;
+  if (ui.tab === "migration") controls = segments("Migration status", "data-issue-migration", ui.migration, Object.fromEntries(Object.entries(MIGRATION).map(([id, label]) => [id, `${label}${count(groups.filter((group) => group.kind === id).length)}`]))) + bulkBar();
+  if (ui.tab === "activity") controls = segments("Activity scope", "data-issue-activity", ui.activityScope, ACTIVITY_SCOPES) + `<label class="code-check">Since <input type="date" data-issue-since value="${escapeHtml(ui.since)}"></label>`;
   const sourceCount = (source) => count(ui.data.issues.filter((issue) => issue.inScope && !issue.bot && !issue.mirrorOf && (issue.source || "jira") === source && open(issue)).length);
-  const sources = ui.data.sources?.length > 1 && ui.tab !== "migration" ? segment("data-issue-source", ui.source, { all: "All", ...Object.fromEntries(ui.data.sources.map((source) => [source, `${TRACKERS[source]}${sourceCount(source)}`])) }) : "";
+  const sources = ui.data.sources?.length > 1 && ui.tab !== "migration" ? segments("Tracker", "data-issue-source", ui.source, { all: "All", ...Object.fromEntries(ui.data.sources.map((source) => [source, `${TRACKERS[source]}${sourceCount(source)}`])) }) : "";
   const shared = `${sources}${people}${ui.tab !== "triage" && ui.tab !== "activity" ? `<label class="code-check"><input type="checkbox" data-issue-done ${ui.showDone ? "checked" : ""}> Done</label>` : ""}${(config().issues.hideLabels || []).length || ui.showBots ? `<label class="code-check" data-tip="Issues labeled ${escapeHtml((config().issues.hideLabels || []).join(", "))}"><input type="checkbox" data-issue-bots ${ui.showBots ? "checked" : ""}> Bots${count(ui.data.issues.filter((issue) => issue.inScope && issue.bot && issue.category !== "done").length)}</label>` : ""}`;
   const repos = ui.data.githubRepos || [];
   const reach = repos.length && ui.tab === "all" ? `${new Set(scoped.filter(open).filter((issue) => issue.source === "github").map((issue) => issue.project)).size} of ${repos.length} tracked repos · ` : "";
   const synced = ui.data.syncing ? escapeHtml(ui.data.progress || "Syncing issues…") : `${reach}${ui.data.syncedAt ? `synced ${ago(ui.data.syncedAt)} ago` : "never synced"}`;
-  return `<div class="code-toolbar"><div class="code-toolbar-rows"><div class="code-toolbar-row">${tabs}<label class="code-filter">${glyph("search")}<input type="search" data-issue-filter placeholder="Filter  (F)" value="${escapeHtml(ui.filter)}" spellcheck="false"></label><span class="code-spacer"></span><span class="code-muted issue-synced">${synced}</span>${iconButton("refresh", ui.data.syncing ? "Syncing issues…" : "Re-read every issue  (R)", `data-issue-refresh class="code-icon-button${ui.data.syncing ? " is-spinning" : ""}"`)}</div><div class="code-controls">${controls}${shared}${selection ? `<span class="code-spacer"></span>${selection}` : ""}</div></div></div>`;
+  return listToolbar(`${tabs}${filterField("data-issue-filter", "Filter issues", ui.filter)}<span class="code-spacer"></span><span class="code-muted issue-synced">${synced}</span>${iconButton("refresh", ui.data.syncing ? "Syncing issues…" : "Re-read every issue  (R)", `data-issue-refresh class="code-icon-button${ui.data.syncing ? " is-spinning" : ""}"`)}`,
+    `${controls}${shared}${selection ? `<span class="code-spacer"></span>${selection}` : ""}`);
 }
 
 const lastHtml = new WeakMap();
@@ -773,11 +775,8 @@ function render({ animate = false } = {}) {
     host.querySelector("#issue-skills").addEventListener("keydown", skillMenuKey);
     new ResizeObserver(([entry]) => host.style.setProperty("--code-bar-h", `${Math.ceil(entry.borderBoxSize[0].blockSize)}px`)).observe(host.querySelector('[data-region="toolbar"]'));
   }
-  const filter = host.querySelector("[data-issue-filter]");
-  const focused = document.activeElement === filter;
-  const caret = filter?.selectionStart;
   hideTip();
-  patch("toolbar", toolbar());
+  updateToolbar(host, () => patch("toolbar", toolbar()));
   patch("errors", ui.data.error ? `<p class="work-warning">Issue sync failed: ${escapeHtml(ui.data.error)}</p>` : "");
   const body = ui.tab === "triage" ? triageBody() : ui.tab === "epics" ? epicsBody() : ui.tab === "activity" ? activityBody() : ui.tab === "migration" ? migrationBody() : allBody();
   const list = patch("list", body);
@@ -785,10 +784,6 @@ function render({ animate = false } = {}) {
   for (const box of host.querySelectorAll("[data-indeterminate]")) box.indeterminate = true;
   if (!host.querySelector("#issue-people:popover-open")) patch("people", peoplePopover());
   renderDetail();
-  if (focused) {
-    const next = host.querySelector("[data-issue-filter]");
-    if (next !== document.activeElement) { next.focus(); next.setSelectionRange(caret, caret); }
-  }
 }
 
 async function load(refresh = false) {
@@ -952,6 +947,7 @@ async function handleClick(event) {
 
 function handleKey(event) {
   if (!host?.querySelector(".issue-surface") || !host.isConnected || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
+  if (toolbarKey(event)) return;
   if (document.querySelector("dialog[open]")) return;
   if (event.target.closest?.("input, textarea, select, [contenteditable]")) {
     const filter = event.target.matches?.("[data-issue-filter]");

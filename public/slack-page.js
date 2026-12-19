@@ -1,3 +1,4 @@
+import { filterField, listToolbar, segments, toolbarKey, updateToolbar } from "./toolbar.js";
 import { escapeHtml, renderMarkdown, SERVICE_ICONS } from "./markdown.js";
 import { avatar, fadeIn, hideTip, icon, iconButton, planning, showTip, when } from "./code.js";
 import { emojify } from "./emoji.js";
@@ -107,8 +108,8 @@ function toolbar() {
   const unread = ui.data.threads.filter((entry) => !entry.summary).length;
   const sync = ui.data.syncing;
   const status = sync ? `Syncing ${sync.done} of ${sync.total}…` : unread ? `${unread} not synced` : "All synced";
-  const segment = `<div class="code-segment">${[["recent", "By activity"], ["channel", "By channel"]].map(([id, label]) => `<button type="button" data-slack-group="${id}" aria-pressed="${ui.group === id}">${label}</button>`).join("")}</div>`;
-  return `<div class="code-toolbar"><div class="code-toolbar-rows"><div class="code-toolbar-row"><label class="code-filter">${glyph("search")}<input type="search" data-slack-filter placeholder="Filter  (F)" value="${escapeHtml(ui.filter)}" spellcheck="false"></label>${segment}<span class="code-spacer"></span><span class="code-muted slack-sync-status">${total} threads · ${status}</span>${iconButton("refresh", sync ? "Syncing…" : unread ? `Sync the ${unread} unread threads (R)` : "Sync every thread again (R)", `data-slack-sync class="code-icon-button${sync ? " is-spinning" : ""}"`)}</div></div></div>`;
+  const group = segments("Group threads", "data-slack-group", ui.group, { recent: "By activity", channel: "By channel" });
+  return listToolbar(`${filterField("data-slack-filter", "Filter Slack threads", ui.filter)}${group}<span class="code-spacer"></span><span class="code-muted slack-sync-status">${total} threads · ${status}</span>${iconButton("refresh", sync ? "Syncing…" : unread ? `Sync the ${unread} unread threads (R)` : "Sync every thread again (R)", `data-slack-sync class="code-icon-button${sync ? " is-spinning" : ""}"`)}`);
 }
 
 function patch(region, html) {
@@ -125,17 +126,13 @@ function render({ animate = false } = {}) {
     animate = true;
     new ResizeObserver(([entry]) => host.style.setProperty("--code-bar-h", `${Math.ceil(entry.borderBoxSize[0].blockSize)}px`)).observe(host.querySelector('[data-region="toolbar"]'));
   }
-  const filter = host.querySelector("[data-slack-filter]");
-  const focused = document.activeElement === filter;
-  const caret = filter?.selectionStart;
   hideTip();
-  patch("toolbar", toolbar());
+  updateToolbar(host, () => patch("toolbar", toolbar()));
   const list = patch("list", listBody());
   // The inspector is never blank on a wide screen: the newest thread is selected until you pick one.
   if (wide() && !host.querySelector(`[data-slack-row="${CSS.escape(ui.sel)}"]`)) { ui.sel = host.querySelector("[data-slack-row]")?.dataset.slackRow || ""; for (const node of host.querySelectorAll("[data-slack-row]")) node.setAttribute("aria-selected", String(node.dataset.slackRow === ui.sel)); }
   if (list && animate) fadeIn(list);
   patch("detail", detail());
-  if (focused) { const next = host.querySelector("[data-slack-filter]"); next.focus(); next.setSelectionRange(caret, caret); }
   // Titles for Favorites and Recently viewed, which only know the permalink.
   for (const entry of ui.data.threads) if (entry.summary) rememberSlackTitle(permalink(entry), `${channelLabel(entry)} · ${opener(entry).slice(0, 60)}`);
 }
@@ -179,6 +176,7 @@ function star(node) {
 
 function handleKey(event) {
   if (!host?.querySelector(".slack-surface") || !host.isConnected || document.querySelector("dialog[open]") || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
+  if (toolbarKey(event)) return;
   const key = event.key.toLowerCase();
   if (event.target.closest?.("input, textarea")) {
     if (key === "escape" && event.target.matches("[data-slack-filter]")) { event.preventDefault(); if (ui.filter) { ui.filter = ""; render(); } else event.target.blur(); }

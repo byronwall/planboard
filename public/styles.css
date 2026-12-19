@@ -44,6 +44,12 @@
   --radius-xl: 12px;
   /* Side panels (inspectors beside a list) share one inline padding; sticky heads in them bleed by the same amount. */
   --pane-pad: 14px;
+  --control-height: 28px;
+  --control-gap: 8px;
+  --control-type: .78rem;
+  --control-hover: var(--quiet-field);
+  --control-press: var(--selected);
+  --control-fade: 120ms ease;
   font-family: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   color: var(--ink);
   background: var(--canvas);
@@ -1578,7 +1584,7 @@ button.dock-doc-crumb:active { background: var(--selected); }
 
 /* Code dashboard: worktrees, pull requests, cleanup. */
 .code-page, .plans-page { max-width: 1560px; --heat-hot: #e8590c; --heat-warm: #f59f00; --heat-week: #3157d5; --heat-cold: #d3d8e1; --dirty: #c27803; --dirty-field: #fdf1d8; --pass: #1f9d6b; --fail: #d6453d; --pending: #e0a100; --requested: #8b4fd8; --requested-field: #f1e8fd; --mine: #3157d5; --merged: #7b4fd1; --merged-field: #efe8fb; }
-.code-surface, .code-loading, .issue-surface, .issue-loading { min-width: 0; display: grid; gap: 10px; }
+.code-surface, .code-loading, .issue-surface, .issue-loading { grid-template-columns: minmax(0, 1fr); min-width: 0; display: grid; gap: 10px; }
 .code-surface > [data-region="toolbar"], .issue-surface > [data-region="toolbar"] { position: sticky; top: 0; z-index: 8; margin: -8px 0 -10px; padding: 8px 0 10px; background: var(--canvas); }
 .code-loading p, .issue-loading p { margin: 0; color: var(--muted); font-size: .82rem; }
 .code-loading, .issue-loading { padding: 20px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--paper); }
@@ -1591,23 +1597,59 @@ button.dock-doc-crumb:active { background: var(--selected); }
 
 /* toolbar */
 .code-toolbar { display: grid; gap: 5px; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--paper); padding: 5px 8px; }
-.code-toolbar-rows { display: grid; gap: 5px; min-width: 0; }
-.code-toolbar-row { display: flex; align-items: center; gap: 8px; }
+.code-toolbar-row { display: flex; align-items: center; gap: var(--control-gap); }
 .code-toolbar-row > :not(.code-filter, .code-spacer), .code-controls > * { flex: none; }
 .code-segment { display: inline-flex; border: 1px solid var(--line); border-radius: var(--radius-md); overflow: hidden; background: var(--paper); }
-.code-segment button { min-height: 24px; white-space: nowrap; border: 0; border-right: 1px solid var(--line); background: none; padding: 4px 9px; color: var(--muted); font-size: .78rem; transition: background-color 140ms, color 140ms; }
+.code-segment button { min-height: 24px; white-space: nowrap; border: 0; border-right: 1px solid var(--line); background: none; padding: 4px 9px; color: var(--muted); font-size: var(--control-type); }
 .code-segment button:last-child { border-right: 0; }
-.code-segment button:hover { background: var(--hover-field); color: var(--ink); }
-.code-segment button:active { background: var(--quiet-field); }
+@media (hover: hover) {
+  .code-segment button:where(:enabled):hover { background: var(--control-hover); color: var(--ink); }
+  .list-toolbar .code-check:has(input[type=checkbox]):hover { background: var(--control-hover); color: var(--ink); }
+  :is(.list-toolbar, .activity-toolbar) .code-filter:hover { border-color: var(--line-strong); }
+}
+.code-segment button:disabled { opacity: .45; cursor: not-allowed; }
 /* Selection changes color only, so a segment never changes width. */
 .code-segment button[aria-pressed="true"] { background: var(--selected); color: var(--action-ink); }
 .code-tabs button { padding: 5px 11px; font-size: .82rem; }
+.list-toolbar { grid-template-columns: minmax(0, 1fr); }
+.list-toolbar .code-toolbar-row { flex-wrap: wrap; row-gap: 5px; }
+.list-toolbar :is(.code-toolbar-row, .code-controls) > * { max-width: 100%; }
+:is(.list-toolbar, .activity-toolbar) .code-segment { max-width: 100%; flex-wrap: wrap; }
+:is(.list-toolbar, .activity-toolbar) .code-segment button { min-height: calc(var(--control-height) - 2px); }
+:is(.list-toolbar, .activity-toolbar) .code-segment button[aria-pressed=true] { color: var(--action-ink); background: var(--selected); }
+:is(.list-toolbar, .activity-toolbar) .code-count { display: inline-block; color: currentColor; }
+:is(.list-toolbar, .activity-toolbar) .code-filter { height: var(--control-height); cursor: text; }
+:is(.list-toolbar, .activity-toolbar) .code-filter input { min-width: 0; }
+:is(.list-toolbar, .activity-toolbar) .code-filter:focus-within { border-color: var(--action); box-shadow: none; background: var(--hover-field); }
+:is(.list-toolbar, .activity-toolbar) :is(.code-segment button, .code-icon-button, .code-bar-button, .code-branch-trigger):focus-visible {
+  outline: none; background: var(--action-deep); color: var(--paper);
+}
+.code-segment button:where(:enabled):active { background: var(--control-press); color: var(--action-deep); transition: none; }
+.list-toolbar .code-check:has(input[type=checkbox]) { min-height: var(--control-height); border-radius: var(--radius-sm); cursor: pointer; }
+.list-toolbar .code-check input[type=checkbox] { cursor: pointer; accent-color: var(--action); outline: none; }
+.list-toolbar .code-check:has(:focus-visible) { background: var(--selected); color: var(--action-ink); }
+.list-toolbar .code-check input[type=checkbox]:active { transform: scale(.94); }
+.list-toolbar :is(.code-bar-button, .code-branch-trigger):enabled:active { background: var(--control-press); }
+@media (max-width: 680px) {
+  :is(.list-toolbar, .activity-toolbar) .code-segment button { flex: auto; padding-inline: 6px; }
+  .list-toolbar .code-filter { flex: 1 1 130px; }
+  .list-toolbar .code-tabs, .list-toolbar .code-segment:has(> :nth-child(6)) {
+    display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); width: 100%;
+  }
+  .list-toolbar .code-tabs { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .list-toolbar .code-tabs:has(> :nth-child(3):last-child) { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .list-toolbar .code-segment button { white-space: normal; }
+  .list-toolbar .code-segment:has(> :nth-child(4)) { gap: 1px; background: var(--line); }
+  .list-toolbar .code-segment:has(> :nth-child(4)) button { border: 0; }
+  .list-toolbar .code-segment:has(> :nth-child(4)) button:where(:not(:hover, :focus-visible, :active, [aria-pressed=true])) { background: var(--paper); }
+  .list-toolbar .code-spacer { display: none; }
+}
 .code-count { color: var(--quiet-text); font-weight: 500; font-variant-numeric: tabular-nums; }
 .code-filter { display: inline-flex; align-items: center; gap: 6px; flex: 0 1 230px; min-width: 120px; border: 1px solid var(--line); border-radius: var(--radius-md); padding: 0 8px; background: var(--paper); }
 .code-filter:focus-within { border-color: var(--action); box-shadow: 0 0 0 3px rgba(49, 87, 213, .14); }
 .code-filter svg { width: 13px; height: 13px; fill: none; stroke: var(--quiet-text); stroke-width: 2; flex: none; }
 .code-filter input { width: 100%; border: 0; outline: 0; padding: 5px 0; font-size: .8rem; background: none; }
-.code-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-top: 5px; border-top: 1px solid #edf0f4; }
+.code-controls { display: flex; flex-wrap: wrap; min-width: 0; align-items: center; gap: var(--control-gap); padding-top: 5px; border-top: 1px solid #edf0f4; }
 .code-check { white-space: nowrap; display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: .78rem; }
 .code-guard-label { color: var(--label-text); font-size: .66rem; font-weight: 650; line-height: 1.2; letter-spacing: .05em; text-transform: uppercase; white-space: nowrap; }
 @keyframes code-pulse { 50% { opacity: .25; } }
@@ -1633,7 +1675,9 @@ button.dock-doc-crumb:active { background: var(--selected); }
 .code-tip.is-visible { opacity: 1; transform: none; }
 .code-tip.is-instant { transition-duration: 0ms; }
 /* press feedback */
-.code-segment button, .code-bar-button, .code-icon-button, .code-segment button:active, .code-bar-button:active:not(:disabled), .code-icon-button:active, .code-row td { transition: background-color 120ms ease; }
+@media (prefers-reduced-motion: no-preference) {
+  .code-segment button, .code-bar-button, .code-icon-button, .code-row td { transition: background-color var(--control-fade); }
+}
 
 /* split */
 /* without the inspector the list hugs its table, so no empty band runs down the right; an empty list keeps the full width */
@@ -1675,7 +1719,7 @@ button.dock-doc-crumb:active { background: var(--selected); }
 .code-group-row .code-where-root { font: .72rem ui-monospace, SFMono-Regular, Menlo, monospace; letter-spacing: 0; text-transform: none; color: var(--label-text); }
 .code-branch-prefix { font-size: inherit; font-weight: 500; color: var(--quiet-text); }
 .code-branch-detached { font-variant-numeric: tabular-nums; }
-.code-group-pick { display: inline-flex; align-items: center; gap: 6px; }
+.code-group-pick { display: inline-flex; min-width: 0; align-items: center; gap: 6px; }
 /* Narrow: the folder gives way to the branch; the inspector still shows the full path. */
 @media (max-width: 1100px) { .code-col-path { width: 150px; max-width: 150px; } }
 @media (max-width: 900px) { .code-table .code-col-path { display: none; } }
@@ -3355,7 +3399,7 @@ button.plan-doc-link:hover { background: var(--hover-field); }
 .activity-clear-day { border: 0; padding: 0; background: none; color: var(--action-ink); font: inherit; cursor: pointer; }
 .activity-clear-day:hover { color: var(--action); }
 
-.activity-split { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 14px; align-items: start; }
+.activity-split { container-type: inline-size; display: grid; grid-template-columns: minmax(0, 1fr); gap: 0 14px; align-items: start; }
 .activity-inspector { display: none; }
 @media (min-width: 1180px) {
   .activity-split { grid-template-columns: minmax(0, 960px) minmax(420px, 1fr); }
@@ -3659,7 +3703,6 @@ a.diagram-group-title:hover strong { color: var(--action-ink); }
 .plans-page { max-width: 1680px; }
 /* Plans: the Code view's toolbar, one full-width table, and its inspector beside it on wide screens. */
 .plans-layout { grid-template-columns: minmax(0, 1fr); }
-.plans-layout .code-toolbar-row { flex-wrap: wrap; row-gap: 5px; }
 .plans-split { grid-template-columns: minmax(0, 1fr); }
 @media (min-width: 1600px) { .plans-split, .plans-split:has(> .code-list > .code-empty) { grid-template-columns: minmax(0, 1fr) 440px; } }
 .plans-table { width: 100%; }
@@ -4515,6 +4558,24 @@ div.session-calls { display: grid; }
 .activity-types .code-count { display: inline-block; min-width: 3ch; text-align: left; font-variant-numeric: tabular-nums; }
 .activity-types [data-activity-type="all"] .code-count { min-width: 4ch; }
 .activity-types button { padding-inline: 7px; }
+
+/* Stack a record's title and metadata when the full column set no longer fits.
+   Keep actions and the table headings. Omit the decorative lane lines. */
+@container (max-width: 740px) {
+  :is(.code-page, .plans-page) .code-list > .code-table:not(.slack-table) {
+    display: block;
+    width: 100%;
+    & > thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+    & > tbody { display: block; }
+    & > tbody > tr { display: flex; align-items: center; flex-wrap: wrap; border-bottom: 1px solid var(--line); }
+    & > tbody > tr > :is(td, th) { min-width: 0; width: auto; max-width: 100%; white-space: normal; overflow-wrap: anywhere; border-bottom: 0; }
+    & > tbody > tr > :is(.code-col-main, .plans-col-title) { flex: 1 0 100%; }
+    & > tbody > tr[aria-selected=true] { background: var(--selected); }
+    & > tbody > .activity-row { display: grid; grid-template-columns: auto minmax(0, 1fr) 20px auto; }
+    & > tbody > .activity-row > .code-col-main { grid-column: 1 / -1; grid-row: 2; }
+    & :is(.activity-col-graph, .activity-day-lanes) { display: none; }
+  }
+}
 .activity-task-anchor { position: relative; display: inline-flex; flex: none; }
 .activity-task-button { display: inline-flex; align-items: center; gap: 6px; width: 230px; height: 28px; padding: 0 30px 0 10px; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--paper); color: var(--ink); font: inherit; font-size: .8rem; text-align: left; white-space: nowrap; cursor: pointer; }
 .activity-task-button .service-icon { flex: none; width: 14px; height: 14px; fill: none; stroke: var(--muted); }
