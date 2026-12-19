@@ -2,6 +2,7 @@
 // working files the page folds into "Agent working" rows, Markdown or not), how many times each document was saved
 // (commits in the workspace's git history, plus an uncommitted save), and each task's dated Updates entries in range.
 import { execFile } from "node:child_process";
+import type { Dirent } from "node:fs";
 import { readFile, readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
@@ -36,7 +37,7 @@ export async function commitTimes(root: string, since: number): Promise<Record<s
 }
 
 export async function activityExtras(root: string, since: number): Promise<ActivityExtras> {
-  const ids = (await readdir(join(root, "tasks"), { withFileTypes: true }).catch(() => [])).filter((entry) => entry.isDirectory() && /^TASK-\d{4}$/.test(entry.name)).map((entry) => entry.name);
+  const ids = (await readdir(join(root, "tasks"), { withFileTypes: true }).catch<Dirent[]>(() => [])).filter((entry) => entry.isDirectory() && /^TASK-\d{4}$/.test(entry.name)).map((entry) => entry.name);
   const files: ActivityExtras["files"] = [];
   const updates: ActivityExtras["updates"] = {};
   const sinceDate = localDate(since);

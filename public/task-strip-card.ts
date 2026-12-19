@@ -11,14 +11,14 @@ export const cleanChatTitle = (title: string) => title.replace(/^[^\p{L}\p{N}#]+
 const localDayKey = (time: number) => new Date(time).toDateString();
 
 function stripTimes(near: Touch[], axis: Slice["axis"], at: number | null) {
-  const hour = (time) => formatDateTime(time, "en-US", { hour: "numeric", minute: "2-digit" });
-  const clock = (time) => formatDateTime(time, "en-US", axis.multiDay ? { weekday: "short", hour: "numeric", minute: "2-digit" } : { hour: "numeric", minute: "2-digit" });
+  const hour = (time: number) => formatDateTime(time, "en-US", { hour: "numeric", minute: "2-digit" });
+  const clock = (time: number) => formatDateTime(time, "en-US", axis.multiDay ? { weekday: "short", hour: "numeric", minute: "2-digit" } : { hour: "numeric", minute: "2-digit" });
   const times = near.map((event) => event.at);
   const [from, to] = near.length ? [Math.min(...times), Math.max(...times)] : [at, at];
-  const oneDay = localDayKey(from) === localDayKey(to);
+  const oneDay = from !== null && to !== null && localDayKey(from) === localDayKey(to);
   const dayWord = axis.multiDay && oneDay ? `${formatDateTime(from, "en-US", { weekday: "short" })} ` : "";
-  const stretch = from == null ? "" : oneDay ? `${dayWord}${hour(from)}${to - from >= 60_000 ? `–${hour(to)}` : ""}` : `${clock(from)} – ${clock(to)}`;
-  const rowTime = (time) => oneDay ? hour(time) : clock(time);
+  const stretch = from == null || to == null ? "" : oneDay ? `${dayWord}${hour(from)}${to - from >= 60_000 ? `–${hour(to)}` : ""}` : `${clock(from)} – ${clock(to)}`;
+  const rowTime = (time: number) => oneDay ? hour(time) : clock(time);
   return { from, to, stretch, rowTime, clock };
 }
 
@@ -48,8 +48,8 @@ function openAttr(event: Touch, documents: Docs) {
 }
 
 function stripRows(folder: string, documents: Docs, pinned: boolean, rowTime: (at: number) => string) {
-  const nameOf = (event) => event.what !== "save" ? cleanChatTitle(event.label) : documents.find((doc) => doc.path === event.label)?.title?.replace(/^🚩\s*/u, "") || event.label.replace(folder, "");
-  const iconOf = (event) => event.what === "asked" ? "message-square" : event.what === "run" ? "bot" : event.kind === "work" ? "pen-line" : event.label.endsWith(".draft") ? "workflow" : "file-text";
+  const nameOf = (event: Touch) => event.what !== "save" ? cleanChatTitle(event.label) : documents.find((doc) => doc.path === event.label)?.title?.replace(/^🚩\s*/u, "") || event.label.replace(folder, "");
+  const iconOf = (event: Touch) => event.what === "asked" ? "message-square" : event.what === "run" ? "bot" : event.kind === "work" ? "pen-line" : event.label.endsWith(".draft") ? "workflow" : "file-text";
   return (group: Group, extra = "", fact = "") => {
     const attr = pinned ? openAttr(group.event, documents) : "";
     const tag = attr ? "button" : "div";
@@ -75,12 +75,12 @@ function nearby(list: Touch[], from: number, step: number, limit: number) {
 }
 
 function contextRows({ list, lo, hi }: Slice, shownGroups: number, { clock, from, to }: ReturnType<typeof stripTimes>, row: ReturnType<typeof stripRows>) {
-  const gap = (ms) => { const minutes = Math.max(1, Math.round(ms / 60_000)); return minutes < 60 ? `${minutes}m` : minutes < 48 * 60 ? `${Math.round(minutes / 60)}h` : `${Math.round(minutes / 1440)}d`; };
+  const gap = (ms: number) => { const minutes = Math.max(1, Math.round(ms / 60_000)); return minutes < 60 ? `${minutes}m` : minutes < 48 * 60 ? `${Math.round(minutes / 60)}h` : `${Math.round(minutes / 1440)}d`; };
   let laterRows = "";
   let earlierRows = "";
-  if (shownGroups < 3) {
+  if (shownGroups < 3 && from !== null && to !== null) {
     const want = Math.max(1, Math.ceil((4 - shownGroups) / 2));
-    const context = (event, word, ms) => row({ event, count: 1, last: event.at }, " is-context", `${gap(ms)} ${word} · ${escapeHtml(clock(event.at))}`);
+    const context = (event: Touch, word: string, ms: number) => row({ event, count: 1, last: event.at }, " is-context", `${gap(ms)} ${word} · ${escapeHtml(clock(event.at))}`);
     const later = nearby(list, hi, 1, want);
     const earlier = nearby(list, lo - 1, -1, want);
     if (later.length) laterRows = `<div class="strip-card-label">Next →</div>${later.map((event) => context(event, "later", event.at - to)).join("")}`;

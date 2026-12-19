@@ -1,6 +1,6 @@
 import { toolbarKey, updateToolbar } from "./toolbar.ts";
 import {
-  type IssueRow, byKey, byUpdated, changeSelection, changeView, childrenOf, draftKeys, installIssues,
+  type IssueResponse, type IssueRow, issueIndex, byKey, byUpdated, changeSelection, changeView, childrenOf, draftKeys, installIssues,
   isSeen, issueTab, issueUrl, keyLabel, setHideSeen, toggle, toggleProject, toggleSeen, trackerName, ui,
 } from "./issue-model.ts";
 import { peoplePopover, toolbar } from "./issue-toolbar.ts";
@@ -46,42 +46,43 @@ async function loadDetail(key: string) {
 }
 
 function renderDetail({ animate = false } = {}) {
-  const pane = host?.querySelector(".issue-surface .code-detail"); // not another page's inspector in the same container
+  const pane = host?.querySelector<HTMLElement>(".issue-surface .code-detail"); // not another page's inspector in the same container
   if (!pane) return;
   const issue = byKey().get(ui.sel);
   pane.innerHTML = issue
     ? inspectorHtml(issue)
-    : `<p class="code-detail-empty">Select an issue to see its details, code, and comments.<br><br><kbd>J</kbd><kbd>K</kbd> move · <kbd>Enter</kbd> overview · ${(ui.data.skills || []).length > 1 ? `<kbd>1</kbd>–<kbd>${ui.data.skills.length}</kbd> agent drafts` : "<kbd>1</kbd> agent draft"} · <kbd>Space</kbd> select · shift-click a range · ${ui.tab === "triage" ? "<kbd>X</kbd> seen · " : ""}<kbd>O</kbd> open · <kbd>Y</kbd> copy link · <kbd>A</kbd> people · <kbd>F</kbd> filter · <kbd>R</kbd> refresh</p>`;
+    : `<p class="code-detail-empty">Select an issue to see its details, code, and comments.<br><br><kbd>J</kbd><kbd>K</kbd> move · <kbd>Enter</kbd> overview · ${(issueIndex().skills || []).length > 1 ? `<kbd>1</kbd>–<kbd>${issueIndex().skills.length}</kbd> agent drafts` : "<kbd>1</kbd> agent draft"} · <kbd>Space</kbd> select · shift-click a range · ${ui.tab === "triage" ? "<kbd>X</kbd> seen · " : ""}<kbd>O</kbd> open · <kbd>Y</kbd> copy link · <kbd>A</kbd> people · <kbd>F</kbd> filter · <kbd>R</kbd> refresh</p>`;
   if (animate) { pane.scrollTop = 0; fadeIn(pane, 160); }
   if (issue) loadDetail(issue.key);
 }
 
 // The issue inspector for other pages (Activity): the same sections as this page's, with its buttons routed through
 // `handleIssueClick`. `loadIssueDetail` resolves once the description and comments are in.
-export const issueInspector = (key) => {
+export const issueInspector = (key: string) => {
   const issue = ui.data && byKey().get(key);
   return issue ? inspectorHtml(issue) : "";
 };
-export const loadIssueDetail = (key) => loadDetail(key);
-export const issueLink = (key) => issueUrl(key);
+export const loadIssueDetail = (key: string) => loadDetail(key);
+export const issueLink = (key: string) => issueUrl(key);
 export const handleIssueClick = (event: MouseEvent) => handleClick(event);
 
 // The overview: the issue in full, walking the list it was opened from with J/K and X.
 let dialog: HTMLDialogElement | null = null;
 const overview: { key: string; list: string[]; rereading?: string } = { key: "", list: [] };
 function ensureDialog() {
-  if (dialog) return;
-  dialog = createOverlay("issue-overview");
+  if (dialog) return dialog;
+  const overlay = createOverlay("issue-overview");
+  dialog = overlay;
   dialog.innerHTML = `<header class="code-diff-head" data-o="head"></header><div class="issue-overview-split"><aside class="code-diff-pr" data-o="side"></aside><div class="issue-overview-main" data-o="main"></div></div>`;
   dialog.addEventListener("close", () => {
-    if (dialog.open) return;
+    if (overlay.open) return;
     if (overview.key) announceClosed(); // not after a failed read
     syncIssueUrl("");
     overview.key = "";
   });
   dialog.addEventListener("click", (event) => {
     if (!(event.target instanceof Element) || event.target === dialog) return;
-    if (event.target.closest("[data-issue-close]")) return dialog.close();
+    if (event.target.closest("[data-issue-close]")) return overlay.close();
     if (event.target.closest("[data-issue-reread]")) return rereadIssue(byKey().get(overview.key));
     handleClick(event);
   });
@@ -93,6 +94,7 @@ function ensureDialog() {
     if (modified(event) || (event.target instanceof Element && event.target.closest("input, textarea"))) return;
     if (overviewKey(event.key.toLowerCase())) event.preventDefault();
   });
+  return overlay;
 }
 
 const modified = (event: KeyboardEvent) => event.metaKey || event.ctrlKey || event.altKey;
@@ -101,6 +103,7 @@ const openTracker = (issue: IssueRow) => window.open(issueUrl(issue.key), "_blan
 const copyTrackerLink = (issue: IssueRow) => navigator.clipboard.writeText(issueUrl(issue.key)).then(() => notify(`Copied ${issueUrl(issue.key)}`));
 
 function overviewKey(key: string) {
+  if (!dialog) return false;
   const step = rowSteps[key];
   if (step) {
     stepOverview(step);
@@ -130,7 +133,7 @@ function issueKey(key: string, issue: IssueRow) {
 
 function markAndAdvance(issue: IssueRow) {
   const marked = toggleSeen(issue);
-  const next = marked ? overview.list.slice(overview.list.indexOf(issue.key) + 1).find(candidate => !isSeen(byKey().get(candidate))) : null;
+  const next = marked ? overview.list.slice(overview.list.indexOf(issue.key) + 1).find(candidate => { const row = byKey().get(candidate); return row && !isSeen(row); }) : null;
   if (next) openIssue(next, overview.list);
   else renderOverview();
   render();
@@ -147,18 +150,24 @@ function stepSibling(issue: IssueRow, step: number) {
   const next = siblings[siblings.indexOf(issue.key) + step];
   if (next) openIssue(next, overview.list);
 }
+function overviewPart(name: "head" | "side" | "main") {
+  const part = ensureDialog().querySelector<HTMLElement>(`[data-o="${name}"]`);
+  if (!part) throw new Error(`Missing issue overview ${name}`);
+  return part;
+}
+
 function renderOverview() {
   const issue = byKey().get(overview.key);
   if (!issue) return;
   const { head, side, main } = overviewHtml(issue, overview);
-  dialog.querySelector('[data-o="head"]').innerHTML = head;
-  dialog.querySelector('[data-o="side"]').innerHTML = side;
-  dialog.querySelector('[data-o="main"]').innerHTML = main;
+  overviewPart("head").innerHTML = head;
+  overviewPart("side").innerHTML = side;
+  overviewPart("main").innerHTML = main;
 }
-const syncIssueUrl = (key) => setOverlayParams({ issue: key });
+const syncIssueUrl = (key: string) => setOverlayParams({ issue: key });
 
 // R in the overview: re-read just this issue from Jira now, instead of waiting for the next sync of every issue.
-async function rereadIssue(issue: IssueRow) {
+async function rereadIssue(issue?: IssueRow) {
   if (!issue) return;
   if (issue.source !== "jira") return notify(`${trackerName(issue)} issues re-read with the next sync; R on the Issues page starts one.`);
   if (overview.rereading) return;
@@ -169,22 +178,23 @@ async function rereadIssue(issue: IssueRow) {
   if (!response?.ok) { renderOverview(); return notify(`Couldn't re-read ${issue.key} from Jira.`, true); }
   ui.detail.delete(issue.key);
   await load().catch(() => {}); // redraws the list and this overview
-  if (overview.key === issue.key && dialog.open) loadDetail(issue.key);
+  if (overview.key === issue.key && dialog?.open) loadDetail(issue.key);
 }
 
 function showDialog() {
-  if (dialog.open) return;
-  dialog.showModal();
-  dialog.focus({ preventScroll: true });
+  const overlay = ensureDialog();
+  if (overlay.open) return;
+  overlay.showModal();
+  overlay.focus({ preventScroll: true });
 }
 
 function showReading(key: string) {
   ensureDialog();
   overview.key = key;
   syncIssueUrl(key);
-  dialog.querySelector('[data-o="head"]').innerHTML = `<span class="issue-reading">${icon("refresh")}</span><div class="issue-overview-title"><h3><a class="code-pr-link" data-external href="${escapeHtml(issueUrl(key))}" target="_blank" rel="noreferrer">${escapeHtml(key)}</a></h3><p class="code-muted">Reading from Jira…</p></div><span class="code-spacer"></span>${iconButton("fail", "Close (Esc)", "data-issue-close")}`;
-  dialog.querySelector('[data-o="side"]').innerHTML = "";
-  dialog.querySelector('[data-o="main"]').innerHTML = `<p class="code-muted issue-overview-text">Loading…</p>`;
+  overviewPart("head").innerHTML = `<span class="issue-reading">${icon("refresh")}</span><div class="issue-overview-title"><h3><a class="code-pr-link" data-external href="${escapeHtml(issueUrl(key))}" target="_blank" rel="noreferrer">${escapeHtml(key)}</a></h3><p class="code-muted">Reading from Jira…</p></div><span class="code-spacer"></span>${iconButton("fail", "Close (Esc)", "data-issue-close")}`;
+  overviewPart("side").innerHTML = "";
+  overviewPart("main").innerHTML = `<p class="code-muted issue-overview-text">Loading…</p>`;
   showDialog();
 }
 
@@ -197,7 +207,7 @@ export async function openIssue(key: string, list?: string[]) {
     showReading(key);
     const response = await fetch("/api/issues/fetch", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key }) }).catch(() => null);
     if (response?.ok) await load().catch(() => {});
-    if (overview.key !== key || !dialog.open) return true;
+    if (overview.key !== key || !dialog?.open) return true;
     if (!byKey().has(key)) { overview.key = ""; dialog.close(); return false; }
   }
   return showCachedIssue(key, list);
@@ -212,7 +222,7 @@ function showCachedIssue(key: string, list?: string[]) {
   syncIssueUrl(key);
   renderOverview();
   showDialog();
-  dialog.querySelector(".issue-overview-main").scrollTop = 0;
+  overviewPart("main").scrollTop = 0;
   loadDetail(key);
   if (host?.isConnected && ui.sel !== key && host.querySelector(`[data-issue-row="${CSS.escape(key)}"]`)) select(key, true);
   return true;
@@ -220,10 +230,10 @@ function showCachedIssue(key: string, list?: string[]) {
 
 // ---------- page ----------
 
-const lastHtml = new WeakMap();
-function patch(region, html) {
-  const element = host.querySelector(`[data-region="${region}"]`);
-  if (lastHtml.get(element) === html) return null;
+const lastHtml = new WeakMap<Element, string>();
+function patch(region: string, html: string) {
+  const element = host?.querySelector<HTMLElement>(`[data-region="${region}"]`);
+  if (!element || lastHtml.get(element) === html) return null;
   lastHtml.set(element, html);
   element.innerHTML = html;
   return element;
@@ -234,8 +244,10 @@ function render({ animate = false } = {}) {
   if (!host.querySelector(".issue-surface")) {
     host.innerHTML = `<section class="issue-surface" aria-label="Issues"><div data-region="toolbar"></div><div data-region="errors"></div><div class="code-split"><div class="code-list" data-region="list"></div><aside class="code-detail" data-region="detail" aria-live="polite"></aside></div><div id="issue-people" class="code-settings code-branch-pop issue-people-pop" popover aria-label="Filter by person" data-region="people"></div><div id="issue-skills" class="code-settings issue-skills-pop" popover aria-label="Send to ${appName()}" data-region="skills"></div></section>`;
     animate = true;
-    host.querySelector<HTMLElement>("#issue-skills").addEventListener("keydown", skillMenuKey);
-    new ResizeObserver(([entry]) => host.style.setProperty("--code-bar-h", `${Math.ceil(entry.borderBoxSize[0].blockSize)}px`)).observe(host.querySelector('[data-region="toolbar"]'));
+    host.querySelector<HTMLElement>("#issue-skills")?.addEventListener("keydown", skillMenuKey);
+    const container = host;
+    const bar = container.querySelector('[data-region="toolbar"]');
+    if (bar) new ResizeObserver(([entry]) => container.style.setProperty("--code-bar-h", `${Math.ceil(entry.borderBoxSize[0].blockSize)}px`)).observe(bar);
   }
   hideTip();
   updateToolbar(host, () => patch("toolbar", toolbar()));
@@ -250,7 +262,7 @@ function render({ animate = false } = {}) {
 async function load(refresh = false) {
   window.clearTimeout(ui.poll);
   const response = await fetch(refresh ? "/api/issues?refresh" : "/api/issues");
-  const data = await response.json();
+  const data: IssueResponse = await response.json();
   if (!response.ok) throw new Error(data.error || "Could not load issues.");
   installIssues(data, refresh);
   if (host?.isConnected) {
@@ -279,21 +291,22 @@ function resetFilters() {
   syncUrl();
 }
 
-function select(key, scroll = false) {
+function select(key: string, scroll = false) {
+  if (!host) return;
   ui.sel = key;
   for (const row of host.querySelectorAll<HTMLElement>("[data-issue-row]")) row.setAttribute("aria-selected", String(row.dataset.issueRow === key));
   if (scroll) host.querySelector(`[data-issue-row="${CSS.escape(key)}"]`)?.scrollIntoView({ block: "nearest" });
   renderDetail({ animate: !scroll });
 }
-const rowKeys = () => [...new Set([...(host?.querySelectorAll<HTMLElement>(".code-list [data-issue-row]") || [])].map((row) => row.dataset.issueRow))];
-function move(step) {
+const rowKeys = () => [...new Set([...(host?.querySelectorAll<HTMLElement>(".code-list [data-issue-row]") || [])].map((row) => row.dataset.issueRow).filter(key => key !== undefined))];
+function move(step: number) {
   const keys = rowKeys();
   if (!keys.length) return;
   const index = keys.indexOf(ui.sel);
   select(keys[Math.max(0, Math.min(keys.length - 1, index < 0 ? 0 : index + step))], true);
 }
 
-const requestDraft = async (skill, keys, copy = false, note = "") => {
+const requestDraft = async (skill: string, keys: string[], copy = false, note = "") => {
   const response = await fetch("/api/issues/agent", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ app: agentApp(), skill, keys, copy, note }) });
   const body = await response.json();
   if (!response.ok) throw new Error(body.error || "Could not open the draft.");
@@ -301,23 +314,26 @@ const requestDraft = async (skill, keys, copy = false, note = "") => {
 };
 // A skill on issues opens the note popover: Enter saves its prompt as an Up next note; the draft is its quiet button.
 // The note's title names each issue with its summary, so Up next reads without the IDs memorized.
-function draft(skill, keys, anchor) {
-  const label = ui.data.skills.find((candidate) => candidate.id === skill)?.label || skill;
+function draft(skill: string, keys: string[], anchor: Element | null) {
+  const origin = anchor || host;
+  if (!origin) return;
+  const label = issueIndex().skills.find((candidate) => candidate.id === skill)?.label || skill;
   const what = keys.length === 1 ? keyLabel(keys[0]) : `${keys.length} issues`;
   const summary = keys.length === 1 ? byKey().get(keys[0])?.summary : "";
-  openNotePopover(anchor || host, {
+  openNotePopover(origin, {
     heading: `${label} ${keys.length <= 3 ? keys.map(keyLabel).join(", ") : what}${summary ? ` · ${summary}` : ""}`, detail: keys.length > 3 ? keys.map(keyLabel).join(", ") : "", notify,
     prompt: async (note) => (await requestDraft(skill, keys, true, note)).prompt,
     send: { label: `${label} in ${appName()}`, run: async (note) => { await requestDraft(skill, keys, false, note); notify(`Drafted ${label} for ${what} in ${appName()}. Review it and press Enter to send.`); } },
   });
 }
 
-let skillMenuTrigger = null;
-let skillMenuClosed = { trigger: null, at: 0 };
-function openSkillMenu(trigger) {
+let skillMenuTrigger: HTMLElement | null = null;
+let skillMenuClosed: { trigger: HTMLElement | null; at: number } = { trigger: null, at: 0 };
+function openSkillMenu(trigger: HTMLElement) {
   // A click on the open menu's own trigger closes it: light dismiss already did, on pointerdown, so don't reopen.
   if (skillMenuClosed.trigger === trigger && performance.now() - skillMenuClosed.at < 400) return;
-  const menu = host.querySelector<HTMLElement>("#issue-skills");
+  const menu = host?.querySelector<HTMLElement>("#issue-skills");
+  if (!menu || !trigger.dataset.issueSkills) return;
   const keys = trigger.dataset.issueSkills.split(",");
   const scope = trigger.dataset.scope;
   patch("skills", `<p class="issue-skills-head">${scope ? `All ${keys.length} ${escapeHtml(scope)} issues` : `<code>${escapeHtml(keyLabel(keys[0]))}</code> ${escapeHtml(byKey().get(keys[0])?.summary || "")}`}</p>${skillList(keys, scope)}`);
@@ -331,11 +347,12 @@ function openSkillMenu(trigger) {
   menu.querySelector<HTMLElement>(".issue-skill-row")?.focus();
 }
 // The open menu takes ↑ ↓ between skills and 1–N to run one; Esc (the popover's own) closes it and focus goes back.
-function skillMenuKey(event) {
-  const rows = [...event.currentTarget.querySelectorAll(".issue-skill-row")];
-  const at = rows.indexOf(document.activeElement);
+function skillMenuKey(event: KeyboardEvent) {
+  if (!(event.currentTarget instanceof HTMLElement)) return;
+  const rows = [...event.currentTarget.querySelectorAll<HTMLElement>(".issue-skill-row")];
+  const at = rows.findIndex(row => row === document.activeElement);
   if (event.key === "ArrowDown" || event.key === "ArrowUp") rows.at((at + (event.key === "ArrowDown" ? 1 : -1)) % rows.length)?.focus();
-  else if (/^[1-9]$/.test(event.key) && rows[event.key - 1]) rows[event.key - 1].click();
+  else if (/^[1-9]$/.test(event.key) && rows[Number(event.key) - 1]) rows[Number(event.key) - 1].click();
   else return;
   event.preventDefault();
   event.stopPropagation();
@@ -358,6 +375,7 @@ function changeFilter(data: DOMStringMap, checked: boolean) {
 function runSkill(target: HTMLElement, alt: boolean) {
   const { dataset } = target;
   const skill = dataset.issueSkill;
+  if (!skill || !dataset.keys) return;
   const keys = dataset.keys.split(",");
   if (alt || "copyPrompt" in dataset) return copyPrompt(requestDraft(skill, keys, true), target);
   const menu = target.closest<HTMLElement>("#issue-skills");
@@ -370,7 +388,7 @@ function inspectorAction(target: HTMLElement, alt: boolean) {
   const { dataset } = target;
   if (dataset.issueOpen) {
     const keys = rowKeys();
-    return openIssue(dataset.issueOpen, keys.includes(dataset.issueOpen) ? keys : null);
+    return openIssue(dataset.issueOpen, keys.includes(dataset.issueOpen) ? keys : undefined);
   }
   if (dataset.issueSkills !== undefined) return openSkillMenu(target);
   if (dataset.issueSkill) return runSkill(target, alt);
@@ -388,16 +406,16 @@ function inspectorAction(target: HTMLElement, alt: boolean) {
 
 function clickRow(target: Element) {
   const opener = target.closest<HTMLTableRowElement>("tr[data-issue-open]");
-  if (opener) return openIssue(opener.dataset.issueOpen, opener.dataset.issueList.split(","));
+  if (opener?.dataset.issueOpen) return openIssue(opener.dataset.issueOpen, opener.dataset.issueList?.split(","));
   const row = target.closest<HTMLElement>("[data-issue-row]");
-  if (row && host?.contains(row)) select(row.dataset.issueRow);
+  if (row?.dataset.issueRow && host?.contains(row)) select(row.dataset.issueRow);
 }
 
 function clickLink(target: HTMLElement, event: MouseEvent) {
   if (!target.matches("a[data-planning-path]") || event.metaKey || event.ctrlKey) return;
   event.preventDefault();
   event.stopPropagation();
-  return planning.peek(target.dataset.planningPath);
+  if (target.dataset.planningPath) return planning.peek(target.dataset.planningPath);
 }
 
 function updateRows(data: DOMStringMap, checked: boolean, shift: boolean) {
@@ -443,33 +461,33 @@ function inputKey(event: KeyboardEvent) {
     const filter = target instanceof HTMLInputElement && target.matches("[data-issue-filter]");
     if (filter && event.key === "Escape") { ui.filter = ""; target.value = ""; target.blur(); render(); event.preventDefault(); }
     if (filter && event.key === "ArrowDown") { target.blur(); move(1); event.preventDefault(); }
-    if (target.matches?.("[data-people-query]") && event.key === "Enter") { host.querySelector<HTMLElement>("[data-issue-person]")?.click(); event.preventDefault(); }
+    if (target.matches?.("[data-people-query]") && event.key === "Enter") { host?.querySelector<HTMLElement>("[data-issue-person]")?.click(); event.preventDefault(); }
     return true;
   }
   return false;
 }
 
-function handleKey(event: KeyboardEvent) {
-  if (!host?.querySelector(".issue-surface") || !host.isConnected || modified(event) || event.isComposing) return;
+function handleKey(event: KeyboardEvent, container = host) {
+  if (!container?.querySelector(".issue-surface") || !container.isConnected || modified(event) || event.isComposing) return;
   if (toolbarKey(event)) return;
   if (document.querySelector("dialog[open]") || inputKey(event)) return;
   if (document.querySelector(":popover-open:not(.code-tip):not(.tab-brief)")) return; // the tooltip stays a popover while hidden
   const key = event.key.toLowerCase();
   const issue = byKey().get(ui.sel);
   const keys = draftKeys(issue);
-  const skill = (index) => ui.data.skills[index] && keys.length && draft(ui.data.skills[index].id, keys, host.querySelector(`[data-issue-row="${CSS.escape(ui.sel || "")}"]`));
-  const actions = {
-    f: () => host.querySelector<HTMLElement>("[data-issue-filter]")?.focus(),
-    r: () => { host.querySelector("[data-issue-refresh]")?.classList.add("is-spinning"); return load(true); },
-    a: () => host.querySelector<HTMLElement>("#issue-people")?.showPopover(),
+  const skill = (index: number) => issueIndex().skills[index] && keys.length && draft(issueIndex().skills[index].id, keys, container.querySelector(`[data-issue-row="${CSS.escape(ui.sel || "")}"]`));
+  const actions: Record<string, () => unknown> = {
+    f: () => container.querySelector<HTMLElement>("[data-issue-filter]")?.focus(),
+    r: () => { container.querySelector("[data-issue-refresh]")?.classList.add("is-spinning"); return load(true); },
+    a: () => container.querySelector<HTMLElement>("#issue-people")?.showPopover(),
     u: () => { if (ui.tab !== "triage") return; setHideSeen(!ui.hideSeen); render({ animate: true }); },
-    escape: () => { if (!host.querySelector("[data-issue-reset]") && !ui.selected.size) return; ui.selected.clear(); resetFilters(); render({ animate: true }); },
+    escape: () => { if (!container.querySelector("[data-issue-reset]") && !ui.selected.size) return; ui.selected.clear(); resetFilters(); render({ animate: true }); },
     enter: () => issue && openIssue(issue.key, rowKeys()),
     " ": () => { if (!issue || !["all", "triage", "migration"].includes(ui.tab)) return; toggle(ui.selected, issue.key); render(); },
     x: () => { if (!issue) return; toggleSeen(issue); render(); if (ui.tab === "triage") move(ui.hideSeen ? 0 : 1); },
     o: () => issue && openTracker(issue),
     y: () => issue && copyTrackerLink(issue),
-    arrowright: () => { if (issue?.level >= 1 && ui.tab === "epics") { ui.expanded.add(issue.key); render(); } },
+    arrowright: () => { if (issue && issue.level >= 1 && ui.tab === "epics") { ui.expanded.add(issue.key); render(); } },
     arrowleft: () => { if (ui.tab !== "epics" || !issue) return; const epic = issue.level >= 1 ? issue.key : issue.parent; ui.expanded.delete(epic); render(); select(epic, true); },
   };
   for (let index = 1; index <= 9; index++) actions[String(index)] = () => skill(index - 1);
@@ -486,7 +504,7 @@ export function renderIssuesPage(container: HTMLElement, { tab, showNotice }: { 
   ui.tab = issueTab(tab);
   ui.since = new URLSearchParams(location.search).get("since") || "";
   const source = new URLSearchParams(location.search).get("source");
-  if (["all", "jira", "linear", "github"].includes(source)) ui.source = source;
+  if (source && ["all", "jira", "linear", "github"].includes(source)) ui.source = source;
   const group = new URLSearchParams(location.search).get("group");
   if (group === "recent" || group === "repo") ui.group = group;
   if (host !== container) {
@@ -495,14 +513,14 @@ export function renderIssuesPage(container: HTMLElement, { tab, showNotice }: { 
     container.addEventListener("dblclick", (event) => {
       if (!(event.target instanceof Element)) return;
       const row = event.target.closest<HTMLElement>("[data-issue-row]");
-      if (!row || !container.querySelector(".issue-surface") || event.target.closest("button, a, input, label")) return;
+      if (!row?.dataset.issueRow || !container.querySelector(".issue-surface") || event.target.closest("button, a, input, label")) return;
       window.getSelection()?.removeAllRanges();
       openIssue(row.dataset.issueRow, rowKeys());
     });
     container.addEventListener("input", (event) => {
       if (!(event.target instanceof HTMLInputElement)) return;
       if (event.target.matches("[data-issue-filter]")) { ui.filter = event.target.value; render(); }
-      else if (event.target.matches("[data-people-query]")) { ui.peopleQuery = event.target.value; const input = event.target; patch("people", peoplePopover()); const next = host.querySelector<HTMLInputElement>("[data-people-query]"); next.focus(); next.setSelectionRange(input.value.length, input.value.length); }
+      else if (event.target.matches("[data-people-query]")) { ui.peopleQuery = event.target.value; const input = event.target; patch("people", peoplePopover()); const next = container.querySelector<HTMLInputElement>("[data-people-query]"); next?.focus(); next?.setSelectionRange(input.value.length, input.value.length); }
       else if (event.target.matches("[data-issue-since]")) { ui.since = event.target.value; syncUrl(); render({ animate: true }); }
     });
     container.addEventListener("toggle", (event) => {
@@ -514,7 +532,8 @@ export function renderIssuesPage(container: HTMLElement, { tab, showNotice }: { 
         skillMenuTrigger = null;
       }
       if (event.target.id !== "issue-people" || event.newState !== "open") return;
-      const anchor = container.querySelector("[data-issue-people-trigger]").getBoundingClientRect();
+      const anchor = container.querySelector("[data-issue-people-trigger]")?.getBoundingClientRect();
+      if (!anchor) return;
       event.target.style.top = `${anchor.bottom + 6}px`;
       event.target.style.left = `${Math.max(8, Math.min(innerWidth - event.target.offsetWidth - 8, anchor.left))}px`;
       event.target.querySelector("input")?.focus();

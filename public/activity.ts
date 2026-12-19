@@ -22,36 +22,76 @@ import { keyFor, pageAction } from "./shortcuts.ts";
 import { whenNotSelecting } from "./selection-hold.ts";
 import { DEFAULT_RANGE, RANGES, dayStart, isChatRequest, localDay, rangeWindow, stripHtml, taskEvents, windowLabels } from "./task-activity.ts";
 
+import type { DocumentSummary, DocumentChange, listDiagrams, slackIndex, TaskSummary } from "../server.ts";
+import type { ActivityExtras } from "../activity.ts";
+import type { Thread } from "../chat-threads.ts";
+import type { Message } from "../agent-session.ts";
+import type { IssueResponse, IssueRow, IssueIndex } from "./issue-model.ts";
+
+type Links = ReturnType<typeof taskLinks>;
+type SlackIndex = Awaited<ReturnType<typeof slackIndex>>;
+type Diagrams = Awaited<ReturnType<typeof listDiagrams>>;
+type PrIndex = Awaited<ReturnType<typeof loadPrIndex>>;
+type IndexedPr = PrIndex["prs"][number];
+type PrDetail = {
+  body: string; base: string; branch: string; commits: Parameters<typeof inspectorTrail>[0];
+  files: { path: string; additions: number; deletions: number }[];
+};
+type IssueEvent = IssueIndex["activity"][number];
+type FeedItem = { id: string; task: string; at: number; label: string; text: string; taskDoc?: DocumentSummary & { task: TaskSummary } };
+type Named = FeedItem & { title: string; sub: string; state: string };
+type DocRow = Named & { doc: DocumentSummary; change?: DocumentChange } & ({ type: "docs" } | { type: "tasks" } | { type: "notes" });
+type DiagramRow = Named & { type: "diagrams"; diagram: Diagrams[number]; owner?: DocumentSummary; href: string };
+type ChatRow = Named & { type: "asked"; thread: Thread };
+type PrRow = Named & { type: "prs"; pr: IndexedPr & { updatedAt: string } };
+type IssueActivity = Named & { type: "issues"; issue: IssueRow; source: NonNullable<IssueRow["source"]> };
+type SlackRow = Named & { type: "slack"; slack: SlackIndex["threads"][number]; href: string };
+type WorkRow = FeedItem & { type: "fold" } & ReturnType<typeof workBursts>[number];
+type Row = DocRow | DiagramRow | ChatRow | PrRow | IssueActivity | SlackRow | WorkRow;
+type Model = ReturnType<typeof activityModel<Row>>;
+type Span = [number, { id: string; color: string; first: number; last: number }];
+type ActivityState = {
+  host: HTMLElement | null; documents: DocumentSummary[]; changes: DocumentChange[]; diagrams: Diagrams | null;
+  extras: ActivityExtras | null; threads: Thread[] | null; issues: IssueResponse | null;
+  prs: PrIndex | null; slack: SlackIndex | null; model: Model | null;
+  done: boolean; type: keyof typeof SOURCES; range: keyof typeof RANGES; day: string; task: string; query: string;
+  sel: string; visible: Row[]; limit: number; picker: boolean; pickerQuery: string; pickerAt: number;
+  pickerList: string[]; pickerFresh: boolean; holdUntil: number; inspected: string | null; taskPanelOpen: string;
+  extrasLoaded: number; extrasSince: number; timer: number;
+  docCache: Map<string, { markdown: string }>; prCache: Map<string, PrDetail>;
+  openDocument: (path: string, anchor: string) => void; openDiagram: (path: string) => void;
+};
+
 const DAY = 86_400_000;
 export const SOURCES = { all: "All", docs: "Docs", diagrams: "Diagrams", asked: "You asked", tasks: "Tasks", prs: "PRs", notes: "Notes", issues: "Issues", slack: "Slack" };
-const stroke = (name) => glyph(name, "service-icon is-stroke");
+const stroke = (name: string) => glyph(name, "service-icon is-stroke");
 const TYPE_ICONS = { docs: stroke("file-text"), diagrams: stroke("workflow"), asked: stroke("message-square"), tasks: SERVICE_ICONS.task, prs: SERVICE_ICONS.github, notes: stroke("flag"), fold: stroke("folder"), jira: SERVICE_ICONS.jira, linear: SERVICE_ICONS.linear, github: SERVICE_ICONS.github, slack: SERVICE_ICONS.slack };
 const TYPE_TIPS = { docs: "Document", diagrams: "Diagram", asked: "You asked, in a chat", tasks: "Task", prs: "Pull request", notes: "Note", fold: "Agent working files", jira: "Jira issue", linear: "Linear issue", github: "GitHub issue", slack: "Slack thread" };
-const glyphOf = (row) => row.type === "issues" ? row.source : row.type;
-const TASK_TONES = { active: "progress", open: "quiet", waiting: "wait", blocked: "fail", completed: "pass", done: "pass", cancelled: "quiet", deferred: "quiet" };
-const ISSUE_TONES = { new: "quiet", indeterminate: "progress", done: "pass" };
-const PR_STATES = { APPROVED: ["Approved", "pass"], CHANGES_REQUESTED: ["Changes requested", "fail"], REVIEW_REQUIRED: ["Needs review", "wait"] };
+const glyphOf = (row: Row) => row.type === "issues" ? row.source : row.type;
+const TASK_TONES: Record<string, string> = { active: "progress", open: "quiet", waiting: "wait", blocked: "fail", completed: "pass", done: "pass", cancelled: "quiet", deferred: "quiet" };
+const ISSUE_TONES: Record<string, string> = { new: "quiet", indeterminate: "progress", done: "pass" };
+const PR_STATES: Record<string, [string, string]> = { APPROVED: ["Approved", "pass"], CHANGES_REQUESTED: ["Changes requested", "fail"], REVIEW_REQUIRED: ["Needs review", "wait"] };
 // A chat's stage: a status emoji in its title wins, then the thread's own state.
-const STAGE_EMOJI = { "🙋": ["needs you", "wait"], "👉": ["needs you", "wait"], "⏳": ["waiting", "quiet"], "✅": ["done", "pass"], "🛠️": ["building", "progress"], "🛠": ["building", "progress"], "🧪": ["verifying", "progress"], "🔍": ["investigating", "progress"], "🚧": ["blocked", "fail"], "💤": ["parked", "quiet"] };
+const STAGE_EMOJI: Record<string, [string, string]> = { "🙋": ["needs you", "wait"], "👉": ["needs you", "wait"], "⏳": ["waiting", "quiet"], "✅": ["done", "pass"], "🛠️": ["building", "progress"], "🛠": ["building", "progress"], "🧪": ["verifying", "progress"], "🔍": ["investigating", "progress"], "🚧": ["blocked", "fail"], "💤": ["parked", "quiet"] };
 const THREAD_STAGES = { active: ["working", "progress"], background: ["background", "progress"], waiting: ["needs you", "wait"], completed: ["done", "pass"], interrupted: ["stopped", "quiet"] };
 // A rough kind for a task update, until updates carry one of their own.
 const UPDATE_KINDS: [string, RegExp][] = [["merged", /^Merged|\bmerged\b/i], ["draft ready", /drafts? (is |are )?ready|drafted|review draft/i], ["decision", /approved|chose|said yes|picked|belongs in/i], ["posted", /^(posted|sent|commented)/i], ["review gate", /\bgate\b|shaken down|break-it/i], ["finding", /found|ruled out|reconciled|checked|\bRCA\b/i], ["created", /^(task )?created/i]];
-const updateKind = (text) => UPDATE_KINDS.find(([, re]) => re.test(text))?.[0] || "note";
+const updateKind = (text: string) => UPDATE_KINDS.find(([, re]) => re.test(text))?.[0] || "note";
 const PAGE = 150;
-const ui = {
+const ui: ActivityState = {
   pickerList: [], holdUntil: 0, inspected: "", pickerFresh: false, taskPanelOpen: "", extrasLoaded: 0,
   host: null, done: false, documents: [], changes: [], diagrams: null, extras: null, threads: null, openDiagram: (_path: string) => {}, issues: null, prs: null, slack: null, type: "all", task: "", range: DEFAULT_RANGE, day: "", query: "", sel: "", visible: [], limit: 0, picker: false, pickerQuery: "", pickerAt: 0, model: null, docCache: new Map(), prCache: new Map(), openDocument: (_path: string, _anchor: string) => {}, timer: 0, extrasSince: 0 };
 
-const dayLabel = (time) => {
+const dayLabel = (time: number) => {
   const diff = Math.round((dayStart(localDay(Date.now())) - dayStart(localDay(time))) / DAY);
   return diff === 0 ? "Today" : diff === 1 ? "Yesterday" : formatDateTime(time, "en-US", { weekday: "short", month: "short", day: "numeric" });
 };
-const clock = (time) => formatDateTime(time, "en-US", { hour: "numeric", minute: "2-digit" }).replace(/\s?([AP])M/, (_, half) => half.toLowerCase());
-const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
-const stateHtml = (label, tone, tip = "") => label ? `<span class="activity-state is-${tone}"${tip ? ` data-tip="${escapeHtml(tip)}"` : ""}>${escapeHtml(label)}</span>` : "";
+const clock = (time: number) => formatDateTime(time, "en-US", { hour: "numeric", minute: "2-digit" }).replace(/\s?([AP])M/, (_, half) => half.toLowerCase());
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+const stateHtml = (label: string, tone: string, tip = "") => label ? `<span class="activity-state is-${tone}"${tip ? ` data-tip="${escapeHtml(tip)}"` : ""}>${escapeHtml(label)}</span>` : "";
 const window_ = (): [number, number] => ui.day ? [dayStart(ui.day), dayStart(ui.day) + DAY] : [ui.range === "day" ? dayStart(localDay(Date.now())) : Date.now() - (ui.range === "week" ? 7 : 30) * DAY, Infinity];
-const cleanTitle = (title) => title.replace(/^[^\p{L}\p{N}#]+/u, "").replace(/^[a-z]+\s·\s/, "").trim() || title;
-const threadStage = (thread) => {
+const cleanTitle = (title: string) => title.replace(/^[^\p{L}\p{N}#]+/u, "").replace(/^[a-z]+\s·\s/, "").trim() || title;
+const threadStage = (thread: Thread) => {
   const marks = [...thread.title.matchAll(/(🙋|👉|⏳|✅|🛠️|🛠|🧪|🔍|🚧|💤)/gu)].map((match) => match[1]);
   return STAGE_EMOJI[marks[0]] || THREAD_STAGES[thread.state] || ["", "quiet"];
 };
@@ -64,18 +104,18 @@ function syncUrl() {
 
 // ---------- the model: entities, folded working files, task joins ----------
 
-const isNote = (path) => path.startsWith(`${notesFolder("")}/`);
-const docLabel = (path) => path.startsWith("daily/") ? "Daily" : isNote(path) ? "Notes" : "Reference";
-const relativePath = (path, id) => id ? path.slice(taskDir(id).length + 1) : path;
+const isNote = (path: string) => path.startsWith(`${notesFolder("")}/`);
+const docLabel = (path: string) => path.startsWith("daily/") ? "Daily" : isNote(path) ? "Notes" : "Reference";
+const relativePath = (path: string, id: string) => id ? path.slice(taskDir(id).length + 1) : path;
 
-function savesText(path, modified, created, [start, end]) {
+function savesText(path: string, modified: number, created: number, [start, end]: [number, number]) {
   const times = (ui.extras?.saves?.[path] || []).filter((time) => time >= start && time < end);
-  if (modified >= start && modified < end && !(times.length && modified - times.at(-1) < 60_000)) times.push(modified);
-  if (times.length > 1) return `edited ${times.length}× · ${clock(times[0])}–${clock(times.at(-1))}`;
+  if (modified >= start && modified < end && !(times.length && modified - times[times.length - 1] < 60_000)) times.push(modified);
+  if (times.length > 1) return `edited ${times.length}× · ${clock(times[0])}–${clock(times[times.length - 1])}`;
   return created >= start && Math.abs(modified - created) < 5 * 60_000 ? "created" : "saved";
 }
 
-function taskUpdate(id) {
+function taskUpdate(id: string) {
   const entry = ui.extras?.updates?.[id]?.[0];
   if (!entry) return "";
   const update = [entry.title, entry.body].filter(Boolean).join(": ");
@@ -84,9 +124,9 @@ function taskUpdate(id) {
   return ` · <b class="activity-kind is-${kind.replace(" ", "-")}">${kind}</b> ${escapeHtml(update)}`;
 }
 
-function appendDocuments(out, tasks) {
+function appendDocuments(out: Row[], tasks: Links["tasks"]) {
   const range = window_();
-  const changeOf = new Map();
+  const changeOf = new Map<string, DocumentChange>();
   for (const change of ui.changes) if (change.kind !== "deleted" && !changeOf.has(change.path)) changeOf.set(change.path, change);
   for (const doc of ui.documents) {
     if (!doc.modified) continue;
@@ -108,10 +148,10 @@ function appendDocuments(out, tasks) {
   }
 }
 
-function appendDiagrams(out) {
+function appendDiagrams(out: Row[]) {
   const byPath = new Map(ui.documents.map((doc) => [doc.path, doc]));
   for (const diagram of ui.diagrams || []) {
-    const owner = diagram.task && byPath.get(taskFile(diagram.task));
+    const owner = diagram.task ? byPath.get(taskFile(diagram.task)) : undefined;
     const rel = relativePath(diagram.path, diagram.task);
     out.push({
       id: `diagram:${diagram.path}`, type: "diagrams", task: diagram.task || "", label: diagram.task ? "" : docLabel(diagram.path), at: diagram.modified, diagram, owner,
@@ -122,7 +162,7 @@ function appendDiagrams(out) {
   }
 }
 
-function appendChats(out, taskOfText) {
+function appendChats(out: Row[], taskOfText: Links["taskOfText"]) {
   const runs = [];
   for (const thread of ui.threads || []) {
     if (!thread.updatedAt) continue;
@@ -142,31 +182,35 @@ function appendChats(out, taskOfText) {
   return runs;
 }
 
-function appendPullRequests(out, taskOfText) {
+function hasUpdate(pr: IndexedPr): pr is IndexedPr & { updatedAt: string } {
+  return !!pr.updatedAt;
+}
+
+function appendPullRequests(out: Row[], taskOfText: Links["taskOfText"]) {
   for (const pr of ui.prs?.prs || []) {
-    if (!pr.updatedAt) continue; // only open PRs carry timestamps
-    const [label, tone] = pr.draft ? ["Draft", "quiet"] : PR_STATES[pr.reviewDecision] || ["Open", "quiet"];
+    if (!hasUpdate(pr)) continue; // only open PRs carry timestamps
+    const [label, tone] = pr.draft ? ["Draft", "quiet"] : PR_STATES[pr.reviewDecision || ""] || ["Open", "quiet"];
     const id = taskOfText(pr.title, pr);
     const at = new Date(pr.updatedAt).getTime();
     out.push({
-      id: `pr:${pr.slug}#${pr.number}`, type: "prs", task: id, label: id ? "" : pr.slug.split("/").pop(), at, pr,
+      id: `pr:${pr.slug}#${pr.number}`, type: "prs", task: id, label: id ? "" : pr.slug.slice(pr.slug.lastIndexOf("/") + 1), at, pr,
       title: `#${pr.number} ${pr.title}`,
-      sub: `${escapeHtml(pr.author)} · ${at - new Date(pr.createdAt).getTime() < 60_000 ? "opened" : "updated"} <span class="activity-delta"><ins>+${pr.additions ?? 0}</ins> <del>−${pr.deletions ?? 0}</del></span>${pr.comments ? ` · ${plural(pr.comments, "comment")}` : ""} <span class="activity-branch">${escapeHtml(pr.branch)}</span>`,
+      sub: `${escapeHtml(pr.author)} · ${pr.createdAt && at - new Date(pr.createdAt).getTime() < 60_000 ? "opened" : "updated"} <span class="activity-delta"><ins>+${pr.additions ?? 0}</ins> <del>−${pr.deletions ?? 0}</del></span>${pr.comments ? ` · ${plural(pr.comments, "comment")}` : ""} <span class="activity-branch">${escapeHtml(pr.branch)}</span>`,
       state: `${ciBadge(pr)}${stateHtml(label, tone)}`, text: `#${pr.number} ${pr.title} ${pr.branch} ${pr.author} ${pr.slug} ${label} ${id}`,
     });
   }
 }
 
 function latestIssueActivity() {
-  const latest = new Map();
-  for (const row of ui.issues.activity || []) {
+  const latest = new Map<string, IssueEvent>();
+  for (const row of ui.issues?.activity || []) {
     const previous = latest.get(row.key);
     if (!previous || previous.at < row.at) latest.set(row.key, row);
   }
   return latest;
 }
 
-function appendIssues(out, pick) {
+function appendIssues(out: Row[], pick: Links["pick"]) {
   if (!ui.issues) return;
   const latest = latestIssueActivity();
   for (const issue of ui.issues.issues || []) {
@@ -186,7 +230,7 @@ function appendIssues(out, pick) {
   }
 }
 
-function appendSlack(out) {
+function appendSlack(out: Row[]) {
   for (const entry of ui.slack?.threads || []) {
     const summary = entry.summary;
     if (!summary) continue; // not synced yet: no opener or activity time to show
@@ -205,7 +249,7 @@ function appendSlack(out) {
 
 // The final sort is stable. Append sources in the order they should appear at the same timestamp.
 function buildRows() {
-  const out = [];
+  const out: Row[] = [];
   const { tasks, pick, taskOfText } = taskLinks(ui.documents);
   appendDocuments(out, tasks);
   appendDiagrams(out);
@@ -228,7 +272,7 @@ function buildRows() {
 }
 
 // The event line under an issue's title: the latest synced change, with the new value emphasized.
-const issueEvent = (row) => row.kind === "comment" ? `<b>${escapeHtml(row.by || "Someone")}</b> commented: <span class="activity-quote">${escapeHtml((row.text || "").replace(/\s+/g, " ").slice(0, 180))}</span>`
+const issueEvent = (row: IssueEvent) => row.kind === "comment" ? `<b>${escapeHtml(row.by || "Someone")}</b> commented: <span class="activity-quote">${escapeHtml((row.text || "").replace(/\s+/g, " ").slice(0, 180))}</span>`
   : row.kind === "created" ? `created${row.by ? ` by <b>${escapeHtml(row.by)}</b>` : ""}`
   : `${escapeHtml(row.kind)} <s>${escapeHtml(row.from || "none")}</s> → <b>${escapeHtml(row.to || "none")}</b>${row.by ? ` · ${escapeHtml(row.by)}` : ""}`;
 
@@ -238,8 +282,8 @@ function model() {
 
 // ---------- rendering ----------
 
-const laneX = (slot) => slot * 11 + 6;
-function graphCell(row, index, spans) {
+const laneX = (slot: number) => slot * 11 + 6;
+function graphCell(row: Row, index: number, spans: Span[]) {
   let html = "";
   let own = false;
   for (const [slot, lane] of spans) {
@@ -256,7 +300,7 @@ function graphCell(row, index, spans) {
   return `<td class="activity-col-graph">${html}</td>`;
 }
 
-function keyCell(row, colors) {
+function keyCell(row: Row, colors: Map<string, string>) {
   if (row.task) {
     const color = colors.get(row.task);
     return `<td class="activity-col-key"><button type="button" class="activity-key" data-activity-task="${escapeHtml(row.task)}"${color ? ` style="color:${color}"` : ""}>${escapeHtml(row.task)}</button></td>`;
@@ -264,14 +308,14 @@ function keyCell(row, colors) {
   return `<td class="activity-col-key"><span class="activity-key-other" data-tip="${escapeHtml(row.label || "No task")}">${escapeHtml(row.label || "no task")}</span></td>`;
 }
 
-function rowHtml(row, index, spans, colors) {
+function rowHtml(row: Row, index: number, spans: Span[], colors: Map<string, string>) {
   const cells = `<td class="activity-col-when" data-tip="${escapeHtml(`${new Date(row.at).toLocaleString()} · ${ago(row.at)} ago`)}">${clock(row.at)}</td>${graphCell(row, index, spans)}${keyCell(row, colors)}`;
   if (row.type === "fold") {
     const parts = [row.files && plural(row.files, "working file"), row.runs && plural(row.runs, "agent run")].filter(Boolean).join(" · ");
     const tip = `${clock(row.from)}–${clock(row.at)}${row.dirs.size ? ` · ${[...row.dirs].slice(0, 4).join(" ")}` : ""}`;
     return `<tr class="code-row activity-row is-fold" data-activity-id="${escapeHtml(row.id)}" aria-selected="${ui.sel === row.id}">${cells}<td class="activity-col-source src-fold" data-tip="${TYPE_TIPS.fold}">${TYPE_ICONS.fold}</td><td class="code-col-main"><span class="activity-fold" data-tip="${escapeHtml(tip)}">Agent working · ${parts}</span></td><td class="activity-col-state"></td></tr>`;
   }
-  const href = row.href || (row.doc ? documentHref(row.doc.path, row.change?.sections[0]?.anchor || "") : row.issue ? `?issue=${encodeURIComponent(row.issue.key)}` : row.pr ? row.pr.url : row.thread?.url || "#");
+  const href = "href" in row ? row.href : "doc" in row ? documentHref(row.doc.path, row.change?.sections[0]?.anchor || "") : "issue" in row ? `?issue=${encodeURIComponent(row.issue.key)}` : "pr" in row ? row.pr.url : row.thread.url || "#";
   return `<tr class="code-row activity-row is-${row.type}" data-activity-id="${escapeHtml(row.id)}" data-activity-peek="${escapeHtml(row.id)}" aria-selected="${ui.sel === row.id}">${cells}<td class="activity-col-source src-${glyphOf(row)}" data-tip="${TYPE_TIPS[glyphOf(row)]}">${TYPE_ICONS[glyphOf(row)]}</td><td class="code-col-main"><a class="activity-title" href="${escapeHtml(href)}" data-activity-open data-row-link>${escapeHtml(row.title)}</a><div class="activity-sub">${row.sub}</div></td><td class="activity-col-state">${row.state}</td></tr>`;
 }
 
@@ -279,7 +323,7 @@ function rowHtml(row, index, spans, colors) {
 // toolbar picked (every save, working file and chat from task-activity.js, plus its PRs, issues and Slack threads),
 // and its last touch.
 const OUTSIDE = new Set(["prs", "issues", "slack"]);
-function pickerHtml(m) {
+function pickerHtml(m: Model) {
   const words = ui.pickerQuery.toLowerCase().split(/\s+/).filter(Boolean);
   const list = m.tasks.filter((entry) => words.every((word) => `${entry.id} ${entry.doc?.task.title || ""}`.toLowerCase().includes(word)));
   ui.pickerList = list.map((entry) => entry.id);
@@ -288,14 +332,14 @@ function pickerHtml(m) {
   const events = taskEvents({ extras: ui.extras, threads: ui.threads || [], taskOf: taskLinks(ui.documents).taskOfText }, span);
   const [from, to] = windowLabels(span);
   const rows = list.map((entry, index) => {
-    const ticks = stripHtml([...(events.get(entry.id) || []), ...entry.rows.filter((row) => OUTSIDE.has(row.type)).map((row) => ({ at: row.at, kind: "doc" }))], span);
-    return `<button type="button" class="activity-pick${isDone(entry) ? " is-done" : ""}" role="option" data-activity-pick="${escapeHtml(entry.id)}" aria-selected="${index === ui.pickerAt}"${ui.task === entry.id ? ' aria-current="true"' : ""}><span class="activity-pick-n">${entry.rank < LANES ? entry.rank + 1 : ""}</span><i class="activity-task-dot" style="--lane:${entry.color}"></i><span class="activity-pick-key">${escapeHtml(entry.id)}</span><span class="activity-pick-name">${escapeHtml(entry.doc?.task.title || entry.id)}</span><span class="activity-pick-status is-${TASK_TONES[entry.doc?.task.status] || "quiet"}">${escapeHtml(entry.doc?.task.status || "")}</span><span class="task-strip">${ticks}</span><span class="activity-pick-ago">${ago(entry.last)}</span></button>`;
+    const ticks = stripHtml([...(events.get(entry.id) || []), ...entry.rows.filter((row) => OUTSIDE.has(row.type)).map((row): { at: number; kind: "doc" } => ({ at: row.at, kind: "doc" }))], span);
+    return `<button type="button" class="activity-pick${isDone(entry) ? " is-done" : ""}" role="option" data-activity-pick="${escapeHtml(entry.id)}" aria-selected="${index === ui.pickerAt}"${ui.task === entry.id ? ' aria-current="true"' : ""}><span class="activity-pick-n">${entry.rank < LANES ? entry.rank + 1 : ""}</span><i class="activity-task-dot" style="--lane:${entry.color}"></i><span class="activity-pick-key">${escapeHtml(entry.id)}</span><span class="activity-pick-name">${escapeHtml(entry.doc?.task.title || entry.id)}</span><span class="activity-pick-status is-${TASK_TONES[entry.doc?.task.status || ""] || "quiet"}">${escapeHtml(entry.doc?.task.status || "")}</span><span class="task-strip">${ticks}</span><span class="activity-pick-ago">${ago(entry.last)}</span></button>`;
   }).join("");
   return `<div class="activity-picker" data-activity-picker role="dialog" aria-label="Pick a task"><label class="code-filter activity-picker-filter">${glyph("search")}<input type="search" data-activity-pick-filter placeholder="Filter tasks" value="${escapeHtml(ui.pickerQuery)}" spellcheck="false" autocomplete="off"></label><div class="activity-pick-list" role="listbox">${rows || `<p class="code-muted activity-pick-empty">${m.tasks.length ? "No task matches." : "No task has activity in this range."}</p>`}</div><div class="activity-pick-foot"><span>${escapeHtml(from)}</span><span>${escapeHtml(to)}</span></div></div>`;
 }
 
-function taskButton(m) {
-  const entry = ui.task && m.byTask.get(ui.task);
+function taskButton(m: Model) {
+  const entry = m.byTask.get(ui.task);
   const title = entry?.doc?.task.title || ui.model?.all.find((row) => row.task === ui.task)?.taskDoc?.task.title || "";
   const inner = ui.task
     ? `<i class="activity-task-dot" style="--lane:${entry?.color || "var(--quiet-text)"}"></i><span class="activity-pick-key">${escapeHtml(ui.task)}</span><span class="activity-task-name">${escapeHtml(title)}</span>`
@@ -303,9 +347,9 @@ function taskButton(m) {
   return `<span class="activity-task-anchor"><button type="button" class="activity-task-button" data-activity-picker-toggle aria-expanded="${ui.picker}" aria-pressed="${Boolean(ui.task)}">${inner}</button>${ui.task ? `<button type="button" class="activity-task-clear" data-activity-task-clear aria-label="Clear the task" data-tip="Show every task (Esc)">${glyph("x", "glyph")}</button>` : ""}${ui.picker ? pickerHtml(m) : ""}</span>`;
 }
 
-function activityToolbar(m, loading, holding) {
+function activityToolbar(m: Model, loading: ReturnType<typeof loadingSources>, holding: boolean) {
   const { counts } = m;
-  const on = { issues: issuesOn(), slack: Boolean(config().slack.codex?.length) };
+  const on: Record<string, boolean> = { issues: issuesOn(), slack: Boolean(config().slack.codex?.length) };
   const tabs = segments("Activity type", "data-activity-type", ui.type, Object.fromEntries(Object.entries(SOURCES)
     .filter(([type]) => !(type in on) || on[type])
     .map(([type, label]) => [type, `${label} <span class="code-count">${holding ? "" : counts[type] || 0}</span>`])), "activity-types");
@@ -313,23 +357,22 @@ function activityToolbar(m, loading, holding) {
   return `<div class="activity-toolbar" data-region="toolbar">${tabs}${taskButton(m)}<div class="code-segment activity-done" role="group" aria-label="Completed tasks"><button type="button" data-activity-done aria-pressed="${ui.done}" data-tip="${ui.done ? "Hide" : "Show"} completed tasks (${keyFor("activity", "toggle-done")})">Done <span class="code-count">${holding ? "" : m.doneCount}</span></button></div>${filterField("data-activity-filter", "Filter activity", ui.query)}${ranges}<span class="code-muted activity-status">${loading.length ? `Loading ${loading.join(", ")}…` : ui.day ? `${new Date(`${ui.day}T12:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })} · <button type="button" class="activity-clear-day" data-activity-day-clear>clear day</button>` : ""}</span></div>`;
 }
 
-function dayRows(lanes) {
+function dayRows(lanes: Model["lanes"]) {
   // Each lane's line runs between its task's newest and oldest rows on screen.
-  const spans = lanes.map((lane, slot) => [slot, { id: lane.id, color: lane.color, first: ui.visible.findIndex((row) => row.task === lane.id), last: ui.visible.findLastIndex((row) => row.task === lane.id) }]);
+  const spans = lanes.map<Span>((lane, slot) => [slot, { id: lane.id, color: lane.color, first: ui.visible.findIndex((row) => row.task === lane.id), last: ui.visible.findLastIndex((row) => row.task === lane.id) }]);
   const colors = new Map(lanes.map((lane) => [lane.id, lane.color]));
-  const days = new Map();
-  ui.visible.forEach((row, index) => { const label = dayLabel(row.at); if (!days.has(label)) days.set(label, []); days.get(label).push([row, index]); });
+  const days = Map.groupBy(ui.visible.entries(), ([, row]) => dayLabel(row.at));
   return [...days].map(([label, items]) => {
-    const firstIndex = items[0][1];
+    const firstIndex = items[0][0];
     // Lines carry on through the day header to the rows below it.
     const through = spans.filter(([, lane]) => lane.first >= 0 && lane.first < firstIndex && lane.last >= firstIndex).map(([slot, lane]) => `<b class="activity-lane" style="left:${laneX(slot)}px;--lane:${lane.color}"></b>`).join("");
-    const folded = items.reduce((sum, [row]) => sum + (row.type === "fold" ? row.files : 0), 0);
-    const real = items.filter(([row]) => row.type !== "fold").length;
-    return `<tbody><tr class="code-group-row activity-day-row"><th colspan="6"><span class="activity-day-lanes">${through}</span>${escapeHtml(label)} <span>${real}</span>${folded ? ` <em>· ${plural(folded, "working file")} folded</em>` : ""}</th></tr>${items.map(([row, index]) => rowHtml(row, index, spans, colors)).join("")}</tbody>`;
+    const folded = items.reduce((sum, [, row]) => sum + (row.type === "fold" ? row.files : 0), 0);
+    const real = items.filter(([, row]) => row.type !== "fold").length;
+    return `<tbody><tr class="code-group-row activity-day-row"><th colspan="6"><span class="activity-day-lanes">${through}</span>${escapeHtml(label)} <span>${real}</span>${folded ? ` <em>· ${plural(folded, "working file")} folded</em>` : ""}</th></tr>${items.map(([index, row]) => rowHtml(row, index, spans, colors)).join("")}</tbody>`;
   }).join("");
 }
 
-function emptyMessage(m) {
+function emptyMessage(m: Model) {
   const range = ui.day ? "that day" : ui.range === "day" ? "today" : `in ${RANGES[ui.range]}`;
   if (!ui.task && ui.type === "all") {
     const message = `Nothing ${range}${ui.query ? " matches the filter" : ""}.`;
@@ -345,7 +388,7 @@ function emptyMessage(m) {
   return `No ${type}${task ? ` on ${escapeHtml(task)}` : ""} ${range}. ${actions.join(" · ")}`;
 }
 
-function activityTable(m, loading, holding) {
+function activityTable(m: Model, loading: ReturnType<typeof loadingSources>, holding: boolean) {
   const { shown, lanes } = m;
   // The newest PAGE rows first, more on request. A selected row further down (from the URL, or arrowing past the end)
   // widens the window to reach it.
@@ -368,15 +411,21 @@ function activityTable(m, loading, holding) {
   return `${table}<p class="code-muted activity-more">Showing the newest ${ui.visible.length} of ${shown.length} · <button type="button" class="activity-clear-day" data-activity-more>Show ${Math.min(PAGE, remaining)} more</button>${all}</p>`;
 }
 
-function paintToolbar(toolbar) {
-  const pickScroll = ui.host.querySelector(".activity-pick-list")?.scrollTop || 0;
-  updateToolbar(ui.host, () => { ui.host.querySelector('[data-region="toolbar"]').outerHTML = toolbar; });
-  const list = ui.host.querySelector(".activity-pick-list");
+function paintToolbar(toolbar: string) {
+  const host = ui.host;
+  if (!host) return;
+  const pickScroll = host.querySelector(".activity-pick-list")?.scrollTop || 0;
+  updateToolbar(host, () => {
+    const region = host.querySelector('[data-region="toolbar"]');
+    if (region) region.outerHTML = toolbar;
+  });
+  const list = host.querySelector(".activity-pick-list");
   if (list) list.scrollTop = pickScroll;
   // The picker opens under the Task button and shifts left only as far as it must to stay on screen.
-  const picker = ui.host.querySelector(".activity-picker");
+  const picker = host.querySelector<HTMLElement>(".activity-picker");
   if (picker) { const over = picker.getBoundingClientRect().right - (document.documentElement.clientWidth - 16); if (over > 0) picker.style.left = `${-over}px`; }
-  ui.host.style.setProperty("--code-bar-h", `${ui.host.querySelector(".activity-toolbar").offsetHeight}px`);
+  const bar = host.querySelector<HTMLElement>(".activity-toolbar");
+  if (bar) host.style.setProperty("--code-bar-h", `${bar.offsetHeight}px`);
 }
 
 function loadingSources() {
@@ -395,13 +444,16 @@ function render() {
   const hadInspector = ui.host.querySelector(".activity-inspector");
   if (!hadInspector) ui.host.innerHTML = `<section class="activity-surface"><div data-region="toolbar"></div><div class="activity-split"><div class="activity-list code-list" data-region="list"></div><aside class="activity-inspector code-detail" aria-live="polite"></aside></div></section>`;
   paintToolbar(activityToolbar(m, loading, holding));
-  ui.host.querySelector('[data-region="list"]').innerHTML = table;
+  const list = ui.host.querySelector('[data-region="list"]');
+  const pane = ui.host.querySelector(".activity-inspector");
+  if (!list || !pane) return;
+  list.innerHTML = table;
   ui.host.dataset.activityState = loading.length ? "loading" : "ready";
-  if (holding) { ui.inspected = null; ui.host.querySelector(".activity-inspector").innerHTML = ""; return; }
-  if (ui.picker && ui.pickerFresh) { ui.pickerFresh = false; ui.host.querySelector("[data-activity-pick-filter]")?.focus(); }
+  if (holding) { ui.inspected = null; pane.innerHTML = ""; return; }
+  if (ui.picker && ui.pickerFresh) { ui.pickerFresh = false; ui.host.querySelector<HTMLInputElement>("[data-activity-pick-filter]")?.focus(); }
   const inspected = ui.sel ? `${ui.sel}|` : ui.type === "diagrams" && ui.visible[0] ? `|diagram:${ui.visible[0].id}` : `|${focusTask(m)}`;
   if (!hadInspector || ui.inspected !== inspected) renderInspector();
-  else { const pane = ui.host.querySelector(".activity-inspector"); if (ui.taskPanelOpen) pane.innerHTML = taskPanel(ui.taskPanelOpen, m); pane.scrollTop = scroll; }
+  else { if (ui.taskPanelOpen) pane.innerHTML = taskPanel(ui.taskPanelOpen, m); pane.scrollTop = scroll; }
 }
 
 // ---------- inspector ----------
@@ -412,22 +464,22 @@ const selectedRow = () => ui.visible.find((row) => row.id === ui.sel) || ui.mode
 export function activityChatItem() {
   const row = ui.sel && ui.host?.isConnected ? selectedRow() : null;
   if (!row) return null;
-  if (row.doc) return docItem(row.doc);
+  if ("doc" in row) return docItem(row.doc);
   // The task a row belongs to goes along as its planning file.
   const task = row.task ? { task: row.task, ...(row.taskDoc ? { path: row.taskDoc.path } : {}) } : {};
-  if (row.pr) return { ...prItem(row.pr), ...task };
-  if (row.issue) return { ...issueItem(row.issue), ...task };
-  if (row.slack) return { ...slackItem(permalink(row.slack), `${channelLabel(row.slack)}: ${row.title}`), ...task };
-  if (row.thread) return { ...chatThreadItem({ title: row.title, link: row.thread.url || "", folder: row.thread.cwd || "" }), ref: row.thread.url || row.thread.session || `${row.thread.provider}:${row.thread.id}`, ...task };
-  if (row.diagram) return diagramItem(row.diagram.path, row.title);
+  if ("pr" in row) return { ...prItem(row.pr), ...task };
+  if ("issue" in row) return { ...issueItem(row.issue), ...task };
+  if ("slack" in row) return { ...slackItem(permalink(row.slack), `${channelLabel(row.slack)}: ${row.title}`), ...task };
+  if ("thread" in row) return { ...chatThreadItem({ title: row.title, link: row.thread.url || "", folder: row.thread.cwd || "" }), ref: row.thread.url || row.thread.session || `${row.thread.provider}:${row.thread.id}`, ...task };
+  if ("diagram" in row) return diagramItem(row.diagram.path, row.title);
   return docItem(row.taskDoc);
 }
 // With nothing selected the inspector shows the task in focus: the filtered task, else the most recently active one.
 const focusTask = (m = ui.model) => ui.task || m?.open[0]?.id || "";
-const tools = (open, external, copy) => `<span class="code-side-tools">${iconButton("expand", `${open} (Enter)`, "data-activity-expand")}${external ? `<a class="code-icon-button" href="${escapeHtml(external)}" target="_blank" rel="noreferrer" data-tip="Open in a new tab (O)" aria-label="Open in a new tab">${icon("external")}</a>` : ""}${iconButton("copy", "Copy link (Y)", `data-activity-copy="${escapeHtml(copy)}"`)}</span>`;
+const tools = (open: string, external: string, copy: string) => `<span class="code-side-tools">${iconButton("expand", `${open} (Enter)`, "data-activity-expand")}${external ? `<a class="code-icon-button" href="${escapeHtml(external)}" target="_blank" rel="noreferrer" data-tip="Open in a new tab (O)" aria-label="Open in a new tab">${icon("external")}</a>` : ""}${iconButton("copy", "Copy link (Y)", `data-activity-copy="${escapeHtml(copy)}"`)}</span>`;
 
 function renderInspector() {
-  const pane = ui.host?.querySelector(".activity-inspector");
+  const pane = ui.host?.querySelector<HTMLElement>(".activity-inspector");
   if (!pane) return;
   const row = ui.sel ? selectedRow() : null;
   const task = row ? "" : focusTask();
@@ -435,7 +487,7 @@ function renderInspector() {
   ui.taskPanelOpen = "";
   if (!row) {
     // Diagrams only, nothing selected: the newest drawing itself, for "a diagram just landed".
-    if (!ui.sel && ui.type === "diagrams" && ui.visible[0]) { pane.innerHTML = diagramPanel(ui.visible[0]); ui.inspected = `|diagram:${ui.visible[0].id}`; return; }
+    if (!ui.sel && ui.type === "diagrams" && ui.visible[0]?.type === "diagrams") { pane.innerHTML = diagramPanel(ui.visible[0]); ui.inspected = `|diagram:${ui.visible[0].id}`; return; }
     if (task && !ui.sel) { ui.taskPanelOpen = task; pane.innerHTML = taskPanel(task, ui.model); fadeIn(pane, 140); return; }
     pane.innerHTML = `<p class="code-detail-empty">Select a row to read it here.<br><br><kbd>J</kbd><kbd>K</kbd> move · <kbd>Enter</kbd> open · <kbd>${keyFor("activity", "task-picker")}</kbd> pick a task · <kbd>1</kbd>–<kbd>5</kbd> a lane's task · <kbd>F</kbd> filter · <kbd>←</kbd><kbd>→</kbd> day · <kbd>Esc</kbd> clear</p>`;
     return;
@@ -447,24 +499,25 @@ function renderInspector() {
 }
 
 // The panel a row shows in the inspector; the hover card previews the same panel.
-const panelHtml = (row) => row.type === "diagrams" ? diagramPanel(row) : row.slack ? threadDetail(row.slack) : row.type === "asked" ? chatPanel(row) : row.type === "fold" || row.type === "tasks" ? taskPanel(row.task, ui.model, row) : row.doc ? reportHeader(row.doc.path) + docPanel(row) : row.pr ? prPanel(row) : issueInspector(row.issue.key) || `<p class="code-muted">Loading issue…</p>`;
+const panelHtml = (row: Row) => row.type === "diagrams" ? diagramPanel(row) : "slack" in row ? threadDetail(row.slack) : row.type === "asked" ? chatPanel(row) : row.type === "fold" || row.type === "tasks" ? taskPanel(row.task, ui.model, row) : "doc" in row ? reportHeader(row.doc.path) + docPanel(row) : "pr" in row ? prPanel(row) : issueInspector(row.issue.key) || `<p class="code-muted">Loading issue…</p>`;
 // What a panel reads beyond the list; `again` redraws it as each read lands.
-function loadPanel(row, again) {
-  if (row.issue) loadIssues().then(() => { again(); return loadIssueDetail(row.issue.key); }).then(again).catch(() => {});
-  if (row.doc && row.type !== "tasks" && !ui.docCache.has(`${row.doc.path}@${row.doc.modified}`)) fetch(`/api/document?path=${encodeURIComponent(row.doc.path)}`).then((response) => response.json()).then((body) => { ui.docCache.set(`${row.doc.path}@${row.doc.modified}`, body); again(); }).catch(() => {});
-  if (row.pr && !ui.prCache.has(`${row.id}@${row.pr.updatedAt}`)) fetch(`/api/code/pr?${new URLSearchParams({ slug: row.pr.slug, number: row.pr.number })}`).then((response) => response.json()).then((body) => { ui.prCache.set(`${row.id}@${row.pr.updatedAt}`, body); again(); }).catch(() => {});
-  const key = row.thread && askKey(row.thread);
+function loadPanel(row: Row, again: () => void) {
+  if ("issue" in row) loadIssues().then(() => { again(); return loadIssueDetail(row.issue.key); }).then(again).catch(() => {});
+  if ("doc" in row && row.type !== "tasks" && !ui.docCache.has(`${row.doc.path}@${row.doc.modified}`)) fetch(`/api/document?path=${encodeURIComponent(row.doc.path)}`).then((response) => response.json()).then((body) => { ui.docCache.set(`${row.doc.path}@${row.doc.modified}`, body); again(); }).catch(() => {});
+  if ("pr" in row && !ui.prCache.has(`${row.id}@${row.pr.updatedAt}`)) fetch(`/api/code/pr?${new URLSearchParams({ slug: row.pr.slug, number: String(row.pr.number) })}`).then((response) => response.json()).then((body) => { ui.prCache.set(`${row.id}@${row.pr.updatedAt}`, body); again(); }).catch(() => {});
+  const key = "thread" in row && askKey(row.thread);
   if (key && !asks.has(key)) loadAsk(key).then(again);
 }
 
 // A task as a work stream: what it is, what you asked for, its updates, and the documents worth reading.
-function updatesInRange(id) {
+function updatesInRange(id: string) {
   const [start] = window_();
   const firstDay = dayStart(localDay(start));
   return (ui.extras?.updates?.[id] || []).filter(update => dayStart(update.date) >= firstDay);
 }
 
-function taskPanel(id, m, from = null) {
+function taskPanel(id: string, m: Model | null, from?: Row) {
+  if (!m) return "";
   const doc = m.all.find((row) => row.task === id)?.taskDoc;
   const entry = m.byTask.get(id);
   const task = doc?.task;
@@ -474,9 +527,9 @@ function taskPanel(id, m, from = null) {
   const working = rows.filter((row) => row.type === "fold").reduce((sum, row) => sum + row.files, 0);
   const updates = updatesInRange(id);
   const rangeWord = ui.day ? "that day" : ui.range === "day" ? "today" : `in ${RANGES[ui.range]}`;
-  const item = (row, iconHtml, extra = "") => `<button type="button" class="activity-stream-item${row.id === ui.sel ? " is-on" : ""}" data-activity-select="${escapeHtml(row.id)}" data-activity-peek="${escapeHtml(row.id)}">${iconHtml}<span class="activity-stream-text">${escapeHtml(row.title)}</span>${extra}<span class="activity-stream-ago">${ago(row.at)}</span></button>`;
-  const more = (list, limit) => list.length > limit ? `<p class="code-muted activity-stream-more">+${list.length - limit} more</p>` : "";
-  const section = (label, count, body) => `<section class="activity-stream-section"><h4>${label} <span>${count}</span></h4>${body || '<p class="code-muted activity-stream-none">–</p>'}</section>`;
+  const item = (row: Named, iconHtml: string, extra = "") => `<button type="button" class="activity-stream-item${row.id === ui.sel ? " is-on" : ""}" data-activity-select="${escapeHtml(row.id)}" data-activity-peek="${escapeHtml(row.id)}">${iconHtml}<span class="activity-stream-text">${escapeHtml(row.title)}</span>${extra}<span class="activity-stream-ago">${ago(row.at)}</span></button>`;
+  const more = (list: readonly unknown[], limit: number) => list.length > limit ? `<p class="code-muted activity-stream-more">+${list.length - limit} more</p>` : "";
+  const section = (label: string, count: number, body: string) => `<section class="activity-stream-section"><h4>${label} <span>${count}</span></h4>${body || '<p class="code-muted activity-stream-none">–</p>'}</section>`;
   const head = `<div class="code-detail-head activity-stream-head"><i class="activity-task-dot" style="--lane:${entry?.color || "var(--quiet-text)"}"></i><div class="activity-stream-title"><h3>${escapeHtml(task?.title || id)}</h3><p class="code-muted">${escapeHtml(id)}${task?.status ? ` · ${escapeHtml(task.status)}` : ""}${entry ? ` · last touched ${ago(entry.last)} ago` : ""}</p></div>${doc ? tools("Open task", "", new URL(documentHref(doc.path, ""), location.href).href) : ""}</div>`;
   return `<div class="activity-stream" data-activity-stream="${escapeHtml(id)}"${from ? "" : " data-activity-focus"}>${head}${task?.summary ? `<p class="activity-stream-summary">${escapeHtml(task.summary)}</p>` : ""}
     ${section("You asked", asked.length, asked.slice(0, 6).map((row) => item(row, TYPE_ICONS.asked, row.state)).join("") + more(asked, 6))}
@@ -486,7 +539,7 @@ function taskPanel(id, m, from = null) {
 }
 
 // A chat request: the chat's own line on top, then its task as a work stream.
-function chatPanel(row) {
+function chatPanel(row: ChatRow) {
   const { thread } = row;
   const key = thread.session || sessionKey(thread.url || "");
   const actions = `<span class="code-side-tools">${key ? iconButton("tokens", "Token use and tool calls (Enter)", "data-activity-expand") : ""}${thread.url ? `<a class="code-icon-button" href="${escapeHtml(thread.url)}" data-tip="Open the chat in ${escapeHtml(thread.provider)} (O)" aria-label="Open the chat">${icon("external")}</a>` : ""}</span>`;
@@ -496,7 +549,7 @@ function chatPanel(row) {
 
 // What you asked in this chat, in full: the first message, then the latest when there are more. The hover card shows
 // the top of these; this is where all of it is.
-function chatAsks(row) {
+function chatAsks(row: ChatRow) {
   const key = askKey(row.thread);
   const asked = key && asks.get(key);
   if (!key) return "";
@@ -508,14 +561,14 @@ function chatAsks(row) {
   return `<div class="activity-chat-asks"><div class="activity-ask-label">First message · ${clock(asked.first.t || row.thread.startedAt || row.at)}</div>${askMessage(asked.first, "is-full")}${asked.latest ? `<div class="activity-ask-label">Latest of ${asked.count} messages · ${ago(asked.latest.t)} ago</div>${askMessage(asked.latest, "is-full")}` : ""}</div>`;
 }
 
-function docPanel(row) {
+function docPanel(row: DocRow) {
   const { doc, change } = row;
   const body = ui.docCache.get(`${doc.path}@${doc.modified}`);
   const task = doc.task;
   const owner = row.taskDoc?.task;
   const facts = sideFacts([
-    ["Task", owner && !task ? `<a class="markdown-document-link" href="${escapeHtml(documentHref(row.taskDoc.path, ""))}" data-document-path="${escapeHtml(row.taskDoc.path)}" data-document-anchor=""><code>${escapeHtml(owner.id)}</code> ${escapeHtml(owner.title)}</a>` : ""],
-    ["Saved", `${when(doc.modified)} ago<span class="code-muted">${escapeHtml(row.sub.replace(/<[^>]+>/g, "").split(" · ")[0])}</span>`],
+    ["Task", row.taskDoc && owner && !task ? `<a class="markdown-document-link" href="${escapeHtml(documentHref(row.taskDoc.path, ""))}" data-document-path="${escapeHtml(row.taskDoc.path)}" data-document-anchor=""><code>${escapeHtml(owner.id)}</code> ${escapeHtml(owner.title)}</a>` : ""],
+    ["Saved", `${when(row.at)} ago<span class="code-muted">${escapeHtml(row.sub.replace(/<[^>]+>/g, "").split(" · ")[0])}</span>`],
     ["Path", `<code>${escapeHtml(doc.path)}</code>`],
   ]);
   const changed = change ? `<section>${sideHead(change.source === "agent" ? "Agent edit" : "Last edit", `${when(change.at)} ago · +${change.added} −${change.removed}`)}${change.sections.length ? `<p class="activity-sections">${change.sections.map((section) => `<a class="markdown-document-link" href="${escapeHtml(documentHref(doc.path, section.anchor))}" data-document-path="${escapeHtml(doc.path)}" data-document-anchor="${escapeHtml(section.anchor)}">${escapeHtml(section.title)}</a>`).join(" · ")}</p>` : ""}${change.lines.length ? `<ul class="activity-lines">${change.lines.slice(0, 12).map((line) => `<li>${escapeHtml(line)}</li>`).join("")}${change.lines.length > 12 ? `<li class="code-muted">+${change.lines.length - 12} more lines</li>` : ""}</ul>` : ""}</section>` : "";
@@ -525,11 +578,11 @@ function docPanel(row) {
 }
 
 // A diagram reads as its drawing, large, with the task it belongs to; a click on it opens the viewer beside its source.
-function diagramPanel(row) {
+function diagramPanel(row: DiagramRow) {
   const { diagram, owner } = row;
   const task = owner?.task;
   const facts = sideFacts([
-    ["Task", owner ? `<a class="markdown-document-link" href="${escapeHtml(documentHref(owner.path, ""))}" data-document-path="${escapeHtml(owner.path)}" data-document-anchor=""><code>${escapeHtml(task.id)}</code> ${escapeHtml(task.title)}</a>` : ""],
+    ["Task", owner && task ? `<a class="markdown-document-link" href="${escapeHtml(documentHref(owner.path, ""))}" data-document-path="${escapeHtml(owner.path)}" data-document-anchor=""><code>${escapeHtml(task.id)}</code> ${escapeHtml(task.title)}</a>` : ""],
     ["Status", task ? stateHtml(task.status, TASK_TONES[task.status] || "quiet") : ""],
     ["Saved", `${when(diagram.modified)} ago<span class="code-muted">${escapeHtml(new Date(diagram.modified).toLocaleString())}</span>`],
     ["Path", `<code>${escapeHtml(diagram.path)}</code>`],
@@ -537,7 +590,7 @@ function diagramPanel(row) {
   return `<div class="code-detail-head"><span class="activity-head-icon src-diagrams">${TYPE_ICONS.diagrams}</span><h3>${escapeHtml(diagram.title)}</h3>${tools("Open beside its source", "", new URL(row.href, location.href).href)}</div>${diagram.subtitle ? `<p class="activity-diagram-subtitle">${escapeHtml(diagram.subtitle)}</p>` : ""}<button type="button" class="activity-diagram" data-activity-expand aria-label="Open ${escapeHtml(diagram.title)} beside its source"><img src="${escapeHtml(diagramHref(diagram.path, diagram.modified))}" alt="${escapeHtml(diagram.title)}"></button>${facts}`;
 }
 
-function prPanel(row) {
+function prPanel(row: PrRow) {
   const { pr } = row;
   const detail = ui.prCache.get(`${row.id}@${pr.updatedAt}`);
   const reviews = (pr.reviews || []).filter((review) => !/copilot|\[bot\]$/i.test(review.login));
@@ -549,7 +602,7 @@ function prPanel(row) {
     ["Reviews", reviews.map((review) => `${avatar(review.login)}<span>${escapeHtml(review.login)} <span class="code-muted">${escapeHtml(review.state.toLowerCase().replace(/_/g, " "))}</span></span>`).join("")],
     ["Branch", `<code>${escapeHtml(pr.branch)}</code><span class="code-muted">→ ${escapeHtml(pr.base || "main")}</span>`],
     ["Size", diffSize({ additions: pr.additions, deletions: pr.deletions, files: detail?.files?.length || 0 })],
-    ["Dates", `<span class="code-muted">opened ${when(pr.createdAt)} ago</span><span class="code-muted">updated ${when(pr.updatedAt)} ago</span>`],
+    ["Dates", `${pr.createdAt ? `<span class="code-muted">opened ${when(pr.createdAt)} ago</span>` : ""}<span class="code-muted">updated ${when(pr.updatedAt)} ago</span>`],
   ]);
   const description = detail?.body ? `<section>${sideHead("Description")}<div class="markdown code-description activity-preview">${prBodyHtml(pr.slug, pr.number, detail.body)}</div></section>` : "";
   const files = detail?.files?.length ? `<section>${sideHead("Files", String(detail.files.length))}<ul class="activity-files">${detail.files.map((file) => `<li><code>${escapeHtml(file.path)}</code><span class="activity-delta"><ins>+${file.additions}</ins> <del>−${file.deletions}</del></span></li>`).join("")}</ul></section>` : "";
@@ -559,19 +612,19 @@ function prPanel(row) {
 
 // ---------- actions ----------
 
-function select(id, scroll = false) {
-  if (!id || id === ui.sel) return;
+function select(id: string | undefined, scroll = false) {
+  if (!ui.host || !id || id === ui.sel) return;
   if (!ui.visible.some((row) => row.id === id) && ui.model?.shown.some((row) => row.id === id)) { ui.sel = id; render(); }
   ui.sel = id;
-  for (const tr of ui.host.querySelectorAll("[data-activity-id]")) tr.setAttribute("aria-selected", String(tr.dataset.activityId === id));
+  for (const tr of ui.host.querySelectorAll<HTMLElement>("[data-activity-id]")) tr.setAttribute("aria-selected", String(tr.dataset.activityId === id));
   if (scroll) ui.host.querySelector(`[data-activity-id="${CSS.escape(id)}"]`)?.scrollIntoView({ block: "nearest" });
   const row = selectedRow();
-  if (row?.pr) prefetchPr(row.pr.slug, row.pr.number);
+  if (row?.type === "prs") prefetchPr(row.pr.slug, row.pr.number);
   syncUrl();
   renderInspector();
 }
 
-function move(step) {
+function move(step: number) {
   // Arrowing past the last loaded row loads the next page.
   if (step > 0 && ui.visible.at(-1)?.id === ui.sel && ui.visible.length === ui.limit) { ui.limit += PAGE; render(); }
   const ids = ui.visible.map((row) => row.id);
@@ -581,18 +634,26 @@ function move(step) {
 
 function openFull(row = selectedRow()) {
   if (!row) { const task = focusTask(); const doc = task && ui.model?.byTask.get(task)?.doc; return doc && ui.openDocument(doc.path, ""); }
-  if (row.diagram) return ui.openDiagram(row.diagram.path);
-  if (row.thread) { const key = row.thread.session || sessionKey(row.thread.url || ""); return key ? openSession(key) : row.thread.url && window.open(row.thread.url, "_blank", "noreferrer"); }
+  if ("diagram" in row) return ui.openDiagram(row.diagram.path);
+  if ("thread" in row) { const key = row.thread.session || sessionKey(row.thread.url || ""); return key ? openSession(key) : row.thread.url && window.open(row.thread.url, "_blank", "noreferrer"); }
   if (row.type === "fold") return row.taskDoc && ui.openDocument(row.taskDoc.path, "");
-  if (row.doc) return ui.openDocument(row.doc.path, row.change?.sections[0]?.anchor || "");
-  if (row.issue) return openIssue(row.issue.key, ui.visible.filter((candidate) => candidate.issue).map((candidate) => candidate.issue.key));
-  if (row.slack) return openSlackThread(permalink(row.slack), "", { list: ui.visible.filter((candidate) => candidate.slack).map((candidate) => permalink(candidate.slack)), onStep: (href) => select(ui.visible.find((candidate) => candidate.slack && permalink(candidate.slack) === href)?.id, true) });
+  if ("doc" in row) return ui.openDocument(row.doc.path, row.change?.sections[0]?.anchor || "");
+  if ("issue" in row) return openIssue(row.issue.key, ui.visible.filter((candidate) => candidate.type === "issues").map((candidate) => candidate.issue.key));
+  if ("slack" in row) return openSlackThread(permalink(row.slack), "", { list: ui.visible.filter((candidate) => candidate.type === "slack").map((candidate) => permalink(candidate.slack)), onStep: (href) => select(ui.visible.find((candidate) => "slack" in candidate && permalink(candidate.slack) === href)?.id, true) });
   return openPrOverlay(row.pr.slug, row.pr.number);
 }
 
-const linkOf = (row) => row.diagram ? new URL(row.href, location.href).href : row.pr?.url || (row.slack && permalink(row.slack)) || (row.issue && issueLink(row.issue.key)) || row.thread?.url || (row.doc ? new URL(documentHref(row.doc.path, ""), location.href).href : row.taskDoc ? new URL(documentHref(row.taskDoc.path, ""), location.href).href : "");
+function linkOf(row: Row) {
+  if ("diagram" in row) return new URL(row.href, location.href).href;
+  if ("pr" in row && row.pr.url) return row.pr.url;
+  if ("slack" in row) return permalink(row.slack);
+  if ("issue" in row) return issueLink(row.issue.key);
+  if ("thread" in row && row.thread.url) return row.thread.url;
+  const doc = "doc" in row ? row.doc : row.taskDoc;
+  return doc ? new URL(documentHref(doc.path, ""), location.href).href : "";
+}
 
-function setTask(id) {
+function setTask(id: string) {
   ui.task = ui.task === id ? "" : id;
   Object.assign(ui, { picker: false, pickerQuery: "", pickerAt: 0, limit: PAGE });
   if (ui.sel && ui.task && !ui.model?.all.some((row) => row.id === ui.sel && row.task === ui.task)) ui.sel = "";
@@ -605,7 +666,7 @@ function togglePicker(open = !ui.picker) {
   render();
 }
 
-function stepDay(step) {
+function stepDay(step: number) {
   const today = localDay(Date.now());
   const current = ui.day || today;
   const next = localDay(dayStart(current) + step * DAY + DAY / 2);
@@ -616,13 +677,14 @@ function stepDay(step) {
   render();
 }
 
-export function renderActivityPage(container, documents, { openDocument, openDiagram }: Partial<Pick<typeof ui, "openDocument" | "openDiagram">> = {}) {
+export function renderActivityPage(container: HTMLElement, documents: DocumentSummary[], { openDocument, openDiagram }: Partial<Pick<typeof ui, "openDocument" | "openDiagram">> = {}) {
   const params = new URLSearchParams(location.search);
   const fresh = ui.host !== container || !container.querySelector(".activity-surface");
   Object.assign(ui, { host: container, documents, ...(openDocument ? { openDocument } : {}), ...(openDiagram ? { openDiagram } : {}) });
   if (fresh) {
+    const range = params.get("range");
     const type = params.get("type") || params.get("source") || "all";
-    Object.assign(ui, { type: type in SOURCES ? type : "all", task: /^TASK-\d{4}$/.test(params.get("task") || "") ? params.get("task") : "", range: params.get("range") in RANGES ? params.get("range") : DEFAULT_RANGE, day: /^\d{4}-\d{2}-\d{2}$/.test(params.get("day") || "") ? params.get("day") : "", query: params.get("q") || "", done: params.get("done") === "1", sel: params.get("sel") || "", inspected: null, picker: false, limit: 0 });
+    Object.assign(ui, { type: Object.hasOwn(SOURCES, type) ? type : "all", task: /^TASK-\d{4}$/.test(params.get("task") || "") ? params.get("task") : "", range: range && Object.hasOwn(RANGES, range) ? range : DEFAULT_RANGE, day: /^\d{4}-\d{2}-\d{2}$/.test(params.get("day") || "") ? params.get("day") : "", query: params.get("q") || "", done: params.get("done") === "1", sel: params.get("sel") || "", inspected: null, picker: false, limit: 0 });
     container.innerHTML = "";
     ui.holdUntil = Date.now() + 3000;
     window.setTimeout(render, 3050);
@@ -660,25 +722,26 @@ function refresh() {
 // (the changed sections of a document rendered, a PR's state and description, a task's latest updates, a chat's
 // messages, a diagram's drawing). Issues and Slack threads keep their inspector panel.
 
-const since = (time) => Date.now() - new Date(time).getTime() < 60_000 ? "just now" : `${ago(time)} ago`;
+const since = (time: number | string) => Date.now() - new Date(time).getTime() < 60_000 ? "just now" : `${ago(time)} ago`;
 // A heading's own section of a Markdown document: the lines under it up to the next heading at its level or above.
-function sectionOf(markdown, title) {
+function sectionOf(markdown: string, title: string) {
   const lines = markdown.split("\n");
-  const heading = (line) => /^(#{1,6})\s+(.+?)\s*#*$/.exec(line);
+  const heading = (line: string) => /^(#{1,6})\s+(.+?)\s*#*$/.exec(line);
   const at = lines.findIndex((line) => plainInline(heading(line)?.[2] ?? "") === title);
   if (at < 0) return "";
-  const level = heading(lines[at])[1].length;
-  const end = lines.findIndex((line, index) => index > at && heading(line) && heading(line)[1].length <= level);
+  const level = heading(lines[at])?.[1].length;
+  if (!level) return "";
+  const end = lines.findIndex((line, index) => index > at && (heading(line)?.[1].length ?? Infinity) <= level);
   return lines.slice(at + 1, end < 0 ? undefined : end).join("\n").trim();
 }
-const frontMatter = (markdown) => /^---\n([\s\S]*?)\n---\n/.exec(markdown)?.[1] || "";
-const peekMeta = (row, parts, state = "") => `<div class="peek-meta"><span class="peek-icon src-${glyphOf(row)}">${TYPE_ICONS[glyphOf(row)]}</span>${parts.filter(Boolean).map((part) => `<span>${part}</span>`).join('<span class="peek-dot">·</span>')}${state ? `<span class="peek-state">${state}</span>` : ""}</div>`;
-const peekTask = (row) => row.task && /^TASK-\d{4}$/.test(row.task) ? `<b class="peek-task" style="--lane:${ui.model?.byTask.get(row.task)?.color || "var(--muted)"}">${escapeHtml(row.task)}</b>` : "";
-const peekMd = (markdown, path, cls = "") => `<div class="markdown peek-md ${cls}">${renderMarkdown(markdown, path)}</div>`;
+const frontMatter = (markdown: string) => /^---\n([\s\S]*?)\n---\n/.exec(markdown)?.[1] || "";
+const peekMeta = (row: Row, parts: string[], state = "") => `<div class="peek-meta"><span class="peek-icon src-${glyphOf(row)}">${TYPE_ICONS[glyphOf(row)]}</span>${parts.filter(Boolean).map((part) => `<span>${part}</span>`).join('<span class="peek-dot">·</span>')}${state ? `<span class="peek-state">${state}</span>` : ""}</div>`;
+const peekTask = (row: Row) => row.task && /^TASK-\d{4}$/.test(row.task) ? `<b class="peek-task" style="--lane:${ui.model?.byTask.get(row.task)?.color || "var(--muted)"}">${escapeHtml(row.task)}</b>` : "";
+const peekMd = (markdown: string, path: string, cls = "") => `<div class="markdown peek-md ${cls}">${renderMarkdown(markdown, path)}</div>`;
 const peekLoading = `<div class="hover-card-skeleton"></div><div class="hover-card-skeleton"></div><div class="hover-card-skeleton"></div>`;
-const peekLabel = (label, extra = "") => `<div class="peek-label">${label}${extra ? ` <span>${extra}</span>` : ""}</div>`;
+const peekLabel = (label: string, extra = "") => `<div class="peek-label">${label}${extra ? ` <span>${extra}</span>` : ""}</div>`;
 
-function changedContent(doc, change, markdown: string, fields: Set<string>) {
+function changedContent(doc: DocumentSummary, change: DocumentChange | undefined, markdown: string, fields: Set<string>) {
   // What changed, rendered under its own heading; a new or headless document shows its opening instead.
   const sections = change && change.kind !== "created" ? change.sections.map((section) => [section.title, sectionOf(markdown, section.title)]).filter(([, text]) => text).slice(0, 2) : [];
   const loose = change && change.kind !== "created" && !sections.length ? change.lines.filter((line) => !fields.has(line.trim())).join("\n").trim() : "";
@@ -688,25 +751,25 @@ function changedContent(doc, change, markdown: string, fields: Set<string>) {
     : opening ? peekMd(opening, doc.path, "is-long") : `<p class="peek-none">Empty document.</p>`;
 }
 
-function docPeek(row) {
+function docPeek(row: DocRow) {
   const { doc, change } = row;
   const body = ui.docCache.get(`${doc.path}@${doc.modified}`);
   const markdown = body?.markdown || "";
   const owner = row.taskDoc?.task;
   const kind = docLabel(doc.path) === "Reference" ? doc.kind || "Document" : docLabel(doc.path);
-  const head = peekMeta(row, [peekTask(row), escapeHtml(kind), `${clock(doc.modified)}`], change ? `<span class="peek-delta"><ins>+${change.added}</ins> <del>−${change.removed}</del></span>` : "");
+  const head = peekMeta(row, [peekTask(row), escapeHtml(kind), `${clock(row.at)}`], change ? `<span class="peek-delta"><ins>+${change.added}</ins> <del>−${change.removed}</del></span>` : "");
   const context = owner && !doc.task ? `<div class="peek-context">${escapeHtml(owner.title)}</div>` : "";
   // Front matter that changed reads as facts ("status → revise"), not as the raw YAML lines.
   const fields = new Set(frontMatter(markdown).split("\n").map((line) => line.trim()));
   const set = (change?.lines || []).filter((line) => fields.has(line.trim()) && /^[\w-]+:\s*\S/.test(line)).slice(0, 3).map((line) => { const [key, ...rest] = line.split(":"); return `<span><b>${escapeHtml(key.trim())}</b> → ${escapeHtml(rest.join(":").trim())}</span>`; });
-  const verb = change ? `${change.kind === "created" ? "Created" : change.source === "agent" ? "Agent edit" : "Edited"} ${since(change.at)}` : `Saved ${since(doc.modified)}`;
+  const verb = change ? `${change.kind === "created" ? "Created" : change.source === "agent" ? "Agent edit" : "Edited"} ${since(change.at)}` : `Saved ${since(row.at)}`;
   const event = `<div class="peek-event">${verb}${set.length ? `<span class="peek-dot">·</span>${set.join('<span class="peek-dot">·</span>')}` : ""}</div>`;
   if (!body) return `${head}<div class="peek-title">${escapeHtml(row.title)}</div>${context}${event}${peekLoading}`;
   const content = changedContent(doc, change, markdown, fields);
   return `${head}<div class="peek-title">${escapeHtml(row.title)}</div>${context}${event}${content}<div class="peek-foot"><code>${escapeHtml(doc.path)}</code></div>`;
 }
 
-function prPeek(row) {
+function prPeek(row: PrRow) {
   const { pr } = row;
   const detail = ui.prCache.get(`${row.id}@${pr.updatedAt}`);
   const ci = pr.ci === "SUCCESS" ? ["pass", "checks pass"] : pr.ci === "FAILURE" || pr.ci === "ERROR" ? ["fail", "checks fail"] : pr.ci ? ["wait", "checks running"] : null;
@@ -719,7 +782,7 @@ function prPeek(row) {
   return `${head}<div class="peek-title">${escapeHtml(pr.title)}</div>${facts}${people}${description}${files}`;
 }
 
-function taskPeek(row) {
+function taskPeek(row: WorkRow | DocRow) {
   const entry = ui.model?.byTask.get(row.task);
   const doc = row.taskDoc || ui.model?.all.find((candidate) => candidate.task === row.task)?.taskDoc;
   const task = doc?.task;
@@ -731,10 +794,10 @@ function taskPeek(row) {
   const fold = row.type === "fold" ? `<div class="peek-event">${plural(row.files, "working file")} written ${row.runs ? `across ${plural(row.runs, "agent run")} ` : ""}between ${clock(row.from)} and ${clock(row.at)}${row.dirs?.size ? `, in ${[...row.dirs].slice(0, 2).map((dir) => `<code>${escapeHtml(dir)}</code>`).join(", ")}${row.dirs.size > 2 ? ` and ${row.dirs.size - 2} more` : ""}` : ""}</div>` : "";
   const latest = updates.slice(0, 3).map((update) => { const text = [update.title, update.body].filter(Boolean).join(": "); const kind = updateKind(text); return `<li><span class="activity-kind is-${kind.replace(" ", "-")}">${kind}</span><span>${escapeHtml(text)}</span></li>`; }).join("");
   const chats = asked.slice(0, 3).map((chat) => `<li>${TYPE_ICONS.asked}<span>${escapeHtml(chat.title)}</span>${chat.state}</li>`).join("");
-  return `${head}<div class="peek-title">${escapeHtml(task?.title || row.title)}</div>${fold}${task?.summary ? `<p class="peek-summary">${escapeHtml(task.summary)}</p>` : ""}${latest ? `${peekLabel("Latest updates", updates.length > 3 ? `${updates.length}` : "")}<ul class="peek-updates">${latest}</ul>` : ""}${chats ? `${peekLabel("You asked", asked.length > 3 ? `${asked.length}` : "")}<ul class="peek-chats">${chats}</ul>` : ""}${reading.length ? `<div class="peek-foot">${plural(reading.length, "document")} worth reading ${RANGES[ui.range] === "Today" && !ui.day ? "today" : "in range"}</div>` : ""}`;
+  return `${head}<div class="peek-title">${escapeHtml(task?.title || ("title" in row ? row.title : ""))}</div>${fold}${task?.summary ? `<p class="peek-summary">${escapeHtml(task.summary)}</p>` : ""}${latest ? `${peekLabel("Latest updates", updates.length > 3 ? `${updates.length}` : "")}<ul class="peek-updates">${latest}</ul>` : ""}${chats ? `${peekLabel("You asked", asked.length > 3 ? `${asked.length}` : "")}<ul class="peek-chats">${chats}</ul>` : ""}${reading.length ? `<div class="peek-foot">${plural(reading.length, "document")} worth reading ${RANGES[ui.range] === "Today" && !ui.day ? "today" : "in range"}</div>` : ""}`;
 }
 
-function chatPeek(row) {
+function chatPeek(row: ChatRow) {
   const { thread } = row;
   const asked = asks.get(askKey(thread));
   const head = peekMeta(row, [peekTask(row) || escapeHtml(row.label || ""), `${escapeHtml(thread.provider)} chat`, `asked ${clock(thread.startedAt || thread.updatedAt)}`, `last reply ${since(thread.updatedAt)}`], row.state);
@@ -744,27 +807,28 @@ function chatPeek(row) {
   return `${head}<div class="peek-title">${escapeHtml(row.title)}</div>${body}`;
 }
 
-function diagramPeek(row) {
+function diagramPeek(row: DiagramRow) {
   const { diagram, owner } = row;
   const head = peekMeta(row, [peekTask(row), "Diagram", `saved ${since(diagram.modified)}`]);
-  return `${head}<div class="peek-title">${escapeHtml(diagram.title)}</div>${diagram.subtitle ? `<p class="peek-summary">${escapeHtml(diagram.subtitle)}</p>` : ""}<div class="peek-diagram"><img src="${escapeHtml(diagramHref(diagram.path, diagram.modified))}" alt=""></div>${owner ? `<div class="peek-foot">${escapeHtml(owner.task.title)}</div>` : ""}`;
+  return `${head}<div class="peek-title">${escapeHtml(diagram.title)}</div>${diagram.subtitle ? `<p class="peek-summary">${escapeHtml(diagram.subtitle)}</p>` : ""}<div class="peek-diagram"><img src="${escapeHtml(diagramHref(diagram.path, diagram.modified))}" alt=""></div>${owner?.task ? `<div class="peek-foot">${escapeHtml(owner.task.title)}</div>` : ""}`;
 }
 
-const peekHtml = (row) => row.type === "diagrams" ? diagramPeek(row) : row.type === "asked" ? chatPeek(row) : row.type === "fold" || row.type === "tasks" ? taskPeek(row) : row.doc ? docPeek(row) : row.pr ? prPeek(row) : `<div class="peek-panel">${panelHtml(row)}</div>`;
+const peekHtml = (row: Row) => row.type === "diagrams" ? diagramPeek(row) : row.type === "asked" ? chatPeek(row) : row.type === "fold" || row.type === "tasks" ? taskPeek(row) : "doc" in row ? docPeek(row) : "pr" in row ? prPeek(row) : `<div class="peek-panel">${panelHtml(row)}</div>`;
 
 // ---------- the hover card: every row's inspector panel, one hover away, so most rows need no click ----------
 // It sits right of the pointer and follows it, so the rows under the hovered one stay readable. Only real pointer
 // movement opens it: a refresh that redraws the rows under a still pointer opens nothing. The selected row is already
 // in the inspector, so its card stays shut.
 
-const asks = new Map();
-const askLoads = new Map();
-let askCard = null;
+type Asks = { error?: string; first?: Message | null; latest?: Message | null; count?: number };
+const asks = new Map<string, Asks>();
+const askLoads = new Map<string, Promise<Asks>>();
+let askCard: HTMLDivElement | null = null;
 let askRow = "";
 let askTimer = 0;
 let askPending = "";
 let pointer = { x: 0, y: 0 };
-const askKey = (thread) => thread.session || sessionKey(thread.url || "");
+const askKey = (thread: Thread) => thread.session || sessionKey(thread.url) || "";
 
 function askBox() {
   if (askCard) return askCard;
@@ -773,22 +837,26 @@ function askBox() {
 }
 // Your words as you typed them: harness wrappers (system reminders, pasted-content tags) and image placeholders go;
 // what you pasted stays.
-const askText = (text) => text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").replace(/<\/?pasted_content[^>]*>/g, "").replace(/^\s*\[image(?: #?\d+)?\]\s*$/gim, "").replace(/\n{3,}/g, "\n\n").trim() || text;
+const askText = (text: string) => text.replace(/<system-reminder>[\s\S]*?<\/system-reminder>/g, "").replace(/<\/?pasted_content[^>]*>/g, "").replace(/^\s*\[image(?: #?\d+)?\]\s*$/gim, "").replace(/\n{3,}/g, "\n\n").trim() || text;
 function hideAsk() { window.clearTimeout(askTimer); askTimer = 0; askPending = ""; askRow = ""; if (askCard?.matches(":popover-open")) askCard.hidePopover(); }
 
 // One read of a chat's messages, shared by the card and the inspector.
-function loadAsk(key) {
-  if (asks.has(key)) return Promise.resolve(asks.get(key));
-  if (!askLoads.has(key)) askLoads.set(key, fetch(`/api/chat-asks?${new URLSearchParams({ key })}`).then(async (response) => {
+function loadAsk(key: string) {
+  const cached = asks.get(key);
+  if (cached) return Promise.resolve(cached);
+  const pending = askLoads.get(key);
+  if (pending) return pending;
+  const request = fetch(`/api/chat-asks?${new URLSearchParams({ key })}`).then(async (response) => {
     const body = await response.json();
     return response.ok ? body : { error: body.error || "No log for this chat." };
-  }).catch(() => ({ error: "Could not read the chat’s log." })).then((body) => { asks.set(key, body); askLoads.delete(key); return body; }));
-  return askLoads.get(key);
+  }).catch(() => ({ error: "Could not read the chat’s log." })).then((body) => { asks.set(key, body); askLoads.delete(key); return body; });
+  askLoads.set(key, request);
+  return request;
 }
-const askMessage = (entry, cls) => `<div class="markdown activity-ask-text ${cls}">${renderMarkdown(askText(entry.text))}</div>`;
+const askMessage = (entry: Message, cls: string) => `<div class="markdown activity-ask-text ${cls}">${renderMarkdown(askText(entry.text))}</div>`;
 
 // The row at a glance, cut to the card's height.
-function fillAsk(row) {
+function fillAsk(row: Row) {
   const box = askBox();
   box.innerHTML = `<div class="activity-peek">${peekHtml(row)}</div><div class="peek-hint">Click keeps it in the inspector · <kbd>Enter</kbd> opens it</div>`;
   if (!box.matches(":popover-open")) box.showPopover();
@@ -807,7 +875,7 @@ function placeAsk() {
   box.style.top = `${Math.max(12, Math.min(pointer.y - 24, innerHeight - height - 12))}px`;
 }
 
-function showAsk(id) {
+function showAsk(id: string) {
   const row = ui.model?.all.find((candidate) => candidate.id === id);
   if (!row || id === ui.sel) return;
   askRow = id;
@@ -819,7 +887,7 @@ function showAsk(id) {
 document.addEventListener("pointermove", (event) => {
     if (!(event.target instanceof Element)) return;
   pointer = { x: event.clientX, y: event.clientY };
-  const anchor = live() && event.target.closest<HTMLElement>("[data-activity-peek]");
+  const anchor = live() ? event.target.closest<HTMLElement>("[data-activity-peek]") : null;
   const id = anchor?.dataset.activityPeek || "";
   if (!id) { if (askRow || askTimer) hideAsk(); askPending = ""; return; }
   if (id === askRow) { placeAsk(); return; }
@@ -843,14 +911,16 @@ function toggleDone() {
 function inspectorClick(event: MouseEvent, target: Element) {
   if (target.closest("[data-activity-expand], [data-slack-open-row]")) return openFull();
   const copy = target.closest<HTMLElement>("[data-activity-copy]");
-  if (copy) return navigator.clipboard.writeText(copy.dataset.activityCopy).then(() => copied(copy));
+  if (copy?.dataset.activityCopy) return navigator.clipboard.writeText(copy.dataset.activityCopy).then(() => copied(copy));
   if (target.closest("[data-issue-open], [data-issue-copy], [data-issue-skill], [data-issue-pr], [data-issue-wt], a[data-planning-path]")) return handleIssueClick(event);
 }
 
+const isSource = (key: string): key is keyof typeof SOURCES => Object.hasOwn(SOURCES, key);
+const isRange = (key: string): key is keyof typeof RANGES => Object.hasOwn(RANGES, key);
 function applyFilter(data: DOMStringMap) {
   ui.limit = PAGE;
-  if (data.activityType) ui.type = data.activityType;
-  if (data.activityRange) ui.range = data.activityRange;
+  if (data.activityType && isSource(data.activityType)) ui.type = data.activityType;
+  if (data.activityRange && isRange(data.activityRange)) ui.range = data.activityRange;
   if (data.activityRange || "activityDayClear" in data) {
     ui.day = "";
     loadExtras();
@@ -867,7 +937,7 @@ function rowClick(event: MouseEvent, target: Element) {
     event.preventDefault();
   }
   select(tr.dataset.activityId);
-  if (!ui.host.querySelector(".activity-inspector").offsetWidth) openFull(); // too narrow for the inspector: open it in full
+  if (!ui.host?.querySelector<HTMLElement>(".activity-inspector")?.offsetWidth) openFull(); // too narrow for the inspector: open it in full
 }
 
 function pickerKey(event: KeyboardEvent, key: string) {
@@ -891,9 +961,9 @@ document.addEventListener("click", (event) => {
     ui.picker = false;
     render();
   }
-  if (!ui.host.contains(event.target)) return;
+  if (!ui.host?.contains(event.target)) return;
   const pick = event.target.closest<HTMLElement>("[data-activity-pick]");
-  if (pick) return setTask(pick.dataset.activityPick);
+  if (pick?.dataset.activityPick) return setTask(pick.dataset.activityPick);
   if (event.target.closest("[data-activity-task-clear]")) return setTask("");
   if (event.target.closest("[data-activity-picker-toggle]")) return togglePicker();
   if (event.target.closest("[data-activity-picker]")) return;
@@ -904,7 +974,7 @@ document.addEventListener("click", (event) => {
   if (more) { ui.limit = more.dataset.activityMore === "all" ? Infinity : ui.limit + PAGE; return render(); }
   if (event.target.closest("[data-activity-done]")) return toggleDone();
   const key = event.target.closest<HTMLElement>("[data-activity-task]");
-  if (key) return setTask(key.dataset.activityTask);
+  if (key?.dataset.activityTask) return setTask(key.dataset.activityTask);
   const control = event.target.closest<HTMLElement>("[data-activity-type], [data-activity-range], [data-activity-day-clear]");
   if (control) return applyFilter(control.dataset);
   rowClick(event, event.target);
@@ -916,7 +986,7 @@ document.addEventListener("dblclick", (event) => {
 });
 document.addEventListener("input", (event) => {
     if (!(event.target instanceof HTMLInputElement)) return;
-  if (!live() || !ui.host.contains(event.target)) return;
+  if (!live() || !ui.host?.contains(event.target)) return;
   if (event.target.matches("[data-activity-pick-filter]")) { ui.pickerQuery = event.target.value; ui.pickerAt = 0; return render(); }
   if (!event.target.matches("[data-activity-filter]")) return;
   ui.query = event.target.value;
@@ -926,7 +996,7 @@ document.addEventListener("input", (event) => {
 });
 document.addEventListener("pointerover", (event) => {
     if (!(event.target instanceof Element)) return;
-  if (!live() || !ui.host.contains(event.target)) return;
+  if (!live() || !ui.host?.contains(event.target)) return;
   const target = event.target.closest<HTMLElement>("[data-tip]");
   if (target) showTip(target); else hideTip();
 });
@@ -940,20 +1010,20 @@ window.addEventListener("keydown", (event) => {
   if (ui.picker) return pickerKey(event, key);
   if (event.target.closest("input, textarea, select, [contenteditable]")) return filterKey(event, event.target);
   const row = selectedRow();
-  const actions = {
+  const actions: Record<string, () => unknown> = {
     next: () => move(1), previous: () => move(-1),
     "previous-day": () => stepDay(-1), "next-day": () => stepDay(1),
     open: () => openFull(),
     "task-picker": () => togglePicker(true),
     "toggle-done": () => toggleDone(),
-    filter: () => ui.host.querySelector("[data-activity-filter]")?.focus(),
+    filter: () => ui.host?.querySelector<HTMLInputElement>("[data-activity-filter]")?.focus(),
     "open-tab": () => row && linkOf(row) && window.open(linkOf(row), "_blank", "noreferrer"),
     copy: () => row && linkOf(row) && navigator.clipboard.writeText(linkOf(row)),
-    clear: () => { if (ui.sel) { ui.sel = ""; syncUrl(); for (const tr of ui.host.querySelectorAll("[data-activity-id]")) tr.setAttribute("aria-selected", "false"); return renderInspector(); } if (!ui.day && !ui.query && !ui.task && ui.type === "all") return; Object.assign(ui, { day: "", query: "", task: "", type: "all" }); loadExtras(); syncUrl(); render(); },
+    clear: () => { if (ui.sel) { ui.sel = ""; syncUrl(); for (const tr of ui.host?.querySelectorAll("[data-activity-id]") || []) tr.setAttribute("aria-selected", "false"); return renderInspector(); } if (!ui.day && !ui.query && !ui.task && ui.type === "all") return; Object.assign(ui, { day: "", query: "", task: "", type: "all" }); loadExtras(); syncUrl(); render(); },
   };
   const id = pageAction("activity", key); // every key is declared in public/shortcuts.js
   if (id === "lane") { const entry = ui.task ? null : ui.model?.lanes[Number(key) - 1]; if (entry) { event.preventDefault(); setTask(entry.id); } return; }
-  const action = actions[id];
+  const action = id && actions[id];
   if (!action) return;
   event.preventDefault();
   event.stopPropagation(); // J/K jump document sections elsewhere; here they walk the list

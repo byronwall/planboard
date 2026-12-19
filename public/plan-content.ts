@@ -4,7 +4,7 @@ import { assetHref, diagramHref, escapeHtml, renderMarkdown } from "./markdown.t
 import { gitFileKey } from "./diagram.ts";
 import { deckBadge } from "./diagrams-page.ts";
 
-const STATUS_MARKS = {
+const STATUS_MARKS: Record<string, string> = {
   planned: "circle", active: "circle-dot", paused: "circle-pause",
   completed: "circle-check", cancelled: "circle-x", invalid: "triangle-alert",
 };
@@ -83,7 +83,7 @@ export function readerMarkdown(source: string, path: string, item: Initiative) {
 function frontMatter(source: string) {
   const match = source.match(/^---\r?\n([\s\S]*?)\r?\n---\s*(?:\r?\n|$)/);
   if (!match) return { facts: [], body: source };
-  const facts = match[1].split(/\r?\n/).map((line) => line.match(/^([\w-]+):\s*(.*)$/)).filter(Boolean)
+  const facts = match[1].split(/\r?\n/).map((line) => line.match(/^([\w-]+):\s*(.*)$/)).filter(pair => pair !== null)
     .map(([, key, value]) => [key, value.replace(/^(["'])(.*)\1$/, "$2")]).filter(([key, value]) => value && !["title", "slug"].includes(key));
   return { facts, body: source.slice(match[0].length) };
 }
@@ -128,7 +128,11 @@ function linkedMarkdown(body: string, path: string, item: Initiative) {
 
 // The map, laid out for reading: known sections get a shape, anything else still shows as nested facts.
 const label = (key: string) => key.replace(/[_-]+/g, " ").replace(/^./, (char) => char.toUpperCase());
-function valueHtml(value, depth = 0) {
+export function isMapObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function valueHtml(value: unknown, depth = 0): string {
   if (value === null || value === undefined || value === "") return `<span class="code-muted">—</span>`;
   if (typeof value !== "object") return `<span>${escapeHtml(String(value))}</span>`;
   if (Array.isArray(value)) {
@@ -142,7 +146,7 @@ function valueHtml(value, depth = 0) {
 }
 
 // A section's plain fields as one facts grid, then each list or nested object as its own full-width subsection.
-function sectionHtml(value) {
+function sectionHtml(value: unknown) {
   if (!value || typeof value !== "object" || Array.isArray(value)) return valueHtml(value);
   const entries = Object.entries(value);
   const plain = entries.filter(([, entry]) => entry === null || typeof entry !== "object");
@@ -153,18 +157,19 @@ function sectionHtml(value) {
 // A list entry reads as one line (id, headline, status) followed by its other fields.
 const HEADLINES = ["title", "name", "statement", "summary", "question", "decision", "claim", "description"];
 const scalar = (value: unknown) => value !== undefined && typeof value !== "object";
-function itemHtml(entry, depth) {
-  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return valueHtml(entry, depth);
+function itemHtml(entry: unknown, depth: number): string {
+  if (!isMapObject(entry)) return valueHtml(entry, depth);
   const headline = HEADLINES.find((key) => typeof entry[key] === "string" && entry[key]);
   const { id, status } = entry;
   const rest = Object.fromEntries(Object.entries(entry).filter(([key]) => key !== headline && !(["id", "status"].includes(key) && typeof entry[key] !== "object")));
-  const head = [scalar(id) && `<code>${escapeHtml(String(id))}</code>`, headline && `<b>${escapeHtml(entry[headline])}</b>`, scalar(status) && `<span class="code-muted">${escapeHtml(String(status))}</span>`].filter(Boolean).join("");
+  const head = [scalar(id) && `<code>${escapeHtml(String(id))}</code>`, headline && `<b>${escapeHtml(String(entry[headline]))}</b>`, scalar(status) && `<span class="code-muted">${escapeHtml(String(status))}</span>`].filter(Boolean).join("");
   return `${head ? `<div class="plan-map-item-head">${head}</div>` : ""}${Object.keys(rest).length ? valueHtml(rest, depth) : ""}`;
 }
 
 const MILESTONE_DONE = new Set(["done", "complete", "completed", "closed"]);
-function milestonesHtml(milestones) {
-  return `<ol class="plan-milestones">${milestones.map((milestone) => {
+function milestonesHtml(milestones: unknown[]) {
+  return `<ol class="plan-milestones">${milestones.map((value) => {
+    const milestone = isMapObject(value) ? value : {};
     const state = String(milestone?.status || "").toLowerCase();
     const { id, title, name, status, ...rest } = milestone || {};
     const mark = MILESTONE_DONE.has(state) ? "completed" : /progress|start|partial|active/.test(state) ? "active" : "planned";
@@ -172,21 +177,22 @@ function milestonesHtml(milestones) {
   }).join("")}</ol>`;
 }
 
-export function mapHtml(item, map) {
+export function mapHtml(item: Initiative, map: Record<string, unknown>) {
   const sections = [];
   const order = ["intent", "brainstorm", "shape", "implementation", "closure", "sources", "artifacts"];
   const keys = [...order.filter((key) => key in map), ...Object.keys(map).filter((key) => !order.includes(key) && !["initiative", "history", "schema_version", "related_initiatives"].includes(key))];
   for (const key of keys) {
     const value = map[key];
     if (value === null || value === undefined) continue;
-    if (key === "implementation" && value && Array.isArray(value.milestones)) {
+    if (key === "implementation" && isMapObject(value) && Array.isArray(value.milestones)) {
       const { milestones, ...rest } = value;
       sections.push(`<section><h4>Implementation</h4>${Object.keys(rest).length ? sectionHtml(rest) : ""}${milestones.length ? `<h5>Milestones <span>${milestones.length}</span></h5>${milestonesHtml(milestones)}` : ""}</section>`);
     } else sections.push(`<section><h4>${escapeHtml(label(key))}</h4>${sectionHtml(value)}</section>`);
   }
-  const history = Array.isArray(map.history) ? [...map.history].reverse().map((entry) => {
+  const history = Array.isArray(map.history) ? [...map.history].reverse().map((value: unknown) => {
+    const entry = isMapObject(value) ? value : {};
     const event = entry?.event || entry?.action || entry?.change || "";
-    return { date: entry?.date, event, reason: entry?.reason || [entry?.summary, entry?.notes].find((value) => value && value !== event) || "" };
+    return { date: String(entry.date || ""), event: String(event), reason: String(entry.reason || [entry.summary, entry.notes].find((value) => value && value !== event) || "") };
   }) : [];
   return `<div class="plan-map">${sections.join("")}${historySection(item, history)}<section><h4>Initiative</h4>${valueHtml(map.initiative)}</section></div>`;
 }

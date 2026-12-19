@@ -1,3 +1,4 @@
+import type { ListItem } from "./markdown-lists.ts";
 import { escapeRegExp, githubSlug, referenceConfig } from "./config.ts";
 import { brandMark, glyph } from "./icons.js";
 import { isTaskFile, taskFile } from "./layout.ts";
@@ -9,17 +10,21 @@ export function escapeHtml(value = "") {
 }
 
 // The small button beside a Codex or Claude chat link that opens its session analysis in Planboard.
-export function sessionButton(href) {
+export function sessionButton(href: string) {
   const key = sessionKey(href);
   return key ? `<button type="button" class="session-open" data-session-key="${escapeHtml(key)}" data-tip="Token use and tool calls" aria-label="Open token use and tool calls">${glyph("chart-column")}</button>` : "";
 }
 
-export function renderChatLinks(links = []) {
-  const valid = links.filter(link => chatLink(link.href));
+export function renderChatLinks(links: { href: string; label: string }[] = []) {
+  const icons = { Codex: SERVICE_ICONS.codex, "Claude Code": SERVICE_ICONS.claude, ChatGPT: SERVICE_ICONS.openai };
+  const valid = links.flatMap(link => {
+    const chat = chatLink(link.href);
+    return chat ? [{ ...link, provider: chat.provider }] : [];
+  });
   if (!valid.length) return "";
   return `<span class="chat-links" aria-label="Related chats">${valid.map(link => {
-    const provider = chatLink(link.href).provider;
-    return `<a class="chat-link" href="${escapeHtml(link.href)}" ${provider === "ChatGPT" ? 'target="_blank" rel="noreferrer"' : ""} title="${escapeHtml(link.label)}">${SERVICE_ICONS[{ Codex: "codex", "Claude Code": "claude", ChatGPT: "openai" }[provider]]}${escapeHtml(provider)} · ${escapeHtml(link.label)}&nbsp;${glyph("external-link", "external-mark")}</a>${sessionButton(link.href)}`;
+    const { provider } = link;
+    return `<a class="chat-link" href="${escapeHtml(link.href)}" ${provider === "ChatGPT" ? 'target="_blank" rel="noreferrer"' : ""} title="${escapeHtml(link.label)}">${icons[provider]}${escapeHtml(provider)} · ${escapeHtml(link.label)}&nbsp;${glyph("external-link", "external-mark")}</a>${sessionButton(link.href)}`;
   }).join("")}</span>`;
 }
 
@@ -35,9 +40,9 @@ export const SERVICE_ICONS = {
 };
 
 // Slack permalinks open in the desktop app (see /api/open-slack) instead of leaving a dead browser tab behind.
-export const isSlackLink = (href) => /^https:\/\/[\w-]+\.slack\.com\/archives\//.test(href);
+export const isSlackLink = (href: string) => /^https:\/\/[\w-]+\.slack\.com\/archives\//.test(href);
 
-export function serviceIcon(href) {
+export function serviceIcon(href: string) {
   if (/^https:\/\/github\.com\//.test(href)) return SERVICE_ICONS.github;
   if (/^https:\/\/linear\.app\//.test(href)) return SERVICE_ICONS.linear;
   if (/^https:\/\/[\w-]+\.atlassian\.net\//.test(href)) return SERVICE_ICONS.jira;
@@ -46,20 +51,20 @@ export function serviceIcon(href) {
 }
 
 // Word joiners keep an icon with its label, and trailing punctuation with its link, when lines wrap.
-const withIcon = (icon, label) => icon ? `${icon}&#8288;${label}` : label;
+const withIcon = (icon: string, label: string) => icon ? `${icon}&#8288;${label}` : label;
 
 // Labels over 28 characters clip to 24ch so links stay on one line; app.js shows the full label in a hover card.
-function clipLabel(label) {
+function clipLabel(label: string) {
   const text = label.replace(/<[^>]*>/g, "");
   return text.length <= 28 ? [label, ""] : [`<span class="link-label-clip">${label}</span>`, ` data-tip="${text.replace(/"/g, "&quot;")}"`];
 }
 
-function externalLink(href, label) {
+function externalLink(href: string, label: string) {
   const [shown, tip] = clipLabel(label);
   return `<a class="markdown-external-link${isSlackLink(href) ? " slack-link" : ""}" href="${escapeHtml(href)}" target="_blank" rel="noreferrer"${tip}>${withIcon(serviceIcon(href), shown)}&#8288;${glyph("external-link", "external-mark")}<span class="sr-only"> (opens in a new tab)</span></a>&#8288;`;
 }
 
-function documentLink(link, label, className = "") {
+function documentLink(link: { path: string; anchor: string }, label: string, className = "") {
   const icon = isTaskFile(link.path) ? SERVICE_ICONS.task : link.anchor?.startsWith("recommendation-") ? glyph("workflow", "inline-glyph") : "";
   const [shown, tip] = clipLabel(label);
   return `<a class="markdown-document-link${className}" href="${escapeHtml(documentHref(link.path, link.anchor))}" data-document-path="${escapeHtml(link.path)}" data-document-anchor="${escapeHtml(link.anchor)}"${tip}>${withIcon(icon, shown)}&#8288;</a>&#8288;`;
@@ -73,9 +78,9 @@ function documentLink(link, label, className = "") {
 // nearest earlier PR reference or GitHub link in the same paragraph, else the default repository. Bare SHAs need a digit and a letter so
 // words and numbers stay text.
 const SHA = /^[0-9a-f]{7,40}$/;
-const isCommitSha = (sha, qualified) => SHA.test(sha) && (qualified || (/\d/.test(sha) && /[a-f]/.test(sha)));
+const isCommitSha = (sha: string, qualified?: string) => SHA.test(sha) && (qualified || (/\d/.test(sha) && /[a-f]/.test(sha)));
 
-let patterns = null;
+let patterns: { refs: ReturnType<typeof referenceConfig>; mention: RegExp; commit: RegExp; codeCommit: RegExp } | null = null;
 function referencePatterns() {
   const refs = referenceConfig();
   if (patterns?.refs === refs) return patterns;
@@ -89,7 +94,7 @@ function referencePatterns() {
   return patterns;
 }
 
-export function commitRepo(textBefore) {
+export function commitRepo(textBefore: string) {
   const { mention, refs } = referencePatterns();
   const found = [...textBefore.matchAll(mention)].pop();
   if (!found?.[1] && !found?.[2] && home) return home;
@@ -104,17 +109,17 @@ export function withCommitRepo(slug: string, render: () => string) {
   try { return render(); } finally { home = ""; }
 }
 // A repository name from the config, or a whole `owner/repo` slug.
-const repoSlug = (repo) => repo.includes("/") ? repo : githubSlug(repo);
+const repoSlug = (repo: string) => repo.includes("/") ? repo : githubSlug(repo);
 
-function commitLink(repo, sha, label) {
+function commitLink(repo: string, sha: string, label: string) {
   return repo ? externalLink(`https://github.com/${repoSlug(repo)}/commit/${sha}`, label) : label;
 }
 
 // Trace IDs: 32 hex characters (OpenTelemetry's form) is a trace, never an abbreviated commit. They link through `traceUrl`.
 const TRACE = /^[0-9a-f]{32}$/i;
-const traceLink = (id, label) => referenceConfig().traceUrl ? externalLink(referenceConfig().traceUrl.replace("{id}", id), label) : label;
+const traceLink = (id: string, label: string) => referenceConfig().traceUrl ? externalLink(referenceConfig().traceUrl.replace("{id}", id), label) : label;
 
-function linkifyCommits(html, textBefore, bare) {
+function linkifyCommits(html: string, textBefore: string, bare: boolean) {
   const { commit, refs } = referencePatterns();
   return html.replace(commit, (match, lead, repoName, sha, offset) => {
     if (!repoName && TRACE.test(sha)) return lead + traceLink(sha, sha);
@@ -130,23 +135,23 @@ function linkifyCommits(html, textBefore, bare) {
 // labelled as written; an item running into `-` or a word (a URL slug such as `ATL-2312/fix-totals`) ends the list before it.
 const LIST = "((?:/#?\\d+)*)(?![\\w-]|\\.\\w)";
 export const slashListItems = (rest = "") => rest.split("/").slice(1);
-const linkList = (first, rest, link) => first + slashListItems(rest).map((item) => `/${link(item.replace("#", ""), item)}`).join("");
+const linkList = (first: string, rest: string, link: (n: string, label: string) => string) => first + slashListItems(rest).map((item) => `/${link(item.replace("#", ""), item)}`).join("");
 
 // Every PR a document names as `owner/repo#N`, in the forms the renderer links: GitHub URLs, `<repo>#N` and bare `#N`
 // (slash lists included), so a PR overview can list the documents that cite it.
 export function pullRequestRefs(text: string, bareSlug?: string) {
   const { refs } = referencePatterns();
   const found = [...text.matchAll(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/g)].map(([, slug, n]) => `${slug}#${n}`);
-  const add = (repo, n, rest) => [n, ...slashListItems(rest).map((item) => item.replace("#", ""))].forEach((item) => found.push(`${repoSlug(repo)}#${item}`));
+  const add = (repo: string, n: string, rest: string) => [n, ...slashListItems(rest).map((item) => item.replace("#", ""))].forEach((item) => found.push(`${repoSlug(repo)}#${item}`));
   for (const [, name, n, rest] of text.matchAll(new RegExp(`(?:^|[^\\w/-])${refs.ownerPattern}(${refs.repoNames})#(\\d+)${LIST}`, "gi"))) add(refs.repos[name.toLowerCase()], n, rest);
   if (bareSlug || refs.defaultSlug) for (const [, n, rest] of text.matchAll(new RegExp(`(?:^|[^\\w&;/#])#(\\d{3,})${LIST}`, "g"))) add(bareSlug || refs.defaultRepo, n, rest);
   return [...new Set(found.map((ref) => ref.toLowerCase()))];
 }
 
-function linkifyReferences(html, textBefore = "", bare = true) {
+function linkifyReferences(html: string, textBefore = "", bare = true) {
   const { refs } = referencePatterns();
-  const pull = (repo) => (n, label) => externalLink(`https://github.com/${repoSlug(repo)}/pull/${n}`, label);
-  const task = (n, label) => documentLink({ path: taskFile(`TASK-${n.padStart(4, "0")}`), anchor: "" }, label);
+  const pull = (repo: string) => (n: string, label: string) => externalLink(`https://github.com/${repoSlug(repo)}/pull/${n}`, label);
+  const task = (n: string, label: string) => documentLink({ path: taskFile(`TASK-${n.padStart(4, "0")}`), anchor: "" }, label);
   let output = linkifyCommits(html, textBefore, bare)
     .replace(new RegExp(`(^|[^\\w/-])${refs.ownerPattern}(${refs.repoNames})#(\\d+)${LIST}`, "gi"), (_, lead, name, n, rest) => {
       const repo = refs.repos[name.toLowerCase()];
@@ -155,7 +160,7 @@ function linkifyReferences(html, textBefore = "", bare = true) {
   const bareRepo = home || (refs.defaultSlug && refs.defaultRepo);
   if (bareRepo) output = output.replace(new RegExp(`(^|[^\\w&;/#])#(\\d{${home ? 1 : 3},})${LIST}`, "g"), (_, lead, n, rest) => lead + linkList(pull(bareRepo)(n, `#${n}`), rest, pull(bareRepo)));
   for (const tracker of refs.trackers) {
-    const issue = (n, label) => externalLink(tracker.url.replace("{id}", `${tracker.prefix}-${n}`), label);
+    const issue = (n: string, label: string) => externalLink(tracker.url.replace("{id}", `${tracker.prefix}-${n}`), label);
     output = output.replace(new RegExp(`(^|[^\\w/-])${tracker.prefix}-(\\d+)${LIST}`, "g"), (_, lead, n, rest) => lead + linkList(issue(n, `${tracker.prefix}-${n}`), rest, issue));
   }
   return output.replace(new RegExp(`(^|[^\\w/-])(TASK-(\\d{4}))${LIST}`, "gi"), (_, lead, id, n, rest) => lead + linkList(task(n, id), rest, task));
@@ -165,9 +170,9 @@ function linkifyReferences(html, textBefore = "", bare = true) {
 // `*` in an attribute or inside code never pairs with one in the prose, and `**` on either side of a link still closes.
 const HELD = /\uE000(\d+)\uE001/g;
 function holder() {
-  const held = [];
-  const hold = (html) => `\uE000${held.push(html) - 1}\uE001`;
-  const restore = (text) => text.replace(HELD, (match, i) => i < held.length ? restore(held[i]) : match);
+  const held: string[] = [];
+  const hold = (html: string) => `\uE000${held.push(html) - 1}\uE001`;
+  const restore = (text: string): string => text.replace(HELD, (match, i: string) => Number(i) < held.length ? restore(held[Number(i)]) : match);
   return { hold, restore };
 }
 
@@ -175,7 +180,7 @@ function holder() {
 // `*em*`, and `_em_` only between word boundaries, so snake_case names and `__dunder__` names stay as written. An opening
 // marker must be followed by a non-space and a closing one preceded by one, so `2 * 3 * 4` stays text. Unpaired markers
 // stay literal.
-function emphasize(text, hold) {
+function emphasize(text: string, hold: (html: string) => string) {
   return text
     .replace(/\\([\\*_~`])/g, (_, char) => hold(char))
     .replace(/~~(?!\s)([^~]*?[^\s~])~~/g, "<del>$1</del>")
@@ -194,7 +199,7 @@ function inlineCommit(code: string, before: string, bare: boolean) {
 }
 
 // Escaped text with references linked and code spans drawn, every generated piece held. No emphasis yet.
-function inlineParts(value, hold, linkify = true, textBefore = "", bare = true, currentPath = "") {
+function inlineParts(value: string, hold: (html: string) => string, linkify = true, textBefore = "", bare = true, currentPath = "") {
   let output = escapeHtml(value);
   if (linkify) output = output.split(/(`[^`]+`)/).map((part, i, parts) => i % 2 ? part : linkifyReferences(part, textBefore + parts.slice(0, i).join(""), bare)).join("");
   output = output.replace(/`([^`]+)`/g, (_, code, offset) => {
@@ -213,35 +218,35 @@ function inlineParts(value, hold, linkify = true, textBefore = "", bare = true, 
 // `2**127` stay as written while `**bold**`, `_em_` and `~~gone~~` lose their markers.
 export function plainInline(value = "", { code = false } = {}) {
   const { hold, restore } = holder();
-  const plain = (text) => emphasize(text, hold).replace(/<\/?(?:strong|em|del)>/g, "");
+  const plain = (text: string) => emphasize(text, hold).replace(/<\/?(?:strong|em|del)>/g, "");
   const text = String(value)
     .replace(/`([^`]+)`/g, (match, inner) => hold(code ? match : inner))
     .replace(/!?\[([^\]]*)\]\(<?[^\s)>]+>?\)/g, (_, label) => hold(plain(label)));
   return restore(plain(text));
 }
 
-function formatInlineText(value, currentPath, linkify = true, textBefore = "", bare = true) {
+function formatInlineText(value: string, currentPath: string, linkify = true, textBefore = "", bare = true) {
   const { hold, restore } = holder();
   return restore(emphasize(inlineParts(value, hold, linkify, textBefore, bare, currentPath), hold));
 }
 
 // A link to an image in the workspace draws as a thumbnail like a diagram's: the link text is the caption, and `note` (the
 // rest of a list item) sits under it. It opens the image viewer.
-function imageThumb(label, path, currentPath, note = "") {
+function imageThumb(label: string, path: string, currentPath: string, note = "") {
   const alt = label.replace(/[*_`]/g, "");
   return `<button class="markdown-image-trigger diagram-thumb image-thumb" type="button" aria-label="${escapeHtml(`Open ${alt} in image viewer`)}" data-image-path="${escapeHtml(path)}"><span class="diagram-thumb-frame"><img class="markdown-image" src="${escapeHtml(assetHref(path))}" alt="${escapeHtml(alt)}" loading="lazy" decoding="async"></span><span class="diagram-thumb-caption">${formatInlineText(label, currentPath, false)}</span>${note ? `<span class="image-thumb-note">${formatInlineText(note, currentPath, false)}</span>` : ""}</button>`;
 }
 
 const IMAGE_LINK = /(?<!!)\[([^\]]+)\]\(<?([^\s)>]+?)>?\)/g;
-const linkedImage = (target, currentPath) => {
+const linkedImage = (target: string, currentPath: string) => {
   if (/\.draft$/i.test(target)) return null;
   const asset = resolveMarkdownAsset(target, currentPath);
   return asset.kind === "asset" ? asset.path : null;
 };
 
 // The images a block of text links to, as a strip of thumbnails after it. Each image appears once.
-export function linkedImageStrip(text, currentPath) {
-  const seen = new Set();
+export function linkedImageStrip(text: string, currentPath: string) {
+  const seen = new Set<string>();
   const thumbs = [];
   for (const [, label, target] of text.matchAll(IMAGE_LINK)) {
     const path = linkedImage(target, currentPath);
@@ -252,14 +257,14 @@ export function linkedImageStrip(text, currentPath) {
   return thumbs.length ? `<div class="diagram-strip">${thumbs.join("")}</div>` : "";
 }
 
-function imageCard(item, currentPath) {
+function imageCard(item: ListItem, currentPath: string) {
   const match = !item.children.length && item.content.match(/^\[([^\]]+)\]\(<?([^\s)>]+?)>?\)\s*(?:[:—–-]\s*)?(.*)$/);
   const path = match && !IMAGE_LINK.test(match[3]) && linkedImage(match[2], currentPath);
   IMAGE_LINK.lastIndex = 0;
   return path ? imageThumb(match[1], path, currentPath, match[3]) : null;
 }
 
-export function listImageCards(items, currentPath) {
+export function listImageCards(items: ListItem[], currentPath: string) {
   const cards = items.map((item) => imageCard(item, currentPath));
   return cards.every(Boolean) ? `<div class="diagram-strip">${cards.join("")}</div>` : "";
 }
@@ -273,7 +278,7 @@ function inlineImage(target: string, labelSource: string, currentPath: string) {
   const accessibleLabel = labelSource ? `Open ${labelSource} in image viewer` : "Open image in viewer";
   return asset.diagram
     ? `<button class="markdown-image-trigger diagram-thumb" type="button" aria-label="${escapeHtml(labelSource ? `Open the ${labelSource} diagram` : "Open the diagram")}" data-diagram="${escapeHtml(asset.path)}"><span class="diagram-thumb-frame"><img class="markdown-image" src="${escapeHtml(asset.href)}" alt="${escapeHtml(labelSource)}" loading="lazy" decoding="async"></span><span class="diagram-thumb-caption">${escapeHtml(labelSource || asset.path.split("/").pop())}</span></button>`
-    : `<button class="markdown-image-trigger" type="button" aria-label="${escapeHtml(accessibleLabel)}"${asset.path ? ` data-image-path="${escapeHtml(asset.path)}"` : ""}><img class="markdown-image" src="${escapeHtml(asset.href || assetHref(asset.path))}" alt="${escapeHtml(labelSource)}" loading="lazy" decoding="async"></button>`;
+    : `<button class="markdown-image-trigger" type="button" aria-label="${escapeHtml(accessibleLabel)}"${asset.path ? ` data-image-path="${escapeHtml(asset.path)}"` : ""}><img class="markdown-image" src="${escapeHtml(asset.kind === "remote" ? asset.href : assetHref(asset.path))}" alt="${escapeHtml(labelSource)}" loading="lazy" decoding="async"></button>`;
 }
 
 function inlineLink(target: string, labelSource: string, currentPath: string) {
@@ -295,11 +300,11 @@ function inlineLink(target: string, labelSource: string, currentPath: string) {
 }
 
 // `bare: false` leaves unqualified SHAs as text: headings name things (`### c4574f89: Connection dropped`) rather than cite commits.
-export function inlineMarkdown(value, currentPath = "", bare = true) {
+export function inlineMarkdown(value: string, currentPath = "", bare = true) {
   const linkPattern = /(!?)\[([^\]]*)\]\(([^\s)]+)\)/g;
   const { hold, restore } = holder();
   const output = [];
-  const text = (slice, before) => inlineParts(slice, hold, true, before, bare, currentPath);
+  const text = (slice: string, before: string) => inlineParts(slice, hold, true, before, bare, currentPath);
   let cursor = 0;
 
   for (const match of value.matchAll(linkPattern)) {

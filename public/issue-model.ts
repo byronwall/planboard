@@ -4,10 +4,11 @@ import { DAY_MS as DAY } from "./dates.ts";
 export const TABS = { all: "All", triage: "Triage", epics: "Epics", activity: "Activity", migration: "Migration" };
 export const issueTab = (value: string) => (value in TABS ? value : "all");
 const storage = { get: (key: string, fallback: string) => { try { return localStorage.getItem(key) || fallback; } catch { return fallback; } }, set: (key: string, value: string) => { try { localStorage.setItem(key, value); } catch {} } };
-type IssueIndex = Awaited<ReturnType<ReturnType<typeof createIssueTracker>["load"]>>;
+export type IssueResponse = Awaited<ReturnType<ReturnType<typeof createIssueTracker>["load"]>>;
+export type IssueIndex = Extract<IssueResponse, { issues: unknown[] }>;
 export type IssueRow = IssueIndex["issues"][number];
 type IssueState = {
-  tab: string; data: IssueIndex | null; filter: string; scope: string; people: Set<string>;
+  tab: string; data: IssueResponse | null; filter: string; scope: string; people: Set<string>;
   showBots: boolean; showDone: boolean; hideSeen: boolean; sel: string; detail: Map<string, Issue | null>;
   selected: Set<string>; expanded: Set<string>; since: string; activityScope: string; poll: number;
   peopleQuery: string; source: string; migration: string; showClosedPrs: boolean; group: string;
@@ -22,14 +23,22 @@ export const ui: IssueState = {
 let seen: Record<string, string> = {};
 try { seen = JSON.parse(storage.get("issues-seen", "{}")); } catch {}
 
-export const isTriage = (issue: IssueRow) => issue.category === "new" && (issue.triage || ui.data.triage.statuses.includes(issue.status) || issue.labels.some((label) => ui.data.triage.labels.some((prefix) => label.startsWith(prefix))));
-export const isMine = (issue: IssueRow) => issue.source === "github" ? Boolean(ui.data.githubMe) && [issue.assignee?.login, issue.reporter?.login].includes(ui.data.githubMe) : Boolean(ui.data.me) && [issue.assignee?.email, issue.reporter?.email].includes(ui.data.me);
-export const TRACKERS = { jira: "Jira", linear: "Linear", github: "GitHub" };
+export function issueIndex(): IssueIndex {
+  const data = ui.data;
+  if (!data?.issues) throw new Error("Issue index is unavailable.");
+  return data;
+}
+
+export const isTriage = (issue: IssueRow) => issue.category === "new" && (issue.triage || issueIndex().triage.statuses.includes(issue.status) || issue.labels.some((label) => issueIndex().triage.labels.some((prefix) => label.startsWith(prefix))));
+export const isMine = (issue: IssueRow) => issue.source === "github" ? Boolean(issueIndex().githubMe) && [issue.assignee?.login, issue.reporter?.login].includes(issueIndex().githubMe) : Boolean(issueIndex().me) && [issue.assignee?.email, issue.reporter?.email].includes(issueIndex().me);
+export const TRACKERS: Record<string, string> = { jira: "Jira", linear: "Linear", github: "GitHub" };
 export const byKey = () => (ui.byKey ||= new Map((ui.data?.issues || []).map((issue) => [issue.key, issue])));
-export const codeOf = (issue: IssueRow) => ui.data.code[issue.key] || { prs: [], worktrees: [] };
-export const aliasesFor = (key: string) => Object.entries(ui.data.aliases).filter(([, target]) => target === key).map(([alias]) => alias);
+export type IssuePr = { slug: string; number: number; title: string; url: string; state: string; draft?: boolean; ci?: string; author?: string; branch?: string };
+type IssueCode = { prs: IssuePr[]; worktrees: { path: string; repo: string; branch: string }[] };
+export const codeOf = (issue: IssueRow): IssueCode => issueIndex().code[issue.key] || { prs: [], worktrees: [] };
+export const aliasesFor = (key: string) => Object.entries(issueIndex().aliases).filter(([, target]) => target === key).map(([alias]) => alias);
 export const isSeen = (issue: IssueRow) => seen[issue.key] === issue.updated;
-export function toggleSeen(issue) {
+export function toggleSeen(issue: IssueRow) {
   if (isSeen(issue)) delete seen[issue.key]; else seen[issue.key] = issue.updated;
   storage.set("issues-seen", JSON.stringify(seen));
   return isSeen(issue);
@@ -41,7 +50,7 @@ const peopleFilter = (issue: IssueRow) => !ui.people.size || ui.people.has(perso
 // Linear copies of Jira issues (the two-way sync's mirrors) only show on the Migration tab, beside their originals.
 const sourceMatch = (issue: IssueRow) => ui.source === "all" || (issue.source || "jira") === ui.source;
 const inTracker = (issue: IssueRow) => (ui.showBots || !issue.bot) && !issue.mirrorOf && sourceMatch(issue);
-export const base = () => ui.data.issues.filter((issue) => issue.inScope && inTracker(issue));
+export const base = () => issueIndex().issues.filter((issue) => issue.inScope && inTracker(issue));
 export const SCOPES: Record<string, [string, (issue: IssueRow) => boolean]> = {
   all: ["All", () => true],
   mine: ["Mine", isMine],
@@ -57,22 +66,23 @@ export function visibleIssues() {
   return base().filter(open).filter(SCOPES[ui.scope]?.[1] || SCOPES.all[1]).filter(peopleFilter).filter(matches).sort(byUpdated);
 }
 
-export const childrenOf = (key: string) => ui.data.issues.filter((issue) => issue.parent === key && (ui.showBots || !issue.bot));
+export const childrenOf = (key: string) => issueIndex().issues.filter((issue) => issue.parent === key && (ui.showBots || !issue.bot));
 // "repo" when every issue is a GitHub one, else "project" (a Jira project or a Linear team).
 export const groupNoun = (issues: IssueRow[]) => (issues.every((issue) => issue.source === "github") ? "repo" : "project");
 
 // Initiatives group their epics; an epic counts when it, or any of its children, is in scope.
 export function epicGroups() {
-  const epics = ui.data.issues.filter((issue) => issue.level === 1 && sourceMatch(issue) && (issue.inScope || childrenOf(issue.key).some((child) => child.inScope)))
+  const epics = issueIndex().issues.filter((issue) => issue.level === 1 && sourceMatch(issue) && (issue.inScope || childrenOf(issue.key).some((child) => child.inScope)))
     .filter((epic) => open(epic) && (matches(epic) || childrenOf(epic.key).some(matches)) && (!ui.people.size || peopleFilter(epic) || childrenOf(epic.key).some(peopleFilter)));
   const groups = new Map<string, IssueRow[]>();
   for (const epic of epics.sort(byUpdated)) {
     const parent = byKey().get(epic.parent);
-    const key = parent?.level >= 2 ? parent.key : epic.source === "linear" ? "linear" : "";
-    if (!groups.has(key)) groups.set(key, []);
-    groups.get(key).push(epic);
+    const key = parent && parent.level >= 2 ? parent.key : epic.source === "linear" ? "linear" : "";
+    const group = groups.get(key) ?? [];
+    group.push(epic);
+    groups.set(key, group);
   }
-  const order = (key) => (key === "linear" ? 2 : key ? 0 : 1);
+  const order = (key: string) => (key === "linear" ? 2 : key ? 0 : 1);
   return [...groups].sort(([a], [b]) => order(a) - order(b));
 }
 
@@ -80,7 +90,7 @@ export const ACTIVITY_SCOPES = { all: "Everything", mine: "Mine", comments: "Com
 export function activityRows() {
   const issues = byKey();
   const since = ui.since ? new Date(`${ui.since}T00:00:00`).getTime() : 0;
-  return ui.data.activity.filter((row) => {
+  return issueIndex().activity.filter((row) => {
     const issue = issues.get(row.key);
     if (!issue || !inTracker(issue) || new Date(row.at).getTime() < since) return false;
     if (!peopleFilter(issue) || !matches(issue)) return false;
@@ -91,22 +101,22 @@ export function activityRows() {
   });
 }
 
-export const MIGRATION = { linear: "In Linear only", drift: "Out of step", copies: "Open Linear copies", title: "Same title", linked: "Linked" };
+export const MIGRATION: Record<string, string> = { linear: "In Linear only", drift: "Out of step", copies: "Open Linear copies", title: "Same title", linked: "Linked" };
 export function migrationGroups() {
   const issues = byKey();
-  const kinds = new Map();
-  for (const pair of ui.data.pairs || []) for (const key of [pair.a, pair.b]) kinds.set(key, [...(kinds.get(key) || []), pair.kind]);
-  const groups = (ui.data.clusters || []).map((keys) => keys.map((key) => issues.get(key)).filter(Boolean)).filter((members) => members.length > 1).map((members) => {
+  const kinds = new Map<string, string[]>();
+  for (const pair of issueIndex().pairs || []) for (const key of [pair.a, pair.b]) kinds.set(key, [...(kinds.get(key) || []), pair.kind]);
+  const groups = (issueIndex().clusters || []).map((keys) => keys.map((key) => issues.get(key)).filter(issue => issue !== undefined)).filter((members) => members.length > 1).map((members) => {
     const pairKinds = new Set(members.flatMap((member) => kinds.get(member.key) || []));
     // Originals and imports should agree on how far along the work is; a synced Linear copy is a duplicate to close.
     const stages = new Set(members.filter((member) => !member.mirrorOf).map((member) => member.category));
     const openCopy = members.some((member) => member.mirrorOf && member.category !== "done");
     const kind = pairKinds.size === 1 && pairKinds.has("title") ? "title" : stages.size > 1 ? "drift" : openCopy ? "copies" : "linked";
     const primary = members.find((member) => member.source !== "linear" && !member.mirrorOf && !(kinds.get(member.key) || []).includes("import")) || members.find((member) => member.source !== "linear") || members[0];
-    return { kind, primary, members, updated: members.map((member) => member.updated).sort().at(-1) };
+    return { kind, primary, members, updated: members.map((member) => member.updated).sort()[members.length - 1] };
   });
-  const paired = new Set((ui.data.clusters || []).flat());
-  const alone = ui.data.issues.filter((issue) => issue.source === "linear" && !issue.mirrorOf && issue.category !== "done" && !paired.has(issue.key))
+  const paired = new Set((issueIndex().clusters || []).flat());
+  const alone = issueIndex().issues.filter((issue) => issue.source === "linear" && !issue.mirrorOf && issue.category !== "done" && !paired.has(issue.key))
     .map((issue) => ({ kind: "linear", primary: issue, members: [issue], updated: issue.updated }));
   const all = [...groups, ...alone].filter(({ members }) => (ui.showBots || !members.some((member) => member.bot)) && members.some(matches) && (!ui.people.size || members.some(peopleFilter)));
   return all.sort((a, b) => b.updated.localeCompare(a.updated));
@@ -146,7 +156,7 @@ function selectionKeys(data: DOMStringMap, shift: boolean, rowKeys: () => string
     const key = data.issueSelect;
     const last = ui.lastPick;
     ui.lastPick = key;
-    if (!shift) return [key];
+    if (!shift || !last) return [key];
     const keys = rowKeys();
     const [from, to] = [keys.indexOf(last), keys.indexOf(key)].sort((a, b) => a - b);
     return from >= 0 ? keys.slice(from, to + 1) : [key];
@@ -172,10 +182,10 @@ export function changeSelection(data: DOMStringMap, checked: boolean, shift: boo
 }
 
 // Linear keys are namespaced (`linear:MOD-12`) since a Jira project can share the prefix; the label is what shows.
-export const label = (issue) => issue.label || issue.key;
-export const keyLabel = (key) => { const issue = byKey().get(key); return issue ? label(issue) : key.replace(/^(linear|github):/, ""); };
-export const issueUrl = (key) => byKey().get(key)?.url || `https://${ui.data.site}/browse/${key}`;
-export const trackerName = (issue) => TRACKERS[issue?.source] || "Jira";
+export const label = (issue: Pick<IssueRow, "label" | "key">) => issue.label || issue.key;
+export const keyLabel = (key: string) => { const issue = byKey().get(key); return issue ? label(issue) : key.replace(/^(linear|github):/, ""); };
+export const issueUrl = (key: string) => byKey().get(key)?.url || `https://${issueIndex().site}/browse/${key}`;
+export const trackerName = (issue?: IssueRow) => TRACKERS[issue?.source || "jira"] || "Jira";
 
 // The keyboard and inspector draft the same selection. The overview always drafts one issue.
 export function draftKeys(issue?: IssueRow) {
@@ -183,9 +193,9 @@ export function draftKeys(issue?: IssueRow) {
 }
 
 
-export function installIssues(data: IssueIndex, refresh: boolean) {
+export function installIssues(data: IssueResponse, refresh: boolean) {
   ui.data = data;
-  ui.byKey = null;
+  ui.byKey = undefined;
   if (refresh) ui.detail.clear();
   for (const key of ui.selected) if (!byKey().has(key)) ui.selected.delete(key);
 }

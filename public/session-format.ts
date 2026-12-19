@@ -14,28 +14,28 @@ export type View = {
   findings: Finding[];
 };
 
-export const glyph = (name, className = "code-icon") => drawGlyph(name, className);
+export const glyph = (name: string, className = "code-icon") => drawGlyph(name, className);
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
-export const num = (value) => value ? compact.format(value) : "0";
-export const exact = (value) => Math.round(value).toLocaleString();
-export const usd = (value) => value === null || value === undefined ? "—" : value < 0.01 ? "<$0.01" : `$${value.toFixed(value < 10 ? 2 : 1)}`;
-export const pct = (part, whole) => whole ? `${Math.round(100 * part / whole)}%` : "—";
-export const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
-export function span(ms) {
+export const num = (value: number) => value ? compact.format(value) : "0";
+export const exact = (value: number) => Math.round(value).toLocaleString();
+export const usd = (value: number | null | undefined) => value === null || value === undefined ? "—" : value < 0.01 ? "<$0.01" : `$${value.toFixed(value < 10 ? 2 : 1)}`;
+export const pct = (part: number, whole: number) => whole ? `${Math.round(100 * part / whole)}%` : "—";
+export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
+export function span(ms: number | null | undefined) {
   if (ms === null || ms === undefined || !Number.isFinite(ms)) return "—";
   if (ms < 1000) return `${Math.round(ms)}ms`;
   if (ms < 60_000) return `${(ms / 1000).toFixed(ms < 10_000 ? 1 : 0)}s`;
   if (ms < 3_600_000) return `${Math.floor(ms / 60_000)}m ${String(Math.round(ms % 60_000 / 1000)).padStart(2, "0")}s`;
   return `${Math.floor(ms / 3_600_000)}h ${String(Math.round(ms % 3_600_000 / 60_000)).padStart(2, "0")}m`;
 }
-export const clock = (t) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
-export const minute = (t) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-export const modelName = (id) => modelInfo(id)?.name || id || "—";
-export const home = (text) => String(text ?? "").replace(/\/Users\/[^/\s"]+/g, "~");
+export const clock = (t: number) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit", second: "2-digit" });
+export const minute = (t: number) => new Date(t).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
+export const modelName = (id?: string) => modelInfo(id)?.name || id || "—";
+export const home = (text: unknown) => String(text ?? "").replace(/\/Users\/[^/\s"]+/g, "~");
 export const agentName = (data: Session, index: number) => index ? data.agents[index].label : "Main agent";
 // Each agent keeps one color in the chart, the timeline and the agent menu. The main agent is neutral.
 const AGENT_COLORS = ["#5b6b85", "#8b4fd8", "#1f8aa8", "#c0662b", "#2f9e78", "#c23d7a", "#7a8a1f", "#b7791f", "#3f6fd8"];
-export const agentColor = (index) => AGENT_COLORS[index ? 1 + (index - 1) % (AGENT_COLORS.length - 1) : 0];
+export const agentColor = (index: number) => AGENT_COLORS[index ? 1 + (index - 1) % (AGENT_COLORS.length - 1) : 0];
 // An idle stretch longer than the 5-minute prompt cache: the chart breaks there and the timeline says so.
 export const IDLE = 5 * 60_000;
 export const SEVERITY_ICON = { problem: "circle-alert", waste: "zap", info: "info" };
@@ -45,8 +45,8 @@ const TOOL_KINDS: [RegExp, string, string][] = [
   [/^(?:Bash|BashOutput|shell|local_shell|exec_command|write_stdin|KillShell)$/, "shell", "terminal"], [/^(?:Grep|Glob|LS|WebSearch|web_search|ToolSearch)$/, "search", "search"],
   [/^(?:Task|Agent|spawn_agent|send_input|wait)$/, "agent", "bot"], [/^(?:WebFetch)$/, "web", "globe"], [/^mcp__/, "mcp", "network"],
 ];
-const toolKind = (name) => { const hit = TOOL_KINDS.find(([pattern]) => pattern.test(name)); return hit ? { kind: hit[1], icon: hit[2] } : { kind: "other", icon: "code" }; };
-const toolLabel = (name) => name.startsWith("mcp__") ? name.split("__").slice(2).join("__") || name : name;
+const toolKind = (name: string) => { const hit = TOOL_KINDS.find(([pattern]) => pattern.test(name)); return hit ? { kind: hit[1], icon: hit[2] } : { kind: "other", icon: "code" }; };
+const toolLabel = (name: string) => name.startsWith("mcp__") ? name.split("__").slice(2).join("__") || name : name;
 
 export function toolChip(name: string, failed: boolean, count = 1, hint = "") {
   const { kind, icon } = toolKind(name);
@@ -56,9 +56,9 @@ export function toolChip(name: string, failed: boolean, count = 1, hint = "") {
 // A message for a one- or two-line preview. Automation runs arrive as tagged text (`<heartbeat><automation_id>…`): your
 // side reads as "Automation · <id>" and its instructions, the agent's reply as its decision and message. Other tags are
 // dropped. `named: false` leaves out the automation's name, which every row of such a session repeats.
-export function messagePreview(text, { named = true } = {}) {
+export function messagePreview(text: string | undefined, { named = true } = {}) {
   const value = String(text ?? "");
-  const tag = (name) => new RegExp(`<${name}>([\\s\\S]*?)(?:</${name}>|$)`).exec(value)?.[1]?.trim();
+  const tag = (name: string) => new RegExp(`<${name}>([\\s\\S]*?)(?:</${name}>|$)`).exec(value)?.[1]?.trim();
   const id = tag("automation_id");
   if (!id) return value.replace(/<\/?[\w:-]+>/g, " ").replace(/\s+/g, " ").trim();
   const decision = tag("decision");

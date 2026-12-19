@@ -12,7 +12,8 @@ test("the app owns scroll restoration", () => {
 });
 
 test("every pushState saves the spot being left, and replaceState(null) keeps it", () => {
-  const wrapper = between('for (const method of ["pushState", "replaceState"])', 'window.addEventListener("popstate", recordVisit)');
+  const wrapper = source.match(/^for \(const method of \["pushState", "replaceState"\](?: as const)?\) \{[\s\S]*?^\}/m)?.[0];
+  assert.ok(wrapper, "found the wrapper for pushState and replaceState");
   assert.match(wrapper, /method === "pushState"\) saveScrollPosition\(\)/);
   assert.match(wrapper, /state == null && savedScrollPosition\(\) != null/);
 });

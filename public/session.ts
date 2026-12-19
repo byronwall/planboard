@@ -23,9 +23,9 @@ import { inspector } from "./session-inspector.ts";
 export { span, toolFiles };
 const TABS = { findings: "Findings", timeline: "Timeline", tools: "Tools", files: "Files", agents: "Agents", notes: "Notes" };
 // A clock without AM/PM for dense rows; the turn rows above them carry the full time.
-const short = (t) => clock(t).replace(/\s?[AP]M$/i, "");
-const agentDot = (index) => `<i class="session-dot" style="--a:${agentColor(index)}"></i>`;
-const ACTIONS = { Read: "read", NotebookRead: "read", view_image: "read", Edit: "edit", MultiEdit: "edit", NotebookEdit: "edit", apply_patch: "edit", Write: "write" };
+const short = (t: number) => clock(t).replace(/\s?[AP]M$/i, "");
+const agentDot = (index: number) => `<i class="session-dot" style="--a:${agentColor(index)}"></i>`;
+const ACTIONS: Record<string, "read" | "edit" | "write"> = { Read: "read", NotebookRead: "read", view_image: "read", Edit: "edit", MultiEdit: "edit", NotebookEdit: "edit", apply_patch: "edit", Write: "write" };
 // A few words on what a call touched, for the timeline: the commands a shell call ran, a file's name, a pattern.
 function callHint(tool: Tool) {
   const shell = command(tool);
@@ -39,47 +39,59 @@ function callHint(tool: Tool) {
 
 const SEVERITY_LABEL = { problem: "Problems", waste: "Waste", info: "Worth a look" };
 // Markdown read as one line of plain text, for previews: no emphasis marks, code ticks or link targets.
-const plain = (text) => plainInline(String(text ?? "").replace(/^#+\s*|^\s*[-*]\s+/gm, "")).replace(/\s+/g, " ").trim();
+const plain = (text: string) => plainInline(String(text ?? "").replace(/^#+\s*|^\s*[-*]\s+/gm, "")).replace(/\s+/g, " ").trim();
 
-const argSummary = (tool: Tool) => toolSummary(tool, data.cwd);
-
-let dialog = null;
-let data: Session | null = null;
+let overlay: HTMLDialogElement | undefined;
+let loaded: Session | null = null;
+function sessionData() {
+  if (!loaded) throw new Error("No session loaded");
+  return loaded;
+}
+function part(selector: string) {
+  const element = overlay?.querySelector<HTMLElement>(selector);
+  if (!element) throw new Error(`Missing session element ${selector}`);
+  return element;
+}
 let notes: SessionNote[] = [];
 let notesPath = "";
 let found: Finding[] = [];
 let notify: (message: string, error?: boolean) => void = () => {};
-let ui = { tab: "", agent: 0, pick: null, find: "", focus: null, menu: false, only: false };
-export const setSessionNotice = (show) => { notify = show; };
+type Tab = keyof typeof TABS;
+const isTab = (key?: string): key is Tab => !!key && Object.hasOwn(TABS, key);
+type Selection = { tab: Tab | ""; agent: number; pick: string | null; find: string; focus: string | null; menu: boolean; only: boolean };
+let ui: Selection = { tab: "", agent: 0, pick: null, find: "", focus: null, menu: false, only: false };
+export const setSessionNotice = (show: typeof notify) => { notify = show; };
 // The chart sits beside the totals (compact), spans the overlay taller (wide), or folds away (hidden); the choice is
 // kept per browser.
 const CHART_KEY = "plan-viewer:session-chart";
 const chartMode = () => { try { const value = localStorage.getItem(CHART_KEY); return value === "0" || value === "hidden" ? "hidden" : value === "wide" ? "wide" : "compact"; } catch { return "compact"; } };
-const setChartMode = (mode) => { try { localStorage.setItem(CHART_KEY, mode); } catch {} };
+const setChartMode = (mode: string) => { try { localStorage.setItem(CHART_KEY, mode); } catch {} };
 
-export function openSession(key, { tab = "", agent = "", pick = "" } = {}) {
-  if (!dialog) build();
-  ui = { tab: TABS[tab] ? tab : "", agent: agent === "all" ? -1 : Number(agent) || 0, pick: pick || null, find: "", focus: null, menu: false, only: ui.only };
+export function openSession(key: string | null | undefined, { tab = "", agent = "", pick = "" } = {}) {
+  if (!key) return;
+  const dialog = overlay ??= build();
+  loaded = null;
+  ui = { tab: isTab(tab) ? tab : "", agent: agent === "all" ? -1 : Number(agent) || 0, pick: pick || null, find: "", focus: null, menu: false, only: ui.only };
   // A second open can even be for the same key. Each open owns a new ui object.
   const opened = ui;
   dialog.dataset.key = key;
   setOverlayParams({ session: key });
-  dialog.querySelector('[data-s="head"]').hidden = false;
-  dialog.querySelector('[data-s="head"]').innerHTML = `<div class="session-title"><h3>Loading session…</h3></div><span class="code-spacer"></span>${closeButton()}`;
-  dialog.querySelector('[data-s="main"]').innerHTML = `<p class="code-muted session-note">Reading the log…</p>`;
+  part('[data-s="head"]').hidden = false;
+  part('[data-s="head"]').innerHTML = `<div class="session-title"><h3>Loading session…</h3></div><span class="code-spacer"></span>${closeButton()}`;
+  part('[data-s="main"]').innerHTML = `<p class="code-muted session-note">Reading the log…</p>`;
   dialog.dataset.sessionState = "loading";
   if (!dialog.open) { dialog.showModal(); dialog.focus({ preventScroll: true }); }
-  Promise.all([fetch(`/api/chat-session?key=${encodeURIComponent(key)}`).then(async (response) => {
-    const body = await response.json();
+  Promise.all([fetch(`/api/chat-session?key=${encodeURIComponent(key)}`).then(async (response): Promise<Session> => {
+    const body: Session & { error?: string } = await response.json();
     if (!response.ok) throw new Error(body.error || "Could not read this session.");
     return body;
   }), loadNotes(key)]).then(([body, saved]) => {
     if (!dialog.open || ui !== opened) return;
-    data = body;
+    loaded = body;
     notes = saved.notes || [];
     notesPath = saved.path || "";
-    found = findings(data);
-    if (ui.agent >= data.agents.length) ui.agent = 0;
+    found = findings(body);
+    if (ui.agent >= body.agents.length) ui.agent = 0;
     ui.tab ||= found.length ? "findings" : "timeline";
     if (ui.pick?.startsWith("x:")) ui.focus = ui.pick.slice(2);
     render();
@@ -87,34 +99,37 @@ export function openSession(key, { tab = "", agent = "", pick = "" } = {}) {
     dialog.dataset.sessionState = "ready";
   }).catch((error) => {
     if (!dialog.open || ui !== opened) return;
-    dialog.querySelector('[data-s="head"]').hidden = false;
-    dialog.querySelector('[data-s="head"]').innerHTML = `<div class="session-title"><h3>Session not found</h3><p class="code-muted">${escapeHtml(key)}</p></div><span class="code-spacer"></span>${closeButton()}`;
-    dialog.querySelector('[data-s="main"]').innerHTML = `<p class="session-note">${escapeHtml(error.message)} Planboard reads Claude Code and Codex logs from this computer's ~/.claude and ~/.codex folders.</p>`;
+    part('[data-s="head"]').hidden = false;
+    part('[data-s="head"]').innerHTML = `<div class="session-title"><h3>Session not found</h3><p class="code-muted">${escapeHtml(key)}</p></div><span class="code-spacer"></span>${closeButton()}`;
+    part('[data-s="main"]').innerHTML = `<p class="session-note">${escapeHtml(error.message)} Planboard reads Claude Code and Codex logs from this computer's ~/.claude and ~/.codex folders.</p>`;
     dialog.dataset.sessionState = "error";
   });
 }
 
 // A reopen needs a fresh read after its own pending write has reached disk.
-const noteWrites = new Map();
+const noteWrites = new Map<string, Promise<Response>>();
 
-async function loadNotes(key) {
+async function loadNotes(key: string): Promise<{ path?: string; notes?: SessionNote[] }> {
   const pending = noteWrites.get(key);
   if (pending) await pending.catch(() => {});
   return fetch(`/api/session-notes?key=${encodeURIComponent(key)}`).then((response) => response.json()).catch(() => ({}));
 }
 
-async function changeNote(change) {
+type NoteChange = { op: "delete"; id: string } | { op: "add"; note: Pick<SessionNote, "body"> & Partial<SessionNote> };
+async function changeNote(change: NoteChange): Promise<string> {
   const opened = ui;
-  const key = dialog.dataset.key;
+  const data = sessionData();
+  const key = overlay?.dataset.key;
+  if (!key) throw new Error("Session closed");
   const write = fetch("/api/session-notes", { method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ key, title: data.title, log: home(data.path), ...change }) });
   noteWrites.set(key, write);
   const response = await write.finally(() => {
     if (noteWrites.get(key) === write) noteWrites.delete(key);
   });
-  const body = await response.json();
+  const body: { notes: SessionNote[]; path: string; error?: string } = await response.json();
   if (!response.ok) throw new Error(body.error || "Couldn't save the note.");
-  if (dialog.open && ui === opened) {
+  if (overlay?.open && ui === opened) {
     notes = body.notes;
     notesPath = body.path;
     renderBody();
@@ -125,7 +140,7 @@ async function changeNote(change) {
 const closeButton = () => `<button type="button" class="code-icon-button" data-s-close aria-label="Close (Esc)">${glyph("x")}</button>`;
 
 function build() {
-  dialog = createOverlay("session-overview");
+  const dialog = createOverlay("session-overview");
   dialog.innerHTML = `<header class="code-diff-head session-head" data-s="head"></header><div class="session-main" data-s="main"></div>`;
   dialog.addEventListener("close", () => {
     if (dialog.open) return;
@@ -136,20 +151,22 @@ function build() {
   });
   dialog.addEventListener("click", onClick);
   dialog.addEventListener("input", (event) => {
-    if (!event.target.matches("[data-s-find]")) return;
+    if (!(event.target instanceof HTMLInputElement) || !event.target.matches("[data-s-find]")) return;
     ui.find = event.target.value;
     renderBody();
   });
   dialog.addEventListener("keydown", onKey);
   dialog.addEventListener("pointerover", onTipPointerOver);
   dialog.addEventListener("pointerleave", hideTip);
-  new ResizeObserver(() => { if (data && dialog.open) drawChart(); }).observe(dialog);
+  new ResizeObserver(() => { if (loaded && dialog.open) drawChart(); }).observe(dialog);
+  return dialog;
 }
 
 // ---------- Scope ----------
 
-const inScope = (item) => ui.agent < 0 || item.agent === ui.agent;
+const inScope = (item: { agent: number }) => ui.agent < 0 || item.agent === ui.agent;
 function scope(): View {
+  const data = sessionData();
   const requests = data.requests.map((request, index) => ({ ...request, index })).filter(inScope);
   const tools = data.tools.map((tool, index) => ({ ...tool, index })).filter(inScope);
   return { requests, tools, messages: data.messages.filter(inScope), marks: data.marks.filter(inScope), findings: found.filter(inScope) };
@@ -158,6 +175,7 @@ const focused = () => found.find((finding) => finding.id === ui.focus) || null;
 
 // Time the main agent sat waiting for the user: from its last request or tool result to the next message.
 function waiting() {
+  const data = sessionData();
   const main = data.messages.filter((message) => message.agent === 0);
   return main.slice(1).reduce((total, message) => {
     const ends = [...data.requests.filter((request) => request.agent === 0 && request.t < message.t).map((request) => request.t),
@@ -166,8 +184,9 @@ function waiting() {
   }, 0);
 }
 
-function totals({ requests, tools, messages }) {
-  const sum = (key) => requests.reduce((total, request) => total + (request[key] || 0), 0);
+function totals({ requests, tools, messages }: View) {
+  const data = sessionData();
+  const sum = (key: "input" | "cached" | "cacheWrite" | "output" | "reasoning") => requests.reduce((total, request) => total + (request[key] || 0), 0);
   const costs = requests.map((request) => request.cost).filter((cost) => cost !== null && cost !== undefined);
   const agents = ui.agent < 0 ? data.agents : [data.agents[ui.agent]];
   const start = Math.min(...agents.map((agent) => agent.start).filter(Boolean));
@@ -181,11 +200,12 @@ function totals({ requests, tools, messages }) {
 // ---------- Render ----------
 
 function render() {
-  const head = dialog.querySelector('[data-s="head"]');
+  const data = sessionData();
+  const head = part('[data-s="head"]');
   const models = [...new Set(data.requests.filter((request) => request.agent === 0).map((request) => request.model))];
   const efforts = [...new Set(data.requests.filter((request) => request.agent === 0).map((request) => request.effort).filter(Boolean))];
   const folder = data.cwd.split("/").filter(Boolean).at(-1) || "";
-  const facts = [models.map(modelName).join(" → "), efforts.join(" → "), folder, data.branch, data.start && formatDateTime(new Date(data.start))].filter(Boolean);
+  const facts = [models.map(modelName).join(" → "), efforts.join(" → "), folder, data.branch, data.start ? formatDateTime(new Date(data.start)) : ""].filter(Boolean);
   // The loading header steps aside: the title and totals sit on the left and the chart runs to the top of the overlay.
   head.hidden = true;
   const app = data.provider === "Claude" ? "Claude Code" : "Codex";
@@ -196,7 +216,7 @@ function render() {
     <a class="session-chart-button is-action" href="${escapeHtml(data.url)}">${glyph("external-link")}Open in ${data.provider === "Claude" ? "Claude" : "Codex"}</a>`;
   const agents = data.agents.length > 1 ? `<div class="session-agent" data-s="agent"></div>` : "";
   const legend = `<span class="session-legend" aria-label="Chart key"><span class="is-cached" data-tip="Prompt tokens read from the prompt cache">Cached</span><span class="is-write" data-tip="Prompt tokens written to the prompt cache">Written</span><span class="is-fresh" data-tip="Prompt tokens neither read from nor written to the cache">Uncached</span><span class="is-output">Output</span><span class="is-cumulative" data-tip="Running total of tokens processed">Total</span><span class="is-idle" data-tip="No request for longer than the 5-minute prompt cache">Idle</span><span class="is-compact">Compacted</span><span class="is-msg" data-tip="Your messages">You</span><span class="is-fail" data-tip="A failed tool call">Failed</span></span>`;
-  dialog.querySelector('[data-s="main"]').innerHTML = `<div class="session-top" data-s="top" data-chart="${chartMode()}">
+  part('[data-s="main"]').innerHTML = `<div class="session-top" data-s="top" data-chart="${chartMode()}">
       <div class="session-stats">${title}<span class="session-stat-list" data-s="stats"></span></div>
       <div class="session-chart-panel"><div class="session-chart-bar">${actions}<span class="session-bar-rule"></span>
         <button type="button" class="session-chart-button is-show" data-s-chart="compact" data-tip="Show the chart">${glyph("chart-column")}Show chart</button>
@@ -216,8 +236,8 @@ function render() {
 function renderStats(view: View) {
   const all = totals(view);
   const wait = ui.agent <= 0 ? waiting() : 0;
-  const stat = (label, value, tip = "", tone = "") => `<span class="session-stat${tone ? ` is-${tone}` : ""}"${tip ? ` data-tip="${escapeHtml(tip)}"` : ""}><small>${label}</small><b>${value}</b></span>`;
-  dialog.querySelector('[data-s="stats"]').innerHTML = [
+  const stat = (label: string, value: string, tip = "", tone = "") => `<span class="session-stat${tone ? ` is-${tone}` : ""}"${tip ? ` data-tip="${escapeHtml(tip)}"` : ""}><small>${label}</small><b>${value}</b></span>`;
+  part('[data-s="stats"]').innerHTML = [
     stat("Cost", usd(all.cost), all.exactCost ? "Claude Code's own total for this session" : all.priced ? `Estimated from public API prices for ${all.priced} of ${all.requests} requests` : "No price is known for this model", all.cost !== null && !all.exactCost ? "estimate" : ""),
     stat("Requests", exact(all.requests)),
     stat("Input", num(all.input), `${exact(all.input)} prompt tokens: ${exact(all.cached)} read from cache, ${exact(all.write)} written to it, ${exact(all.input - all.cached - all.write)} uncached`),
@@ -232,15 +252,18 @@ function renderStats(view: View) {
 }
 
 function renderToolbar(view: View) {
-  for (const button of dialog.querySelectorAll("[data-s-tab]")) button.setAttribute("aria-pressed", String(button.dataset.sTab === ui.tab));
-  const picker = dialog.querySelector('[data-s="agent"]');
+  const data = sessionData();
+  const dialog = overlay;
+  if (!dialog) return;
+  for (const button of dialog.querySelectorAll<HTMLElement>("[data-s-tab]")) button.setAttribute("aria-pressed", String(button.dataset.sTab === ui.tab));
+  const picker = overlay?.querySelector<HTMLElement>('[data-s="agent"]');
   if (picker) picker.innerHTML = agentPicker();
-  const only = dialog.querySelector("[data-s-only]");
+  const only = part("[data-s-only]");
   only.hidden = ui.tab !== "timeline";
   only.setAttribute("aria-pressed", String(ui.only));
   const counts = { findings: view.findings.length, timeline: view.requests.length, tools: new Set(view.tools.map((tool) => tool.name)).size, files: fileRows(view.tools).length, agents: data.agents.length, notes: notes.length };
-  for (const count of dialog.querySelectorAll("[data-s-count]")) {
-    count.textContent = counts[count.dataset.sCount];
+  for (const count of dialog.querySelectorAll<HTMLElement>("[data-s-count]")) {
+    if (isTab(count.dataset.sCount)) count.textContent = String(counts[count.dataset.sCount]);
     count.classList.toggle("is-alert", count.dataset.sCount === "findings" && view.findings.some((finding) => finding.severity === "problem"));
   }
 }
@@ -248,7 +271,7 @@ function renderToolbar(view: View) {
 function renderFocus(view: View) {
   if (ui.tab === "findings" && !ui.pick && view.findings[0]) ui.focus = view.findings[0].id;
   const focus = focused();
-  dialog.querySelector('[data-s="focus"]').innerHTML = focus && ui.tab !== "findings" ? `<span data-tip="This finding's requests are lit on the chart and tinted in the timeline">Highlighting <b>${escapeHtml(focus.title)}</b></span><button type="button" class="code-icon-button" data-s-unfocus aria-label="Stop highlighting this finding">${glyph("x")}</button>` : "";
+  part('[data-s="focus"]').innerHTML = focus && ui.tab !== "findings" ? `<span data-tip="This finding's requests are lit on the chart and tinted in the timeline">Highlighting <b>${escapeHtml(focus.title)}</b></span><button type="button" class="code-icon-button" data-s-unfocus aria-label="Stop highlighting this finding">${glyph("x")}</button>` : "";
 }
 
 function renderBody() {
@@ -257,9 +280,10 @@ function renderBody() {
   renderToolbar(view);
   renderFocus(view);
   setOverlayParams({ "session-tab": ui.tab === (found.length ? "findings" : "timeline") ? "" : ui.tab, "session-agent": ui.agent === 0 ? "" : ui.agent < 0 ? "all" : String(ui.agent), "session-pick": ui.pick || "" });
-  const list = dialog.querySelector('[data-s="list"]');
+  const list = part('[data-s="list"]');
   const top = list.scrollTop;
-  list.innerHTML = { findings: findingsTable, tools: toolsTable, files: filesTable, agents: agentsTable, notes: notesTable }[ui.tab]?.(view) ?? timelineTable(view);
+  const tables = { findings: findingsTable, tools: toolsTable, files: filesTable, agents: agentsTable, notes: notesTable, timeline: timelineTable };
+  list.innerHTML = tables[ui.tab || "timeline"](view);
   list.scrollTop = top;
   renderInspector(view);
   drawChart(view);
@@ -270,6 +294,7 @@ function renderBody() {
 // model, size and a bar of when it ran on the session's clock, and All agents.
 
 function agentRange(agent: Agent, minimum: number) {
+  const data = sessionData();
   const start = data.start;
   const length = Math.max(1, data.end - start);
   const left = 100 * ((agent.start || start) - start) / length;
@@ -279,6 +304,7 @@ function agentRange(agent: Agent, minimum: number) {
 }
 
 function agentStats(index: number) {
+  const data = sessionData();
   const requests = data.requests.filter((request) => request.agent === index);
   const tools = data.tools.filter((tool) => tool.agent === index);
   const costs = requests.map((request) => request.cost).filter((cost) => cost !== null && cost !== undefined);
@@ -286,11 +312,12 @@ function agentStats(index: number) {
 }
 
 function agentPicker() {
+  const data = sessionData();
   const current = ui.agent < 0 ? `<span class="session-agent-name">All agents</span><small>${data.agents.length}</small>`
     : `${agentDot(ui.agent)}<span class="session-agent-name">${escapeHtml(agentName(data, ui.agent))}</span>${ui.agent ? `<small>subagent ${ui.agent} of ${data.agents.length - 1}</small>` : `<small>+${plural(data.agents.length - 1, "subagent")}</small>`}`;
   const button = `<button type="button" class="session-agent-button" data-s-agent-button aria-haspopup="listbox" aria-expanded="${ui.menu}">${glyph("bot")}${current}${glyph("chevron-right", "code-icon session-chevron")}</button>`;
   if (!ui.menu) return button;
-  const row = (index) => {
+  const row = (index: number) => {
     const agent = data.agents[index];
     const stats = agentStats(index);
     const { left, width, tip } = agentRange(agent, 1.5);
@@ -306,21 +333,22 @@ function agentPicker() {
     <button type="button" role="option" class="session-agent-option is-all" data-s-agent-pick="-1" aria-selected="${ui.agent < 0}">${glyph("layers")}<span class="session-agent-text"><b>All agents</b><span>Every request on one timeline, each row marked with its agent's color</span></span></button></div>`;
 }
 
-function pickAgent(index) {
+function pickAgent(index: number) {
   ui.agent = index;
   ui.menu = false;
   ui.pick = null;
   renderBody();
-  dialog.querySelector("[data-s-agent-button]")?.focus({ preventScroll: true });
+  overlay?.querySelector<HTMLElement>("[data-s-agent-button]")?.focus({ preventScroll: true });
 }
 
 function drawChart(view?: View) {
-  const host = dialog.querySelector('[data-s="chart"]');
+  const data = sessionData();
+  const host = overlay?.querySelector<HTMLElement>('[data-s="chart"]');
   const mode = chartMode();
   if (!host || mode === "hidden") return;
   const wide = mode === "wide";
   const width = Math.max(320, host.clientWidth);
-  const height = wide ? 200 : Math.max(96, (dialog.querySelector(".session-stats")?.offsetHeight || 150) - 28);
+  const height = wide ? 200 : Math.max(96, (overlay?.querySelector<HTMLElement>(".session-stats")?.offsetHeight || 150) - 28);
   const hits = new Set(focused()?.requests || []);
   const current = view ?? scope();
   if (!current.requests.length) {
@@ -333,13 +361,14 @@ function drawChart(view?: View) {
 
 // ---------- Tables ----------
 
-function matches(...values) {
+function matches(...values: (string | undefined)[]) {
   const query = ui.find.trim().toLowerCase();
   return !query || values.some((value) => String(value ?? "").toLowerCase().includes(query));
 }
 const impact = (finding: Finding) => finding.tokens ? `~${num(finding.tokens)} tokens` : finding.ms ? span(finding.ms) : "";
 
 function findingsTable({ findings: list }: View) {
+  const data = sessionData();
   const rows = list.filter((finding) => matches(finding.title, finding.detail));
   if (!rows.length) return `<p class="session-note">${list.length ? "Nothing matches." : "No problems found: no failed calls, loops, repeated reads, large results or cache misses."}</p>`;
   const showAgent = ui.agent < 0 && data.agents.length > 1;
@@ -373,6 +402,7 @@ function requestTokens(request: Request) {
 }
 
 function timelineTable({ requests, tools, messages, marks }: View) {
+  const data = sessionData();
   const byRequest = Map.groupBy(tools, (tool) => tool.request);
   const showAgent = ui.agent < 0;
   const hits = new Set(focused()?.requests || []);
@@ -401,7 +431,7 @@ function timelineTable({ requests, tools, messages, marks }: View) {
       // A gap the cache rode out is worth a row only when it is long; an expired cache always is.
       if (idle <= IDLE || (!cold && idle < 30 * 60_000) || ui.find.trim()) return null;
       return { t: prior.t + 1, order: 3, html: `<tr class="session-gap-row${cold ? " is-cold" : ""}"><td class="session-num">${glyph("hourglass")}</td><td class="session-time">${minute(prior.t)}</td><td colspan="${width - 2}"><b>${span(idle)} idle</b>${cold ? ` · the prompt cache expired, so the next request wrote ${num(request.input - request.cached)} tokens again` : " · the prompt cache held"}</td></tr>` };
-    }).filter(Boolean),
+    }).filter((row) => row !== null),
     ...requests.map((request, position) => {
       const own = byRequest.get(request.index) || [];
       if (!matches(request.model, request.text, ...own.flatMap((tool) => [tool.name, tool.args]))) return { t: request.t, order: 2, html: "" };
@@ -435,10 +465,11 @@ function toolsTable({ tools }: View) {
 }
 
 function fileRows(tools: Tool[]) {
-  const files = new Map();
+  type FileRow = { path: string; read: number; edit: number; write: number; other: number; calls: Tool[]; last: number; agents: Set<number> };
+  const files = new Map<string, FileRow>();
   for (const tool of tools) {
     for (const path of toolFiles(tool)) {
-      const row = files.get(path) || { path, read: 0, edit: 0, write: 0, other: 0, calls: [], last: 0, agents: new Set() };
+      const row: FileRow = files.get(path) || { path, read: 0, edit: 0, write: 0, other: 0, calls: [], last: 0, agents: new Set() };
       row[ACTIONS[tool.name] || "other"]++;
       row.calls.push(tool);
       row.agents.add(tool.agent);
@@ -450,14 +481,16 @@ function fileRows(tools: Tool[]) {
 }
 
 function filesTable({ tools }: View) {
+  const data = sessionData();
   const rows = fileRows(tools).filter((row) => matches(row.path));
-  const cell = (value, tone = "") => `<td class="session-n${tone}">${value || ""}</td>`;
+  const cell = (value: number | string, tone = "") => `<td class="session-n${tone}">${value || ""}</td>`;
   return `<table class="code-table session-table"><thead><tr><th>File</th><th class="session-n">Reads</th><th class="session-n">Edits</th><th class="session-n">Writes</th><th class="session-n" data-tip="Searches and other tools that named this path">Other</th>${ui.agent < 0 && data.agents.length > 1 ? '<th class="session-n">Agents</th>' : ""}<th>Last</th></tr></thead><tbody>${rows.map((row) => `<tr class="code-row${ui.pick === `f:${row.path}` ? " is-picked" : ""}" data-s-pick="f:${escapeHtml(row.path)}" tabindex="0">
     <td class="session-path" data-tip="${escapeHtml(home(row.path))}">${escapeHtml(relative(row.path, data.cwd))}</td>${cell(row.read, row.read > 1 && !row.edit && !row.write ? " is-warn" : "")}${cell(row.edit)}${cell(row.write)}${cell(row.other)}${ui.agent < 0 && data.agents.length > 1 ? cell(row.agents.size > 1 ? row.agents.size : "") : ""}<td class="session-time">${clock(row.last)}</td></tr>`).join("") || `<tr><td colspan="7" class="session-note">No tool call named a file.</td></tr>`}</tbody></table>`;
 }
 
 // Each agent's activity on one shared clock, so parallel and idle stretches show at a glance.
 function agentsTable() {
+  const data = sessionData();
   const start = data.start;
   return `<table class="code-table session-table"><thead><tr><th>Agent</th><th>Model</th><th class="session-activity-head">Active <small>${clock(start)} – ${clock(data.end)}</small></th><th class="session-n">Requests</th><th class="session-n">Cost</th><th class="session-n">Tool calls</th><th class="session-n">Findings</th><th class="session-n">Duration</th></tr></thead><tbody>${data.agents.map((agent, index) => {
     if (!matches(agent.label, agent.type, agent.description)) return "";
@@ -476,6 +509,7 @@ function agentsTable() {
 }
 
 function notesTable() {
+  const data = sessionData();
   const add = `<div class="session-list-bar"><span>${notes.length ? `Saved in <code>${escapeHtml(notesPath)}</code>` : "Add a note on any tool call from its Note button, or on the whole session."}</span><span class="code-spacer"></span><button type="button" class="code-bar-button" data-s-note-session>${glyph("pen-line")}Note on the session</button></div>`;
   const rows = notes.filter((note) => matches(note.name, note.quote, note.body));
   return `${add}<table class="code-table session-table"><tbody>${rows.map((note) => {
@@ -487,14 +521,16 @@ function notesTable() {
 
 // ---------- Inspector ----------
 
-function markClamps(root) {
+function markClamps(root: HTMLElement) {
   for (const box of root.querySelectorAll(".session-clamp:not(.is-open)")) {
     const body = box.firstElementChild;
-    box.querySelector("[data-s-more]").hidden = body.scrollHeight <= body.clientHeight + 1;
+    const more = box.querySelector<HTMLElement>("[data-s-more]");
+    if (more && body) more.hidden = body.scrollHeight <= body.clientHeight + 1;
   }
 }
 
 function firstPick(view: View) {
+  const data = sessionData();
   switch (ui.tab) {
     case "findings": return view.findings.length ? `x:${view.findings[0].id}` : "";
     case "tools": return view.tools.length ? `t:${toolStats(view.tools)[0].name}` : "";
@@ -508,8 +544,9 @@ function firstPick(view: View) {
 }
 
 function renderInspector(view: View, resetScroll = false) {
+  const data = sessionData();
   const pick = ui.pick || firstPick(view) || (view.requests[0] ? `r${view.requests[0].index}` : "");
-  const inspect = dialog.querySelector('[data-s="inspector"]');
+  const inspect = part('[data-s="inspector"]');
   inspect.innerHTML = inspector({ data, view, found, notes, notesPath }, pick);
   if (resetScroll) inspect.scrollTop = 0;
   markClamps(inspect);
@@ -517,53 +554,59 @@ function renderInspector(view: View, resetScroll = false) {
 
 // ---------- Events ----------
 
-function onClick(event) {
-  if (event.target === dialog) return;
+function onClick(event: MouseEvent) {
+  const dialog = overlay;
+  if (!dialog || !(event.target instanceof Element) || event.target === dialog) return;
   if (event.target.closest("[data-s-close]")) return dialog.close();
   const more = event.target.closest("[data-s-more]");
   if (more) {
     const box = more.closest(".session-clamp");
+    if (!box) return;
     box.classList.toggle("is-open");
     more.textContent = box.classList.contains("is-open") ? "Less" : "More";
     return;
   }
-  if (event.target.closest("[data-s-review]")) return review(event.target.closest("[data-s-review]"));
-  const size = event.target.closest("[data-s-chart]");
-  if (size) {
+  if (!loaded) return;
+  const reviewButton = event.target.closest("[data-s-review]");
+  if (reviewButton) return review(reviewButton);
+  const size = event.target.closest<HTMLElement>("[data-s-chart]");
+  if (size?.dataset.sChart) {
     setChartMode(size.dataset.sChart);
-    dialog.querySelector('[data-s="top"]').dataset.chart = size.dataset.sChart;
+    part('[data-s="top"]').dataset.chart = size.dataset.sChart;
     hideTip();
     return drawChart();
   }
   if (event.target.closest("[data-s-only]")) { ui.only = !ui.only; ui.pick = null; return renderBody(); }
-  const agentPick = event.target.closest("[data-s-agent-pick]");
+  const agentPick = event.target.closest<HTMLElement>("[data-s-agent-pick]");
   if (agentPick) return pickAgent(Number(agentPick.dataset.sAgentPick));
   if (event.target.closest("[data-s-agent-button]")) return setMenu(!ui.menu);
-  return onContentClick(event);
+  return onContentClick(event.target);
 }
 
-function onContentClick(event) {
-  if (ui.menu && !event.target.closest(".session-agent-menu")) setMenu(false);
-  const note = event.target.closest("[data-s-note]");
+function onContentClick(target: Element) {
+  const data = sessionData();
+  if (ui.menu && !target.closest(".session-agent-menu")) setMenu(false);
+  const note = target.closest<HTMLElement>("[data-s-note]");
   if (note) return addNote(note, data.tools[Number(note.dataset.sNote)]);
-  if (event.target.closest("[data-s-note-session]")) return addNote(event.target.closest("[data-s-note-session]"), null);
-  const remove = event.target.closest("[data-s-note-delete]");
-  if (remove) return changeNote({ op: "delete", id: remove.dataset.sNoteDelete }).catch((error) => notify(error.message, true));
-  if (event.target.closest("[data-s-unfocus]")) { ui.focus = null; return renderBody(); }
-  const tab = event.target.closest("[data-s-tab]");
-  if (tab) { ui.tab = tab.dataset.sTab; ui.pick = null; return renderBody(); }
-  return onRowClick(event.target);
+  const sessionNote = target.closest("[data-s-note-session]");
+  if (sessionNote) return addNote(sessionNote, null);
+  const remove = target.closest<HTMLElement>("[data-s-note-delete]");
+  if (remove?.dataset.sNoteDelete) return changeNote({ op: "delete", id: remove.dataset.sNoteDelete }).catch((error) => notify(error.message, true));
+  if (target.closest("[data-s-unfocus]")) { ui.focus = null; return renderBody(); }
+  const tab = target.closest<HTMLElement>("[data-s-tab]");
+  if (tab && isTab(tab.dataset.sTab)) { ui.tab = tab.dataset.sTab; ui.pick = null; return renderBody(); }
+  return onRowClick(target);
 }
 
 function onRowClick(target: Element) {
   const finding = target.closest<HTMLElement>("[data-s-finding]");
-  if (finding) { ui.tab = "findings"; ui.pick = `x:${finding.dataset.sFinding}`; ui.focus = finding.dataset.sFinding; renderBody(); return reveal(); }
+  if (finding?.dataset.sFinding) { ui.tab = "findings"; ui.pick = `x:${finding.dataset.sFinding}`; ui.focus = finding.dataset.sFinding; renderBody(); return reveal(); }
   const agentRow = target.closest<HTMLElement>("[data-s-agent-row]");
   if (agentRow) { ui.agent = Number(agentRow.dataset.sAgentRow); ui.tab = "timeline"; ui.pick = null; return render(); }
   const goto = target.closest<HTMLElement>("[data-s-goto]");
   if (goto) return jumpToCall(goto.dataset);
   const pick = target.closest<HTMLElement>("[data-s-pick]");
-  if (!pick) return;
+  if (!pick?.dataset.sPick) return;
   ui.pick = pick.dataset.sPick;
   if (ui.pick.startsWith("x:")) ui.focus = ui.pick.slice(2);
   if (pick.closest('[data-s="chart"]')) {
@@ -574,28 +617,30 @@ function onRowClick(target: Element) {
 }
 
 function jumpToCall({ sGoto, sCall }: DOMStringMap) {
+  const data = sessionData();
   ui.tab = "timeline";
   ui.pick = `r${sGoto}`;
   const call = data.tools[Number(sCall)];
   if (call && !inScope(call)) ui.agent = -1;
   renderBody();
   reveal();
-  if (call) dialog.querySelector(`#session-call-${sCall}`)?.scrollIntoView({ block: "start" });
+  if (call) overlay?.querySelector<HTMLElement>(`#session-call-${sCall}`)?.scrollIntoView({ block: "start" });
 }
 
-function setMenu(open) {
+function setMenu(open: boolean) {
   ui.menu = open;
-  const picker = dialog.querySelector('[data-s="agent"]');
+  const picker = overlay?.querySelector<HTMLElement>('[data-s="agent"]');
   if (!picker) return;
   picker.innerHTML = agentPicker();
-  if (open) (picker.querySelector('[aria-selected="true"]') || picker.querySelector("[data-s-agent-pick]"))?.focus({ preventScroll: true });
-  else picker.querySelector("[data-s-agent-button]")?.focus({ preventScroll: true });
+  if (open) (picker.querySelector<HTMLElement>('[aria-selected="true"]') || picker.querySelector<HTMLElement>("[data-s-agent-pick]"))?.focus({ preventScroll: true });
+  else picker.querySelector<HTMLElement>("[data-s-agent-button]")?.focus({ preventScroll: true });
 }
 
 // A new selection in the same list: move the highlight and redraw the inspector and chart, without rebuilding a list
 // that can hold thousands of rows. False when the row is not on screen, so the caller renders in full.
 function repick() {
-  const list = dialog.querySelector('[data-s="list"]');
+  if (!ui.pick) return false;
+  const list = part('[data-s="list"]');
   const row = list.querySelector(`[data-s-pick="${CSS.escape(ui.pick)}"]`);
   if (!row) return false;
   for (const old of list.querySelectorAll(".is-picked")) old.classList.remove("is-picked");
@@ -605,7 +650,7 @@ function repick() {
   // Only a finding changes what the chart lights up; any other pick just moves the picked bar.
   if (ui.pick.startsWith("x:")) drawChart();
   else {
-    const chart = dialog.querySelector('[data-s="chart"]');
+    const chart = part('[data-s="chart"]');
     chart.querySelector(".session-bar.is-picked")?.classList.remove("is-picked");
     chart.querySelector(`.session-bar[data-s-pick="${CSS.escape(ui.pick)}"]`)?.classList.add("is-picked");
   }
@@ -613,10 +658,12 @@ function repick() {
 }
 
 function reveal() {
-  dialog.querySelector('[data-s="list"] .is-picked')?.scrollIntoView({ block: "nearest" });
+  overlay?.querySelector<HTMLElement>('[data-s="list"] .is-picked')?.scrollIntoView({ block: "nearest" });
 }
 
-function addNote(anchor, tool) {
+function addNote(anchor: Element, tool: Tool | null) {
+  const data = sessionData();
+  const argSummary = (tool: Tool) => toolSummary(tool, data.cwd);
   openNotePopover(anchor, {
     heading: tool ? `Note on ${tool.name} at ${clock(tool.t)}` : "Note on the whole session",
     detail: tool ? argSummary(tool).slice(0, 120) : data.title,
@@ -630,7 +677,8 @@ function addNote(anchor, tool) {
   });
 }
 
-function review(anchor) {
+function review(anchor: Element) {
+  const data = sessionData();
   const text = findingsMarkdown(found, data);
   openNotePopover(anchor, {
     heading: "Review with an agent",
@@ -638,20 +686,22 @@ function review(anchor) {
     placeholder: "What do you want out of the review? (optional)",
     notify,
     prompt: async (comment) => {
-      const response = await fetch("/api/session-notes/prompt", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key: dialog.dataset.key, findings: text }) });
-      const body = await response.json();
-      if (!response.ok) throw new Error(body.error || "Couldn't build the prompt.");
+      const response = await fetch("/api/session-notes/prompt", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key: data.key, findings: text }) });
+      const body: { prompt?: string; error?: string } = await response.json();
+      if (!response.ok || !body.prompt) throw new Error(body.error || "Couldn't build the prompt.");
       return withNote(body.prompt, comment);
     },
   });
 }
 
-function menuKey(event) {
+function menuKey(event: KeyboardEvent) {
+  const dialog = overlay;
+  if (!dialog) return;
   if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); return setMenu(false); }
   if (["ArrowDown", "ArrowUp", "Home", "End"].includes(event.key)) {
     event.preventDefault();
-    const options = [...dialog.querySelectorAll("[data-s-agent-pick]")];
-    const current = options.indexOf(document.activeElement);
+    const options = [...dialog.querySelectorAll<HTMLElement>("[data-s-agent-pick]")];
+    const current = options.findIndex((option) => option === document.activeElement);
     const next = event.key === "Home" ? 0 : event.key === "End" ? options.length - 1 : Math.max(0, Math.min(options.length - 1, current + (event.key === "ArrowDown" ? 1 : -1)));
     options[next]?.focus({ preventScroll: true });
     return;
@@ -660,12 +710,14 @@ function menuKey(event) {
 }
 
 // Up and Down move between rows; / focuses the filter; N notes the first call of the picked request.
-function onKey(event) {
+function onKey(event: KeyboardEvent) {
+  if (!(event.target instanceof Element) || !loaded) return;
+  const data = loaded;
   if (ui.menu) return menuKey(event);
   if (event.target.matches("input, select, textarea")) return;
-  if (event.key === "/") { event.preventDefault(); dialog.querySelector("[data-s-find]")?.focus(); return; }
+  if (event.key === "/") { event.preventDefault(); overlay?.querySelector<HTMLElement>("[data-s-find]")?.focus(); return; }
   if (event.key === "n" && !event.metaKey && !event.ctrlKey && ui.pick?.startsWith("r")) {
-    const button = dialog.querySelector("[data-s-note]");
+    const button = overlay?.querySelector<HTMLElement>("[data-s-note]");
     if (button) { event.preventDefault(); addNote(button, data.tools[Number(button.dataset.sNote)]); }
     return;
   }
@@ -673,19 +725,23 @@ function onKey(event) {
   moveSelection(event);
 }
 
-function moveSelection(event) {
-  const rows = [...dialog.querySelectorAll('[data-s="list"] tr[data-s-pick], [data-s="list"] tr[data-s-agent-row]')];
+function moveSelection(event: KeyboardEvent) {
+  const dialog = overlay;
+  if (!dialog) return;
+  const rows = [...dialog.querySelectorAll<HTMLElement>('[data-s="list"] tr[data-s-pick], [data-s="list"] tr[data-s-agent-row]')];
   if (!rows.length) return;
   event.preventDefault();
   // Arrow keys move focus in Agents. Selecting an agent opens its timeline.
-  const focused = rows.indexOf(event.target.closest("[data-s-agent-row]"));
+  const focus = event.target instanceof Element ? event.target.closest("[data-s-agent-row]") : null;
+  const focused = rows.findIndex((row) => row === focus);
   const current = focused >= 0 ? focused : rows.findIndex((row) => row.classList.contains("is-picked"));
   const next = rows[Math.max(0, Math.min(rows.length - 1, current + (event.key === "ArrowDown" ? 1 : -1)))];
   if (next.dataset.sAgentRow) { next.focus(); return; }
+  if (!next.dataset.sPick) return;
   ui.pick = next.dataset.sPick;
   if (ui.pick.startsWith("x:")) ui.focus = ui.pick.slice(2);
   if (!repick()) renderBody();
-  const row = dialog.querySelector('[data-s="list"] .is-picked');
+  const row = overlay?.querySelector<HTMLElement>('[data-s="list"] .is-picked');
   row?.focus({ preventScroll: true });
   row?.scrollIntoView({ block: "nearest" });
 }

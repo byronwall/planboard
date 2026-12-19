@@ -12,13 +12,18 @@ test('expanded table columns are typed from every non-empty cell', () => {
 });
 
 test('column filters match text, exact values, exclusions and comparisons', () => {
+  function filter(...args: Parameters<typeof cellTest>) {
+    const test = cellTest(...args);
+    assert.ok(test);
+    return test;
+  }
   const cell = (text: string, key: string | number = text.toLowerCase()) => ({ text, key, empty: false });
-  assert.equal(cellTest('start', 'text')(cell('startup only')), true);
-  assert.equal(cellTest('=idle', 'text')(cell('idle time')), false);
-  assert.equal(cellTest('!idle', 'text')(cell('daily')), true);
-  assert.equal(cellTest('> 30', 'number')(cell('42', 42)), true);
-  assert.equal(cellTest('<=1,000', 'number')(cell('1,395', 1395)), false);
-  assert.equal(cellTest('>= Sep 1', 'date')(cell('Sep 10', Date.parse('Sep 10'))), true);
+  assert.equal(filter('start', 'text')(cell('startup only')), true);
+  assert.equal(filter('=idle', 'text')(cell('idle time')), false);
+  assert.equal(filter('!idle', 'text')(cell('daily')), true);
+  assert.equal(filter('> 30', 'number')(cell('42', 42)), true);
+  assert.equal(filter('<=1,000', 'number')(cell('1,395', 1395)), false);
+  assert.equal(filter('>= Sep 1', 'date')(cell('Sep 10', Date.parse('Sep 10'))), true);
   assert.equal(cellTest('>', 'number'), null, 'an operator alone filters nothing yet');
   assert.equal(cellTest('  ', 'text'), null);
 });

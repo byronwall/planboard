@@ -260,7 +260,7 @@ function spawn(source: string) {
 type LiveFiles = ReturnType<typeof openAgentFiles>;
 async function codexThreads(home: string, files: LiveFiles | null, turns: Map<string, { key: string; turn: Turn | null }>, taskCache: CodexTaskCache, forStreams = false) {
   const rollouts = files?.rollouts;
-  const index = await codexIndex(home).then(rows => ({ rows, issue: "" }), () => ({ rows: [], issue: "Codex history is unavailable." }));
+  const index: { rows: CodexIndexRow[]; issue: string } = await codexIndex(home).then(rows => ({ rows, issue: "" }), () => ({ rows: [], issue: "Codex history is unavailable." }));
   const rows = new Map(index.rows.filter(row => idPattern.test(row.id)).map(row => [row.id, row]));
   const active: Thread[] = [];
   const completed: Thread[] = [];

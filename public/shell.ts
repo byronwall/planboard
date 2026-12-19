@@ -60,7 +60,7 @@ export function lex(text: string) {
       let end = i + 1;
       while (end < text.length && /[ \t]/.test(text[end])) end++;
       take("space", end);
-    } else if (c === "#" && (!tokens.length || /space|newline|op/.test(tokens.at(-1).kind))) {
+    } else if (c === "#" && (!tokens.length || /space|newline|op/.test(tokens[tokens.length - 1].kind))) {
       const newline = text.indexOf("\n", i);
       take("comment", newline < 0 ? text.length : newline);
     } else {
@@ -77,10 +77,10 @@ export function lex(text: string) {
 const BREAKS = new Set([";", "&&", "||", "|"]);
 
 // One statement per line. Operators that join lines stay at the end of the line; `;` becomes the line break itself.
-export function shellLines(text) {
+export function shellLines(text: string | null | undefined) {
   const source = String(text ?? "").trim();
   if (!source || source.includes("\n") || source.includes("<<")) return source;
-  const lines = [];
+  const lines: string[] = [];
   let line = "";
   let depth = 0;
   let pending = 0;
@@ -124,9 +124,9 @@ export function shellLines(text) {
 // The programs a command runs, in order and once each, leaving out `cd` and shell keywords: "git head tail".
 // A heredoc's body is data, not commands: `cat <<'EOF'` keeps its first line and drops the body through the delimiter.
 const HEREDOC = /(<<-?\s*(['"]?)([\w.-]+)\2)([^\n]*)\n[\s\S]*?\n[ \t]*\3[ \t]*(?=\n|$)/g;
-export const withoutHeredocs = (text) => String(text ?? "").replace(HEREDOC, "$1$4");
+export const withoutHeredocs = (text: string | null | undefined) => String(text ?? "").replace(HEREDOC, "$1$4");
 
-export function commandNames(text) {
+export function commandNames(text: string | null | undefined) {
   const names = [];
   let start = true;
   for (const token of lex(withoutHeredocs(text))) {
@@ -134,7 +134,7 @@ export function commandNames(text) {
     if (token.kind === "op" || token.kind === "newline") { start = RESETS.has(token.text) || start; continue; }
     if (start && token.kind === "word") {
       if (/^[A-Za-z_][A-Za-z0-9_]*=/.test(token.text) || /^(?:do|then|else|elif|if|while|until|time|!)$/.test(token.text)) continue;
-      if (!KEYWORDS.has(token.text) && token.text !== "cd" && !token.text.startsWith("[")) names.push(token.text.split("/").at(-1));
+      if (!KEYWORDS.has(token.text) && token.text !== "cd" && !token.text.startsWith("[")) names.push(token.text.slice(token.text.lastIndexOf("/") + 1));
     }
     start = false;
   }
@@ -142,10 +142,10 @@ export function commandNames(text) {
 }
 
 // Colored HTML for a command, one `<span class="sh-line">` per line.
-export function shellHtml(text) {
+export function shellHtml(text: string | null | undefined) {
   // Heredoc bodies stay plain text; everything else is colored line by line.
-  const out = [];
-  let shell = [];
+  const out: string[] = [];
+  let shell: string[] = [];
   let delimiter = "";
   const flush = () => { if (shell.length) out.push(colorLines(shell.join("\n"))); shell = []; };
   for (const line of String(text ?? "").split("\n")) {
@@ -162,10 +162,10 @@ export function shellHtml(text) {
   return out.join("");
 }
 
-function colorLines(text) {
+function colorLines(text: string) {
   const tokens = lex(text);
-  const lines = [[]];
-  for (const token of tokens) token.kind === "newline" ? lines.push([]) : lines.at(-1).push(token);
+  const lines: ReturnType<typeof lex>[] = [[]];
+  for (const token of tokens) token.kind === "newline" ? lines.push([]) : lines[lines.length - 1].push(token);
   return lines.map((line) => {
     let command = true;
     let cd = false;

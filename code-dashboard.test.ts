@@ -35,7 +35,7 @@ test("parsePatch flags symlinks by their 120000 mode", async () => {
   const { parsePatch } = await import("./public/code.ts");
   const [link, plain] = parsePatch("diff --git a/s b/s\nnew file mode 120000\nindex 0000000..1111111\n--- /dev/null\n+++ b/s\n@@ -0,0 +1 @@\n+../t\n\\ No newline at end of file\ndiff --git a/n.md b/n.md\nnew file mode 100644\n--- /dev/null\n+++ b/n.md\n@@ -0,0 +1 @@\n+hi\n");
   assert.equal(link.symlink, true);
-  assert.equal(link.lines.at(-1).text, "../t");
+  assert.equal(link.lines.at(-1)?.text, "../t");
   assert.equal(plain.symlink, undefined);
 });
 
@@ -113,7 +113,7 @@ test("checkoutPr adds a worktree for a branch only on origin, then reuses it", a
   const previous = config();
   t.after(() => setConfig(previous));
   const customDir = join(base, "custom");
-  setConfig({ code: { run: { requires: [], worktree: ["git", "worktree", "add", "--no-track", "-b", "{branch}", customDir, "origin/{branch}"] } } });
+  setConfig({ code: { run: { requires: [], command: ["never-run"], worktree: ["git", "worktree", "add", "--no-track", "-b", "{branch}", customDir, "origin/{branch}"] } } });
   await assert.rejects(dashboard.runPr(repo, "acme/feature"), /tracks refs\/remotes\/origin\/main/);
   git(repo, "push", "origin", "HEAD:refs/heads/acme/custom");
   assert.equal((await dashboard.checkoutPr(repo, "acme/custom")).path, customDir);
@@ -180,6 +180,7 @@ test("a commit trail runs base, then commits oldest first, then head, with sizes
 test("Linked mentions find a PR by URL, repo#N or bare #N, and snippets mark it in the plain line", async () => {
   const { mentionPatterns, mentionSnippet, mentionSections } = await import("./public/code.ts");
   const { find, mark } = mentionPatterns({ slug: "acme/atlas", number: 2433, keys: ["MOD-12"] });
+  assert.ok(find);
   assert.ok(find.test("See [the fix](https://github.com/acme/atlas/pull/2433)."));
   assert.ok(find.test("atlas#2433 landed"));
   assert.ok(find.test("- #2433 is green"));

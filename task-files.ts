@@ -3,11 +3,12 @@
 // (it holds .git, even an empty `git init`): a symlinked node_modules into a code checkout is a million files and froze
 // the Steps page, and two copied repos put 1,675 of their documents and 334 of their diagrams on the Activity and
 // Diagrams pages. Working trees belong in the workspace's tmp/tasks/ (see the workspace AGENTS.md).
+import type { Dirent } from "node:fs";
 import { readdir } from "node:fs/promises";
 import { join } from "node:path";
 
 export async function walkFiles(root: string, folder = "", skip: (path: string) => boolean = () => false): Promise<string[]> {
-  const entries = await readdir(join(root, folder), { withFileTypes: true }).catch(() => []);
+  const entries = await readdir(join(root, folder), { withFileTypes: true }).catch<Dirent[]>(() => []);
   if (folder && entries.some((entry) => entry.name === ".git")) return [];
   const found = await Promise.all(entries.map((entry) => {
     const path = folder ? `${folder}/${entry.name}` : entry.name;

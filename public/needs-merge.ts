@@ -4,8 +4,8 @@ import { displayName } from "./list-ui.ts";
 import { glyph } from "./icons.js";
 
 const g = (name: string) => glyph(name, "nvg");
-type MergeNote = Omit<MergeRow["mergeNote"], "path"> & { path?: string; pending?: boolean };
-type MergeResult = { head: string; status: keyof typeof mergeStatus; message?: string; note?: string };
+type MergeNote = Omit<NonNullable<MergeRow["mergeNote"]>, "path"> & { path?: string; pending?: boolean };
+export type MergeResult = { head: string; status: keyof typeof mergeStatus; message?: string; note?: string };
 export const mergeChoices = new Map<string, number>();
 export const queuingMerges = new Map<string, MergeNote>();
 export const directMerges = new Map<string, MergeResult>();
@@ -13,7 +13,7 @@ export const mergeStatus = {
   running: "Merging…", merged: "Merged", pending: "Merge pending",
   blocked: "Merge blocked", partial: "Partial merge", error: "Merge result unavailable",
 };
-export function mergeRows(data) {
+export function mergeRows(data: { merges: MergeRow[]; directMerge: boolean }): MergeItem[] {
   return (data.merges || []).map(pr => queuingMerges.has(pr.id)
     ? { ...pr, state: "queued", mergeNote: queuingMerges.get(pr.id) }
     : data.directMerge ? {
@@ -21,7 +21,7 @@ export function mergeRows(data) {
     } : pr);
 }
 
-function mergeFeedback(result, previous) {
+function mergeFeedback(result: MergeItem["mergeResult"], previous: MergeNote | null) {
   const label = result && mergeStatus[result.status];
   const message = result?.message || "";
   return `<div class="nv-merge-feedback">
@@ -31,9 +31,9 @@ function mergeFeedback(result, previous) {
   </div>`;
 }
 
-type MergeItem = Omit<MergeRow, "mergeNote"> & {
+export type MergeItem = Omit<MergeRow, "mergeNote"> & {
   directMerge?: boolean;
-  mergeResult?: MergeResult;
+  mergeResult?: Omit<MergeResult, "head">;
   mergeNote?: MergeNote;
 };
 
@@ -46,7 +46,7 @@ export function mergeNotes(pr: MergeItem) {
 function mergeScope(pr: MergeItem) {
   const { layers, mergeResult } = pr;
   const { previous, mergeNote } = mergeNotes(pr);
-  const locked = ["running", "pending", "merged", "partial"].includes(mergeResult?.status);
+  const locked = ["running", "pending", "merged", "partial"].includes(mergeResult?.status || "");
   const stack = layers.length > 1 || pr.forked;
   const firstBlocked = layers.findIndex(l => l.blocker);
   const ready = firstBlocked < 0 ? layers.length : firstBlocked;
@@ -58,9 +58,9 @@ function mergeScope(pr: MergeItem) {
   return { previous, mergeNote, locked, stack, ready, full, through, end, approved };
 }
 
-function selectedEnd(pr: MergeItem, stack: boolean, full: boolean, previous: MergeItem["mergeNote"]) {
+function selectedEnd(pr: MergeItem, stack: boolean, full: boolean, previous: MergeNote | null) {
   const choice = stack ? mergeChoices.get(pr.id) : undefined;
-  return choice ?? (full && !(stack && previous) ? pr.layers.at(-1).number : 0);
+  return choice ?? (full && !(stack && previous) ? pr.layers.at(-1)?.number ?? 0 : 0);
 }
 
 type Scope = ReturnType<typeof mergeScope>;
@@ -118,7 +118,7 @@ export function mergeBody(pr: MergeItem, workflow: (pr: MergeItem) => string, me
   return `<div class="nv-body">
     <div class="nv-strip nv-merge">
       <div><p class="nv-label">${stack ? "Stack" : "Approved"}</p>${approvalSummary(pr, scope, me)}</div>
-      <div><p class="nv-label">Merge target</p>${esc(pr.branch)} → <b>${esc(pr.base)}</b> · <code>${esc(pr.head.slice(0, 8))}</code></div>
+      <div><p class="nv-label">Merge target</p>${esc(pr.branch)} → <b>${esc(pr.base)}</b> · <code>${esc(pr.head?.slice(0, 8))}</code></div>
     </div>
     <div class="nv-actions" role="status">
       <button class="nv-btn is-secondary" data-merge-preview="${previewStack ? "stack" : "description"}" data-pull="${esc(pr.slug)}" data-number="${pr.number}">${g("file-text")}${previewStack ? "Review stack" : "Review changes"} <kbd>1</kbd></button>
@@ -129,7 +129,9 @@ export function mergeBody(pr: MergeItem, workflow: (pr: MergeItem) => string, me
     ${list || workflow(pr)}</div>`;
 }
 
-export async function requestMerge(pr: MergeRow, through: number, mode: "direct" | "agent") {
+export async function requestMerge(pr: MergeItem, through: number, mode: "direct"): Promise<{ dryRun: true } | (Omit<MergeResult, "head"> & { dryRun?: false })>;
+export async function requestMerge(pr: MergeItem, through: number, mode: "agent"): Promise<{ dryRun: true } | { dryRun?: false; note: string }>;
+export async function requestMerge(pr: MergeItem, through: number, mode: "direct" | "agent") {
   const end = pr.layers.findIndex(l => l.number === through);
   const selection = pr.layers.slice(0, end + 1).map(l => [l.number, l.head, l.branch, l.base]);
   const response = await fetch("/api/streams/merge", {

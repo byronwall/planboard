@@ -12,7 +12,8 @@ const logs = join(import.meta.dirname, "examples/agent-logs");
 const read = createSessionReader({ home: "/nonexistent", claudeConfig: join(logs, "claude"), codexHome: join(logs, "codex") });
 
 test("a Claude Code session reads its requests once, its subagents, tool results and compaction", async () => {
-  const session = (await read("claude:5e55a0c1-0103-4a11-9c3e-ac0e00000101"))!;
+  const session = await read("claude:5e55a0c1-0103-4a11-9c3e-ac0e00000101");
+  assert.ok(session);
   assert.equal(session.title, "TASK-0101 · Ship workspace invites");
   assert.deepEqual(session.agents.map((agent) => agent.label), ["Main", "Expired invite page", "Find invite email templates"]);
   assert.equal(session.requests.filter((request) => request.agent === 0).length, 26);
@@ -33,7 +34,8 @@ test("a Claude Code session reads its requests once, its subagents, tool results
 });
 
 test("a Codex rollout ties each tool call to the request that made it", async () => {
-  const session = (await read("codex:019a0101-c01d-7a57-a7e5-ac0e00000103"))!;
+  const session = await read("codex:019a0101-c01d-7a57-a7e5-ac0e00000103");
+  assert.ok(session);
   assert.equal(session.branch, "perf/cold-start");
   assert.equal(session.requests.length, 17);
   assert.deepEqual(session.marks.map((mark) => `${mark.kind}:${mark.label}`), ["model:gpt-6-luna", "effort:medium", "compact:Compacted"]);
@@ -51,16 +53,20 @@ test("a Codex rollout ties each tool call to the request that made it", async ()
 });
 
 test("findings flag blind retries and polling, but not a test run again after an edit", async () => {
-  const session = (await read("claude:5e55a0c1-0103-4a11-9c3e-ac0e00000101"))!;
+  const session = await read("claude:5e55a0c1-0103-4a11-9c3e-ac0e00000101");
+  assert.ok(session);
   const list = findings(session);
   const kinds = list.map((finding) => finding.kind);
   assert.deepEqual([...new Set(kinds)].sort(), ["big", "cache", "failed", "handoff", "repeat", "reread", "slow"]);
   const repeat = list.filter((finding) => finding.kind === "repeat");
   assert.equal(repeat.length, 1);
   assert.match(repeat[0].detail, /gh pr checks 231/);
-  assert.match(list.find((finding) => finding.title.startsWith("Edit failed")).detail, /run again with nothing changed/);
-  assert.doesNotMatch(list.find((finding) => finding.title.startsWith("Bash failed")).detail, /run again/);
-  assert.equal(list.find((finding) => finding.kind === "handoff").agent, 1);
+  const edit = list.find(finding => finding.title.startsWith("Edit failed"));
+  const bash = list.find(finding => finding.title.startsWith("Bash failed"));
+  assert.ok(edit && bash);
+  assert.match(edit.detail, /run again with nothing changed/);
+  assert.doesNotMatch(bash.detail, /run again/);
+  assert.equal(list.find(finding => finding.kind === "handoff")?.agent, 1);
 });
 
 test("a session note round-trips through its Markdown file", async () => {

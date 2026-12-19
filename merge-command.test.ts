@@ -1,10 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { EventEmitter } from "node:events";
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, delimiter } from "node:path";
-import { Readable } from "node:stream";
+import { requestJson } from "./fixtures/http.ts";
 import { setTimeout } from "node:timers/promises";
 import test from "node:test";
 import { setConfig } from "./public/config.ts";
@@ -71,28 +70,22 @@ console.log(JSON.stringify({
   const selection = prs.slice(0, 2).map(p => [p.number, p.head, p.branch, p.base]);
   const body = { id: "pr:" + slug + "#41", mode: "direct", selection, whole: false };
   const headers = { host, origin: "http://" + host, "content-type": "application/json" };
-  async function request(url: string, value?: object, from: object = headers) {
-    const req = Object.assign(Readable.from(value ? [Buffer.from(JSON.stringify(value))] : []), { url, headers: from, method: value ? "POST" : "GET" });
-    const res = Object.assign(new EventEmitter(), {
-      status: 0, body: {},
-      writeHead(status: number) { this.status = status; },
-      end(value: string) { this.body = JSON.parse(value); this.emit("finish"); },
-    });
-    await handleRequest(req as any, res as any);
-    return { status: res.status, body: res.body as any };
+  const click = (value = body, from = headers) => requestJson(handleRequest, "/api/streams/merge", from, value);
+  function checkError(error: unknown, expected: RegExp) {
+    assert.ok(typeof error === "string");
+    assert.match(error, expected);
   }
-  const click = (value = body, from = headers) => request("/api/streams/merge", value, from);
   const calls = async () => (await readFile(join(root, "calls.jsonl"), "utf8").catch(() => "")).trim().split("\n").filter(Boolean).map(line => JSON.parse(line));
-  assert.equal((await request("/api/code/pr-index")).body.me, "alex");
+  assert.equal((await requestJson(handleRequest, "/api/code/pr-index", headers)).body.me, "alex");
   assert.equal((await click(body, { ...headers, origin: "" })).status, 403);
   assert.equal((await click(body, { ...headers, origin: "http://localhost:5555" })).status, 403);
   assert.equal((await click(body, { ...headers, "content-type": "text/plain" })).status, 415);
   assert.equal((await click({ ...body, mode: "agent" })).status, 409);
   assert.equal((await click({ ...body, whole: true })).status, 409);
-  assert.match((await click({ ...body, selection: [...selection].reverse() })).body.error, /changed/);
-  assert.match((await click({ ...body, selection: [[41, "stale", "invite-41", "main"]] })).body.error, /changed/);
+  checkError((await click({ ...body, selection: [...selection].reverse() })).body.error, /changed/);
+  checkError((await click({ ...body, selection: [[41, "stale", "invite-41", "main"]] })).body.error, /changed/);
   await writeFile(join(root, legacy), legacyNote("open"));
-  assert.match((await click()).body.error, /already queued/);
+  checkError((await click()).body.error, /already queued/);
   await writeFile(join(root, legacy), legacyNote("blocked"));
   process.env.PLAN_VIEWER_DRY_RUN = "1";
   assert.deepEqual((await click()).body, { dryRun: true });
@@ -105,11 +98,12 @@ console.log(JSON.stringify({
 
   await writeFile(join(root, "outcome"), "pending");
   await writeFile(join(root, "hold"), "");
-  const pending = click({ ...body, command: ["ignored"], tasks: ["TASK-9999"] } as typeof body);
+  const untrusted = { ...body, command: ["ignored"], tasks: ["TASK-9999"] };
+  const pending = click(untrusted);
   try {
     for (let i = 0; i < 100 && !(await calls()).length; i++) await setTimeout(10);
     assert.equal((await calls()).length, 1);
-    assert.match((await click()).body.error, /in progress/);
+    checkError((await click()).body.error, /in progress/);
   } finally {
     await rm(join(root, "hold"));
   }
@@ -128,23 +122,29 @@ console.log(JSON.stringify({
     const response = await click();
     assert.equal(response.status, 200);
     assert.equal(response.body.status, status);
+    assert.ok(Array.isArray(response.body.merged));
     assert.equal(response.body.merged.length, { blocked: 0, partial: 1, merged: 2 }[status]);
   }
   const wholeStack = await click({ ...body, whole: true, selection: prs.map(p => [p.number, p.head, p.branch, p.base]) });
   assert.equal(wholeStack.status, 200);
-  assert.deepEqual(wholeStack.body.merged.map(pr => pr.number), [41, 42, 43]);
+  assert.ok(Array.isArray(wholeStack.body.merged));
+  assert.deepEqual(wholeStack.body.merged.map((pr: unknown) => {
+    assert.ok(pr && typeof pr === "object" && "number" in pr);
+    return pr.number;
+  }), [41, 42, 43]);
   assert.equal((await calls()).at(-1).whole, true);
   for (const [outcome, error] of [["error", /exited with code 7/], ["invalid", /invalid result/]] as const) {
     await writeFile(join(root, "outcome"), outcome);
     const response = await click();
     assert.equal(response.status, 502);
-    assert.match(response.body.error, error);
+    checkError(response.body.error, error);
   }
   setConfig({});
   assert.equal((await click()).status, 409);
   await writeFile(join(root, legacy), legacyNote("done"));
   const saved = await click({ ...body, mode: "agent" });
   assert.equal(saved.status, 200);
+  assert.ok(typeof saved.body.note === "string");
   assert.match(await readFile(join(root, saved.body.note), "utf8"), /merge_prs: acme\/atlas#41 acme\/atlas#42/);
   assert.equal((await calls()).length, 7);
 });

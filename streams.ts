@@ -261,7 +261,7 @@ function draftPaths(draft: OutboundDraft, root: string) {
 
 // Outside the workspace only check file metadata for editor links. Never read their contents or
 // follow a workspace symlink to produce a preview. Cache both hits and misses across the whole scan.
-type StreamPlan = { id: string; title: string; repo: string; folder: string; pulls: string[]; document?: string };
+export type StreamPlan = { id: string; title: string; repo: string; folder: string; pulls: string[]; document?: string };
 type Checked = { artifacts: Artifact[]; links?: { path: string; kind: string }[]; paths?: Record<string, string | null>; keys?: { kind: string; slug?: string; number?: number }[]; fromPr?: { slug: string; number: number }; plans?: Pick<StreamPlan, "id" | "title" | "document">[] };
 export async function resolveArtifacts(root: string, streams: Checked[], documents: { path: string; task?: Task }[], plans: StreamPlan[] = []) {
   const indexed = new Set(documents.map(d => d.path));

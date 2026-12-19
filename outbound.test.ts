@@ -75,7 +75,8 @@ test("reviewVerdict reads the PR comment's send flags", () => {
     [undefined, "plain", "PR comment"],
     ["--review suggest", "unknown", "suggest"],
   ]) {
-    const verdict = reviewVerdict({ fields: { outbound: "pr-comment", send } });
+    const fields = { outbound: "pr-comment", ...(send === undefined ? {} : { send }) };
+    const verdict = reviewVerdict({ fields });
     assert.deepEqual([verdict?.value, verdict?.label], [value, label]);
   }
   assert.equal(reviewVerdict({ fields: { outbound: "jira-comment", send: "--review approve" } }), null);
@@ -227,7 +228,9 @@ test("Mark ready checks a draft without approving or sending and shows revision 
     approve: ["never-run-approve"], send: ["never-run-send"], revise: ["never-run-revise"],
     check: [process.execPath, "-e", "console.error('missing review evidence'); process.exit(1)"],
   } });
-  const html = outboundPanel(draftFromText(path, text));
+  const initial = draftFromText(path, text);
+  assert.ok(initial);
+  const html = outboundPanel(initial);
   assert.match(html, /Mark ready[\s\S]*Finish with agent/);
   assert.doesNotMatch(html, /data-outbound-action="approve"/);
   await assert.rejects(readyOutbound(root, path, "stale"), /draft changed/);

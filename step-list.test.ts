@@ -2,10 +2,17 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { parseWorkBreakdown } from './public/actions.ts';
 import { firstMove, movePill, scheduledTasks, stepListHtml, taskStepsHtml, stepActionsHtml, stepBodyHtml, stepRowHtml, stepToggleHtml } from './public/steps-page.ts';
+import { taskFile } from './public/layout.ts';
 import type { Step } from './steps.ts';
 
-type StepFixture = Partial<Omit<Step, 'draft'>> & { draft?: Pick<Step['draft'], 'path' | 'fields'> };
-const step = (fields: StepFixture = {}) => ({ key: 'TASK-0101 W1', task: 'TASK-0101', id: 'W1', title: 'Decide the rollout', reason: 'decide', move: 'you-decide' as const, kind: 'decision', ...fields });
+function step({ task = 'TASK-0101', id = 'W1', ...fields }: Partial<Step> = {}): Step {
+  return {
+    task, id, key: `${task} ${id}`, path: taskFile(task), taskTitle: 'Roll out invites',
+    title: 'Decide the rollout', reason: 'decide', move: 'you-decide', kind: 'decision',
+    status: 'open', size: 'S', deps: [], next: false, age: 0, order: 0, priority: 'p2', unblocks: 0, score: 0,
+    ...fields,
+  };
+}
 
 test('step rows open the step dialog and never link away', () => {
   const html = stepRowHtml({ key: 'TASK-0101:W1', lead: movePill(step()), title: 'Decide the rollout', meta: 'TASK-0101 W1' });
@@ -44,7 +51,7 @@ test("a task's Steps group rows under workstreams, pill only what waits on you, 
     '  - W1.3: Send the mail [open] (after: W1.2)',
     '- W2: Ship it [open]',
   ].join('\n'));
-  const steps = [step({ id: 'W1.2' }), { ...step({ id: 'W2' }), move: 'agent', reason: 'ready' }];
+  const steps = [step({ id: 'W1.2' }), step({ id: 'W2', move: 'agent', reason: 'ready' })];
   const html = taskStepsHtml({ taskId: 'TASK-0101', work, steps, noteCount: (id: string) => id === 'W1.3' ? 2 : 0 });
   const all = html.slice(html.indexOf('data-step-layer="all"'));
   const head = all.match(/<button type="button" class="step-group-head" data-open-step="TASK-0101:W1".*?<\/button>/)?.[0] || '';
@@ -90,7 +97,7 @@ test('a row whose note holds links is a div with the title as its button, so the
 });
 
 test('a short step list opens on the first mover with anything waiting and caps each segment', () => {
-  const steps = [1, 2, 3].map((n) => ({ ...step({ id: `W${n}` }), move: 'agent', reason: 'ready' }));
+  const steps = [1, 2, 3].map((n) => step({ id: `W${n}`, move: 'agent', reason: 'ready' }));
   assert.equal(firstMove({ you: 0, agent: 3, others: 1 }), 'agent');
   assert.equal(firstMove({ you: 0, agent: 0, others: 0 }), 'all');
   const { toggle, stack } = stepListHtml(steps, { cap: 2, more: (move: string, count: number) => `<i>${move} ${count}</i>` });
@@ -103,9 +110,9 @@ test('a short step list opens on the first mover with anything waiting and caps 
 });
 
 test('every step but a note offers Note…, a decision words it as Decide…', () => {
-  const draft = step({ kind: 'jira-issue', draft: { path: 'tasks/TASK-0101/issue.md', fields: {} } });
+  const draft = step({ kind: 'jira-issue', draft: { path: 'tasks/TASK-0101/issue.md', fields: {}, title: 'Invite', body: '', sha: 'abc', modified: 1 } });
   assert.match(stepActionsHtml(draft), /data-step-action="note"[^>]*>Note…/);
-  assert.equal(stepActionsHtml(step()).match(/data-step-action="note"/g).length, 1);
+  assert.equal(stepActionsHtml(step()).match(/data-step-action="note"/g)?.length, 1);
   assert.doesNotMatch(stepActionsHtml(step({ kind: 'note', move: 'agent' })), /data-step-action="note"/);
 });
 
@@ -134,8 +141,9 @@ test('Steps filters: words, -words, facets with counts that leave out their own 
     step({ id: 'W2', task: 'TASK-0101', taskTitle: 'Roll out invites', title: 'Send the invite email', move: 'agent', kind: 'agent', size: 'M', status: 'open', age: 9 }),
     step({ id: 'W3', task: 'TASK-0102', taskTitle: 'Billing fix', title: 'Retry failed invoices', move: 'agent', kind: 'agent', size: 'S', status: 'active', age: 20 }),
   ];
-  const base = { move: 'all', kind: 'any', task: [], kinds: [], size: [], status: [], age: [], draft: [] };
-  const ids = (filters: Partial<typeof base> & { q?: string }) => visibleSteps(rows, { ...base, ...filters }).map((s) => s.id);
+  type Filters = Parameters<typeof visibleSteps>[1];
+  const base: Filters = { move: 'all', kind: 'any', task: [], kinds: [], size: [], status: [], age: [], draft: [] };
+  const ids = (filters: Filters) => visibleSteps(rows, { ...base, ...filters }).map((s: Pick<Step, 'id'>) => s.id);
   assert.deepEqual(ids({ q: 'invite' }), ['W1', 'W2'], 'the task title counts as text');
   assert.deepEqual(ids({ q: 'invite -email' }), ['W1']);
   assert.deepEqual(ids({ task: ['TASK-0102'] }), ['W3']);

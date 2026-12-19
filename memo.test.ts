@@ -25,15 +25,16 @@ test("memo shares one computation until the workspace changes or the key moves",
 
 test("slow refreshes serve the warm snapshot and cannot overwrite a workspace invalidation", async () => {
   enableMemo();
-  let calls = 0, finish;
-  const cached = memo(async () => ++calls === 2 ? new Promise(resolve => { finish = resolve; }) : calls, () => "", 0);
+  let calls = 0;
+  const refresh = Promise.withResolvers<number>();
+  const cached = memo(async () => ++calls === 2 ? refresh.promise : calls, () => "", 0);
   assert.equal(await cached(), 1);
   assert.equal(await cached(), 1);
   assert.equal(await cached(), 1);
   assert.equal(calls, 2);
   invalidateMemo();
   assert.equal(await cached(), 3);
-  finish(2);
+  refresh.resolve(2);
   await new Promise(resolve => setImmediate(resolve));
   assert.equal(await cached(), 3);
 });

@@ -10,7 +10,13 @@
 import { distribute, measure } from "./column-fit.ts";
 
 const LONG_TOKEN = 28;
-const fits = new WeakMap();
+type Fit = {
+  measure: ReturnType<typeof measure>;
+  avail: number;
+  recent: { width: number; at: number }[];
+  band: { low: number; high: number } | null;
+};
+const fits = new WeakMap<Element, Fit>();
 
 const capHeight = () => Math.max(360, Math.min(innerHeight * 0.7, 900));
 
@@ -29,8 +35,9 @@ new MutationObserver((records) => {
   }
 }).observe(document.documentElement, { childList: true, subtree: true });
 
-function fit(frame) {
+function fit(frame: Element) {
   const table = frame.querySelector("table");
+  if (!table?.tHead?.rows[0]?.cells.length || !table.tBodies.length) return;
   let fitted = fits.get(frame);
   if (!fitted) {
     for (const link of table.querySelectorAll("td a")) if (link.textContent.length - (link.querySelector(".sr-only")?.textContent.length || 0) > LONG_TOKEN) wrapLink(link);
@@ -58,7 +65,7 @@ function fit(frame) {
 // last one and the columns would flash on every frame. The frame then fits at the narrower width and stays there until
 // its width leaves that pair, which only a real resize does.
 const BOUNCE_MS = 1000;
-function settle(fitted, width) {
+function settle(fitted: Fit, width: number) {
   const { band } = fitted;
   if (band && width >= band.low && width <= band.high) return band.low;
   fitted.band = null;
@@ -74,11 +81,11 @@ function settle(fitted, width) {
 
 // Links and code under LONG_TOKEN characters never break. A longer link title may wrap inside its cell, but its last
 // word stays with the trailing ↗ mark.
-function wrapLink(link) {
+function wrapLink(link: Element) {
   link.classList.add("is-wrap");
   const mark = link.querySelector(":scope > .external-mark");
   const text = mark?.previousSibling;
-  if (text?.nodeType !== 3) return;
+  if (!mark || !(text instanceof Text)) return;
   const space = text.data.trimEnd().lastIndexOf(" ");
   const tail = space < 0 ? text : text.splitText(space + 1);
   const keep = Object.assign(document.createElement("span"), { className: "link-tail" });
@@ -86,17 +93,18 @@ function wrapLink(link) {
   keep.append(tail, mark);
 }
 
-function cap(frame, table) {
+function cap(frame: Element, table: HTMLTableElement) {
   const wrapper = frame.closest(".markdown-table");
+  if (!wrapper) return;
   const rows = table.tBodies[0].rows.length;
   const tall = table.offsetHeight > capHeight() * 1.3;
   wrapper.classList.toggle("is-capped", tall);
-  let foot = wrapper.querySelector(":scope > .table-foot");
-  wrapper.querySelector(".table-view-tools [data-table-all]").hidden = !tall;
+  const foot = wrapper.querySelector(":scope > .table-foot");
+  const toggle = wrapper.querySelector<HTMLElement>(".table-view-tools [data-table-all]");
+  if (toggle) toggle.hidden = !tall;
   if (!tall) return foot?.remove();
   if (!foot) {
     wrapper.insertAdjacentHTML("beforeend", `<div class="table-foot"><span class="table-foot-range" aria-live="polite"></span><button type="button" data-table-all></button><button type="button" data-table-expand aria-label="Open table in an overlay">Expand</button></div>`);
-    foot = wrapper.lastElementChild;
     frame.addEventListener("scroll", () => requestAnimationFrame(() => showRange(frame, table)), { passive: true });
   }
   for (const toggle of wrapper.querySelectorAll("[data-table-all]")) toggle.textContent = wrapper.classList.contains("is-showing-all") ? "Collapse" : `Show all ${rows} rows`;
@@ -105,11 +113,12 @@ function cap(frame, table) {
 }
 
 // "Rows 13–24 of 158": the first and last body rows that show under the sticky header.
-function showRange(frame, table) {
-  const label = frame.closest(".markdown-table").querySelector(".table-foot-range");
-  if (!label) return;
+function showRange(frame: Element, table: HTMLTableElement) {
+  const wrapper = frame.closest(".markdown-table");
+  const label = wrapper?.querySelector(".table-foot-range");
+  if (!wrapper || !label || !table.tHead || !table.tBodies.length) return;
   const rows = table.tBodies[0].rows;
-  if (frame.closest(".markdown-table").classList.contains("is-showing-all")) return void (label.textContent = `${rows.length} rows`);
+  if (wrapper.classList.contains("is-showing-all")) return void (label.textContent = `${rows.length} rows`);
   const top = frame.scrollTop + table.tHead.offsetHeight;
   const bottom = frame.scrollTop + frame.clientHeight;
   const first = search(rows, (row) => row.offsetTop + row.offsetHeight > top + 2);
@@ -117,7 +126,7 @@ function showRange(frame, table) {
   label.textContent = `Rows ${first + 1}–${Math.max(first + 1, last + 1)} of ${rows.length}`;
 }
 
-function search(rows, past) {
+function search(rows: HTMLCollectionOf<HTMLTableRowElement>, past: (row: HTMLTableRowElement) => boolean) {
   let low = 0;
   let high = rows.length;
   while (low < high) {
@@ -129,15 +138,17 @@ function search(rows, past) {
 }
 
 document.addEventListener("click", (event) => {
-    if (!(event.target instanceof Element)) return;
+  if (!(event.target instanceof Element)) return;
   const toggle = event.target.closest("[data-table-all]");
   if (!toggle) return;
   const wrapper = toggle.closest(".markdown-table");
-  const frame = wrapper.querySelector(".markdown-table-scroll");
+  const frame = wrapper?.querySelector(".markdown-table-scroll");
+  const table = frame?.querySelector("table");
+  if (!wrapper || !frame || !table?.tBodies.length) return;
   const all = wrapper.classList.toggle("is-showing-all");
-  for (const button of wrapper.querySelectorAll("[data-table-all]")) button.textContent = all ? "Collapse" : `Show all ${frame.querySelector("tbody").rows.length} rows`;
+  for (const button of wrapper.querySelectorAll("[data-table-all]")) button.textContent = all ? "Collapse" : `Show all ${table.tBodies[0].rows.length} rows`;
   if (!all && wrapper.getBoundingClientRect().top < 0) wrapper.scrollIntoView({ block: "start", behavior: "instant" });
-  showRange(frame, frame.querySelector("table"));
+  showRange(frame, table);
   stick();
 });
 
@@ -145,6 +156,7 @@ document.addEventListener("click", (event) => {
 // edge it floats over the rows, so it gets a full border and a shadow.
 function stick() {
   for (const bar of document.querySelectorAll<HTMLElement>(".markdown-table.is-capped > .table-bar")) {
+    if (!bar.parentElement) continue;
     const rest = bar.parentElement.getBoundingClientRect().top - bar.offsetHeight + 1;
     bar.classList.toggle("is-stuck", rest < bar.getBoundingClientRect().top - 0.5);
   }

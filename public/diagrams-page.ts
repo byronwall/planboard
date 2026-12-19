@@ -1,25 +1,30 @@
 // The Diagrams page (`?view=diagrams`): every `.draft` in the workspace as cards big enough to read, a Large card, or
 // a table. Diagrams group by the day they were last saved (the default), by task, or by project; the groups, like the
 // diagrams in them, run newest first. A card opens the image viewer's diagram mode, with every diagram in its rail.
+import type { DocumentSummary, TaskSummary, listDiagrams } from "../server.ts";
 import { diagramHref, documentHref, escapeHtml } from "./markdown.ts";
 import { taskFile } from "./layout.ts";
 import { glyph } from "./icons.js";
+
+type Diagram = Awaited<ReturnType<typeof listDiagrams>>[number];
+type Group = { key: string; by: string; items: Diagram[]; doc?: DocumentSummary; label: string; newest: number };
+type Ago = (time: number) => string;
 
 const STATUS = { open: "Open", active: "Active", waiting: "Waiting", deferred: "Deferred", completed: "Completed" };
 export const DIAGRAM_GROUPS = [["", "Day"], ["task", "Task"], ["project", "Project"]];
 export const DIAGRAM_LAYOUTS = [["", "Cards"], ["large", "Large"], ["list", "List"]];
 
 // The task whose folder holds a diagram, else its own folder (under reference/ or daily/).
-const placeOf = (diagram) => diagram.task || diagram.path.split("/").slice(0, -1).join("/");
+const placeOf = (diagram: Diagram) => diagram.task || diagram.path.split("/").slice(0, -1).join("/");
 
-function docOf(key, documents) {
+function docOf(key: string, documents: DocumentSummary[]) {
   return key.startsWith("TASK-") ? documents.find((doc) => doc.path === taskFile(key))
     : documents.find((doc) => doc.path === `${key}/README.md`);
 }
 
-const dayKey = (time) => { const date = new Date(time); return `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`; };
+const dayKey = (time: number) => { const date = new Date(time); return `${date.getFullYear()}-${date.getMonth() + 1}-${date.getDate()}`; };
 
-function dayLabel(time, now) {
+function dayLabel(time: number, now: number) {
   const date = new Date(time);
   const days = Math.round((new Date(now).setHours(0, 0, 0, 0) - new Date(date).setHours(0, 0, 0, 0)) / 864e5);
   if (days <= 0) return "Today";
@@ -30,44 +35,47 @@ function dayLabel(time, now) {
 
 // Groups diagrams by day, task (or folder) or project. Groups are ordered by their newest diagram, and so are the
 // diagrams inside them.
-export function diagramGroups(diagrams, documents, by = "", now = Date.now()) {
-  const groups = new Map();
+export function diagramGroups(diagrams: Diagram[], documents: DocumentSummary[], by = "", now = Date.now()) {
+  const groups = new Map<string, Group>();
   for (const diagram of [...diagrams].sort((a, b) => b.modified - a.modified)) {
     const place = placeOf(diagram);
     const doc = docOf(place, documents);
     const key = by === "task" ? place : by === "project" ? doc?.task?.project || "No project" : dayKey(diagram.modified);
-    if (!groups.has(key)) groups.set(key, { key, by: by || "day", items: [], doc: by === "task" ? doc : undefined, label: by ? key : dayLabel(diagram.modified, now) });
-    groups.get(key).items.push(diagram);
+    const group = groups.get(key);
+    if (group) group.items.push(diagram);
+    else groups.set(key, {
+      key, by: by || "day", items: [diagram], doc: by === "task" ? doc : undefined,
+      label: by ? key : dayLabel(diagram.modified, now), newest: diagram.modified,
+    });
   }
-  for (const group of groups.values()) group.newest = Math.max(...group.items.map((item) => item.modified));
-  return [...groups.values()].sort((a, b) => b.newest - a.newest);
+  return [...groups.values()];
 }
 
-const searchText = (diagram, doc) => [diagram.title, diagram.subtitle, diagram.path, doc?.task?.id || "", doc?.task?.title || doc?.title || "", doc?.task?.project || ""].join(" ").toLowerCase();
+const searchText = (diagram: Diagram, doc?: DocumentSummary) => [diagram.title, diagram.subtitle, diagram.path, doc?.task?.id || "", doc?.task?.title || doc?.title || "", doc?.task?.project || ""].join(" ").toLowerCase();
 
-function mark(text, query) {
+function mark(text: string, query: string) {
   if (!query) return escapeHtml(text);
   const at = text.toLowerCase().indexOf(query);
   return at < 0 ? escapeHtml(text) : `${escapeHtml(text.slice(0, at))}<mark>${escapeHtml(text.slice(at, at + query.length))}</mark>${escapeHtml(text.slice(at + query.length))}`;
 }
 
-const taskLink = (doc, inner) => `<a class="diagram-row-link markdown-document-link" href="${escapeHtml(documentHref(doc.path, ""))}" data-document-path="${escapeHtml(doc.path)}" data-document-anchor="">${inner}</a>`;
-const taskName = (task) => `<code>${escapeHtml(task.id)}</code><span>${escapeHtml(task.title)}</span>`;
-const statusText = (task) => `<span class="diagram-group-status" data-status="${escapeHtml(task.status)}">${STATUS[task.status] || escapeHtml(task.status)}</span>`;
+const taskLink = (doc: DocumentSummary, inner: string) => `<a class="diagram-row-link markdown-document-link" href="${escapeHtml(documentHref(doc.path, ""))}" data-document-path="${escapeHtml(doc.path)}" data-document-anchor="">${inner}</a>`;
+const taskName = (task: TaskSummary) => `<code>${escapeHtml(task.id)}</code><span>${escapeHtml(task.title)}</span>`;
+const statusText = (task: TaskSummary) => `<span class="diagram-group-status" data-status="${escapeHtml(task.status)}">${STATUS[task.status] || escapeHtml(task.status)}</span>`;
 // A diagram with pages (a deck, poster or document) wears a stack mark on its thumbnail, with its slide count.
-export const deckBadge = (diagram) => !diagram?.deck ? ""
+export const deckBadge = (diagram?: { deck?: string; slides?: number } | null) => !diagram?.deck ? ""
   : `<span class="deck-badge" data-tip="${diagram.deck === "slides" ? `${diagram.slides} ${diagram.slides === 1 ? "slide" : "slides"}` : "Poster or document"}: ← → turns the pages">${glyph("square-stack", "deck-badge-icon")}${diagram.deck === "slides" ? `<span>${diagram.slides}</span>` : ""}</span>`;
-const frame = (diagram) => `<span class="diagram-thumb-frame"><img class="markdown-image" src="${escapeHtml(diagramHref(diagram.path, diagram.modified))}" alt="${escapeHtml(diagram.title)}" loading="lazy" decoding="async">${deckBadge(diagram)}</span>`;
-const titleHtml = (diagram, query) => `<strong data-title="${escapeHtml(diagram.title)}">${mark(diagram.title, query)}</strong>`;
+const frame = (diagram: Diagram) => `<span class="diagram-thumb-frame"><img class="markdown-image" src="${escapeHtml(diagramHref(diagram.path, diagram.modified))}" alt="${escapeHtml(diagram.title)}" loading="lazy" decoding="async">${deckBadge(diagram)}</span>`;
+const titleHtml = (diagram: Diagram, query: string) => `<strong data-title="${escapeHtml(diagram.title)}">${mark(diagram.title, query)}</strong>`;
 
 // Where a diagram came from, one quiet line: the task (unless the group already names it), and when it was saved.
-function metaLine(diagram, doc, group, ago) {
+function metaLine(diagram: Diagram, doc: DocumentSummary | undefined, group: Group, ago: Ago) {
   const where = group.by === "task" ? "" : doc?.task ? doc.task.id : `${placeOf(diagram)}/`;
   const project = group.by === "project" || group.by === "task" ? "" : doc?.task?.project || "";
   return `<span class="diagram-card-meta" title="${escapeHtml(new Date(diagram.modified).toLocaleString())}">${[project && escapeHtml(project), where && `<code>${escapeHtml(where)}</code>`, `${ago(diagram.modified)} ago`].filter(Boolean).join('<span aria-hidden="true"> · </span>')}</span>`;
 }
 
-function card(diagram, group, query, ago, documents) {
+function card(diagram: Diagram, group: Group, query: string, ago: Ago, documents: DocumentSummary[]) {
   const doc = docOf(placeOf(diagram), documents);
   return `<button class="markdown-image-trigger diagram-thumb diagram-card" type="button" data-diagram="${escapeHtml(diagram.path)}" data-search="${escapeHtml(searchText(diagram, doc))}" aria-label="Open the ${escapeHtml(diagram.title)} diagram">
     ${frame(diagram)}
@@ -75,7 +83,7 @@ function card(diagram, group, query, ago, documents) {
   </button>`;
 }
 
-function listRow(diagram, group, query, ago, documents) {
+function listRow(diagram: Diagram, group: Group, query: string, ago: Ago, documents: DocumentSummary[]) {
   const doc = docOf(placeOf(diagram), documents);
   const task = doc?.task;
   const where = task ? taskLink(doc, taskName(task)) : `<span class="diagram-row-folder"><code>${escapeHtml(placeOf(diagram))}/</code></span>`;
@@ -90,7 +98,7 @@ function listRow(diagram, group, query, ago, documents) {
   </div>`;
 }
 
-function groupHead(group, ago) {
+function groupHead(group: Group, ago: Ago) {
   const { doc } = group;
   const task = doc?.task;
   const folded = `<button class="diagram-fold" type="button" data-diagram-fold aria-label="Collapse or expand ${escapeHtml(group.label || group.key)}">${glyph("chevron-down", "control-glyph")}</button>`;
@@ -106,15 +114,15 @@ function groupHead(group, ago) {
   return `<header class="diagram-group-head" data-diagram-fold-head>${folded}${title}<span class="diagram-group-meta">${facts}</span></header>`;
 }
 
-const segment = (label, options, current, attribute) => `<span class="diagram-control"><span class="diagram-control-label">${label}</span><span class="code-segment" role="group" aria-label="${label}">${options.map(([value, text]) => `<button type="button" ${attribute}="${value}" aria-pressed="${value === current}">${text}</button>`).join("")}</span></span>`;
+const segment = (label: string, options: string[][], current: string, attribute: string) => `<span class="diagram-control"><span class="diagram-control-label">${label}</span><span class="code-segment" role="group" aria-label="${label}">${options.map(([value, text]) => `<button type="button" ${attribute}="${value}" aria-pressed="${value === current}">${text}</button>`).join("")}</span></span>`;
 
 const NO_PROJECT = "No project";
-const projectOf = (diagram, documents) => docOf(placeOf(diagram), documents)?.task?.project || NO_PROJECT;
+const projectOf = (diagram: Diagram, documents: DocumentSummary[]) => docOf(placeOf(diagram), documents)?.task?.project || NO_PROJECT;
 
-export function diagramsPageHtml(diagrams, documents, query, ago, { by = "", as = "", project = "", fold = "" } = {}) {
+export function diagramsPageHtml(diagrams: Diagram[], documents: DocumentSummary[], query: string, ago: Ago, { by = "", as = "", project = "", fold = "" } = {}) {
   by = DIAGRAM_GROUPS.some(([value]) => value === by) ? by : "";
   as = DIAGRAM_LAYOUTS.some(([value]) => value === as) ? as : "";
-  const projects = new Map();
+  const projects = new Map<string, number>();
   for (const diagram of diagrams) projects.set(projectOf(diagram, documents), (projects.get(projectOf(diagram, documents)) || 0) + 1);
   if (!projects.has(project)) project = "";
   const all = diagrams;
@@ -127,7 +135,7 @@ export function diagramsPageHtml(diagrams, documents, query, ago, { by = "", as 
   const controls = diagrams.length
     ? `${segment("Group", DIAGRAM_GROUPS, by, "data-diagrams-by")}${projects.size > 1 ? `<label class="diagram-control"><span class="diagram-control-label">Project</span><select class="diagram-project" aria-label="Filter by project"><option value="">All (${all.length})</option>${[...projects].sort(([a], [b]) => Number(a === NO_PROJECT) - Number(b === NO_PROJECT) || a.localeCompare(b)).map(([name, count]) => `<option value="${escapeHtml(name)}"${name === project ? " selected" : ""}>${escapeHtml(name)} (${count})</option>`).join("")}</select></label>` : ""}${segment("View", DIAGRAM_LAYOUTS, as, "data-diagrams-as")}<button class="diagram-fold-all" type="button" data-diagrams-fold-all="${fold ? "" : "1"}">${fold ? "Expand all" : "Collapse all"}</button><input class="diagram-filter" type="search" value="${escapeHtml(query)}" placeholder="Filter by title, task or file" aria-label="Filter diagrams (/)" spellcheck="false"><kbd class="diagram-filter-key">/</kbd>`
     : "";
-  const body = (group) => as === "list"
+  const body = (group: Group) => as === "list"
     ? `<div class="diagram-table" role="table">${group.items.map((diagram) => listRow(diagram, group, q, ago, documents)).join("")}</div>`
     : `<div class="diagram-strip">${group.items.map((diagram) => card(diagram, group, q, ago, documents)).join("")}</div>`;
   return `<section class="library-list diagram-index" data-as="${as}" aria-label="Diagrams">
@@ -140,24 +148,25 @@ export function diagramsPageHtml(diagrams, documents, query, ago, { by = "", as 
 
 // Hides cards, rows and groups that don't match, marks the match in each title, and says when nothing is left. Runs in
 // place, so the filter keeps focus and the thumbnails stay loaded.
-export function filterDiagrams(container, query) {
+export function filterDiagrams(container: ParentNode, query: string) {
   const q = query.trim().toLowerCase();
   let shown = 0;
-  for (const group of container.querySelectorAll(".diagram-group")) {
+  for (const group of container.querySelectorAll<HTMLElement>(".diagram-group")) {
     let inGroup = 0;
-    for (const item of group.querySelectorAll("[data-search]")) {
-      const match = !q || item.dataset.search.includes(q);
+    for (const item of group.querySelectorAll<HTMLElement>("[data-search]")) {
+      const match = !q || (item.dataset.search ?? "").includes(q);
       item.hidden = !match;
-      const title = item.querySelector("[data-title]");
-      title.innerHTML = mark(title.dataset.title, q);
-      inGroup += match;
+      const title = item.querySelector<HTMLElement>("[data-title]");
+      if (title?.dataset.title !== undefined) title.innerHTML = mark(title.dataset.title, q);
+      if (match) inGroup++;
     }
     group.hidden = !inGroup;
     shown += inGroup;
   }
-  const none = container.querySelector(".diagram-none");
+  const none = container.querySelector<HTMLElement>(".diagram-none");
   if (none) {
     none.hidden = shown > 0;
-    none.querySelector("span").textContent = query.trim();
+    const label = none.querySelector("span");
+    if (label) label.textContent = query.trim();
   }
 }

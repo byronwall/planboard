@@ -12,35 +12,56 @@ import { openNotePopover } from "./note-popover.ts";
 import { glyph } from "./icons.js";
 import { formatDateTime } from "./dates.ts";
 
-let data = null;
-let host = null;
+import type { ConfigFile, Integration, Setting, setupData } from "../setup.ts";
+
+type Snapshot = Awaited<ReturnType<typeof setupData>>;
+type Template = Snapshot["prompts"][number];
+type Configured = { id: string; title: string; sent: string; body: string; key: string };
+type Prompt = (Template & { key?: never }) | (Configured & { customized?: never; routine?: never; slots?: never });
+type Setup = Omit<Snapshot, "configured"> & { configured: Configured[] };
+type Tab = keyof typeof TABS;
+type Row = { id: string; group?: string; rail: string; name: string; sub: string; meta?: string; act: string };
+type Item = Row & { search: string };
+const isTab = (value?: string | null): value is Tab => !!value && Object.hasOwn(TABS, value);
+let snapshot: Setup | null = null;
+function setup() {
+  if (!snapshot) throw new Error("Setup has not loaded");
+  return snapshot;
+}
+// renderSetupPage sets the host before installing the page handlers.
+let host: HTMLElement;
 let notify: (message: string, error?: boolean) => void = () => {};
 let installed = false;
 let loading = false;
-const ui = { tab: "integrations", item: "", query: "", only: "all" };
-let fileText = new Map();
+const ui: { tab: Tab; item: string; query: string; only: "all" | "set" } = { tab: "integrations", item: "", query: "", only: "all" };
+let fileText = new Map<string, string | Error | undefined>();
 
 const TABS = { integrations: "Integrations", settings: "Settings", prompts: "Prompts", files: "Files" };
 const STATE_LABEL = { ok: "Working", missing: "Not working", unused: "Not set up" };
 const INT_ORDER = { missing: 0, unused: 1, ok: 2 };
 const INT_GROUP = { missing: "Needs attention", unused: "Not set up", ok: "Working" };
 
-async function post(path, body) {
+async function post<T>(path: string, body: Record<string, unknown>): Promise<T> {
   const response = await fetch(path, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) });
-  const result = await response.json();
-  if (!response.ok) throw new Error(result.error || "The viewer couldn't do that.");
-  return result;
+  if (!response.ok) {
+    const result: { error?: string } = await response.json();
+    throw new Error(result.error || "The viewer couldn't do that.");
+  }
+  return response.json();
 }
-const setupAgent = (body) => post("/api/setup/agent", body);
+function setupAgent(body: { kind: string; id: string; note: string; copy: true }): Promise<{ prompt: string }>;
+function setupAgent(body: { kind: string; id: string; note: string; app: string }): Promise<{ opened: boolean }>;
+function setupAgent(body: Record<string, unknown>) { return post("/api/setup/agent", body); }
 
-export async function renderSetupPage(element, options) {
+export async function renderSetupPage(element: HTMLElement, options: { showNotice: typeof notify }) {
   host = element;
   notify = options.showNotice;
   install();
   const params = new URLSearchParams(location.search);
-  ui.tab = params.get("tab") in TABS ? params.get("tab") : "integrations";
+  const tab = params.get("tab");
+  ui.tab = isTab(tab) ? tab : "integrations";
   ui.item = params.get("item") || "";
-  if (!data) host.innerHTML = `<section class="setup"><p class="code-muted setup-loading">Checking integrations…</p></section>`;
+  if (!snapshot) host.innerHTML = `<section class="setup"><p class="code-muted setup-loading">Checking integrations…</p></section>`;
   else draw();
   await load();
 }
@@ -49,39 +70,44 @@ async function load() {
   // A save or recheck starts a new snapshot. Earlier reads keep their own cache.
   fileText = new Map();
   loading = true;
-  if (data && onPage()) host.querySelector(".setup-recheck")?.classList.add("is-spinning");
-  try { data = await fetch("/api/setup").then((response) => response.json()); }
+  if (snapshot && onPage()) host.querySelector(".setup-recheck")?.classList.add("is-spinning");
+  try {
+    const response = await fetch("/api/setup");
+    const body: Setup & { error?: string } = await response.json();
+    if (!response.ok) throw new Error(body.error || "Could not load setup.");
+    snapshot = body;
+  }
   catch (error) { notify(error.message, true); return; }
   finally { loading = false; }
   if (onPage()) updateToolbar(host, draw);
 }
 
 const onPage = () => host?.isConnected && host.classList.contains("setup-page");
-const json = (value) => JSON.stringify(value);
-const pretty = (value) => JSON.stringify(value, null, 2);
-const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
+const json = (value: unknown) => JSON.stringify(value);
+const pretty = (value: unknown) => JSON.stringify(value, null, 2);
+const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 // The docs table is Markdown: `code`, **bold** and [links](url) render; the row shows its first sentence.
-const inline = (text) => inlineMarkdown(text || "");
+const inline = (text: string) => inlineMarkdown(text || "");
 const firstSentence = (text = "") => text.match(/^.*?[.!?](?=\s|$)/)?.[0] || text;
-const markdown = (text) => `<div class="markdown">${renderMarkdown(text)}</div>`;
-const codeBlock = (code, language = "") => markdown(`\`\`\`${language}\n${code}\n\`\`\``);
-const showSlots = (html) => html.replace(/\{([a-z][\w-]*)\}/g, '<span class="setup-slot">{$1}</span>');
-const button = (attrs, label, primary = false) => `<button type="button" class="setup-btn${primary ? " is-primary" : ""}" ${attrs}>${label}</button>`;
-const helpButton = (kind, id, label, primary = false) => button(`data-setup-help="${kind}" data-id="${escapeHtml(id)}"`, escapeHtml(label), primary);
-const goto = (tab, id, label) => `<button type="button" class="setup-goto" data-setup-goto="${tab}" data-id="${escapeHtml(id)}">${label}</button>`;
-const rail = (name, tone, label) => `<span class="setup-rail" data-tone="${tone}" data-tip="${escapeHtml(label)}" aria-label="${escapeHtml(label)}">${glyph(name, "setup-glyph")}</span>`;
-const size = (bytes) => bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
-const ago = (iso) => {
+const markdown = (text: string) => `<div class="markdown">${renderMarkdown(text)}</div>`;
+const codeBlock = (code: string, language = "") => markdown(`\`\`\`${language}\n${code}\n\`\`\``);
+const showSlots = (html: string) => html.replace(/\{([a-z][\w-]*)\}/g, '<span class="setup-slot">{$1}</span>');
+const button = (attrs: string, label: string, primary = false) => `<button type="button" class="setup-btn${primary ? " is-primary" : ""}" ${attrs}>${label}</button>`;
+const helpButton = (kind: string, id: string, label: string, primary = false) => button(`data-setup-help="${kind}" data-id="${escapeHtml(id)}"`, escapeHtml(label), primary);
+const goto = (tab: Tab, id: string, label: string) => `<button type="button" class="setup-goto" data-setup-goto="${tab}" data-id="${escapeHtml(id)}">${label}</button>`;
+const rail = (name: string, tone: string, label: string) => `<span class="setup-rail" data-tone="${tone}" data-tip="${escapeHtml(label)}" aria-label="${escapeHtml(label)}">${glyph(name, "setup-glyph")}</span>`;
+const size = (bytes: number) => bytes < 1024 ? `${bytes} B` : `${(bytes / 1024).toFixed(1)} KB`;
+const ago = (iso: string) => {
   const minutes = Math.round((Date.now() - Date.parse(iso)) / 60000);
   return minutes < 60 ? `${Math.max(minutes, 0)}m ago` : minutes < 1440 ? `${Math.round(minutes / 60)}h ago` : `${Math.round(minutes / 1440)}d ago`;
 };
 
 // --- Rows: every tab maps its data to the same shape, so every list reads and behaves the same.
 
-const intRail = (row) => row.state === "ok" ? rail("circle-check", "ok", "Working") : row.state === "missing" ? rail("circle-alert", "bad", "Not working") : rail("circle-dashed", "quiet", "Not set up");
+const intRail = (row: Integration) => row.state === "ok" ? rail("circle-check", "ok", "Working") : row.state === "missing" ? rail("circle-alert", "bad", "Not working") : rail("circle-dashed", "quiet", "Not set up");
 
 function integrationItems() {
-  return [...data.integrations].sort((a, b) => INT_ORDER[a.state] - INT_ORDER[b.state]).map((row) => ({
+  return [...setup().integrations].sort((a, b) => INT_ORDER[a.state] - INT_ORDER[b.state]).map((row) => ({
     id: row.id, group: INT_GROUP[row.state], rail: intRail(row),
     name: `<b>${escapeHtml(row.label)}</b><span class="setup-state" data-state="${row.state}">${escapeHtml(row.detail)}</span>`,
     sub: escapeHtml(row.enables),
@@ -90,7 +116,7 @@ function integrationItems() {
   }));
 }
 
-function valueCell(row) {
+function valueCell(row: Setting) {
   const name = escapeHtml(`setting-${row.key}`), key = escapeHtml(row.key);
   if (row.kind === "boolean") return `<label class="setup-check"><input type="checkbox" name="${name}" data-setting="${key}"${row.value ? " checked" : ""}><span>${row.value ? "On" : "Off"}</span></label>`;
   if (row.kind === "string" || row.kind === "number") {
@@ -100,7 +126,7 @@ function valueCell(row) {
 }
 
 // A list, object or null as one short line; the inspector has the full JSON.
-function summary(value) {
+function summary(value: unknown) {
   if (value === null || value === undefined) return '<span class="setup-quiet">none</span>';
   const count = Array.isArray(value) ? value.length : Object.keys(value).length;
   if (!count) return '<span class="setup-quiet">empty</span>';
@@ -108,13 +134,14 @@ function summary(value) {
   return Array.isArray(value) ? plural(count, "item") : plural(count, "key");
 }
 
-const scalar = (row) => ["string", "number", "boolean"].includes(row.kind);
-const groupOf = (key) => key.includes(".") ? key.split(".")[0] : "general";
+const scalar = (row: Setting) => ["string", "number", "boolean"].includes(row.kind);
+const groupOf = (key: string) => key.includes(".") ? key.split(".")[0] : "general";
 
 function settingItems() {
+  const data = setup();
   // Keys come in docs order, which revisits a group (general keys after github); keep each group together.
   const order = [...new Set(data.settings.map((row) => groupOf(row.key)))];
-  const rows = data.settings.filter((row) => ui.only === "all" || row.set).map((row, index) => [row, index]).sort(([a, i], [b, j]) => order.indexOf(groupOf(a.key)) - order.indexOf(groupOf(b.key)) || i - j).map(([row]) => row);
+  const rows = data.settings.filter((row) => ui.only === "all" || row.set).sort((a, b) => order.indexOf(groupOf(a.key)) - order.indexOf(groupOf(b.key)));
   return rows.map((row) => ({
     id: row.key, group: groupOf(row.key),
     rail: row.set ? rail("circle-dot", "accent", `Set in ${data.file}`) : rail("circle", "quiet", "Default"),
@@ -127,7 +154,8 @@ function settingItems() {
 }
 
 function promptItems() {
-  const item = (row, group) => ({
+  const data = setup();
+  const item = (row: Prompt, group: string) => ({
     id: row.id, group,
     rail: row.customized ? rail("pen-line", "accent", "Customized in config/prompts/") : rail("file-text", "quiet", row.key ? "From settings" : "Default"),
     name: `<b>${escapeHtml(row.title)}</b>`,
@@ -144,6 +172,7 @@ function promptItems() {
 }
 
 function fileItems() {
+  const data = setup();
   return data.files.map((row) => ({
     id: row.path,
     rail: row.secret ? rail("lock", row.exists ? "ok" : "quiet", row.exists ? "Present; holds tokens" : "Not created") : row.exists ? rail("circle-check", "ok", "Present") : rail("circle-dashed", "quiet", "Not created"),
@@ -156,10 +185,10 @@ function fileItems() {
 }
 
 const ITEMS = { integrations: integrationItems, settings: settingItems, prompts: promptItems, files: fileItems };
-const matches = (item) => { const words = ui.query.toLowerCase().split(/\s+/).filter(Boolean); const text = item.search.toLowerCase(); return words.every((word) => text.includes(word)); };
+const matches = (item: Item) => { const words = ui.query.toLowerCase().split(/\s+/).filter(Boolean); const text = item.search.toLowerCase(); return words.every((word) => text.includes(word)); };
 const visible = () => ITEMS[ui.tab]().filter(matches);
 
-function rowHtml(item) {
+function rowHtml(item: Row) {
   return `<div class="setup-row" role="option" tabindex="-1" data-setup-row="${escapeHtml(item.id)}" aria-selected="${item.id === ui.item}">
     ${item.rail}
     <span class="setup-text"><span class="setup-name">${item.name}</span><span class="setup-sub">${item.sub}</span></span>
@@ -168,9 +197,9 @@ function rowHtml(item) {
   </div>`;
 }
 
-function listHtml(items) {
-  if (!items.length) return `<p class="setup-empty">${ui.query ? `Nothing on this tab matches “${escapeHtml(ui.query)}”.` : ui.only === "set" ? `${data.file} sets no keys yet.` : "Nothing here."}</p>`;
-  let group = null;
+function listHtml(items: Item[]) {
+  if (!items.length) return `<p class="setup-empty">${ui.query ? `Nothing on this tab matches “${escapeHtml(ui.query)}”.` : ui.only === "set" ? `${setup().file} sets no keys yet.` : "Nothing here."}</p>`;
+  let group: string | undefined;
   return items.map((item) => {
     const head = item.group && item.group !== group ? `<h3 class="setup-group">${escapeHtml(item.group)} <span>${items.filter((other) => other.group === item.group).length}</span></h3>` : "";
     group = item.group;
@@ -180,41 +209,41 @@ function listHtml(items) {
 
 // --- Inspector: the full record for the selected row, with its actions.
 
-const facts = (rows) => `<dl class="code-side-facts setup-facts">${rows.filter(([, value]) => value).map(([label, value]) => `<dt>${label}</dt><dd>${value}</dd>`).join("")}</dl>`;
-const section = (title, body, meta = "") => body ? `<section class="setup-insp-section"><h4>${title}${meta ? ` <span>${meta}</span>` : ""}</h4>${body}</section>` : "";
-const head = (railHtml, title, sub, acts) => `<header class="setup-insp-head">${railHtml}<h3>${title}</h3></header>${sub ? `<p class="setup-insp-sub">${sub}</p>` : ""}${acts ? `<div class="setup-insp-acts">${acts}</div>` : ""}`;
-const settingLinks = (keys) => keys.filter(Boolean).map((key) => goto("settings", key, `<code>${escapeHtml(key)}</code>`)).join(" ");
+const facts = (rows: [string, string][]) => `<dl class="code-side-facts setup-facts">${rows.filter(([, value]) => value).map(([label, value]) => `<dt>${label}</dt><dd>${value}</dd>`).join("")}</dl>`;
+const section = (title: string, body: string, meta = "") => body ? `<section class="setup-insp-section"><h4>${title}${meta ? ` <span>${meta}</span>` : ""}</h4>${body}</section>` : "";
+const head = (railHtml: string, title: string, sub: string, acts: string) => `<header class="setup-insp-head">${railHtml}<h3>${title}</h3></header>${sub ? `<p class="setup-insp-sub">${sub}</p>` : ""}${acts ? `<div class="setup-insp-acts">${acts}</div>` : ""}`;
+const settingLinks = (keys: string[]) => keys.filter(Boolean).map((key) => goto("settings", key, `<code>${escapeHtml(key)}</code>`)).join(" ");
 // Who points at a setting: integrations whose docs name it, files it names, prompts it holds.
-const usedBy = (key) => [
-  ...data.integrations.filter((row) => row.docs.split(/,\s*/).includes(key)).map((row) => goto("integrations", row.id, escapeHtml(row.label))),
-  ...data.files.filter((row) => row.key === key).map((row) => goto("files", row.path, `<code>${escapeHtml(row.path)}</code>`)),
-  ...data.configured.filter((row) => row.key === key).map((row) => goto("prompts", row.id, escapeHtml(row.title))),
+const usedBy = (key: string) => [
+  ...setup().integrations.filter((row) => row.docs.split(/,\s*/).includes(key)).map((row) => goto("integrations", row.id, escapeHtml(row.label))),
+  ...setup().files.filter((row) => row.key === key).map((row) => goto("files", row.path, `<code>${escapeHtml(row.path)}</code>`)),
+  ...setup().configured.filter((row) => row.key === key).map((row) => goto("prompts", row.id, escapeHtml(row.title))),
 ].join(" ");
 
 // The agent every launch button opens in, kept per browser. It lived in the sidebar; it is set once, so it sits here.
 const agentChoice = () => `<span class="code-segment setup-agent" role="group" aria-label="Agent app">${Object.entries(AGENTS).map(([id, label]) => `<button type="button" data-setup-agent="${id}" aria-pressed="${agentApp() === id}">${label}</button>`).join("")}</span>`;
 
-function integrationInspector(row) {
+function integrationInspector(row: Integration) {
   return head(intRail(row), escapeHtml(row.label), `<span class="setup-state" data-state="${row.state}">${escapeHtml(row.detail)}</span>`,
     helpButton("integration", row.id, row.state === "ok" ? "Ask for help…" : "Set up…", row.state !== "ok") + button("data-setup-recheck", "Recheck"))
     + facts([["Status", STATE_LABEL[row.state]], ["Opens in", row.id === "agents" ? agentChoice() : ""], ["Turns on", escapeHtml(row.enables)], ["Settings", settingLinks(row.docs.split(/,\s*/))], ["Check", `<code>${escapeHtml(row.check)}</code>`]])
     + section("Setup steps", `<div class="step-prompt setup-prose">${markdown(row.how)}</div>`, "what the helper asks an agent to do");
 }
 
-function settingInspector(row) {
+function settingInspector(row: Setting) {
   const acts = (scalar(row) ? "" : helpButton("setting", row.key, "Edit…", true)) + (row.set && scalar(row) ? button(`data-setup-reset="${escapeHtml(row.key)}"`, "Reset to default") : "");
   const same = json(row.value) === json(row.fallback);
   return head(row.set ? rail("circle-dot", "accent", "Set") : rail("circle", "quiet", "Default"), `<code>${escapeHtml(row.key)}</code>`, "", acts)
-    + facts([["Source", row.set ? `Set in <code>${escapeHtml(data.file)}</code>` : "Default"], ["Value", scalar(row) ? valueCell(row) : ""], ["Restart", row.restart ? "Read once, when the viewer starts" : ""], ["Used by", usedBy(row.key)]])
+    + facts([["Source", row.set ? `Set in <code>${escapeHtml(setup().file)}</code>` : "Default"], ["Value", scalar(row) ? valueCell(row) : ""], ["Restart", row.restart ? "Read once, when the viewer starts" : ""], ["Used by", usedBy(row.key)]])
     + section("Meaning", `<div class="setup-prose">${markdown(row.meaning || "No entry in docs/configuration.md.")}</div>`)
     + (scalar(row) ? "" : section("Value", codeBlock(pretty(row.value), "json")))
     + (same ? "" : section("Default", codeBlock(pretty(row.fallback), "json")));
 }
 
 // Lines of `after` that are new since `before`, and lines of `before` that are gone, by longest common subsequence.
-function lineDiff(before, after) {
+function lineDiff(before: string, after: string) {
   const a = before.split("\n"), b = after.split("\n");
-  const table = Array.from({ length: a.length + 1 }, () => new Array(b.length + 1).fill(0));
+  const table = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
   for (let i = a.length - 1; i >= 0; i--) for (let j = b.length - 1; j >= 0; j--) table[i][j] = a[i] === b[j] ? table[i + 1][j + 1] + 1 : Math.max(table[i + 1][j], table[i][j + 1]);
   const out = [];
   let i = 0, j = 0;
@@ -226,8 +255,8 @@ function lineDiff(before, after) {
   return out;
 }
 
-function promptInspector(row) {
-  const configured = Boolean(row.key);
+function promptInspector(row: Prompt) {
+  const configured = row.key !== undefined;
   const acts = configured ? helpButton("setting", row.key, "Edit…", true)
     : (row.routine ? helpButton("routine", row.id, "Start…", true) : "") + helpButton("prompt", row.id, "Edit…", !row.routine) + (row.customized ? button(`data-setup-prompt-reset="${escapeHtml(row.id)}" data-tip="Delete config/prompts/${escapeHtml(row.id)}.md so the default applies"`, "Reset to default") : "");
   const diff = row.customized && row.body !== row.fallback
@@ -241,7 +270,7 @@ function promptInspector(row) {
     + section("Text", row.body ? `<div class="step-prompt setup-prose">${showSlots(markdown(row.body))}</div>` : '<p class="setup-quiet">No text.</p>', configured ? "" : "the viewer fills the marked slots");
 }
 
-function fileInspector(row) {
+function fileInspector(row: ConfigFile) {
   const acts = row.secret ? "" : helpButton("file", row.path, row.exists ? "Edit…" : "Create…", true);
   const text = fileText.get(row.path);
   const contents = row.secret ? '<p class="setup-quiet">Holds tokens, so the viewer never shows it.</p>'
@@ -256,6 +285,7 @@ function fileInspector(row) {
 }
 
 function record(tab = ui.tab, id = ui.item) {
+  const data = setup();
   if (tab === "integrations") return data.integrations.find((row) => row.id === id);
   if (tab === "settings") return data.settings.find((row) => row.key === id);
   if (tab === "prompts") return data.prompts.find((row) => row.id === id) || data.configured.find((row) => row.id === id);
@@ -265,17 +295,22 @@ function record(tab = ui.tab, id = ui.item) {
 function inspectorHtml() {
   const row = record();
   if (!row) return `<p class="code-detail-empty">Select a row to see all of it here.<br><kbd>J</kbd> <kbd>K</kbd> move · <kbd>F</kbd> filter</p>`;
-  if (ui.tab === "files" && row.exists && !row.secret && !fileText.has(row.path)) readFile(row.path);
-  return { integrations: integrationInspector, settings: settingInspector, prompts: promptInspector, files: fileInspector }[ui.tab](row);
+  if ("state" in row) return integrationInspector(row);
+  if ("kind" in row) return settingInspector(row);
+  if ("secret" in row) {
+    if (row.exists && !row.secret && !fileText.has(row.path)) readFile(row.path);
+    return fileInspector(row);
+  }
+  return promptInspector(row);
 }
 
-async function readFile(path) {
+async function readFile(path: string) {
   const cache = fileText;
   cache.set(path, undefined);
   try {
     const response = await fetch(`/api/setup/file?${new URLSearchParams({ path })}`);
-    const file = await response.json();
-    cache.set(path, response.ok ? file.text : new Error(file.error || "Couldn't read the file."));
+    const file: { text?: string; error?: string } = await response.json();
+    cache.set(path, response.ok && typeof file.text === "string" ? file.text : new Error(file.error || "Couldn't read the file."));
   } catch (error) { cache.set(path, error); }
   if (cache === fileText && ui.tab === "files" && ui.item === path) drawDetail();
 }
@@ -283,11 +318,12 @@ async function readFile(path) {
 // --- Getting started: shown above the tabs while the workspace has no daily plan or no task.
 
 function startHtml() {
+  const data = setup();
   if (!data.start || (data.start.plan && data.start.task)) return "";
   const named = data.settings.find((row) => row.key === "user")?.set;
   const done = [data.start.plan, data.start.task, named].filter(Boolean).length;
   const lead = !data.start.task ? "task" : !data.start.plan ? "plan" : "name";
-  const row = (ok, name, sub, act) => rowHtml({ id: "", rail: ok ? rail("circle-check", "ok", "Done") : rail("circle-dashed", "quiet", "To do"), name: `<b>${name}</b>`, sub, meta: ok ? '<span class="setup-quiet">Done</span>' : "", act: ok ? "" : act });
+  const row = (ok: boolean | undefined, name: string, sub: string, act: string) => rowHtml({ id: "", rail: ok ? rail("circle-check", "ok", "Done") : rail("circle-dashed", "quiet", "To do"), name: `<b>${name}</b>`, sub, meta: ok ? '<span class="setup-quiet">Done</span>' : "", act: ok ? "" : act });
   return `<section class="setup-start" aria-labelledby="setup-start">
     <header><h2 id="setup-start">Getting started</h2><span class="code-muted">${done} of 3 done · goes away once there is a daily plan and a task</span></header>
     <p class="setup-start-intro">This workspace is new. Each button saves a prompt for your agent as an Up next note, or opens it in ${escapeHtml(agentName())} now. <code>docs/setup.md</code> in the viewer's checkout covers the whole first run.</p>
@@ -300,14 +336,15 @@ function startHtml() {
 // --- Drawing. The page is drawn once; tabs, list and inspector redraw on their own so typing never loses focus.
 
 function tabsHtml() {
-  const count = (tab) => {
+  const data = setup();
+  const count = (tab: Tab) => {
     if (ui.query) { const hits = ITEMS[tab]().filter(matches).length; return `<span class="code-count${hits ? "" : " is-zero"}">${hits}</span>`; }
     if (tab === "integrations") { const bad = data.integrations.filter((row) => row.state === "missing").length; return bad ? `<span class="code-count setup-count-bad" data-tip="${plural(bad, "integration")} not working">${bad}</span>` : `<span class="code-count">${data.integrations.filter((row) => row.state === "ok").length}/${data.integrations.length}</span>`; }
     if (tab === "settings") return `<span class="code-count" data-tip="Set in ${escapeHtml(data.file)}">${data.settings.filter((row) => row.set).length}/${data.settings.length}</span>`;
     if (tab === "prompts") return `<span class="code-count">${data.prompts.length + data.configured.length}</span>`;
     return `<span class="code-count">${data.files.filter((row) => row.exists).length}/${data.files.length}</span>`;
   };
-  const tabs = Object.fromEntries(Object.entries(TABS).map(([id, label]) => [id, label + " " + count(id)]));
+  const tabs = Object.fromEntries(Object.keys(TABS).filter(isTab).map((id) => [id, TABS[id] + " " + count(id)]));
   return segments("Setup section", "data-setup-tab", ui.tab, tabs, "code-tabs");
 }
 
@@ -335,27 +372,30 @@ function drawTabs() {
   const tabs = host.querySelector(".code-tabs");
   if (tabs) updateToolbar(host, () => {
     tabs.outerHTML = tabsHtml();
-    host.querySelector(".code-controls").innerHTML = controlsHtml();
+    const controls = host.querySelector(".code-controls");
+    if (controls) controls.innerHTML = controlsHtml();
   });
   host.querySelector(".setup-recheck")?.classList.toggle("is-spinning", loading);
 }
 
 function drawList() {
-  const focused = (document.activeElement as HTMLElement)?.dataset?.setting;
+  const focused = document.activeElement instanceof HTMLElement ? document.activeElement.dataset.setting : undefined;
   const list = host.querySelector('[data-region="list"]');
+  if (!list) return;
   list.setAttribute("aria-label", TABS[ui.tab]);
   list.innerHTML = listHtml(visible());
   drawTabs();
   drawDetail();
   highlight();
-  if (focused) host.querySelector(`.setup-list [data-setting="${CSS.escape(focused)}"]`)?.focus();
+  if (focused) host.querySelector<HTMLInputElement>(`.setup-list [data-setting="${CSS.escape(focused)}"]`)?.focus();
 }
 
 function drawDetail() {
   const detail = host.querySelector('[data-region="detail"]');
   if (detail) detail.innerHTML = inspectorHtml();
   const dialog = document.querySelector<HTMLDialogElement>("dialog.setup-viewer[open]");
-  if (dialog) dialog.querySelector(".setup-viewer-body").innerHTML = inspectorHtml();
+  const body = dialog?.querySelector(".setup-viewer-body");
+  if (body) body.innerHTML = inspectorHtml();
   highlight();
 }
 
@@ -368,7 +408,7 @@ function highlight() {
   for (const scope of host.querySelectorAll(".setup-list .setup-text")) {
     const walker = document.createTreeWalker(scope, NodeFilter.SHOW_TEXT);
     for (let node = walker.nextNode(); node; node = walker.nextNode()) {
-      const text = node.textContent.toLowerCase();
+      const text = (node.textContent ?? "").toLowerCase();
       for (const word of words) for (let at = text.indexOf(word); at >= 0; at = text.indexOf(word, at + word.length)) {
         const range = new Range();
         range.setStart(node, at);
@@ -388,22 +428,22 @@ function syncUrl() {
   history.replaceState(history.state, "", url);
 }
 
-function select(id, { reveal = false, open = false } = {}) {
+function select(id: string, { reveal = false, open = false } = {}) {
   ui.item = id;
   syncUrl();
-  for (const row of host.querySelectorAll(".setup-list .setup-row")) row.setAttribute("aria-selected", String(row.dataset.setupRow === id));
+  for (const row of host.querySelectorAll<HTMLElement>(".setup-list .setup-row")) row.setAttribute("aria-selected", String(row.dataset.setupRow === id));
   const row = host.querySelector(`.setup-list [data-setup-row="${CSS.escape(id)}"]`);
   if (reveal) row?.scrollIntoView({ block: "nearest", behavior: "instant" });
   drawDetail();
   // Below the inspector breakpoint there is no side panel, so the same inspector opens over the page.
-  if (open && host.querySelector('[data-region="detail"]')?.offsetParent === null) openViewer();
+  if (open && host.querySelector<HTMLElement>('[data-region="detail"]')?.offsetParent === null) openViewer();
 }
 
-function switchTab(tab, id = "") {
+function switchTab(tab: Tab, id = "") {
   ui.tab = tab;
   ui.item = id;
-  if (tab === "settings" && id && ui.only === "set" && !record(tab, id)?.set) ui.only = "all";
-  if (id && !visible().some((item) => item.id === id)) { ui.query = ""; const filter = host.querySelector("[data-setup-filter]"); if (filter) filter.value = ""; }
+  if (tab === "settings" && id && ui.only === "set" && !setup().settings.find((row) => row.key === id)?.set) ui.only = "all";
+  if (id && !visible().some((item) => item.id === id)) { ui.query = ""; const filter = host.querySelector<HTMLInputElement>("[data-setup-filter]"); if (filter) filter.value = ""; }
   if (!record()) ui.item = visible()[0]?.id || "";
   syncUrl();
   drawList();
@@ -415,22 +455,23 @@ function openViewer() {
   if (!dialog) {
     dialog = Object.assign(document.createElement("dialog"), { className: "setup-viewer" });
     dialog.innerHTML = `<header><button type="button" class="code-icon-button" data-setup-close aria-label="Close" data-tip="Close  (Esc)">${glyph("x", "code-icon")}</button></header><div class="setup-viewer-body code-detail"></div>`;
-    dialog.addEventListener("click", (event) => { if (event.target === dialog || event.target instanceof Element && event.target.closest("[data-setup-close]")) dialog.close(); });
+    dialog.addEventListener("click", (event) => { if (event.target === dialog || event.target instanceof Element && event.target.closest("[data-setup-close]")) dialog?.close(); });
     document.body.append(dialog);
   }
-  dialog.querySelector(".setup-viewer-body").innerHTML = inspectorHtml();
+  const body = dialog.querySelector(".setup-viewer-body");
+  if (body) body.innerHTML = inspectorHtml();
   if (!dialog.open) dialog.showModal();
 }
 
-async function promptReset(id) {
+async function promptReset(id: string) {
   try {
-    data.prompts = (await post("/api/setup/prompt", { id, action: "reset" })).prompts;
+    setup().prompts = (await post<{ prompts: Template[] }>("/api/setup/prompt", { id, action: "reset" })).prompts;
     notify(`Reset the ${id} prompt to its default.`);
     drawList();
   } catch (error) { notify(error.message, true); }
 }
 
-async function save(key, value, reset = false) {
+async function save(key: string, value: string | boolean | null, reset = false) {
   try {
     await post("/api/setup/config", { key, value, reset });
     notify(reset ? `Reset ${key} to its default.` : `Saved ${key}.`);
@@ -438,8 +479,10 @@ async function save(key, value, reset = false) {
   } catch (error) { notify(error.message, true); }
 }
 
-function help(button) {
+function help(button: HTMLElement) {
+  const data = setup();
   const kind = button.dataset.setupHelp, id = button.dataset.id;
+  if (!kind || !id) return;
   const label = kind === "start" ? "first task" : kind === "prompt" || kind === "routine" ? data.prompts.find((row) => row.id === id)?.title || id : kind !== "integration" ? id : data.integrations.find((row) => row.id === id)?.label || id;
   openNotePopover(button, {
     heading: kind === "start" ? "Write the first task" : kind === "routine" ? `${label} for today` : kind === "setting" ? `Configure ${label}` : kind === "prompt" ? `Edit the ${label} prompt` : kind === "file" ? `${button.textContent.replace("…", "")} ${label}` : `Set up ${label}`, notify,
@@ -459,12 +502,12 @@ function filterKey(event: KeyboardEvent, filter: HTMLInputElement) {
 function install() {
   if (installed) return;
   installed = true;
-  const inScope = (event) => event.target.closest?.(".setup-page .setup, dialog.setup-viewer");
+  const inScope = (event: Event) => event.target instanceof Element && event.target.closest(".setup-page .setup, dialog.setup-viewer");
   document.addEventListener("click", (event) => {
     if (!(event.target instanceof Element)) return;
     if (!inScope(event)) return;
     const agent = event.target.closest<HTMLElement>("[data-setup-agent]");
-    if (agent) {
+    if (agent?.dataset.setupAgent) {
       if (agent.dataset.setupAgent === agentApp()) return;
       setAgentApp(agent.dataset.setupAgent);
       dispatchEvent(new Event("planboard:agent"));
@@ -473,32 +516,32 @@ function install() {
     const target = event.target.closest<HTMLElement>("[data-setup-help], [data-setup-reset], [data-setup-recheck], [data-setup-prompt-reset], [data-setup-goto], [data-setup-tab], [data-setup-only]");
     if (!target) {
       const row = event.target.closest<HTMLElement>(".setup-list [data-setup-row]");
-      if (row && !event.target.closest("input, label, a")) select(row.dataset.setupRow, { open: true });
+      if (row?.dataset.setupRow && !event.target.closest("input, label, a")) select(row.dataset.setupRow, { open: true });
       return;
     }
     const { dataset } = target;
-    if ("setupTab" in dataset) { if (dataset.setupTab !== ui.tab) switchTab(dataset.setupTab); }
-    else if ("setupOnly" in dataset) { ui.only = dataset.setupOnly; drawList(); }
-    else if ("setupGoto" in dataset) {
+    if (isTab(dataset.setupTab)) { if (dataset.setupTab !== ui.tab) switchTab(dataset.setupTab); }
+    else if (dataset.setupOnly === "set" || dataset.setupOnly === "all") { ui.only = dataset.setupOnly; drawList(); }
+    else if (isTab(dataset.setupGoto) && dataset.id) {
       document.querySelector<HTMLDialogElement>("dialog.setup-viewer[open]")?.close();
       switchTab(dataset.setupGoto, dataset.id);
-      if ("focus" in dataset) host.querySelector(`.setup-list [data-setting="${CSS.escape(dataset.id)}"]`)?.focus();
+      if ("focus" in dataset) host.querySelector<HTMLInputElement>(`.setup-list [data-setting="${CSS.escape(dataset.id)}"]`)?.focus();
     }
-    else if ("setupPromptReset" in dataset) promptReset(dataset.setupPromptReset);
+    else if (dataset.setupPromptReset) promptReset(dataset.setupPromptReset);
     else if ("setupHelp" in dataset) help(target);
-    else if ("setupReset" in dataset) save(dataset.setupReset, null, true);
+    else if (dataset.setupReset) save(dataset.setupReset, null, true);
     else load();
   });
   // Focusing a setting's field selects its row, so its full meaning shows beside the field being edited.
   document.addEventListener("focusin", (event) => {
     if (!(event.target instanceof Element)) return;
     const row = event.target.closest<HTMLElement>(".setup-page .setup-list [data-setup-row]");
-    if (row && event.target.matches("input") && row.dataset.setupRow !== ui.item) select(row.dataset.setupRow);
+    if (row?.dataset.setupRow && event.target.matches("input") && row.dataset.setupRow !== ui.item) select(row.dataset.setupRow);
   });
   document.addEventListener("change", (event) => {
     if (!(event.target instanceof Element)) return;
     const input = event.target.closest<HTMLInputElement>(".setup-page [data-setting], dialog.setup-viewer [data-setting]");
-    if (!input) return;
+    if (!input?.dataset.setting) return;
     save(input.dataset.setting, input.type === "checkbox" ? input.checked : input.value);
   });
   document.addEventListener("input", (event) => {
@@ -506,7 +549,7 @@ function install() {
     if (!event.target.matches?.(".setup-page [data-setup-filter]")) return;
     ui.query = event.target.value;
     // A filter that empties this tab moves to the first tab that still has matches.
-    if (ui.query && !visible().length) { const tab = Object.keys(TABS).find((id) => ITEMS[id]().some(matches)); if (tab) { ui.tab = tab; ui.item = ""; } }
+    if (ui.query && !visible().length) { const tab = Object.keys(TABS).filter(isTab).find((id) => ITEMS[id]().some(matches)); if (tab) { ui.tab = tab; ui.item = ""; } }
     if (!visible().some((item) => item.id === ui.item)) ui.item = visible()[0]?.id || "";
     syncUrl();
     drawList();
@@ -519,8 +562,8 @@ function install() {
     const filter = event.target.closest<HTMLInputElement>("[data-setup-filter]");
     if (filter) return filterKey(event, filter);
     if (document.querySelector("dialog[open]") || event.target.closest?.("input, textarea, select, [contenteditable]")) return;
-    if (key === "f" || key === "/") { event.preventDefault(); host.querySelector("[data-setup-filter]")?.select(); return; }
-    if (!data || !isRowKey(key)) return;
+    if (key === "f" || key === "/") { event.preventDefault(); host.querySelector<HTMLInputElement>("[data-setup-filter]")?.select(); return; }
+    if (!snapshot || !isRowKey(key)) return;
     const ids = visible().map((item) => item.id);
     const next = rowIndex(key, ids.indexOf(ui.item), ids.length);
     if (next < 0) return;

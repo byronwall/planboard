@@ -10,7 +10,7 @@
 // files (git mv when tracked), rewrites relative links, backticked paths and config path values, and lists lines in
 // agent guides, scripts and package.json that still name the old layout. This is the only code that knows that layout.
 import { execFile } from "node:child_process";
-import { existsSync } from "node:fs";
+import { type Dirent, existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, rmdir, writeFile } from "node:fs/promises";
 import { dirname, join, posix, resolve } from "node:path";
 import { promisify } from "node:util";
@@ -25,7 +25,7 @@ const OLD_ROOTS = ["tasks", "daily", "plans", "reference"];
 const SKIP = new Set([".git", "node_modules", ".DS_Store", "__pycache__"]);
 
 async function walk(dir: string): Promise<string[]> {
-  const entries = await readdir(join(ROOT, dir), { withFileTypes: true }).catch(() => []);
+  const entries = await readdir(join(ROOT, dir), { withFileTypes: true }).catch<Dirent[]>(() => []);
   const found = await Promise.all(entries.filter((entry) => !SKIP.has(entry.name)).map((entry) => {
     const path = `${dir}/${entry.name}`;
     return entry.isDirectory() ? walk(path) : Promise.resolve([path]);
@@ -159,7 +159,7 @@ for (const [from, to] of moves) {
 for (const [path, text] of contents) await writeFile(join(ROOT, nowAt(path)), text);
 // Remove the folders the moves emptied: old day folders, -assets folders, plans/.
 async function prune(dir: string) {
-  for (const entry of await readdir(join(ROOT, dir), { withFileTypes: true }).catch(() => [])) if (entry.isDirectory()) await prune(`${dir}/${entry.name}`);
+  for (const entry of await readdir(join(ROOT, dir), { withFileTypes: true }).catch<Dirent[]>(() => [])) if (entry.isDirectory()) await prune(`${dir}/${entry.name}`);
   if (dir.includes("/") || dir === "plans") await rmdir(join(ROOT, dir)).catch(() => {});
 }
 for (const dir of ["tasks", "daily", "plans"]) await prune(dir);

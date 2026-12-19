@@ -7,19 +7,20 @@ export type Part = { key: string; html: string };
 export type DrawnPart = { html: string; nodes: ChildNode[] };
 
 function partsToKeep(chunks: HTMLElement, old: Map<string, DrawnPart>, parts: Part[]) {
-  const range = selecting() && getSelection().rangeCount ? getSelection().getRangeAt(0) : null;
-  const attached = (part: DrawnPart) => part?.nodes.length && part.nodes.every((node) => node.parentNode === chunks);
+  const selection = selecting() ? getSelection() : null;
+  const range = selection?.rangeCount ? selection.getRangeAt(0) : null;
+  const attached = (part: DrawnPart) => part.nodes.length && part.nodes.every((node) => node.parentNode === chunks);
   // Parts kept in place must stay in their old order; one that moved is redrawn.
   const keep = new Map<string, DrawnPart & { held: boolean }>();
   let last = -1;
   const order = new Map([...old.keys()].map((key, index) => [key, index]));
   for (const part of parts) {
     const prev = old.get(part.key);
-    if (!attached(prev)) continue;
+    if (!prev || !attached(prev)) continue;
     const held = prev.html !== part.html && !!range && prev.nodes.some((node) => range.intersectsNode(node));
     if (prev.html !== part.html && !held) continue;
     const index = order.get(part.key);
-    if (index < last) continue;
+    if (index === undefined || index < last) continue;
     last = index;
     keep.set(part.key, { ...prev, held });
   }
@@ -37,8 +38,8 @@ export function reconcileParts(chunks: HTMLElement, old: Map<string, DrawnPart>,
   const keep = partsToKeep(chunks, old, parts);
   // Focus in a part that is redrawn moves to the same control in its new copy.
   const focused = document.activeElement;
-  const [focusKey] = [...old].find(([key, part]) => !keep.has(key) && part.nodes.some((node) => node.contains(focused))) || [];
-  const focusIndex = focusKey ? focusables(old.get(focusKey).nodes).indexOf(focused) : -1;
+  const [focusKey, original] = [...old].find(([key, part]) => !keep.has(key) && part.nodes.some((node) => node.contains(focused))) || [];
+  const focusIndex = focusKey && original && focused ? focusables(original.nodes).indexOf(focused) : -1;
   const kept = new Set([...keep.values()].flatMap((part) => part.nodes));
   for (const node of [...chunks.childNodes]) if (!kept.has(node) && node !== dock) node.remove();
   const next = new Map<string, DrawnPart>();
@@ -54,7 +55,7 @@ export function reconcileParts(chunks: HTMLElement, old: Map<string, DrawnPart>,
         else badge?.removeAttribute("data-tip");
       }
       next.set(part.key, { html: prev.html, nodes: prev.nodes });
-      anchor = prev.nodes.at(-1).nextSibling;
+      anchor = prev.nodes.at(-1)?.nextSibling ?? null;
       continue;
     }
     const template = document.createElement("template");
@@ -63,7 +64,7 @@ export function reconcileParts(chunks: HTMLElement, old: Map<string, DrawnPart>,
     chunks.insertBefore(template.content, anchor);
     next.set(part.key, { html: part.html, nodes });
   }
-  const focus = focusIndex >= 0 ? focusables(next.get(focusKey)?.nodes || [])[focusIndex] : null;
+  const focus = focusKey && focusIndex >= 0 ? focusables(next.get(focusKey)?.nodes || [])[focusIndex] : null;
   return { next, focus, held: [...keep.values()].some(part => part.held) };
 }
 
@@ -71,7 +72,7 @@ function attachTaskNote(link: HTMLAnchorElement) {
   const note = document.createElement("span");
   note.className = "task-reference-note";
   while (link.nextSibling && !(link.nextSibling instanceof Element && link.nextSibling.matches("ul, ol"))) note.append(link.nextSibling);
-  if (note.firstChild?.nodeType === Node.TEXT_NODE) note.firstChild.textContent = note.firstChild.textContent.replace(/^[\s\u2060]*[—–-]\s*/, "");
+  if (note.firstChild instanceof Text) note.firstChild.textContent = note.firstChild.textContent.replace(/^[\s\u2060]*[—–-]\s*/, "");
   if (note.textContent.trim()) link.after(note);
 }
 
@@ -80,7 +81,7 @@ export function enhanceTaskReferences(chunks: HTMLElement, documents: Awaited<Re
     const doc = documents.find((candidate) => candidate.path === link.dataset.documentPath);
     if (!doc?.task) continue;
     const before = link.previousSibling;
-    const leadsItem = link.parentElement.matches("li, header") && (!before || (before.nodeType === Node.TEXT_NODE && !before.textContent.trim()));
+    const leadsItem = link.parentElement?.matches("li, header") && (!before || (before.nodeType === Node.TEXT_NODE && !before.textContent?.trim()));
     const taskNumber = doc.task.id.replace(/^TASK-/i, "");
     // A section a live refresh kept was enhanced before: only a changed task status or title is written again.
     const enhanced = link.classList.contains("task-reference");
@@ -92,7 +93,7 @@ export function enhanceTaskReferences(chunks: HTMLElement, documents: Awaited<Re
     const inner = `${SERVICE_ICONS.task}&#8288;<span class="task-reference-id">${escapeHtml(leads ? taskNumber : doc.task.id)}</span>${leads ? `<span class="task-reference-description">${escapeHtml(doc.task.title)}</span>` : ""}`;
     if (link.enhancedHtml !== inner) link.innerHTML = link.enhancedHtml = inner;
     // Chats live on the task page; in lists, the trailing "— note" becomes a quiet second line.
-    if (!enhanced && leadsItem && link.parentElement.matches("li") && !link.nextElementSibling?.matches(".task-reference-note")) {
+    if (!enhanced && leadsItem && link.parentElement?.matches("li") && !link.nextElementSibling?.matches(".task-reference-note")) {
       attachTaskNote(link);
     }
   }

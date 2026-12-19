@@ -1,5 +1,5 @@
 import { rowIndex } from "./row-navigation.ts";
-import type { slackIndex } from "../server.ts";
+import type { DocumentSummary, slackIndex } from "../server.ts";
 import { filterField, listToolbar, segments, toolbarKey, updateToolbar } from "./toolbar.ts";
 import { escapeHtml, renderMarkdown, SERVICE_ICONS } from "./markdown.ts";
 import { avatar, icon, iconButton, when } from "./list-ui.ts";
@@ -37,7 +37,7 @@ export const opener = (entry: SlackEntry) => entry.summary ? emojify(entry.summa
 const starred = (entry: SlackEntry) => helpers.isFavorite(`?slack=${encodeURIComponent(permalink(entry))}`);
 // Favorited threads, and threads with a favorited message (whose permalink carries `thread_ts`).
 function favoriteKeys() {
-  const keys = new Set();
+  const keys = new Set<string>();
   for (const href of helpers.favorites()) {
     try {
       const slack = new URL(new URL(href, location.href).searchParams.get("slack") || "");
@@ -50,13 +50,13 @@ function favoriteKeys() {
 // Replies since this browser last opened the thread; threads never opened aren't marked.
 export const fresh = (entry: SlackEntry) => { const read = slackLastRead(entry.key); return !!(read && entry.summary && entry.summary.last > read); };
 export const channelLabel = (entry: SlackEntry) => entry.channelName || (entry.channel.startsWith("D") ? "Direct message" : entry.channel);
-export const docsFor = (entry: SlackEntry) => entry.docs.map((path) => planning.documents().find((doc) => doc.path === path)).filter(Boolean)
+export const docsFor = (entry: SlackEntry) => entry.docs.map((path) => planning.documents().find((doc) => doc.path === path)).filter(doc => doc !== undefined)
   .sort((a, b) => Number(!!b.task) - Number(!!a.task) || (b.date || b.task?.updated || "").localeCompare(a.date || a.task?.updated || ""));
-const docChip = (doc) => `<a class="slack-doc-chip" href="?${new URLSearchParams({ path: doc.path })}" data-planning-path="${escapeHtml(doc.path)}" data-tip="${escapeHtml(`${doc.task?.title || doc.title} · ${doc.path}`)}">${doc.task ? SERVICE_ICONS.task : icon("doc")}<code>${escapeHtml(doc.task?.id || doc.date || doc.kind)}</code></a>`;
+const docChip = (doc: DocumentSummary) => `<a class="slack-doc-chip" href="?${new URLSearchParams({ path: doc.path })}" data-planning-path="${escapeHtml(doc.path)}" data-tip="${escapeHtml(`${doc.task?.title || doc.title} · ${doc.path}`)}">${doc.task ? SERVICE_ICONS.task : icon("doc")}<code>${escapeHtml(doc.task?.id || doc.date || doc.kind)}</code></a>`;
 
-function visible() {
+function visible(data: SlackIndex) {
   const terms = ui.filter.trim().toLowerCase().split(/\s+/).filter(Boolean);
-  return ui.data.threads.filter((entry) => {
+  return data.threads.filter((entry) => {
     if (!terms.length) return true;
     const text = [channelLabel(entry), entry.summary?.author, opener(entry), ...(entry.summary?.people || []), ...docsFor(entry).map((doc) => `${doc.task?.id || ""} ${doc.task?.title || doc.title}`)].join(" ").toLowerCase();
     return terms.every((term) => text.includes(term));
@@ -68,7 +68,7 @@ function row(entry: SlackEntry, inChannel: boolean) {
   const on = starred(entry);
   const summary = entry.summary;
   const docs = docsFor(entry);
-  const facts = [inChannel ? "" : `<span class="slack-row-channel">${escapeHtml(channelLabel(entry))}</span>`, fresh(entry) ? '<b class="slack-row-new">New replies</b>' : "", summary ? `${summary.replies ? `${summary.replies} ${summary.replies === 1 ? "reply" : "replies"}` : "no replies"}` : "not synced yet", summary?.people.length > 1 ? `${summary.people.length} people` : ""].filter(Boolean).join(" · ");
+  const facts = [inChannel ? "" : `<span class="slack-row-channel">${escapeHtml(channelLabel(entry))}</span>`, fresh(entry) ? '<b class="slack-row-new">New replies</b>' : "", summary ? `${summary.replies ? `${summary.replies} ${summary.replies === 1 ? "reply" : "replies"}` : "no replies"}` : "not synced yet", summary && summary.people.length > 1 ? `${summary.people.length} people` : ""].filter(Boolean).join(" · ");
   const title = summary ? `<b>${escapeHtml(summary.author)}</b> ${escapeHtml(opener(entry))}` : `<span class="code-muted">Thread from ${new Date(Number(entry.thread) * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" })}</span>`;
   return `<tr class="code-row slack-row${summary ? "" : " is-unsynced"}${fresh(entry) ? " is-new" : ""}" data-slack-row="${escapeHtml(entry.key)}" data-href="${escapeHtml(href)}" aria-selected="${ui.sel === entry.key}">
     <td class="slack-col-star"><button type="button" class="code-icon-button slack-star${on ? " is-on" : ""}" data-slack-star aria-pressed="${on}" data-tip="${on ? "Remove from favorites" : "Add to favorites"} (S)">${glyph("star")}</button></td>
@@ -76,8 +76,8 @@ function row(entry: SlackEntry, inChannel: boolean) {
     <td class="code-col-when">${when(lastActive(entry))}</td></tr>`;
 }
 
-function listBody() {
-  const threads = visible();
+function listBody(data: SlackIndex) {
+  const threads = visible(data);
   if (!threads.length) return `<div class="code-empty"><p>${ui.filter ? `No threads match “${escapeHtml(ui.filter)}”.` : "No Slack threads are linked from the planning documents yet."}</p>${ui.filter ? '<button type="button" class="code-bar-button" data-slack-clear>Clear filter <kbd>Esc</kbd></button>' : ""}</div>`;
   const section = (label: string, rows: SlackEntry[], inChannel: boolean, extra = "") => `<tbody${extra}><tr class="code-group-row"><th colspan="3">${label} <span>${rows.length}</span></th></tr>${rows.map((entry) => row(entry, inChannel)).join("")}</tbody>`;
   // Favorites lead in both groupings and aren't repeated below.
@@ -103,9 +103,9 @@ export function slackChatItem() {
   const text = opener(entry);
   const said = entry.summary ? `${entry.summary.author}: ${text.length > 90 ? `${text.slice(0, 90)}…` : text}` : `thread from ${new Date(Number(entry.thread) * 1000).toLocaleDateString(undefined, { month: "short", day: "numeric" })}`;
   const task = docsFor(entry).find((doc) => doc.task);
-  return slackItem(permalink(entry), `${channelLabel(entry)}: ${said}`, task?.task.id || "", task?.path || "");
+  return slackItem(permalink(entry), `${channelLabel(entry)}: ${said}`, task?.task?.id || "", task?.path || "");
 }
-const detail = () => threadDetail(ui.data.threads.find((candidate) => candidate.key === ui.sel));
+const detail = () => threadDetail(ui.data?.threads.find((candidate) => candidate.key === ui.sel));
 // The inspector for one thread, shared with the Activity page: its opening message, replies, and citing documents.
 export function threadDetail(entry: SlackEntry | undefined) {
   if (!entry) return `<p class="code-detail-empty">Select a thread to see how it starts and where it is cited.<br><br><kbd>J</kbd><kbd>K</kbd> move · <kbd>Enter</kbd> open · <kbd>S</kbd> star · <kbd>F</kbd> filter · <kbd>G</kbd> group · <kbd>R</kbd> sync</p>`;
@@ -115,58 +115,73 @@ export function threadDetail(entry: SlackEntry | undefined) {
   return `<div class="code-detail-head">${SERVICE_ICONS.slack}<h3>${escapeHtml(channelLabel(entry))}</h3><span class="code-spacer"></span><button type="button" class="code-bar-button is-primary" data-slack-open-row>Open thread <kbd>Enter</kbd></button></div>${body}${docs.length ? `<section><h4 class="slack-detail-head">Linked from <span>${docs.length}</span></h4><ul class="issue-code-list">${docs.map((doc) => `<li><a class="issue-link-row" href="?${new URLSearchParams({ path: doc.path })}" data-planning-path="${escapeHtml(doc.path)}">${doc.task ? SERVICE_ICONS.task : icon("doc")}<code>${escapeHtml(doc.task?.id || doc.date || doc.kind)}</code><span>${escapeHtml(doc.task?.title || doc.title)}</span></a></li>`).join("")}</ul></section>` : ""}`;
 }
 
-function toolbar() {
-  const total = ui.data.threads.length;
-  const unread = ui.data.threads.filter((entry) => !entry.summary).length;
-  const sync = ui.data.syncing;
+function toolbar(data: SlackIndex) {
+  const total = data.threads.length;
+  const unread = data.threads.filter((entry) => !entry.summary).length;
+  const sync = data.syncing;
   const status = sync ? `Syncing ${sync.done} of ${sync.total}…` : unread ? `${unread} not synced` : "All synced";
   const group = segments("Group threads", "data-slack-group", ui.group, { recent: "By activity", channel: "By channel" });
   return listToolbar(`${filterField("data-slack-filter", "Filter Slack threads", ui.filter)}${group}<span class="code-spacer"></span><span class="code-muted slack-sync-status">${total} threads · ${status}</span>${iconButton("refresh", sync ? "Syncing…" : unread ? `Sync the ${unread} unread threads (R)` : "Sync every thread again (R)", `data-slack-sync class="code-icon-button${sync ? " is-spinning" : ""}"`)}`);
 }
 
-function patch(region, html) {
-  const node = host.querySelector(`[data-region="${region}"]`);
-  if (node.innerHTML === html) return null;
+function patch(region: string, html: string) {
+  const node = host?.querySelector(`[data-region="${region}"]`);
+  if (!node || node.innerHTML === html) return null;
   node.innerHTML = html;
   return node;
 }
 
 function render({ animate = false } = {}) {
-  if (!host?.isConnected || !host.querySelector(".slack-surface, .slack-loading")) return;
+  const { data } = ui;
+  if (!data || !host?.isConnected || !host.querySelector(".slack-surface, .slack-loading")) return;
   if (!host.querySelector(".slack-surface")) {
     host.innerHTML = `<section class="slack-surface" aria-label="Slack threads"><div data-region="toolbar"></div><div class="code-split"><div class="code-list" data-region="list"></div><aside class="code-detail" data-region="detail" aria-live="polite"></aside></div></section>`;
     animate = true;
-    new ResizeObserver(([entry]) => host.style.setProperty("--code-bar-h", `${Math.ceil(entry.borderBoxSize[0].blockSize)}px`)).observe(host.querySelector('[data-region="toolbar"]'));
+    const page = host;
+    const bar = page.querySelector('[data-region="toolbar"]');
+    if (bar) new ResizeObserver(([entry]) => page.style.setProperty("--code-bar-h", `${Math.ceil(entry.borderBoxSize[0].blockSize)}px`)).observe(bar);
   }
   hideTip();
-  updateToolbar(host, () => patch("toolbar", toolbar()));
-  const list = patch("list", listBody());
+  updateToolbar(host, () => patch("toolbar", toolbar(data)));
+  const list = patch("list", listBody(data));
   // The inspector is never blank on a wide screen: the newest thread is selected until you pick one.
   if (wide() && !host.querySelector(`[data-slack-row="${CSS.escape(ui.sel)}"]`)) { ui.sel = host.querySelector<HTMLTableRowElement>("[data-slack-row]")?.dataset.slackRow || ""; for (const node of host.querySelectorAll<HTMLTableRowElement>("[data-slack-row]")) node.setAttribute("aria-selected", String(node.dataset.slackRow === ui.sel)); }
   if (list && animate) fadeIn(list);
   patch("detail", detail());
   // Titles for Favorites and Recently viewed, which only know the permalink.
-  for (const entry of ui.data.threads) if (entry.summary) rememberSlackTitle(permalink(entry), `${channelLabel(entry)} · ${opener(entry).slice(0, 60)}`);
+  for (const entry of data.threads) if (entry.summary) rememberSlackTitle(permalink(entry), `${channelLabel(entry)} · ${opener(entry).slice(0, 60)}`);
 }
 
 async function load() {
   const response = await fetch("/api/slack");
   if (!response.ok) throw new Error((await response.json().catch(() => ({}))).error || "Could not list Slack threads.");
-  ui.data = await response.json();
+  const data: SlackIndex = await response.json();
+  if (!Array.isArray(data?.threads)) throw new Error("Missing Slack thread list.");
+  ui.data = data;
   clearTimeout(ui.poll);
-  if (ui.data.syncing && host?.isConnected) ui.poll = window.setTimeout(() => load().then(() => render()).catch(() => {}), 2000);
+  if (data.syncing && host?.isConnected) ui.poll = window.setTimeout(() => load().then(() => render()).catch(() => {}), 2000);
 }
 
-function select(key, scroll = false) {
+function select(key: string | undefined, scroll = false) {
+  if (!host || key === undefined) return;
   ui.sel = key;
   for (const node of host.querySelectorAll<HTMLTableRowElement>("[data-slack-row]")) node.setAttribute("aria-selected", String(node.dataset.slackRow === key));
   if (scroll) host.querySelector(`[data-slack-row="${CSS.escape(key)}"]`)?.scrollIntoView({ block: "nearest" });
   patch("detail", detail());
   syncUrl();
 }
-const rows = () => [...host.querySelectorAll<HTMLTableRowElement>("[data-slack-row]")];
+const rows = () => [...host?.querySelectorAll<HTMLTableRowElement>("[data-slack-row]") ?? []];
 // The overlay walks the rows on screen with J/K and keeps this page's selection in step.
-const open = (node: HTMLTableRowElement) => node && openSlackThread(node.dataset.href, "", { list: rows().map((row) => row.dataset.href), onStep: (href) => { const next = rows().find((row) => row.dataset.href === href); if (next) select(next.dataset.slackRow, true); } });
+function open(node: HTMLTableRowElement | null) {
+  if (!node?.dataset.href) return;
+  openSlackThread(node.dataset.href, "", {
+    list: rows().map(row => row.dataset.href).filter(href => href !== undefined),
+    onStep(href) {
+      const next = rows().find(row => row.dataset.href === href);
+      if (next) select(next.dataset.slackRow, true);
+    },
+  });
+}
 const wide = () => matchMedia("(min-width: 1600px)").matches;
 function syncUrl() {
   const url = new URL(location.href);
@@ -175,13 +190,15 @@ function syncUrl() {
 }
 
 async function syncThreads() {
+  if (!ui.data) return;
   const response = await fetch("/api/slack/sync", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ all: !ui.data.threads.some((entry) => !entry.summary) }) });
   if (!response.ok) return helpers.showNotice((await response.json().catch(() => ({}))).error || "Could not start the sync.", true);
   await load();
   render();
 }
 
-function star(node: HTMLTableRowElement) {
+function star(node: HTMLTableRowElement | null) {
+  if (!node?.dataset.href) return;
   helpers.toggleFavorite(`?slack=${encodeURIComponent(node.dataset.href)}`);
   render();
 }
@@ -198,7 +215,7 @@ function threadListKey(event: KeyboardEvent, key: string) {
   if (next >= 0) select(list[next].dataset.slackRow, true);
   else if ((key === "enter" || key === "o") && at >= 0) open(list[at]);
   else if (key === "s" && at >= 0) star(list[at]);
-  else if (key === "f" || key === "/") host.querySelector<HTMLInputElement>("[data-slack-filter]")?.focus();
+  else if (key === "f" || key === "/") host?.querySelector<HTMLInputElement>("[data-slack-filter]")?.focus();
   else if (key === "g") { ui.group = ui.group === "channel" ? "recent" : "channel"; syncUrl(); render({ animate: true }); }
   else if (key === "r") syncThreads();
   else if (key === "escape" && ui.filter) { ui.filter = ""; render(); }
@@ -226,13 +243,14 @@ export function renderSlackPage(container: HTMLElement, nextHelpers: Helpers) {
     container.addEventListener("click", (event) => {
       if (!(event.target instanceof Element) || !container.querySelector(".slack-surface")) return;
       const doc = event.target.closest<HTMLAnchorElement>("a[data-planning-path]");
-      if (doc && !event.metaKey && !event.ctrlKey) { event.preventDefault(); return planning.peek(doc.dataset.planningPath); }
+      if (doc?.dataset.planningPath && !event.metaKey && !event.ctrlKey) { event.preventDefault(); return planning.peek(doc.dataset.planningPath); }
       const node = event.target.closest<HTMLTableRowElement>("[data-slack-row]");
       if (event.target.closest("[data-slack-star]")) return star(node);
-      if (event.target.closest("[data-slack-group]")) { ui.group = event.target.closest<HTMLButtonElement>("[data-slack-group]").dataset.slackGroup; syncUrl(); return render({ animate: true }); }
+      const group = event.target.closest<HTMLButtonElement>("[data-slack-group]")?.dataset.slackGroup;
+      if (group) { ui.group = group; syncUrl(); return render({ animate: true }); }
       if (event.target.closest("[data-slack-sync]")) return syncThreads();
       if (event.target.closest("[data-slack-clear]")) { ui.filter = ""; return render(); }
-      if (event.target.closest("[data-slack-open-row]")) return open(host.querySelector<HTMLTableRowElement>(`[data-slack-row="${CSS.escape(ui.sel)}"]`));
+      if (event.target.closest("[data-slack-open-row]")) return open(container.querySelector<HTMLTableRowElement>(`[data-slack-row="${CSS.escape(ui.sel)}"]`));
       if (node && !event.target.closest("a, button")) { select(node.dataset.slackRow); if (!wide()) open(node); }
     });
     container.addEventListener("dblclick", (event) => {

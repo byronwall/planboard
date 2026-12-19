@@ -53,7 +53,7 @@ function workMentions(doc: Doc, id: string, own: string[]) {
       const sentences = text.split(/(?<=[.;!?])\s+(?=[A-Z(`])/).filter((sentence) => token.test(sentence));
       let group = mentions.find((m) => m.source === source && m.chunkId === chunk.id);
       if (!group) {
-        group = { source, chunkId: chunk.id, date: entry?.[1] || mentions.at(-1)?.date || "", lines: [] };
+        group = { source, chunkId: chunk.id, date: (entry && entry[1]) || mentions.at(-1)?.date || "", lines: [] };
         mentions.push(group);
       }
       group.lines.push(...sentences);
@@ -62,7 +62,7 @@ function workMentions(doc: Doc, id: string, own: string[]) {
   return mentions.filter((m) => m.lines.length);
 }
 
-const markId = (html, id) => html.replace(new RegExp(`(?<![\\w.])(${id.replace(/\./g, "\\.")})(?![\\w]|\\.\\w)(?![^<]*>)`, "g"), "<mark>$1</mark>");
+const markId = (html: string, id: string) => html.replace(new RegExp(`(?<![\\w.])(${id.replace(/\./g, "\\.")})(?![\\w]|\\.\\w)(?![^<]*>)`, "g"), "<mark>$1</mark>");
 
 export function workItemTree(doc: Doc, node: WorkNode) {
   const nodes = doc.work.nodes;
@@ -92,7 +92,11 @@ export function workRail(tree: Tree, railMove: string, stepFor: (id: string) => 
     return depth;
   };
   // You and Agent list only the steps that wait on that mover, flat; All is the whole breakdown as a tree.
-  const railNodes = railMove === "all" ? nodes : nodes.filter(n => MOVE_FILTERS[railMove].includes(stepFor(n.id)?.move));
+  const railNodes = railMove === "all" ? nodes : nodes.filter(n => {
+    const moves = Object.entries(MOVE_FILTERS).find(([key]) => key === railMove)?.[1];
+    const step = stepFor(n.id);
+    return step && moves?.includes(step.move);
+  });
   const rail = railNodes.length ? railNodes.map(n => `<li><button type="button" class="work-item-rail-row${n === node ? " is-current" : ""}${isSettled(n.status) ? " is-settled" : ""}${railMove === "all" && parents.has(n.id) ? " is-parent" : ""}" style="--depth:${railMove === "all" ? depthOf(n) : 0}" data-work-item="${escapeHtml(n.id)}"${n === node ? ' aria-current="true"' : ' tabindex="-1"'}><code>${escapeHtml(n.id)}</code>${workStatusIcon(n, nodes)}<span>${escapeHtml(n.title)}</span>${noteCount(n)}</button></li>`).join("")
     : `<li class="work-item-empty">No steps wait on ${railMove === "you" ? "you" : "an agent"}.</li>`;
   const task = tree.doc.task;
@@ -119,11 +123,11 @@ function workFacts(tree: Tree, step: Step | undefined, aside: string) {
   const { nodes, node, byId, noteCount } = tree;
   const id = node.id;
   // Every related item (waits on, unblocks, contains) is the same full-title row, so the facts read as one list.
-  const ref = (n) => `<button type="button" class="work-item-ref" data-work-item="${escapeHtml(n.id)}"><code>${escapeHtml(n.id)}</code>${workStatusIcon(n, nodes)}<span>${escapeHtml(n.title)}</span>${noteCount(n)}</button>`;
-  const waitsOn = node.deps.map(dep => byId.get(dep)).filter(Boolean), unblocks = nodes.filter(n => n.deps.includes(id));
+  const ref = (n: WorkNode) => `<button type="button" class="work-item-ref" data-work-item="${escapeHtml(n.id)}"><code>${escapeHtml(n.id)}</code>${workStatusIcon(n, nodes)}<span>${escapeHtml(n.title)}</span>${noteCount(n)}</button>`;
+  const waitsOn = node.deps.map(dep => byId.get(dep)).filter(n => n !== undefined), unblocks = nodes.filter(n => n.deps.includes(id));
   const contained = nodes.filter(n => n.parent === id);
   // The facts: who moves next and why, then the items around this one. One label column, one row style, no rules between.
-  const fact = (label, html) => `<dt>${label}</dt><dd>${html}</dd>`;
+  const fact = (label: string, html: string) => `<dt>${label}</dt><dd>${html}</dd>`;
   return [
     step ? fact("Next move", nextMove(step, aside)) : "",
     waitsOn.length ? fact("Waits on", waitsOn.map(ref).join("")) : "",
@@ -162,7 +166,7 @@ export function workItemDetails(tree: Tree, step: Step | undefined, own: string,
   const { bodyTitle, body, aside } = moveBody(step);
   const facts = workFacts(tree, step, aside);
   // Each section has the same heading and the same hairline above it, so the pane reads top to bottom as one rhythm.
-  const section = (title, count, body, className = "") => `<section class="work-item-section${className}"><h3>${title}${count === "" ? "" : ` <span>${count}</span>`}</h3>${body}</section>`;
+  const section = (title: string, count: number | "", body: string, className = "") => `<section class="work-item-section${className}"><h3>${title}${count === "" ? "" : ` <span>${count}</span>`}</h3>${body}</section>`;
   const mentionCount = mentions.reduce((sum, m) => sum + m.lines.length, 0);
   const mentionHtml = mentions.map(m => `<li><header><button type="button" class="work-item-mention-source" data-work-jump="${escapeHtml(m.chunkId)}">${escapeHtml(m.source)}</button>${m.date ? `<time datetime="${m.date}">${escapeHtml(formatDate(m.date))}</time>` : ""}</header>${m.lines.map(line => `<p>${markId(inlineMarkdown(line, path), id)}</p>`).join("")}</li>`).join("");
   return `<div class="work-item-main" tabindex="-1">

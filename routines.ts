@@ -24,6 +24,11 @@ type Item = Action & { key: string; digest: string; path: string; anchor: string
 type Edit = { prompt: string; before: string; after: string; rationale: string; created: string; applied?: string; firstRun?: string; stale?: boolean };
 type Run = { run: string; path: string; title: string; published: string; revision: string; expected: string[]; items: Item[]; error?: string; history?: boolean };
 
+export type Routine = {
+  id: string; title: string; path: string; trigger?: string; start?: string; end?: string; prompt?: string; expected?: string;
+  runs: Run[]; errors: string[]; edits: (Item & { edit: Edit })[];
+};
+
 export function routineErrors(path: string, text: string) {
   const f = outboundFields(text);
   if (!path.startsWith("reference/") || !f.routine) return [];
@@ -102,7 +107,7 @@ async function receipt(root: string, id: string, key: string, digest: string): P
   return { ...c, task, note, status: fields.note === "done" ? "Picked up" : "Awaiting pickup" };
 }
 
-async function names(root: string, id: string) {
+async function names(root: string, id: string): Promise<string[]> {
   const dir = await localPath(root, routineRecords(id), false, true);
   return readdir(dir).catch(e => { if (e.code === "ENOENT") return []; throw e; });
 }
@@ -125,7 +130,7 @@ function parsePublished(id: string, manifest: any, contents?: string): Run {
   return result;
 }
 
-export async function routineCatalog(root: string, files: File[]) {
+export async function routineCatalog(root: string, files: File[]): Promise<Routine[]> {
   const sources = new Map(files.map(f => [f.path, f.contents]));
   const records = files.filter(f => f.path.startsWith("reference/") && f.path.endsWith("/README.md") && /^routine: /m.test(f.contents));
   // A lost index must not silently retire already published work.
@@ -145,7 +150,7 @@ export async function routineCatalog(root: string, files: File[]) {
     if (!routineId(id) || id === "notes" || file.path !== routineIndex(id)) return;
     const title = file.contents.match(/^# (.+)$/m)?.[1] || id;
     const runs: Run[] = [], errors = routineErrors(file.path, file.contents);
-    const edits: Item[] = [];
+    const edits: Routine["edits"] = [];
     try {
       const entries = await names(root, id);
       for (const name of entries.filter(n => /^run-.*\.json$/.test(n))) {
@@ -189,11 +194,12 @@ export async function routineCatalog(root: string, files: File[]) {
           const edit: Edit = await readRecord(root, routineRecords(id) + "/" + name);
           const digest = sha(encode(edit));
           if (name !== "edit-" + digest + ".json") throw new Error("Instruction proposal changed.");
-          const item: Item = { id: digest, key: id + ":edit:" + digest, title: "Review changes to " + title, routine: id, published: edit.created,
+          const item: Item & { edit: Edit } = { id: digest, key: id + ":edit:" + digest, title: "Review changes to " + title, routine: id, published: edit.created,
             path: file.path, anchor: "", digest, run: "edit", revision: sha(edit.before), feedback: [], edit, evidence: edit.rationale };
           edit.stale = fields.prompt !== edit.prompt || await readLocal(root, definition(edit.prompt)) !== edit.before;
-          edit.applied = (await readLocal(root, base(id,item.key) + ".applied")) || undefined;
-          if (edit.applied) edit.firstRun = [...runs].reverse().find(r => !r.error && !r.history && r.revision === sha(edit.after) && Date.parse(r.published) >= Date.parse(edit.applied!))?.path;
+          const applied = await readLocal(root, base(id,item.key) + ".applied");
+          edit.applied = applied || undefined;
+          if (applied) edit.firstRun = [...runs].reverse().find(r => !r.error && !r.history && r.revision === sha(edit.after) && Date.parse(r.published) >= Date.parse(applied))?.path;
           edits.push(item);
         } catch (e) { errors.push(name + " · " + e.message); }
       }
@@ -217,10 +223,10 @@ export async function routineCatalog(root: string, files: File[]) {
     } catch (e) { errors.push(e.message); }
     return { id, title, path: file.path, trigger: fields.trigger, start: fields.start, end: fields.end, prompt: fields.prompt,
       expected: fields.expected, runs, errors, edits };
-  }))).filter(Boolean);
+  }))).filter(routine => routine !== undefined);
 }
 
-export async function decideRoutine(root: string, catalog: Awaited<ReturnType<typeof routineCatalog>>,
+export async function decideRoutine(root: string, catalog: Routine[],
   body: {key: string; digest: string; action: string; text?: string}, checkpoint = (_stage: string) => {}) {
   const { key, digest, action } = body;
   const routine = catalog.find(r => r.id === key.split(":")[0]);
@@ -239,12 +245,12 @@ export async function decideRoutine(root: string, catalog: Awaited<ReturnType<ty
   const previous = await receipt(root, id, key, digest);
   if (previous && !previous.retry) return previous;
   // Only a receipt written before queueing stopped taking a task names one; its retry still lands in that task while it is open.
-  async function checkTarget(target: string) {
+  const checkTarget = async (target: string) => {
     if (!target) return;
     if (item.edit || !taskId(target)) throw new Error("This recommendation's task is not open.");
     const info = outboundFields(await readLocal(root, taskFile(target)) || "");
     if (info.id !== target || !["open","active","waiting"].includes(info.status)) throw new Error("This recommendation's task is not open.");
-  }
+  };
   if (!previous) {
     if (action === "queue" && item.edit && (fields.prompt !== item.edit.prompt || await readLocal(root, definition(item.edit.prompt)) !== item.edit.before)) throw new Error("The instruction changed. Request a new proposal.");
     // A queued recommendation is an Up next note in no task, like any other request: whoever picks it up files it.

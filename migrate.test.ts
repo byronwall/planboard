@@ -4,12 +4,12 @@ import { cp, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promi
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { promisify } from "node:util";
-import test from "node:test";
+import test, { type TestContext } from "node:test";
 
 const exec = promisify(execFile);
 
 // A git workspace in the older layout: the demo as it was before the layout change, rebuilt from its pieces.
-async function oldWorkspace(t) {
+async function oldWorkspace(t: TestContext) {
   const root = await mkdtemp(join(tmpdir(), "planning-migrate-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const env = Object.fromEntries(Object.entries({ ...process.env, PLANNING_ROOT: root }).filter(([name]) => !name.startsWith("GIT_")));
@@ -29,12 +29,12 @@ async function oldWorkspace(t) {
     await mkdir(join(root, path, ".."), { recursive: true });
     await writeFile(join(root, path), text);
   }
-  const git = (...args) => exec("git", args, { cwd: root, env });
+  const git = (...args: string[]) => exec("git", args, { cwd: root, env });
   await git("init", "-q");
   await git("add", "-A");
   await git("-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "old layout");
-  const migrate = (...args) => exec(process.execPath, ["--experimental-strip-types", "--no-warnings", "cli.ts", "migrate", ...args], { env });
-  return { root, migrate, read: (path) => readFile(join(root, path), "utf8") };
+  const migrate = (...args: string[]) => exec(process.execPath, ["--experimental-strip-types", "--no-warnings", "cli.ts", "migrate", ...args], { env });
+  return { root, migrate, read: (path: string) => readFile(join(root, path), "utf8") };
 }
 
 test("migrate moves an old-layout workspace and keeps every link working", async t => {
@@ -75,7 +75,7 @@ test("migrate lists what to fix first and changes nothing until it is fixed", as
 
 test("migrate carries absolute paths, tracked symlinks and stragglers, and points at scripts and skills to update", async t => {
   const { root, migrate, read } = await oldWorkspace(t);
-  const git = (...args) => exec("git", args, { cwd: root, env: Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))) });
+  const git = (...args: string[]) => exec("git", args, { cwd: root, env: Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_"))) });
   const { symlink } = await import("node:fs/promises");
   await writeFile(join(root, "tasks/TASK-0101-assets/run.md"), `# Run\n\nRan \`node ${root}/tasks/TASK-0101-assets/runbook.md\`. See ${root}/daily/2026/10/22/plan.md.\n`);
   await symlink("/nowhere/node_modules", join(root, "tasks/TASK-0101-assets/node_modules"));

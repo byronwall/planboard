@@ -8,7 +8,7 @@ import { agentColor, agentName, clock, exact, IDLE, messagePreview, minute, mode
 // idle stretch longer than the prompt cache breaks the bars with a hatched gap that names its length, and clock labels
 // sit on both sides of it. A picked finding lights up its requests and dims the rest.
 
-const idleLabel = (ms) => ms < 3_600_000 ? `${Math.round(ms / 60_000)}m` : `${Math.floor(ms / 3_600_000)}h${Math.round(ms % 3_600_000 / 60_000) ? `${Math.round(ms % 3_600_000 / 60_000)}m` : ""}`;
+const idleLabel = (ms: number) => ms < 3_600_000 ? `${Math.round(ms / 60_000)}m` : `${Math.floor(ms / 3_600_000)}h${Math.round(ms % 3_600_000 / 60_000) ? `${Math.round(ms % 3_600_000 / 60_000)}m` : ""}`;
 
 function chartLayout(requests: View["requests"], width: number, height: number, wide: boolean) {
   const pad = { left: 44, right: 50, top: 16, bottom: 16 };
@@ -25,17 +25,17 @@ function chartLayout(requests: View["requests"], width: number, height: number, 
   const gapW = gaps.length ? Math.min(40, plot * 0.2 / gaps.length) : 0;
   const step = (plot - gaps.length * gapW) / requests.length;
   const bar = Math.max(1, Math.min(18, step - (step > 4 ? 1 : 0)));
-  const slot = (index) => pad.left + index * step + gaps.filter((gap) => gap <= index).length * gapW;
+  const slot = (index: number) => pad.left + index * step + gaps.filter((gap) => gap <= index).length * gapW;
   const maxIn = Math.max(...requests.map((request) => request.input)) || 1;
   const maxOut = Math.max(...requests.map((request) => request.output)) || 1;
   const window = Math.max(0, ...requests.map((request) => request.window || 0));
   const top = Math.max(maxIn, window && window < maxIn * 1.6 ? window : 0);
-  const y = (value) => base - (value / top) * inH;
-  const x = (index) => slot(index) + (step - bar) / 2;
+  const y = (value: number) => base - (value / top) * inH;
+  const x = (index: number) => slot(index) + (step - bar) / 2;
   let running = 0;
   const cumulative = requests.map((request) => (running += request.input + request.output));
-  const yc = (value) => base - (value / (running || 1)) * inH;
-  const at = (t) => { const index = requests.findIndex((request) => request.t >= t); return index < 0 ? requests.length : index; };
+  const yc = (value: number) => base - (value / (running || 1)) * inH;
+  const at = (t: number) => { const index = requests.findIndex((request) => request.t >= t); return index < 0 ? requests.length : index; };
   const ticks = [0, 0.5, 1].map((share) => share * top);
   return { width, height, pad, outH, inH, base, plot, gaps, ticked, gapW, step, bar, slot, maxOut, window, top, y, x, running, cumulative, yc, at, ticks };
 }
@@ -116,11 +116,11 @@ function clockLabels(layout: Layout, requests: View["requests"]) {
   const { gaps, slot, pad, plot, height } = layout;
   // Clock labels: the first and last request, both sides of every break, then more where they fit. A session longer
   // than a day adds the date wherever it changes from the label to the left.
-  const days = requests.at(-1).t - requests[0].t > 20 * 3_600_000;
-  const day = (t) => new Date(t).toLocaleDateString([], { month: "short", day: "numeric" });
+  const days = requests[requests.length - 1].t - requests[0].t > 20 * 3_600_000;
+  const day = (t: number) => new Date(t).toLocaleDateString([], { month: "short", day: "numeric" });
   const wanted: [number, string][] = [[0, "start"], [requests.length - 1, "end"], ...gaps.flatMap<[number, string]>((index) => [[index, "start"], [index - 1, "end"]])];
   for (let px = days ? 200 : 170; px < plot - 80; px += days ? 200 : 170) wanted.push([Math.min(requests.length - 1, Math.round(requests.findIndex((_, index) => slot(index) - pad.left >= px))), "middle"]);
-  const labels = [];
+  const labels: (ReturnType<typeof labelPosition> & { index: number; anchor: string; text: string })[] = [];
   for (const [index, anchor] of wanted) {
     if (index < 0 || labels.some((label) => label.index === index)) continue;
     const text = days ? `${day(requests[index].t)} ${minute(requests[index].t)}` : minute(requests[index].t);

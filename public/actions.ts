@@ -1,11 +1,22 @@
 import { escapeHtml, markdownHeadingId } from './markdown.ts';
 import { glyph as icon } from './icons.js';
 
+type Section = { title: string; lines: string[] };
+export type Action = {
+  id: string; title: string; prompt: string; sourcePath: string; workItem: string;
+  blocked?: boolean; blockedReason?: string;
+};
+export type WorkNode = {
+  id: string; title: string; status: string; deps: string[]; parent: string; indent: number;
+  kind: string; size: string; flags: string[]; prs: string[]; level: number; ready: boolean;
+};
+export type WorkBreakdown = { nodes: WorkNode[]; warnings: string[] };
+
 // This small Markdown contract is shared by the server and the browser.
-export function parseActions(markdown, sourcePath) {
-  const actions = [];
-  const sections = [];
-  let section = null, fence = false;
+export function parseActions(markdown: string, sourcePath: string) {
+  const actions: Action[] = [];
+  const sections: Section[] = [];
+  let section: Section | null = null, fence = false;
   for (const line of markdown.split(/\r?\n/)) {
     if (/^```/.test(line)) fence = !fence;
     const heading = !fence && line.match(/^###\s+(.+)$/);
@@ -44,8 +55,8 @@ export const REFERENCE_ROLES = [
 // A step's `(pr: ref, ref)` tag names the PRs that carry it; they count as `resolves` for the whole task.
 export const STEP_PRS = /[^\S\r\n]+\(pr:([^)\r\n]*)\)/;
 
-export function parseWorkBreakdown(markdown) {
-  const nodes = [], stack = [], warnings = [];
+export function parseWorkBreakdown(markdown: string): WorkBreakdown {
+  const nodes: WorkNode[] = [], stack: WorkNode[] = [], warnings: string[] = [];
   const invalidIds = new Set();
   const allowedStatuses = 'open, active, waiting, deferred, completed';
   for (const raw of markdown.split(/\r?\n/)) {
@@ -70,46 +81,50 @@ export function parseWorkBreakdown(markdown) {
     const parts = step.split(',').map(s => s.trim()).filter(Boolean);
     if (nodes.some(node => node.id === id)) { warnings.push(`Duplicate work item ${id}. Give each item a unique ID and update any references to the renamed item.`); continue; }
     const indent = space.length;
-    while (stack.length && stack.at(-1).indent >= indent) stack.pop();
+    while (stack.length && stack[stack.length - 1].indent >= indent) stack.pop();
     const node = { id, title, status, deps: after.split(',').map(s => s.trim()).filter(Boolean), parent: stack.at(-1)?.id || '', indent,
-      kind: parts.find(part => !STEP_SIZES.has(part) && !STEP_FLAGS.has(part)) || '', size: parts.find(part => STEP_SIZES.has(part)) || '', flags: parts.filter(part => STEP_FLAGS.has(part)), prs };
+      kind: parts.find(part => !STEP_SIZES.has(part) && !STEP_FLAGS.has(part)) || '', size: parts.find(part => STEP_SIZES.has(part)) || '', flags: parts.filter(part => STEP_FLAGS.has(part)), prs, level: 0, ready: false };
     nodes.push(node); stack.push(node);
   }
   const byId = new Map(nodes.map(node => [node.id, node]));
-  const visiting = new Set(), levels = new Map(), cyclic = new Set();
-  function level(id) {
-    if (levels.has(id)) return levels.get(id);
+  const visiting = new Set<string>(), levels = new Map<string, number>(), cyclic = new Set<string>();
+  function level(node: WorkNode): number {
+    const { id } = node;
+    const known = levels.get(id);
+    if (known !== undefined) return known;
     if (visiting.has(id)) { cyclic.add(id); return 0; }
     visiting.add(id);
-    const node = byId.get(id);
     let result = 0;
     for (const dep of node.deps) {
-      if (!byId.has(dep)) {
+      const prerequisite = byId.get(dep);
+      if (!prerequisite) {
         warnings.push(invalidIds.has(dep)
           ? `${id} depends on ${dep}, which could not be parsed. Fix ${dep}'s syntax above so this prerequisite can be resolved.`
           : `${id} depends on missing work item ${dep}. Correct the ID in its (after: ...) list or add the missing item; remove the dependency only if it is no longer required.`);
         continue;
       }
-      result = Math.max(result, level(dep) + 1);
+      result = Math.max(result, level(prerequisite) + 1);
     }
     visiting.delete(id); levels.set(id, result); return result;
   }
-  nodes.forEach(node => level(node.id));
+  for (const node of nodes) node.level = level(node);
   if (cyclic.size) warnings.push(`Dependency cycle involving ${[...cyclic].join(', ')}: an item ultimately depends on itself. Review the (after: ...) links and correct the circular prerequisite before starting dependent work.`);
   for (const node of nodes) {
-    node.level = levels.get(node.id);
     node.ready = ['open', 'active'].includes(node.status) && !warnings.length && node.deps.every(id => byId.get(id)?.status === 'completed');
   }
   return { nodes, warnings };
 }
 
 // An active task whose next actions are all blocked has lost its next step. Returns why, or ''.
-export function stalledTaskReason(status, actions, work) {
+export function stalledTaskReason(status: string | undefined, actions: Action[], work: WorkBreakdown) {
   if (status !== 'active' || work.warnings.length) return '';
-  const byId = new Map<string, { status: string }>(work.nodes.map(node => [node.id, node]));
+  const byId = new Map(work.nodes.map(node => [node.id, node]));
   const remaining = work.nodes.some(node => ['open', 'active'].includes(node.status));
   if (!actions.length) return remaining ? 'Active task has open work but no next actions. Add a prompt for the next ready work item.' : '';
-  const blocked = actions.map(action => ({ action, node: byId.get(action.workItem) })).filter(({ action, node }) => action.workItem && node && !node.ready);
+  const blocked = actions.flatMap(action => {
+    const node = byId.get(action.workItem);
+    return action.workItem && node && !node.ready ? [{ action, node }] : [];
+  });
   if (blocked.length < actions.length) return '';
   const why = blocked.map(({ action, node }) => {
     const waiting = node.deps.filter(id => byId.get(id)?.status !== 'completed');
@@ -118,13 +133,13 @@ export function stalledTaskReason(status, actions, work) {
   return `Active task has no ready next action: ${why.join('; ')}. Add an action for work that can proceed now, such as preparation, or change the task status.`;
 }
 
-function actionPreview(action) {
+function actionPreview(action: Action) {
   const text = action.prompt.replace(/[`*_#>]/g, '').replace(/\s+/g, ' ').trim();
   return text.startsWith(action.title.replace(/\s+/g, ' ').trim()) ? '' : text;
 }
 
 // Every action opens its draft, including waiting ones: the lock and "After …" only advise.
-function actionRow(action, index, key) {
+function actionRow(action: Action, index: number, key: string) {
   const preview = actionPreview(action);
   const waiting = action.blocked ? `<span class="action-waiting">${escapeHtml(action.blockedReason || 'Waiting on prerequisites')}</span>` : '';
   const note = waiting || preview ? `<span class="action-note">${waiting}${waiting && preview ? ' · ' : ''}${escapeHtml(preview)}</span>` : '';
@@ -133,36 +148,36 @@ function actionRow(action, index, key) {
 }
 
 // The label column fits the longest ID in the list (task numbers are four digits), so deep IDs never crowd their icon.
-const labelWidth = labels => `--label-chars:${Math.max(4, ...labels.map(label => label.length))}`;
+const labelWidth = (labels: string[]) => `--label-chars:${Math.max(4, ...labels.map(label => label.length))}`;
 
-export function renderActions(actions, key) {
+export function renderActions(actions: Action[], key: string) {
   if (!actions.length) return '<p class="action-empty">No next actions recorded yet.</p>';
   const width = labelWidth(actions.map(action => action.workItem || ''));
   return `<div class="action-list" style="${width}">${actions.map((action, index) => actionRow(action, index, key)).join('')}</div>`;
 }
 
-const STATUS_ICONS = { Open: 'circle', Active: 'circle-dot', Ready: 'circle-check', Blocked: 'lock', Waiting: 'clock', Deferred: 'pause', Completed: 'check' };
+const STATUS_ICONS: Record<string, string> = { Open: 'circle', Active: 'circle-dot', Ready: 'circle-check', Blocked: 'lock', Waiting: 'clock', Deferred: 'pause', Completed: 'check' };
 
 // Leaves read as Ready or Blocked from their prerequisites; parents and settled items keep their recorded status.
-export function workStatusLabel(n, nodes) {
+export function workStatusLabel(n: WorkNode, nodes: WorkNode[]) {
   const leaf = !nodes.some(child => child.parent === n.id);
   return n.ready && leaf ? 'Ready' : ['open', 'active'].includes(n.status) && !n.ready && leaf ? 'Blocked' : n.status[0].toUpperCase() + n.status.slice(1);
 }
 
-export function workStatusIcon(n, nodes, suffix = '') {
+export function workStatusIcon(n: WorkNode, nodes: WorkNode[], suffix = '') {
   const label = workStatusLabel(n, nodes);
   return `<span class="work-status-icon is-${label.toLowerCase()}" title="${escapeHtml(label + suffix)}">${icon(STATUS_ICONS[label])}<span class="sr-only">${escapeHtml(label + suffix)}</span></span>`;
 }
 
 // The icon that marks an item with updates; data-work-item opens them in the work item dialog.
-const notesMark = (id, count) => `<span class="work-notes-mark" data-work-item="${escapeHtml(id)}" aria-label="${count} ${count === 1 ? 'update' : 'updates'}">${icon('message-square')}${count}</span>`;
+const notesMark = (id: string, count: number) => `<span class="work-notes-mark" data-work-item="${escapeHtml(id)}" aria-label="${count} ${count === 1 ? 'update' : 'updates'}">${icon('message-square')}${count}</span>`;
 
 // One control everywhere completed and deferred work hides by default (task lists, work breakdowns), so it reads and behaves the same.
-export const isSettled = status => ['completed', 'deferred'].includes(status);
-export const showDoneToggle = (count, attrs = '') => `<label class="show-done"><input type="checkbox" ${attrs}> Show ${count} completed or deferred</label>`;
+export const isSettled = (status: string) => ['completed', 'deferred'].includes(status);
+export const showDoneToggle = (count: number, attrs = '') => `<label class="show-done"><input type="checkbox" ${attrs}> Show ${count} completed or deferred</label>`;
 
 // Parser warnings (missing dependencies, duplicate IDs, cycles) above a task's Steps, with a draft to fix them.
-export function workDiagnostics(work, repairChunkId = '') {
+export function workDiagnostics(work: Pick<WorkBreakdown, "warnings">, repairChunkId = '') {
   const { warnings } = work;
   if (!warnings.length) return '';
   return `<section class="work-validation" aria-label="Work breakdown needs repair"><strong>Work breakdown needs repair</strong><p>Readiness may be wrong until these issues are fixed in the task Markdown.</p><ul>${warnings.map(w => `<li class="work-warning">${escapeHtml(w)}</li>`).join('')}</ul>${repairChunkId ? `<button type="button" class="handoff-button" data-chunk-id="${escapeHtml(repairChunkId)}" data-repair-work aria-haspopup="dialog" aria-controls="handoff-popover" aria-expanded="false">${icon('pen-line')}Draft fix</button>` : ''}</section>`;
@@ -170,42 +185,59 @@ export function workDiagnostics(work, repairChunkId = '') {
 
 // An item that is completed or deferred, with everything under it, is clutter: lists and the graph hide it by default and
 // the "show completed or deferred" toggle brings it back.
-export function settledWork(nodes) {
-  const byId = new Map<string, { id: string, parent: string }>(nodes.map(n => [n.id, n]));
-  const isUnder = (n, id) => { for (let p = n; p; p = byId.get(p.parent)) if (p.id === id) return true; return false; };
+export function ancestry(nodes: WorkNode[]) {
+  const byId = new Map(nodes.map(n => [n.id, n]));
+  const isUnder = (n: WorkNode, id: string) => { for (let p: WorkNode | undefined = n; p; p = byId.get(p.parent)) if (p.id === id) return true; return false; };
+  return { byId, isUnder };
+}
+
+export function settledWork(nodes: WorkNode[]) {
+  const { isUnder } = ancestry(nodes);
   return new Set(nodes.filter(n => nodes.every(m => !isUnder(m, n.id) || isSettled(m.status))).map(n => n.id));
 }
 
 // The task's dependency graph, prerequisite → dependent: the live work, and (when anything is settled) the whole of it,
 // for the show-completed toggle to pick between. noteCount(id) is how many task updates name a work item.
-export function renderWorkGraph(work, actions, key, noteCount = (_id: string) => 0) {
+export function renderWorkGraph(work: Pick<WorkBreakdown, "nodes">, actions: Pick<Action, "workItem">[], key: string, noteCount = (_id: string) => 0) {
   const { nodes } = work;
   if (!nodes.length) return '';
-  const statusLabel = n => workStatusLabel(n, nodes);
-  const actionIndex = n => actions.findIndex(a => a.workItem === n.id);
-  const itemAttrs = n => `data-work-item="${escapeHtml(n.id)}" aria-haspopup="dialog" aria-controls="work-item-dialog"`;
-  const statusClass = n => `is-${statusLabel(n).toLowerCase()}`;
-  const byId = new Map<string, { id: string, parent: string }>(nodes.map(n => [n.id, n]));
-  const isUnder = (n, id) => { for (let p = n; p; p = byId.get(p.parent)) if (p.id === id) return true; return false; };
+  const statusLabel = (n: WorkNode) => workStatusLabel(n, nodes);
+  const actionIndex = (n: WorkNode) => actions.findIndex(a => a.workItem === n.id);
+  const itemAttrs = (n: WorkNode) => `data-work-item="${escapeHtml(n.id)}" aria-haspopup="dialog" aria-controls="work-item-dialog"`;
+  const statusClass = (n: WorkNode) => `is-${statusLabel(n).toLowerCase()}`;
+  const { byId, isUnder } = ancestry(nodes);
   const settled = settledWork(nodes);
   const liveNodes = nodes.filter(n => !settled.has(n.id));
   // Parents are containers around their children. Siblings sit in columns by dependency depth, where a dependency anywhere
   // inside a sibling's subtree counts as a dependency on that sibling, so containers order left to right like their contents.
   const LEAF_W = 220, LEAF_H = 84, GAP_X = 32, GAP_Y = 20, PAD = 12, HEAD = 34, EDGE = 16;
-  function graph(visible, variant) {
+  function graph(visible: WorkNode[], variant: string) {
     const ids = new Set(visible.map(n => n.id));
-    const kids = id => visible.filter(n => n.parent === id);
-    const liftTo = (id, parent) => { let n = byId.get(id); while (n && n.parent !== parent) n = byId.get(n.parent); return n && ids.has(n.id) ? n.id : null; };
-    const sizes = new Map(), offsets = new Map(), abs = new Map();
-    function size(id) {
+    const kids = (id: string) => visible.filter(n => n.parent === id);
+    const liftTo = (id: string, parent: string) => { let n = byId.get(id); while (n && n.parent !== parent) n = byId.get(n.parent); return n && ids.has(n.id) ? n.id : null; };
+    type Size = { w: number; h: number };
+    type Point = { x: number; y: number };
+    const sizes = new Map<string, Size>(), offsets = new Map<string, Point>(), abs = new Map<string, Size & Point>();
+    function remember(id: string, size: Size) {
+      sizes.set(id, size);
+      return size;
+    }
+    function size(id: string): Size {
       const children = kids(id);
-      if (id && !children.length) return sizes.set(id, { w: LEAF_W, h: LEAF_H }).get(id);
-      const after = new Map<string, Set<string>>(children.map(c => [c.id, new Set(visible.filter(n => isUnder(n, c.id)).flatMap(n => n.deps).filter(d => ids.has(d)).map(d => liftTo(d, id)).filter(d => d && d !== c.id))]));
-      const levels = new Map();
-      const level = (cid, seen = new Set()) => levels.get(cid) ?? (seen.has(cid) ? 0 : levels.set(cid, Math.max(0, ...[...after.get(cid)].map(d => level(d, new Set(seen).add(cid)) + 1))).get(cid));
+      if (id && !children.length) return remember(id, { w: LEAF_W, h: LEAF_H });
+      const after = new Map<string, Set<string>>(children.map(c => [c.id, new Set(visible.filter(n => isUnder(n, c.id)).flatMap(n => n.deps).filter(d => ids.has(d)).map(d => liftTo(d, id)).filter(d => d !== null).filter(d => d !== c.id))]));
+      const levels = new Map<string, number>();
+      function level(cid: string, seen = new Set<string>()): number {
+        const known = levels.get(cid);
+        if (known !== undefined) return known;
+        if (seen.has(cid)) return 0;
+        const depth = Math.max(0, ...Array.from(after.get(cid) ?? [], d => level(d, new Set(seen).add(cid)) + 1));
+        levels.set(cid, depth);
+        return depth;
+      }
       const pad = id ? PAD : EDGE, head = id ? HEAD : EDGE;
       let x = pad, bottom = head;
-      const columns = [];
+      const columns: WorkNode[][] = [];
       children.forEach(c => (columns[level(c.id)] ||= []).push(c));
       for (const column of columns.filter(Boolean)) {
         let y = head, width = 0;
@@ -218,21 +250,28 @@ export function renderWorkGraph(work, actions, key, noteCount = (_id: string) =>
         x += width + GAP_X;
         bottom = Math.max(bottom, y - GAP_Y);
       }
-      return sizes.set(id, { w: x - GAP_X + pad, h: bottom + pad }).get(id);
+      return remember(id, { w: x - GAP_X + pad, h: bottom + pad });
     }
-    const place = (id, x, y) => {
-      abs.set(id, { x, y, ...sizes.get(id) });
-      for (const c of kids(id)) place(c.id, x + offsets.get(c.id).x, y + offsets.get(c.id).y);
+    function required<T>(values: Map<string, T>, id: string): T {
+      const value = values.get(id);
+      if (!value) throw new Error(`Missing graph layout for ${id}`);
+      return value;
+    }
+    const place = (id: string, parentX: number, parentY: number) => {
+      const offset = required(offsets, id);
+      const x = parentX + offset.x, y = parentY + offset.y;
+      abs.set(id, { x, y, ...required(sizes, id) });
+      for (const c of kids(id)) place(c.id, x, y);
     };
     const { w: width, h: height } = size('');
-    for (const c of kids('')) place(c.id, offsets.get(c.id).x, offsets.get(c.id).y);
+    for (const c of kids('')) place(c.id, 0, 0);
     const marker = `arrow-${escapeHtml(key)}-${variant}`;
     const edges = visible.flatMap(n => n.deps.filter(id => abs.has(id)).map(id => {
-      const a = abs.get(id), b = abs.get(n.id), mid = (a.x + a.w + b.x) / 2;
+      const a = required(abs, id), b = required(abs, n.id), mid = (a.x + a.w + b.x) / 2;
       return `<path d="M ${a.x + a.w} ${a.y + LEAF_H / 2} H ${mid} V ${b.y + LEAF_H / 2} H ${b.x}" marker-end="url(#${marker})"/>`;
     })).join('');
     const boxes = visible.map(n => {
-      const p = abs.get(n.id), index = actionIndex(n);
+      const p = required(abs, n.id), index = actionIndex(n);
       const style = `left:${p.x}px;top:${p.y}px;width:${p.w}px;height:${p.h}px`;
       const notes = noteCount(n.id);
       const head = `<span><code>${escapeHtml(n.id)}</code>${notes ? notesMark(n.id, notes) : ''}<small class="work-status ${statusClass(n)}">${escapeHtml(statusLabel(n))}</small></span><strong>${escapeHtml(n.title)}</strong>`;

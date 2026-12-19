@@ -3,15 +3,27 @@ import { join, resolve } from "node:path";
 import { tmpdir } from "node:os";
 import { appendFile, mkdir, mkdtemp, readFile, readdir, rm, symlink, utimes, writeFile } from "node:fs/promises";
 import test from "node:test";
+import { requestJson } from "./fixtures/http.ts";
 import { randomUUID } from "node:crypto";
 import { conversationLine, streamScreenshot } from "./agent-session.ts";
 import { draftContext, buildStreams, mergeRequest, emptyReport, readReportLine, reports, resolveArtifacts, draftRows, draftPulls, streamFiles, streamNames } from "./streams.ts";
 import { createStreamThreads, openAgentFiles, sampleThreads, type Thread } from "./chat-threads.ts";
-import { prTiming, reviewDrafts } from "./code-dashboard.ts";
+import { prTiming, reviewDrafts, type ReviewNote } from "./code-dashboard.ts";
 import { outboundPreview } from "./public/outbound.ts";
 import { setConfig } from "./public/config.ts";
 import { standaloneDrafts, streamDetail, streamRow, withSent } from "./public/needs-you.ts";
 import { prReviewPrompt } from "./public/pr-review.ts";
+
+// buildStreams also accepts sparse PRs for joins. A review card needs dashboard details.
+function reviewCard(row: ReturnType<typeof buildStreams>["reviews"][number]) {
+  const { repo, url, additions, deletions, changedFiles, myNotes } = row;
+  assert.ok(repo && url);
+  assert.ok(typeof additions === "number" && typeof deletions === "number" && typeof changedFiles === "number");
+  assert.ok(!myNotes || myNotes.every((note): note is ReviewNote =>
+    !!note && typeof note === "object" && "path" in note && typeof note.path === "string" &&
+    "title" in note && typeof note.title === "string" && "created" in note && typeof note.created === "number"));
+  return { ...row, repo, url, additions, deletions, changedFiles, myNotes };
+}
 
 const wrap = (ask: string) => ({ type: "tool_use", name: "mcp__ccd_turn__wrap_up", input: { ask, recap: "Recap", actions: ["Continue", "Pause"] } });
 const say = (text: string) => ({ type: "text", text });
@@ -51,10 +63,11 @@ test("the sample logs join titles, lineage, task, PR and issue status without se
   const inventory = await sampleThreads(root + "/claude", threads);
   assert.doesNotMatch(JSON.stringify(inventory), /seven-day window/);
   setConfig({ github: { owner: "acme", defaultRepo: "atlas" }, streams: { hideTitles: ["^🔀"] } });
-  const { streams, hidden, reviews } = buildStreams(inventory, {
+  const { streams, hidden, reviews: reviewRows } = buildStreams(inventory, {
     prs, now, documents: [{ task: { id: "TASK-0101", title: "Workspace invites", status: "active" } }],
     metadata: { "linear:ATL-12": { title: "Fix email", state: "Open", tone: "open", fetchedAt: 1 } },
   });
+  const reviews = reviewRows.map(reviewCard);
   assert.deepEqual(hidden, ["Atlas coordination"]);
   assert.equal(streams.length, 6);
   const parent = streams.find(s => s.name === "Invite expiry")!;
@@ -77,7 +90,7 @@ test("the sample logs join titles, lineage, task, PR and issue status without se
   assert.match(streamDetail(parent), /src="\/api\/diagram\?path=tasks%2FTASK-0101%2Finvite-flow.draft&amp;v=\d+"/);
   assert.match(streamDetail(parent), /class="nv-strip"/);
   const statuses = ["done", "current", "active", "next", "deferred", "unknown"];
-  const diagram = streamDetail({ ...parent, steps: statuses.map(status => ({ id: status.toUpperCase(), title: "Review invites", status, files: [] })) });
+  const diagram = streamDetail({ ...parent, steps: statuses.map(status => ({ id: status.toUpperCase(), title: "Review invites", status, deps: [], files: [] })) });
   for (const status of statuses) {
     assert.ok(diagram.includes(`data-tip="${status}"><svg`));
     assert.ok(diagram.includes(`aria-label="Trace ${status.toUpperCase()} · ${status} · Review invites"`));
@@ -347,7 +360,7 @@ test("reply controls are opt-in, the stale reason has its own line and sent surv
   const { thread, report } = waitingThread();
   readReportLine(report, message([wrap("Continue?")]));
   const s = { ...buildStreams({ active: [], completed: [thread], issues: [] }).streams[0], stale: { reason: "CI finished green" } };
-  const controls = (row: unknown) => streamDetail(row).match(/<button [^>]*data-needs-reply[^>]*>/g) || [];
+  const controls = (row: Parameters<typeof streamDetail>[0]) => streamDetail(row).match(/<button [^>]*data-needs-reply[^>]*>/g) || [];
   assert.equal(controls(s).length, 5);
   const reportOnly = streamDetail({ ...s, question: undefined });
   assert.match(reportOnly, /data-needs-reply="comment"[\s\S]*<\/header>/);
@@ -394,8 +407,8 @@ test("stream replies write addressed Up next notes verbatim, with a no-write dry
   const root = await mkdtemp(join(tmpdir(), "acme-reply-"));
   const env = { PLANNING_ROOT: process.env.PLANNING_ROOT, PLAN_VIEWER_DRY_RUN: process.env.PLAN_VIEWER_DRY_RUN };
   t.after(async () => {
-    for (const key of ["PLANNING_ROOT", "PLAN_VIEWER_DRY_RUN"]) {
-      if (env[key] === undefined) delete process.env[key]; else process.env[key] = env[key];
+    for (const [key, value] of Object.entries(env)) {
+      if (value === undefined) delete process.env[key]; else process.env[key] = value;
     }
     setConfig({});
     await rm(root, { recursive: true, force: true });
@@ -405,11 +418,13 @@ test("stream replies write addressed Up next notes verbatim, with a no-write dry
   assert.equal(ROOT, root);
   async function post(kind: string, text: string, host = "localhost", newWork = false, images: string[] = []) {
     const payload = newWork ? { newWork, title: "Check invites", prompt: text, to: "ignored", images } : { text, kind };
-    const request = { url: newWork ? "/api/notes" : "/api/streams/local_acme-123/reply", method: "POST", headers: { host }, async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify(payload)); } };
-    let status = 0, body;
-    const response = { once() {}, writeHead(code: number) { status = code; }, end(content: string) { body = JSON.parse(content); } };
-    await handleRequest(request as any, response as any);
-    return { status, ...body };
+    return requestJson(handleRequest, newWork ? "/api/notes" : "/api/streams/local_acme-123/reply", { host }, payload);
+  }
+  async function postNote(...args: Parameters<typeof post>) {
+    const { status, body } = await post(...args);
+    assert.equal(status, 200);
+    assert.ok(typeof body.note === "string");
+    return { note: body.note, dryRun: body.dryRun };
   }
   assert.equal((await post("button", "Continue")).status, 403);
   setConfig({ streams: { deliver: "note" } });
@@ -417,40 +432,35 @@ test("stream replies write addressed Up next notes verbatim, with a no-write dry
   assert.equal((await post("other", "Continue")).status, 400);
   assert.equal((await post("comment", " ")).status, 400);
   process.env.PLAN_VIEWER_DRY_RUN = "1";
-  const remove = { url: "/api/code/remove-reviewer", method: "POST", headers: { host: "localhost" },
-    async *[Symbol.asyncIterator]() { yield Buffer.from(JSON.stringify({ slug: "acme/atlas", number: 412 })); } };
-  let removal;
-  await handleRequest(remove as any, { once() {}, writeHead(status: number) { assert.equal(status, 200); }, end(content: string) { removal = JSON.parse(content); } } as any);
-  assert.deepEqual(removal, { dryRun: true, args: ["pr", "edit", "412", "--repo", "acme/atlas", "--remove-reviewer", "@me"] });
+  const removal = await requestJson(handleRequest, "/api/code/remove-reviewer", { host: "localhost" }, { slug: "acme/atlas", number: 412 });
+  assert.equal(removal.status, 200);
+  assert.deepEqual(removal.body, { dryRun: true, args: ["pr", "edit", "412", "--repo", "acme/atlas", "--remove-reviewer", "@me"] });
   const comment = "  Keep {question} verbatim.\n\n[Notes](./notes.md)  ";
-  const preview = await post("comment", comment);
+  const preview = await postNote("comment", comment);
   assert.equal(preview.dryRun, true);
   assert.match(preview.note, /note: open\ncreated: .*\nto: local_acme-123\ndeliver: verbatim\nkind: comment\n---/);
   assert.ok(preview.note.endsWith(comment + "\n"));
-  assert.match((await post("explain", "Extend?")).note, /\*\*Context:\*\*[\s\S]+\*\*Choice:\*\*[\s\S]+\*\*Implication:\*\*[\s\S]+\*\*Recommend:\*\*[\s\S]+Extend\?/);
-  assert.match((await post("refresh", "Extend?")).note, /Re-check.*Extend\?.*no longer applies/);
+  assert.match((await postNote("explain", "Extend?")).note, /\*\*Context:\*\*[\s\S]+\*\*Choice:\*\*[\s\S]+\*\*Implication:\*\*[\s\S]+\*\*Recommend:\*\*[\s\S]+Extend\?/);
+  assert.match((await postNote("refresh", "Extend?")).note, /Re-check.*Extend\?.*no longer applies/);
   assert.deepEqual(await readdir(root), []);
   await mkdir(join(root, "config/prompts"), { recursive: true });
   await writeFile(join(root, "config/prompts/refresh-question.md"), "Check again. {question}");
-  assert.match((await post("refresh", "Extend?")).note, /Check again\. Extend\?/);
+  assert.match((await postNote("refresh", "Extend?")).note, /Check again\. Extend\?/);
   delete process.env.PLAN_VIEWER_DRY_RUN;
-  const saved = await post("comment", comment);
-  const choice = await post("button", "Extend expiry");
-  assert.equal(saved.status, 200);
+  const saved = await postNote("comment", comment);
+  const choice = await postNote("button", "Extend expiry");
   assert.match(saved.note, /^reference\/notes\//);
   assert.notEqual(saved.note, choice.note);
   const content = await readFile(join(root, saved.note), "utf8");
   assert.equal(content.split("\nto:")[1], preview.note.split("\nto:")[1]);
   setConfig({});
-  const work = await post("", comment, "localhost", true);
-  assert.equal(work.status, 200);
+  const work = await postNote("", comment, "localhost", true);
   const note = await readFile(join(root, work.note), "utf8");
   assert.match(note, /note: open\ncreated: .*\nnew-work: true\n---/);
   assert.doesNotMatch(note, /^to:|^deliver:/m);
   assert.ok(note.endsWith(comment + "\n"));
   const bytes = Buffer.alloc(75000, 42);
-  const shot = await post("", "See the error", "localhost", true, [`data:image/png;base64,${bytes.toString("base64")}`]);
-  assert.equal(shot.status, 200);
+  const shot = await postNote("", "See the error", "localhost", true, [`data:image/png;base64,${bytes.toString("base64")}`]);
   const shotNote = await readFile(join(root, shot.note), "utf8");
   assert.match(shotNote, /new-work: true[\s\S]*See the error[\s\S]*Attached images/);
   const image = shot.note.replace(/\.md$/, "-1.png");
@@ -504,7 +514,7 @@ test("drafts from years ago wait until resolved, independent of the session wind
     path: `tasks/TASK-0101/${status}.md`, modified: Date.UTC(2001, 0, 1),
     contents: `---\noutbound: email\nstatus: ${status}\n---\n# Pilot update`,
   }));
-  const rows = standaloneDrafts(draftRows(streamFiles(files).drafts), []);
+  const rows: ReturnType<typeof draftRows> = standaloneDrafts(draftRows(streamFiles(files).drafts), []);
   assert.deepEqual(rows.map(r => r.outbound.fields.status), ["draft", "ready", "failed"]);
   assert.ok(rows.every(r => r.state === "waiting"));
 });
@@ -527,7 +537,7 @@ test("open suggestions follow the current session and standalone drafts use the 
   const start = streamDetail(invites).split('class="nv-line nv-suggestion"')[1];
   assert.ok(start.includes(`data-reply-text="${invites.suggestions[0]}"`));
   assert.doesNotMatch(start, /disabled/);
-  const sent = { ...invites, sent: { kind: "button", label: invites.suggestions[0] } };
+  const sent = { ...invites, sent: { at: now, kind: "button", label: invites.suggestions[0] } };
   assert.match(streamDetail(sent), /is-sent" data-needs-reply="button"[^>]*data-reply-text=[^>]*disabled/);
   await resolveArtifacts(root, streams, files);
   const rows = draftRows(context.drafts);
@@ -614,8 +624,9 @@ test("a PR title from metadata is eligible, a GitHub issue and unknown or ambigu
 test("a running review supersedes the queued note and only other reviewers remain", async () => {
   const root = "examples/agent-logs";
   const { threads, prs, now, me, plans } = JSON.parse(await readFile(root + "/streams.json", "utf8"));
-  prs[1].myNotes = [{ path: "reference/queued.md" }];
-  const { reviews, streams } = buildStreams(await sampleThreads(root + "/claude", threads), { prs, now, me });
+  prs[1].myNotes = [{ path: "reference/queued.md", title: "Review invite mail", created: now }];
+  const { reviews: reviewRows, streams } = buildStreams(await sampleThreads(root + "/claude", threads), { prs, now, me });
+  const reviews = reviewRows.map(reviewCard);
   await resolveArtifacts(resolve("examples/workspace"), streams, [{ path: "reference/invites/README.md" }], plans);
   assert.match(streamDetail(reviews[0]), /Plan · Workspace invites/);
   assert.deepEqual(reviews[1].reviewers, ["jordan"]);
@@ -647,14 +658,19 @@ test("conversation projection omits tools, preserves the start and prefers agent
 
 test("a saved review takes precedence over a queued note even without a matching session", () => {
   const path = "tasks/TASK-0101/gate-412/review.md";
-  const pr = { slug: "acme/atlas", number: 412, title: "Invite retry", state: "OPEN", requestedOfMe: true, myNotes: [{ path: "note.md" }] };
+  const pr = {
+    slug: "acme/atlas", number: 412, title: "Invite retry", state: "OPEN", requestedOfMe: true,
+    repo: "/repos/atlas", url: "https://github.com/acme/atlas/pull/412", additions: 5, deletions: 2, changedFiles: 1,
+    myNotes: [{ path: "note.md", title: "Review invite retry", created: asked }],
+  };
   const { drafts } = streamFiles([{ path, modified: 1, contents: "---\noutbound: pr-comment\ntarget: Acme/Atlas#412\nstatus: draft\nsend: --review approve\n---\n# Check retry" }]);
-  const draft = reviewDrafts(drafts).get("acme/atlas#412")![0];
-  function card(status: string) {
-    return buildStreams({ active: [], completed: [], issues: [] }, { prs: [{ ...pr, myDrafts: [
+  const draft = reviewDrafts(drafts).get("acme/atlas#412")?.[0];
+  assert.ok(draft);
+  const card = (status: string) => {
+    return reviewCard(buildStreams({ active: [], completed: [], issues: [] }, { prs: [{ ...pr, myDrafts: [
       { ...draft, status: "dropped", path: "old.md" }, { ...draft, status },
-    ] }] }).reviews[0];
-  }
+    ] }] }).reviews[0]);
+  };
   assert.match(streamRow(card("draft")), /Review drafted · not ready to send/);
   assert.match(streamDetail(card("draft")), /data-needs-draft="tasks\/TASK-0101\/gate-412\/review.md"/);
   assert.doesNotMatch(streamDetail(card("draft")), /Note queued|Start review/);
@@ -753,7 +769,7 @@ test("one agent merge request covers exactly the selected bottom-up prefix and s
 });
 
 test("open new work survives a reload with its screenshots and excludes closed notes, flags and merges", () => {
-  const note = (id, fields) => ({ path: `reference/notes/${id}.md`, modified: 42,
+  const note = (id: string, fields: string) => ({ path: `reference/notes/${id}.md`, modified: 42,
     contents: `---\nnote: open\nnew-work: true\n${fields}\n---\n\n# Check invitations\n\nCheck invitations\n\nAttached images (pasted with the note; open each file to view it):\n- /workspace/reference/notes/${id}-1.png\n` });
   const { work } = streamFiles([note("invite", ""), note("merge", "merge_prs: acme/atlas#23"), note("flag", "kind: agent-flag"),
     note("done", "note: done"), { ...note("other", ""), contents: "---\nnote: open\n---\nnew-work: true" }]);
@@ -770,10 +786,11 @@ test("closing the matching reply retires the old question, including legacy rece
   const at = Date.parse("2026-10-08T14:30:12");
   const { replies } = streamFiles([{ path, modified: at + 50000, contents: "---\nnote: done\nto: test\ndeliver: verbatim\n---\nContinue" }]);
   const s = { id: "test", state: "waiting", stoppedAt: at - 5000, replyNote: replies.get("test") };
-  assert.equal(withSent(s, { test: { at: at + 700 } }).state, "resolved");
-  assert.equal(withSent(s, { test: { at, path } }).state, "resolved");
-  assert.equal(withSent(s, { test: { at, path: "different" } }).state, "queued");
-  assert.equal(withSent({ ...s, stoppedAt: at + 500 }, { test: { at, path } }).state, "waiting");
+  const reply = { kind: "button", label: "Continue", at };
+  assert.equal(withSent(s, { test: { ...reply, at: at + 700 } }).state, "resolved");
+  assert.equal(withSent(s, { test: { ...reply, path } }).state, "resolved");
+  assert.equal(withSent(s, { test: { ...reply, path: "different" } }).state, "queued");
+  assert.equal(withSent({ ...s, stoppedAt: at + 500 }, { test: { ...reply, path } }).state, "waiting");
 });
 
 test("running conversations preview structured Codex clipboard images only while present", async t => {
@@ -810,12 +827,17 @@ test("routine recommendations and chat questions with the same wording keep inde
   const root = "examples/agent-logs";
   const { threads, prs, now } = JSON.parse(await readFile(root + "/streams.json", "utf8"));
   const inventory = await sampleThreads(root + "/claude", threads);
-  const chat = buildStreams(inventory, { prs, now, documents:[], metadata:{} }).streams.find(s => s.question)!;
+  const chat = buildStreams(inventory, { prs, now, documents:[], metadata:{} }).streams.find(s => s.question);
+  assert.ok(chat?.question);
   const { recommendationRows } = await import("./public/routines.ts");
-  const [row] = recommendationRows([{id:"delivery",title:"Delivery",errors:[],edits:[],runs:[{items:[{
-    key:"delivery:first:batch", title:chat.question.ask, routine:"delivery", run:"first", digest:"abc", evidence:"Retry logs",
-    path:"reference/delivery/runs/first.md",anchor:"recommendation-batch",published:"2026-10-21T08:00:00Z",feedback:[],
-  }]}]}]);
+  const run = { run: "first", path: "reference/delivery/runs/first.md", revision: "v1", published: "2026-10-21T08:00:00Z" };
+  const [row] = recommendationRows([{
+    id: "delivery", title: "Delivery", path: "reference/delivery/README.md", errors: [], edits: [],
+    runs: [{ ...run, title: "Retry report", expected: ["batch"], items: [{
+      ...run, id: "batch", key: "delivery:first:batch", title: chat.question.ask, routine: "delivery",
+      digest: "abc", evidence: "Retry logs", anchor: "recommendation-batch", feedback: [],
+    }] }],
+  }]);
   assert.match(streamRow(row), /routine:delivery:first:batch/);
   assert.match(streamDetail(chat), /data-needs-reply/);
   assert.doesNotMatch(streamDetail(row), /data-needs-reply/);

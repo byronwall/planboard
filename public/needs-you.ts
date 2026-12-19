@@ -1,6 +1,6 @@
 import type { loadDocument } from "../server.ts";
-import type { MergeRow } from "../streams.ts";
-import type { OutboundDraft } from "../outbound.ts";
+import type { buildStreams, streamFiles, MergeRow } from "../streams.ts";
+import type { MergeItem } from "./needs-merge.ts";
 import { recommendationRows, recommendationDetail, deliverySummary, setRoutines } from "./routines.ts";
 import { outboundPanel } from "./outbound.ts";
 import { escapeHtml as esc, plainInline } from "./markdown.ts";
@@ -19,10 +19,10 @@ import { checkedMarkup, createReader, modified } from "./needs-reader.ts";
 import { mergeBody, mergeChoices, mergeRows, mergeStatus, directMerges, queuingMerges, requestMerge } from "./needs-merge.ts";
 import {
   artifacts, draftAction, draftReason, expanded, facts, g, header, keys, plural,
-  progress, renderRow, replyTip, reviewState, sessionDetail, time, why, type Reply,
+  progress, renderRow, replyTip, reviewState, sessionDetail, time, why, type Reply, type SelectionRow, type SessionRow, type DraftRow, type ReviewRow,
 } from "./needs-view.ts";
 
-export const streamRow = s => renderRow(s, myLogin());
+export const streamRow = (s: SelectionRow) => renderRow(s, myLogin());
 
 const groups = { merge: "Ready to merge", waiting: "Waiting on you", others: "From others", new: "New since you looked", running: "Running", queued: "Waiting on agent" };
 const sections = { all: "All", ...groups };
@@ -32,7 +32,7 @@ const expandedSteps = new Set<string>();
 // same offset at both ends keeps arrows aligned when titles or files wrap.
 function stepLinks(steps: MergeRow["steps"]) {
   const rows = new Map(steps.map((step, i) => [step.id, i]));
-  const links = [];
+  const links: { start: number; end: number; from: number; to: number; lane: number }[] = [];
   for (const [to, step] of steps.entries()) {
     for (const dep of step.deps || []) {
       const from = rows.get(dep);
@@ -46,9 +46,9 @@ function stepLinks(steps: MergeRow["steps"]) {
   return links;
 }
 
-const stepIcons = { done: "circle-check", current: "circle-dot", next: "circle-dashed", active: "activity", deferred: "circle-pause", unknown: "circle-help" };
+const stepIcons: Record<string, string> = { done: "circle-check", current: "circle-dot", next: "circle-dashed", active: "activity", deferred: "circle-pause", unknown: "circle-help" };
 
-function workflow(s) {
+function workflow(s: Pick<MergeRow, "steps" | "keys" | "id">) {
   if (!s.steps?.length) return "";
   const current = s.steps.findIndex(step => step.status === "current");
   const start = Math.max(0, Math.min(current - 3, s.steps.length - 8));
@@ -75,16 +75,17 @@ function workflow(s) {
 
 // Paint connections in the gutter only. Grid rows follow wrapped text, so each
 // SVG gets its height from the rows it spans, including after a pane resize.
-function traceWorkflow(graph) {
+function traceWorkflow(graph: HTMLElement | null) {
   if (!graph) return;
-  const rows = [...graph.querySelectorAll(".nv-step")];
-  const edges = [...graph.querySelectorAll(".nv-edge")];
-  const current = graph.querySelector('[aria-current="step"]');
-  const caption = graph.previousElementSibling.querySelector(".nv-trace");
+  const rows = [...graph.querySelectorAll<HTMLElement>(".nv-step")];
+  const edges = [...graph.querySelectorAll<SVGSVGElement>(".nv-edge")];
+  const current = graph.querySelector<HTMLElement>('[aria-current="step"]');
+  const caption = graph.previousElementSibling?.querySelector<HTMLElement>(".nv-trace");
   const size = new ResizeObserver(entries => {
     for (const { target, contentRect: { width, height } } of entries) {
       if (target.matches(".nv-step-title")) {
-        target.closest(".nv-step").querySelector<HTMLButtonElement>(".nv-trace-button").title = target.scrollHeight > target.clientHeight ? target.textContent : "";
+        const button = target.closest(".nv-step")?.querySelector<HTMLButtonElement>(".nv-trace-button");
+        if (button) button.title = target.scrollHeight > target.clientHeight ? target.textContent : "";
         continue;
       }
       // Leave the 16px status icon and a pixel on either side clear of both paths.
@@ -94,20 +95,23 @@ function traceWorkflow(graph) {
     }
   });
   for (const node of graph.querySelectorAll(".nv-edge, .nv-step-title")) size.observe(node);
-  let pinned, active;
-  function updateCaption(target, before, after) {
-    const names = set => [...set].map(row => row.dataset.stepId).join(", ");
+  type Part = HTMLElement | SVGSVGElement | null;
+  let pinned: Part = null, active: Part | undefined;
+  function updateCaption(target: Part, before: Set<HTMLElement>, after: Set<HTMLElement>) {
+    if (!caption) return;
+    const names = (set: Set<HTMLElement>) => [...set].map(row => row.dataset.stepId).join(", ");
     const chain = [names(before), target?.dataset.stepId, names(after)].filter(Boolean).join(" → ");
     caption.textContent = (target && target === pinned ? "Pinned · " : "") + chain;
     caption.title = caption.textContent;
   }
-  function trace(target) {
+  function trace(target: Part) {
     if (target === active) return;
     active = target;
     const single = target?.matches(".nv-edge");
-    const before = new Set(), after = new Set();
+    const before = new Set<HTMLElement>(), after = new Set<HTMLElement>();
     for (const edge of edges) {
-      const from = rows[edge.dataset.from], to = rows[edge.dataset.to];
+      const from = rows[Number(edge.dataset.from)], to = rows[Number(edge.dataset.to)];
+      if (!from || !to) continue;
       const incoming = single ? edge === target : to === target;
       const outgoing = single ? edge === target : from === target;
       if (incoming) before.add(from);
@@ -122,7 +126,7 @@ function traceWorkflow(graph) {
     }
     updateCaption(target, before, after);
   }
-  const part = el => el?.closest?.(".nv-step, .nv-edge");
+  const part = (el: EventTarget | null) => el instanceof Element ? el.closest<HTMLElement | SVGSVGElement>(".nv-step, .nv-edge") : null;
   const reset = () => trace(pinned || current);
   graph.addEventListener("pointerover", e => {
     if (e.pointerType !== "touch") trace(part(e.target) || pinned || current);
@@ -130,14 +134,15 @@ function traceWorkflow(graph) {
   graph.addEventListener("pointerleave", reset);
   graph.addEventListener("focusin", e => trace(part(e.target)));
   graph.addEventListener("focusout", reset);
-  function pin(target) {
+  function pin(target: Part) {
+    if (!graph) return;
     pinned = target === pinned ? null : target;
-    for (const control of graph.querySelectorAll("[aria-pressed]")) control.setAttribute("aria-pressed", part(control) === pinned);
+    for (const control of graph.querySelectorAll("[aria-pressed]")) control.setAttribute("aria-pressed", String(part(control) === pinned));
     active = null;
     reset();
   }
   graph.addEventListener("click", e => {
-    if (e.target.closest("[data-task-peek]")) return;
+    if (e.target instanceof Element && e.target.closest("[data-task-peek]")) return;
     const target = part(e.target);
     if (target) pin(target);
   });
@@ -145,7 +150,7 @@ function traceWorkflow(graph) {
     if (e.key === "Escape" && pinned) {
       e.preventDefault();
       pin(null);
-    } else if (e.target.matches("path[role=button]") && (e.key === "Enter" || e.key === " ")) {
+    } else if (e.target instanceof Element && e.target.matches("path[role=button]") && (e.key === "Enter" || e.key === " ")) {
       e.preventDefault();
       if (!e.repeat) pin(part(e.target));
     }
@@ -154,7 +159,7 @@ function traceWorkflow(graph) {
   return () => size.disconnect();
 }
 
-function reviewSession(pr) {
+function reviewSession(pr: ReviewRow) {
   const review = pr.review;
   if (review) return `<button class="nv-btn is-secondary" data-parent="${esc(review.id)}">${reviewState(review)}</button>`;
   if (pr.reviewDraft) return "";
@@ -162,7 +167,7 @@ function reviewSession(pr) {
   return `<button class="nv-btn is-primary" data-needs-review>${g("workflow")}Start review <kbd>1</kbd></button>`;
 }
 
-function reviewDetail(pr) {
+function reviewDetail(pr: ReviewRow) {
   const skills = [...config().code.prSkills, { id: "discuss", label: "Discuss" }];
   const review = pr.review;
   const draft = pr.reviewDraft;
@@ -183,27 +188,24 @@ function reviewDetail(pr) {
     ${workflow(pr)}${review ? artifacts(review) : ""}</div>`;
 }
 
-export function streamDetail(s) {
+export function streamDetail(s: SelectionRow) {
   if (s.recommendation) return recommendationDetail(s);
-  if (s.workNote) return header(s, "", `<button class="nv-more" data-task-peek="${esc(s.workNote)}">Open note</button>`) +
+  if (s.workNote !== undefined) return header(s, "", `<button class="nv-more" data-task-peek="${esc(s.workNote)}">Open note</button>`) +
     `<div class="nv-body"><div class="nv-status is-sent">${g("clock")}Awaiting pickup in Up next</div><p class="nv-recap nv-request">${esc(s.recap)}</p>${artifacts(s)}</div>`;
   if (s.outbound) return header(s, keys(s), "") + `<div class="nv-body">${draftReason(s.context)}${outboundPanel(s.outbound, { showBody: true, showStep: false })}</div>`;
   if (s.layers) {
     const me = myLogin();
     return header(s, facts(s, me), keys(s)) + mergeBody(s, workflow, me);
   }
-  if (s.number) return reviewDetail(s);
+  if (s.number !== undefined) return reviewDetail(s);
   return sessionDetail(s, workflow(s));
 }
 
 // The list contains reports, pull requests, routine recommendations and queued work.
-type SelectionRow = {
-  id: string; state: string; title: string; name?: string; stoppedAt?: number;
-  workNote?: string; recommendation?: { path: string }; outbound?: OutboundDraft;
-  number?: number; author?: string; slug?: string; repo?: string; url?: string; parentNumber?: number;
-  review?: SelectionRow; question?: { ask?: string; follow?: string }; suggested?: string;
-  recap?: string; doing?: string; closing?: string; paths?: Record<string, string | null>;
-  artifacts?: { path?: string; draft?: OutboundDraft }[]; from?: { hidden?: boolean };
+type NeedsData = Pick<ReturnType<typeof buildStreams>, "merges" | "hidden"> & {
+  streams: SessionRow[]; drafts: DraftRow[]; reviews: ReviewRow[];
+  work: ReturnType<typeof streamFiles>["work"]; routines: Parameters<typeof recommendationRows>[0];
+  directMerge: boolean; chatWarning: string;
 };
 type NeedsView = {
   root: Element;
@@ -215,21 +217,24 @@ type NeedsView = {
   links?: string;
   disconnect?: () => void;
 };
-let data, pending: Promise<void> | null, page: NeedsView | null;
+let data: NeedsData | undefined, pending: Promise<void> | null, page: NeedsView | null;
 export function needsOutboundBody(path: string) {
-  const s = page?.item?.review || page?.item;
-  return s?.outbound?.path === path ? s.outbound.body : s?.artifacts?.find(a => a.path === path)?.draft?.body || "";
+  const s: SelectionRow | null | undefined = page?.item?.review || page?.item;
+  if (s && "outbound" in s && s.outbound?.path === path) return s.outbound.body;
+  if (s?.workNote !== undefined) return "";
+  for (const file of s?.artifacts || []) if (file.kind === "outbound" && file.path === path) return file.draft.body;
+  return "";
 }
 
 export async function refreshNeeds(updateCounts: () => void) {
   if (pending) await pending;
-  if (page) page.detail = null;
+  if (page) page.detail = undefined;
   return load(updateCounts, true);
 }
 
 // Only a question still waiting on you can stand in for its attached draft.
 // A read report or a queued reply must not hide a pending decision.
-export function standaloneDrafts(drafts, streams) {
+export function standaloneDrafts(drafts: DraftRow[], streams: SessionRow[]) {
   const named = new Set(streams.filter(s => s.state === "waiting")
     .flatMap(s => s.artifacts.filter(a => a.kind === "outbound").map(a => a.path)));
   return drafts.filter(d => !named.has(d.outbound.path));
@@ -254,7 +259,7 @@ function load(updateCounts: () => void, force = false) {
   if (pending) return pending;
   const requested = Date.now();
   pending = fetch("/api/streams").then(async response => {
-    const body = await response.json();
+    const body: NeedsData & { error?: string } = await response.json();
     if (!response.ok) throw new Error(body.error || "Could not read streams.");
     whenNotSelecting("needs", () => {
       if (!force && page?.root.isConnected && document.querySelector(".note-pop:popover-open, .nv-confirm:popover-open, .nv-page .outbound-form:not([hidden])")) return;
@@ -267,7 +272,8 @@ function load(updateCounts: () => void, force = false) {
       refreshList(updateCounts);
     });
   }).catch(error => {
-    if (page?.root.isConnected) page.root.querySelector(".nv-sub").textContent = error.message;
+    const note = page?.root.querySelector(".nv-sub");
+    if (note?.isConnected) note.textContent = error.message;
   }).finally(() => { pending = null; });
   return pending;
 }
@@ -292,8 +298,10 @@ export function watchNeeds(updateCounts: () => void) {
 }
 
 const storageKey = "needs-seen";
+function readStored(key: "needs-sent"): Record<string, Reply>;
+function readStored(): Record<string, number>;
 function readStored(key = storageKey) {
-  try { return JSON.parse(localStorage.getItem(key)) || {}; } catch { return {}; }
+  try { return JSON.parse(localStorage.getItem(key) || "{}") || {}; } catch { return {}; }
 }
 const sending = new Map<string, Reply>();
 let sends: Record<string, Reply> = {};
@@ -301,9 +309,10 @@ function saveSends() {
   try { localStorage.setItem("needs-sent", JSON.stringify(sends)); } catch {}
 }
 
-function pendingReply(s, replies, inFlight = sending) {
+type ReplySource = Pick<SessionRow, "id" | "state" | "stoppedAt" | "replyNote">;
+function pendingReply(s: ReplySource, replies: Record<string, Reply>, inFlight = sending) {
   const sent = inFlight.get(s.id) || replies[s.id];
-  if (!sent || s.stoppedAt > sent.at) return;
+  if (!sent || (s.stoppedAt != null && s.stoppedAt > sent.at)) return;
   const note = s.replyNote;
   if (!sent.pending && note && (sent.path ? sent.path === note.path : Math.abs(sent.at - note.at) < 2000)) {
     return { ...sent, path: note.path, closed: note.status === "done" };
@@ -311,7 +320,7 @@ function pendingReply(s, replies, inFlight = sending) {
   return sent;
 }
 
-export function withSent(s, replies, inFlight = sending) {
+export function withSent<T extends ReplySource>(s: T, replies: Record<string, Reply>, inFlight = sending) {
   const sent = pendingReply(s, replies, inFlight);
   if (!sent && replies[s.id]) delete replies[s.id];
   const state = sent && s.state !== "running" ? (sent.closed ? "resolved" : "queued") : s.state === "stopped" ? "new" : s.state;
@@ -324,33 +333,33 @@ function refreshList(updateCounts: () => void) {
   else updateCounts();
 }
 
-function visibleRows(seen: Record<string, number>) {
+function visibleRows(data: NeedsData, seen: Record<string, number>) {
   const before = Object.keys(sends).length;
   const streams = data.streams.map(s => withSent(s, sends));
-  const all = [...mergeRows(data), ...recommendationRows(data.routines), ...streams.filter(s => s.state !== "resolved"), ...(data.work || []), ...standaloneDrafts(data.drafts, streams), ...data.reviews];
+  const all: SelectionRow[] = [...mergeRows(data), ...recommendationRows(data.routines), ...streams.filter(s => s.state !== "resolved"), ...(data.work || []), ...standaloneDrafts(data.drafts, streams), ...data.reviews];
   if (Object.keys(sends).length !== before) saveSends();
-  const rows = all.filter(s => s.state !== "new" || !seen[s.id] || seen[s.id] < s.stoppedAt);
+  const rows = all.filter(s => s.state !== "new" || !seen[s.id] || (s.stoppedAt != null && seen[s.id] < s.stoppedAt));
   return { all, rows };
 }
 
-function tablePosition(table, live: boolean) {
-  const scroll = table.parentElement.scrollTop;
-  const focused = document.activeElement.closest("tr[data-stream]");
-  const anchor = live && [...table.querySelectorAll("tr[data-stream]")].find(tr => tr.dataset.stream && tr.offsetTop >= scroll);
+function tablePosition(table: HTMLTableElement, live: boolean) {
+  const scroll = table.parentElement?.scrollTop ?? 0;
+  const focused = document.activeElement?.closest("tr[data-stream]");
+  const anchor = live && [...table.querySelectorAll<HTMLTableRowElement>("tr[data-stream]")].find(tr => tr.dataset.stream && tr.offsetTop >= scroll);
   const offset = anchor ? anchor.offsetTop - scroll : 0;
   return { scroll, focused, anchor, offset };
 }
 
-function renderTable(table, shown, position: ReturnType<typeof tablePosition>, live: boolean) {
+function renderTable(table: HTMLTableElement, shown: [string, string, SelectionRow[]][], position: ReturnType<typeof tablePosition>, live: boolean) {
   const { scroll, anchor, offset } = position;
   table.innerHTML = shown.map(([, name, list]) =>
     `<tbody><tr class="nv-group"><th scope="rowgroup">${name}<span>${list.length}</span></th></tr>${list.map(streamRow).join("")}</tbody>`
   ).join("") || '<tbody><tr><td>No matching streams</td></tr></tbody>';
-  const sameRow = anchor && [...table.querySelectorAll("tr[data-stream]")].find(tr => tr.dataset.stream === anchor.dataset.stream);
-  table.parentElement.scrollTop = sameRow ? sameRow.offsetTop - offset : live ? scroll : 0;
+  const sameRow = anchor && [...table.querySelectorAll<HTMLTableRowElement>("tr[data-stream]")].find(tr => tr.dataset.stream === anchor.dataset.stream);
+  if (table.parentElement) table.parentElement.scrollTop = sameRow ? sameRow.offsetTop - offset : live ? scroll : 0;
 }
 
-type NeedsHelpers = {
+export type NeedsHelpers = {
   updateCounts: () => void;
   notify: (message: string, error?: boolean, options?: { kind?: string; description?: string; action?: { label: string; run: () => void } }) => void;
   openIssue: (key: string) => Promise<boolean>;
@@ -361,15 +370,17 @@ type NeedsHelpers = {
 };
 
 // Snapshot seen times on entry. Reading a row never pulls it out from under the cursor during this visit.
-export function renderNeeds(container, { updateCounts, notify, openIssue, openPlan, documentArticle, peek, openDiagram }: NeedsHelpers) {
+export function renderNeeds(container: HTMLElement, { updateCounts, notify, openIssue, openPlan, documentArticle, peek, openDiagram }: NeedsHelpers) {
   const params = new URLSearchParams(location.search);
   const seen = readStored();
   // Keep the requested report in its section across refreshes, even after
   // opening it recorded a seen time on the preceding visit.
-  if (params.has("stream")) delete seen[params.get("stream")];
+  const stream = params.get("stream");
+  if (stream) delete seen[stream];
   const since = Number(seen.visit) || Date.now();
-  let section = params.get("section") === "drafts" ? "waiting" : Object.hasOwn(sections, params.get("section")) ? params.get("section") : "all";
-  let selected = params.get("stream"), items: SelectionRow[] = [];
+  const requested = params.get("section");
+  let section = requested === "drafts" ? "waiting" : requested && Object.hasOwn(sections, requested) ? requested : "all";
+  let selected = stream, items: SelectionRow[] = [];
   container.innerHTML = `<div class="nv-page" data-needs-state="loading">
     <header class="nv-head"><h1>Needs you</h1><span class="nv-sub"></span></header>
     <div class="code-toolbar"><div class="code-toolbar-row">
@@ -383,9 +394,14 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
       <aside class="nv-pane" aria-label="Stream detail"></aside>
       <aside class="nv-reader" aria-label="Reader" hidden></aside></div>
   </div>`;
-  const root = container.firstElementChild;
-  const table = root.querySelector("table"), pane = root.querySelector(".nv-pane");
-  const filter = root.querySelector("input");
+  const root = control<HTMLElement>(".nv-page");
+  const table = control<HTMLTableElement>("table"), pane = control<HTMLElement>(".nv-pane");
+  const filter = control<HTMLInputElement>("input");
+  function control<T extends HTMLElement>(selector: string) {
+    const element = container.querySelector<T>(selector);
+    if (!element) throw new Error(`Missing Needs you control ${selector}`);
+    return element;
+  }
   filter.value = params.get("q") || "";
   page?.disconnect?.();
   const view: NeedsView = { root, draw, key, item: null };
@@ -396,15 +412,15 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
   view.disconnect = () => { stopTrace?.(); reader.disconnect(); };
 
   function highlightRow(reveal: boolean) {
-    for (const tr of table.querySelectorAll("[data-stream]")) {
+    for (const tr of table.querySelectorAll<HTMLElement>("[data-stream]")) {
       const active = tr.dataset.stream === selected;
-      tr.setAttribute("aria-selected", active);
+      tr.setAttribute("aria-selected", String(active));
       tr.tabIndex = active ? 0 : -1;
       if (active && reveal) tr.scrollIntoView({ block: "nearest", behavior: "instant" });
     }
   }
 
-  function updateDetail(item: SelectionRow, changed: boolean) {
+  function updateDetail(item: SelectionRow | null, changed: boolean) {
     const html = item ? streamDetail(item) : "";
     const links = JSON.stringify((item?.review || item)?.paths);
     if (view.detail !== html || view.links !== links) {
@@ -413,7 +429,7 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
       view.detail = html;
       stopTrace?.();
       checkedMarkup(pane, html, item?.review || item);
-      stopTrace = traceWorkflow(pane.querySelector(".nv-steps"));
+      stopTrace = traceWorkflow(pane.querySelector<HTMLElement>(".nv-steps"));
       pane.scrollTop = changed ? 0 : y;
     }
   }
@@ -426,35 +442,36 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
     if (url.href !== location.href) history.replaceState(history.state, "", url);
   }
 
-  function select(item, reveal = false, live = false) {
+  function select(item: SelectionRow | null = null, reveal = false, live = false) {
     const changed = view.item?.id !== item?.id || view.item?.stoppedAt !== item?.stoppedAt;
     if (view.item && view.item.id !== item?.id) reader.clear();
-    selected = item?.id;
+    selected = item?.id ?? null;
     view.item = item;
     highlightRow(reveal);
     updateDetail(item, changed);
     reader.showReader();
     if (item?.state === "new" && !document.hidden && (!live || changed || reveal)) {
-      try { localStorage.setItem(storageKey, JSON.stringify({ ...readStored(), visit: Date.now(), [selected]: item.stoppedAt })); } catch {}
+      try { localStorage.setItem(storageKey, JSON.stringify({ ...readStored(), visit: Date.now(), [item.id]: item.stoppedAt })); } catch {}
     }
     syncLocation();
   }
 
-  function matches(s) {
-    const content = [s.sent?.label, s.context?.task, s.context?.purpose, s.context?.after, s.status, s.branch, s.base, s.layers?.map(l => "#" + l.number + " " + l.title), s.state === "merge" && "approved ready to merge", s.review?.doing, s.suggestions, s.rejoins, s.earlier?.map(session => session.title), s.outbound?.fields.outbound, s.outbound?.fields.target, s.outbound && draftAction(s.outbound.fields), s.stale && "stale", s.stale?.reason, s.artifacts?.map(a => a.path || a.url), s.name, s.title, s.question?.ask, s.question?.actions, ...Object.values(s.question?.parts || {}), s.recap, s.doing, s.author, s.number && personName(s.author),
+  function matches(s: SelectionRow) {
+    const content = [s.sent?.label, s.context?.task, s.context?.purpose, s.context?.after, s.status, s.branch, s.base, s.layers?.map(l => "#" + l.number + " " + l.title), s.state === "merge" && "approved ready to merge", s.review?.doing, s.suggestions, s.rejoins, s.earlier?.map(session => session.title), s.outbound?.fields.outbound, s.outbound?.fields.target, s.outbound && draftAction(s.outbound.fields), s.stale && "stale", s.stale?.reason, s.artifacts?.map(a => "path" in a ? a.path : "url" in a ? a.url : undefined), s.name, s.title, s.question?.ask, s.question?.actions, ...Object.values(s.question?.parts || {}), s.recap, s.doing, s.author, s.number && s.author && personName(s.author),
       s.slug, s.number && "#" + s.number, s.from?.name, s.fromPr?.title, s.fromPr && "#" + s.fromPr.number, ...s.keys.flatMap(k => [k.id, k.label])].join(" ").toLowerCase();
     return filter.value.toLowerCase().trim().split(/\s+/).every(word => content.includes(word));
   }
 
-  function groupRows(rows) {
+  function groupRows(rows: SelectionRow[]) {
     const filtered = rows.filter(matches).sort((a, b) => time(b) - time(a));
     const lists = Object.entries(groups).map<[string, string, SelectionRow[]]>(([key, name]) => [key, name, filtered.filter(s => s.state === key)]);
     const counts: Record<string, number> = Object.fromEntries(lists.map(([key,,list]) => [key, list.length]));
     counts.all = Object.values(counts).reduce((sum, n) => sum + n, 0);
-    for (const button of root.querySelectorAll("[data-section]")) {
+    for (const button of root.querySelectorAll<HTMLElement>("[data-section]")) {
       const key = button.dataset.section;
-      button.setAttribute("aria-pressed", key === section);
+      button.setAttribute("aria-pressed", String(key === section));
       const count = button.querySelector(".code-count");
+      if (!count || !key) continue;
       count.textContent = String(counts[key]);
       count.toggleAttribute("data-zero", !counts[key]);
     }
@@ -462,15 +479,17 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
     return shown;
   }
 
-  function updateSummary(rows) {
+  function updateSummary(data: NeedsData, rows: SelectionRow[]) {
     const saving = sending.size + [...queuingMerges.values()].filter(note => note.pending).length;
     const queued = saving ? `<b>${saving}</b> queuing…` : "";
     const cutoff = Math.min(since, ...rows.filter(s => s.state === "new" && s.stoppedAt).map(time));
     const clock = formatDateTime(cutoff, "en-US", { ...(localTodayKey(new Date(cutoff)) !== localTodayKey() && { month: "short", day: "numeric" }), hour: "numeric", minute: "2-digit" });
     // The section buttons carry the counts; the line under the title says only what they can't: routine reports,
     // warnings, hidden threads and replies still saving.
-    root.querySelector('[data-section="new"]').dataset.tip = `Finished since you last looked, ${clock}`;
-    const note = root.querySelector(".nv-sub");
+    const finished = root.querySelector<HTMLElement>('[data-section="new"]');
+    if (finished) finished.dataset.tip = `Finished since you last looked, ${clock}`;
+    const note = root.querySelector<HTMLElement>(".nv-sub");
+    if (!note) return;
     const started = items.filter(s => s.from?.hidden).length;
     // Hidden threads (orchestrators) are counted here and named in the tip; their list would fill the line.
     const hidden = data.hidden.length ? `${data.hidden.length} hidden ${plural(data.hidden.length, "thread")} · showing the ${started} ${plural(started, "stream")} they started` : "";
@@ -483,18 +502,18 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
     hideTip();
     const initial = root.dataset.needsState === "loading";
     const position = tablePosition(table, live);
-    const { rows, all } = visibleRows(seen);
+    const { rows, all } = visibleRows(data, seen);
     const shown = groupRows(rows);
     items = shown.flatMap(([, , list]) => list);
     view.items = items;
     updateCounts();
-    updateSummary(rows);
+    updateSummary(data, rows);
     renderTable(table, shown, position, live);
     // A deep link or a child's "from" can still open a previously read report.
-    const matchesSelection = s => s.id === selected || s.earlier?.some(session => session.id === selected);
+    const matchesSelection = (s: SelectionRow) => s.id === selected || s.earlier?.some(session => session.id === selected);
     const target = items.find(matchesSelection) || (!filter.value && section === "all" && all.find(matchesSelection));
     select(target || items[0], initial || !live, live && !initial);
-    if (position.focused) table.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
+    if (position.focused) table.querySelector<HTMLElement>('[aria-selected="true"]')?.focus({ preventScroll: true });
     root.dataset.needsState = "ready";
   }
 
@@ -526,11 +545,12 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
     }
   }
 
-  async function mergeDirect(pr, through) {
+  async function mergeDirect(pr: MergeItem, through: number) {
+    if (!pr.head) return notify("Missing PR head. Refresh before merging.", true);
     if (directMerges.get(pr.id)?.status === "running") return;
     directMerges.set(pr.id, { head: pr.head, status: "running" });
     draw(true);
-    let result;
+    let result: { dryRun: true } | { dryRun?: false; status: keyof typeof mergeStatus; message?: string; note?: string };
     try {
       result = await requestMerge(pr, through, "direct");
     } catch (error) {
@@ -540,18 +560,19 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
       directMerges.delete(pr.id);
       notify("Dry run. No merge requested.", false, { kind: "info" });
     } else {
+      const note = result.note;
       directMerges.set(pr.id, { ...result, head: pr.head });
       notify(mergeStatus[result.status], ["blocked", "partial", "error"].includes(result.status), {
         description: result.message,
         ...(result.status === "pending" && { kind: "info" }),
-        ...(result.note && { action: { label: "Open follow-up", run: () => peek(result.note) } }),
+        ...(note && { action: { label: "Open follow-up", run: () => peek(note) } }),
       });
     }
     refreshList(updateCounts);
     if (!result.dryRun && result.status !== "error") void refreshNeeds(updateCounts);
   }
 
-  async function queueMerge(pr, through) {
+  async function queueMerge(pr: MergeItem, through: number) {
     if (pr.mergeNote || queuingMerges.has(pr.id)) return;
     const note = { through, at: Date.now(), pending: true };
     const previous = selected, previousSection = section;
@@ -576,16 +597,16 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
   }
 
   pane.addEventListener("change", event => {
-    if (!event.target.matches(".nv-merge-scope")) return;
+    if (!view.item?.layers || !(event.target instanceof HTMLSelectElement) || !event.target.matches(".nv-merge-scope")) return;
     mergeChoices.set(view.item.id, Number(event.target.value));
     select(view.item);
-    pane.querySelector(".nv-merge-scope")?.focus({ preventScroll: true });
+    pane.querySelector<HTMLElement>(".nv-merge-scope")?.focus({ preventScroll: true });
   });
 
   function replyKey(key: string) {
     if (view.item?.outbound || view.item?.recommendation) return;
     if (config().streams.deliver !== "note") return notify(replyTip);
-    return pane.querySelector(`[data-reply-key="${key}"]`)?.click();
+    return pane.querySelector<HTMLElement>(`[data-reply-key="${key}"]`)?.click();
   }
 
   function moveSelection(action: string) {
@@ -593,33 +614,35 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
     const next = items[index + (action === "next" ? 1 : -1)];
     if (!next) return;
     select(next, true);
-    table.querySelector('[aria-selected="true"]')?.focus({ preventScroll: true });
+    table.querySelector<HTMLElement>('[aria-selected="true"]')?.focus({ preventScroll: true });
   }
 
   function key(action: string, key: string) {
     hideTip();
     if (action === "closeReader") return reader.read("");
     if (action === "filter") return filter.focus();
-    if (action === "open") return pane.querySelector("[data-thread-open]")?.click();
-    if (action === "usage") return pane.querySelector(".nv-detail-head [data-session-key]")?.click();
-    if (action === "review" && view.item?.number) return pane.querySelector("[data-needs-review], [data-needs-draft], [data-merge-preview]")?.click();
+    if (action === "open") return pane.querySelector<HTMLElement>("[data-thread-open]")?.click();
+    if (action === "usage") return pane.querySelector<HTMLElement>(".nv-detail-head [data-session-key]")?.click();
+    if (action === "review" && view.item?.number) return pane.querySelector<HTMLElement>("[data-needs-review], [data-needs-draft], [data-merge-preview]")?.click();
     if (action === "review" || action === "reply") return replyKey(key);
     moveSelection(action);
   }
 
   root.addEventListener("error", event => {
-    const button = event.target.closest?.(".nv-attachment");
+    if (!(event.target instanceof Element)) return;
+    const button = event.target.closest(".nv-attachment");
     if (!button) return;
     const fallback = document.createElement("span");
     fallback.className = "nv-files";
     fallback.textContent = "Screenshot unavailable";
     button.replaceWith(fallback);
   }, true);
-  const work = root.querySelector("[data-new-work]");
-  work.addEventListener("click", () => openNewItem(work, { notify, peek, onSaved: () => void refreshNeeds(updateCounts) }));
+  const work = root.querySelector<HTMLElement>("[data-new-work]");
+  work?.addEventListener("click", () => openNewItem(work, { notify, peek, onSaved: () => void refreshNeeds(updateCounts) }));
   filter.addEventListener("input", () => draw());
   root.addEventListener("pointerover", event => {
-    const target = event.target.closest("[data-tip]");
+    if (!(event.target instanceof Element)) return;
+    const target = event.target.closest<HTMLElement>("[data-tip]");
     if (target?.dataset.tip) showTip(target); else hideTip();
   });
   root.addEventListener("pointerleave", hideTip);
@@ -640,7 +663,7 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
     el.textContent = "Removing…";
     return post("remove-reviewer", { slug: s.slug, number: s.number }).then(result => {
       if (result.dryRun) return notify("Dry run. You are still a reviewer.");
-      data.reviews = data.reviews.filter(pr => pr.id !== s.id);
+      if (data) data.reviews = data.reviews.filter(pr => pr.id !== s.id);
       draw(true);
       notify("Removed your review request.");
     }).catch(error => notify(error.message, true)).finally(() => {
@@ -653,13 +676,15 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
   function sendReply(el: HTMLButtonElement, s: SelectionRow) {
     const attrs = el.dataset;
     const kind = attrs.needsReply;
+    if (!kind) return;
     if (kind === "comment") return openNotePopover(el, {
       heading: `Comment on ${s.name}`, detail: "Queued in Up next for verbatim delivery", required: true, reply: true,
       placeholder: "Write a reply", notify, save: text => reply(s, kind, text, text),
     });
-    const label = attrs.replyText ?? el.querySelector("span").textContent;
+    const label = attrs.replyText ?? el.querySelector("span")?.textContent;
+    if (label == null) return;
     const answer = label === s.suggested && s.question?.follow || label;
-    const text = kind === "button" ? answer : s.question?.ask || s.recap || s.name;
+    const text = kind === "button" ? answer : s.question?.ask || s.recap || s.name || s.title;
     return reply(s, kind, label, text).catch(error => notify(error.message, true));
   }
 
@@ -670,12 +695,12 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
     }).catch(() => notify("Could not copy the path.", true));
   }
 
-  function navigate(event: MouseEvent, el) {
+  function navigate(event: MouseEvent, el: HTMLElement) {
     const attrs = el.dataset;
     const s = view.item;
     if (attrs.codeReview) return peek(attrs.codeReview);
-    if ("needsReview" in attrs) return startReview(el, s, { author: personName(s.author), parent: s.parentNumber, notify, render: () => draw(true) });
-    if (attrs.needsSkill) return skillNote(el, attrs.needsSkill, s.url, s.repo);
+    if ("needsReview" in attrs && s?.reviewers) return startReview(el, s, { author: personName(s.author), parent: s.parentNumber, notify, render: () => draw(true) });
+    if (attrs.needsSkill && s?.reviewers) return skillNote(el, attrs.needsSkill, s.url, s.repo);
     if (attrs.needsIssue) return openIssue(attrs.needsIssue).then(ok => { if (!ok) notify("Issue unavailable in this workspace.", true); });
     if (modified(event)) return;
     if (attrs.pull) { event.preventDefault(); return openPrOverlay(attrs.pull, Number(attrs.number), "", attrs.mergePreview); }
@@ -689,7 +714,7 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
   }
 
   // Direct merges require a trusted click on an enabled button.
-  function pageControl(event: MouseEvent, el) {
+  function pageControl(event: MouseEvent, el: HTMLElement) {
     const attrs = el.dataset;
     if (attrs.section && section !== attrs.section) {
       section = attrs.section;
@@ -697,20 +722,21 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
     } else if ("nvClose" in attrs) reader.read("");
     else if ("report" in attrs) reader.read(reader.target === "report" ? "" : "report");
     else if (attrs.mergeDirect) {
-      if (event.isTrusted && !el.disabled) void mergeDirect(view.item, Number(attrs.mergeDirect));
-    } else if (attrs.mergeAgent) void queueMerge(view.item, Number(attrs.mergeAgent));
+      if (event.isTrusted && el instanceof HTMLButtonElement && !el.disabled && view.item?.layers) void mergeDirect(view.item, Number(attrs.mergeDirect));
+    } else if (attrs.mergeAgent && view.item?.layers) void queueMerge(view.item, Number(attrs.mergeAgent));
     else return false;
     return true;
   }
 
-  function detailControl(el) {
+  function detailControl(el: HTMLElement) {
     const attrs = el.dataset;
     const s = view.item;
+    if (!s) return false;
     if ("nvSteps" in attrs) expandSteps(s);
     else if ("needsMore" in attrs) {
       expanded.add(s.review?.id || s.id);
       select(s);
-    } else if (attrs.needsReply && !el.disabled) void sendReply(el, s);
+    } else if (attrs.needsReply && el instanceof HTMLButtonElement && !el.disabled) void sendReply(el, s);
     else if (attrs.nvCopy) void copyPath(el, attrs.nvCopy);
     else return false;
     return true;
@@ -718,22 +744,23 @@ export function renderNeeds(container, { updateCounts, notify, openIssue, openPl
 
   root.addEventListener("click", event => {
     hideTip();
-    const el = event.target.closest("button, a");
+    if (!(event.target instanceof Element)) return;
+    const el = event.target.closest<HTMLElement>("button, a");
     if (!el) return selectRow(event);
     if (pageControl(event, el)) return;
     const attrs = el.dataset;
     if (attrs.needsDraft) return peek(attrs.needsDraft);
     if (attrs.nvPlan) return openPlan(attrs.nvPlan);
-    if (attrs.nvFile) return openFile(el, attrs.nvFile);
-    if ("confirmRemove" in attrs) return removeReviewer(el, view.item);
+    if (attrs.nvFile && el instanceof HTMLButtonElement) return openFile(el, attrs.nvFile);
+    if ("confirmRemove" in attrs && view.item?.reviewers && el instanceof HTMLButtonElement) return removeReviewer(el, view.item);
     if (reader.follow(event, el)) return;
     if (detailControl(el)) return;
     return navigate(event, el);
   });
 
-  function selectRow(event) {
-    if (modified(event)) return;
-    const tr = event.target.closest("tr[data-stream]");
+  function selectRow(event: MouseEvent) {
+    if (modified(event) || !(event.target instanceof Element)) return;
+    const tr = event.target.closest<HTMLElement>("tr[data-stream]");
     if (tr && tr.dataset.stream !== selected) select(items.find(item => item.id === tr.dataset.stream));
   }
 
