@@ -1,3 +1,4 @@
+import { filterField, segments, toolbarKey, updateToolbar } from "./toolbar.js";
 import { reportHeader } from "./routines.js";
 // Activity page: one newest-first feed of what happened across every task, one row per entity: each document once
 // ("edited 4×"), each diagram, each chat request ("You asked"), each PR, plus issues and Slack threads where configured.
@@ -340,10 +341,11 @@ function render() {
   const colors = new Map(lanes.map((lane) => [lane.id, lane.color]));
   const issues = config().issues;
   const on = { issues: Boolean(issues.jql || issues.linear?.teams?.length || issues.github), slack: Boolean(config().slack.codex?.length) };
-  const tabs = Object.entries(SOURCES).filter(([type]) => !(type in on) || on[type]).map(([type, label]) => `<button type="button" data-activity-type="${type}" aria-pressed="${ui.type === type}">${label} <span class="code-count">${holding ? "" : counts[type] || 0}</span></button>`).join("");
-  const ranges = Object.entries(RANGES).map(([range, label]) => `<button type="button" data-activity-range="${range}" aria-pressed="${!ui.day && ui.range === range}">${label}</button>`).join("");
-  const focused = document.activeElement?.matches("[data-activity-filter]") ? "[data-activity-filter]" : document.activeElement?.matches("[data-activity-pick-filter]") ? "[data-activity-pick-filter]" : "";
-  const toolbar = `<div class="activity-toolbar" data-region="toolbar"><div class="code-segment activity-types">${tabs}</div>${taskButton(m)}<div class="code-segment activity-done"><button type="button" data-activity-done aria-pressed="${ui.done}" data-tip="${ui.done ? "Hide" : "Show"} completed tasks (${keyFor("activity", "toggle-done")})">Done <span class="code-count">${holding ? "" : m.doneCount}</span></button></div><label class="code-filter">${glyph("search")}<input type="search" data-activity-filter placeholder="Filter  (F)" value="${escapeHtml(ui.query)}" spellcheck="false" autocomplete="off"></label><div class="code-segment">${ranges}</div><span class="code-muted activity-status">${loading.length ? `Loading ${loading.join(", ")}…` : ui.day ? `${new Date(`${ui.day}T12:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })} · <button type="button" class="activity-clear-day" data-activity-day-clear>clear day</button>` : ""}</span></div>`;
+  const tabs = segments("Activity type", "data-activity-type", ui.type, Object.fromEntries(Object.entries(SOURCES)
+    .filter(([type]) => !(type in on) || on[type])
+    .map(([type, label]) => [type, `${label} <span class="code-count">${holding ? "" : counts[type] || 0}</span>`])), "activity-types");
+  const ranges = segments("Activity range", "data-activity-range", ui.day ? "" : ui.range, RANGES);
+  const toolbar = `<div class="activity-toolbar" data-region="toolbar">${tabs}${taskButton(m)}<div class="code-segment activity-done" role="group" aria-label="Completed tasks"><button type="button" data-activity-done aria-pressed="${ui.done}" data-tip="${ui.done ? "Hide" : "Show"} completed tasks (${keyFor("activity", "toggle-done")})">Done <span class="code-count">${holding ? "" : m.doneCount}</span></button></div>${filterField("data-activity-filter", "Filter activity", ui.query)}${ranges}<span class="code-muted activity-status">${loading.length ? `Loading ${loading.join(", ")}…` : ui.day ? `${new Date(`${ui.day}T12:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })} · <button type="button" class="activity-clear-day" data-activity-day-clear>clear day</button>` : ""}</span></div>`;
   const days = new Map();
   ui.visible.forEach((row, index) => { const label = dayLabel(row.at); if (!days.has(label)) days.set(label, []); days.get(label).push([row, index]); });
   const head = `<thead><tr><th>When</th><th></th><th>Task</th><th></th><th>What happened</th><th>State</th></tr></thead>`;
@@ -366,7 +368,7 @@ function render() {
   const hadInspector = ui.host.querySelector(".activity-inspector");
   if (!hadInspector) ui.host.innerHTML = `<section class="activity-surface"><div data-region="toolbar"></div><div class="activity-split"><div class="activity-list code-list" data-region="list"></div><aside class="activity-inspector code-detail" aria-live="polite"></aside></div></section>`;
   const pickScroll = ui.host.querySelector(".activity-pick-list")?.scrollTop || 0;
-  ui.host.querySelector('[data-region="toolbar"]').outerHTML = toolbar;
+  updateToolbar(ui.host, () => { ui.host.querySelector('[data-region="toolbar"]').outerHTML = toolbar; });
   const list = ui.host.querySelector(".activity-pick-list");
   if (list) list.scrollTop = pickScroll;
   // The picker opens under the Task button and shifts left only as far as it must to stay on screen.
@@ -376,8 +378,7 @@ function render() {
   ui.host.style.setProperty("--code-bar-h", `${ui.host.querySelector(".activity-toolbar").offsetHeight}px`);
   ui.host.dataset.activityState = loading.length ? "loading" : "ready";
   if (holding) { ui.inspected = null; ui.host.querySelector(".activity-inspector").innerHTML = ""; return; }
-  if (focused) { const input = ui.host.querySelector(focused); input?.focus(); input?.setSelectionRange(input.value.length, input.value.length); }
-  else if (ui.picker && ui.pickerFresh) { ui.pickerFresh = false; ui.host.querySelector("[data-activity-pick-filter]")?.focus(); }
+  if (ui.picker && ui.pickerFresh) { ui.pickerFresh = false; ui.host.querySelector("[data-activity-pick-filter]")?.focus(); }
   const inspected = ui.sel ? `${ui.sel}|` : ui.type === "diagrams" && ui.visible[0] ? `|diagram:${ui.visible[0].id}` : `|${focusTask(m)}`;
   if (!hadInspector || ui.inspected !== inspected) renderInspector();
   else { const pane = ui.host.querySelector(".activity-inspector"); if (ui.taskPanelOpen) pane.innerHTML = taskPanel(ui.taskPanelOpen, m); pane.scrollTop = scroll; }
@@ -877,6 +878,7 @@ window.addEventListener("keydown", (event) => {
   if (!live() || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
   if (document.querySelector("dialog[open]") || document.querySelector(":popover-open:not(.code-tip):not(.tab-brief)")) return;
   const key = event.key.toLowerCase();
+  if (toolbarKey(event)) return;
   // The picker: arrows walk it, Enter picks, Esc closes; every other key types into its filter.
   if (ui.picker) {
     const list = ui.pickerList || [];

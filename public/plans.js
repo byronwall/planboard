@@ -1,3 +1,4 @@
+import { count, filterField, listToolbar, segments, toolbarKey, updateToolbar } from "./toolbar.js";
 import { assetHref, diagramHref, escapeHtml, renderMarkdown } from "./markdown.js";
 import { gitFileKey } from "./diagram.js";
 import { deckBadge } from "./diagrams-page.js";
@@ -899,12 +900,11 @@ function groups(items) {
 const tableOrder = () => groups(pageItems()).flatMap(([, rows]) => rows);
 
 function toolbarHtml() {
-  const count = (value) => ` <span class="code-count">${value}</span>`;
-  const segment = (attr, current, options) => `<div class="code-segment">${Object.entries(options).map(([id, label]) => `<button type="button" ${attr}="${id}" aria-pressed="${current === id}">${label}</button>`).join("")}</div>`;
-  const matching = all().filter(matchesQuery);
-  const scopes = Object.fromEntries(Object.entries(SCOPES).map(([id, [label, test]]) => [id, `${label}${count(ps.data ? matching.filter(test).length : "…")}`]));
+  const items = all();
+  const matching = items.filter(matchesQuery);
+  const scopes = Object.fromEntries(Object.entries(SCOPES).map(([id, [label, test]]) => [id, `${label}${count(ps.data ? matching.filter(test).length : "…", items.length)}`]));
   const scanning = ps.loading || ps.data?.scanning;
-  return `<div class="code-toolbar"><div class="code-toolbar-row"><label class="code-filter">${glyph("search")}<input type="search" data-plans-filter placeholder="Filter  (F)" value="${escapeHtml(page.query)}" spellcheck="false" autocomplete="off" aria-label="Filter initiatives"></label>${segment("data-plans-status", page.status, scopes)}<span class="code-group-pick"><span class="plan-group-label">Group</span>${segment("data-plans-group", page.group, GROUPS)}</span><span class="code-group-pick"><span class="plan-group-label">Sort</span>${segment("data-plans-sort", page.sort, SORTS)}</span>${iconButton("refresh", scanning ? "Reading initiatives and open PRs…" : "Rescan every repository  (R)", `data-plans-refresh class="code-icon-button${scanning ? " is-spinning" : ""}"`)}</div></div>`;
+  return listToolbar(`${filterField("data-plans-filter", "Filter initiatives", page.query)}${segments("Initiative status", "data-plans-status", page.status, scopes)}<span class="code-group-pick"><span class="plan-group-label">Group</span>${segments("Group initiatives", "data-plans-group", page.group, GROUPS)}</span><span class="code-group-pick"><span class="plan-group-label">Sort</span>${segments("Sort initiatives", "data-plans-sort", page.sort, SORTS)}</span>${iconButton("refresh", scanning ? "Reading initiatives and open PRs…" : "Rescan every repository  (R)", `data-plans-refresh class="code-icon-button${scanning ? " is-spinning" : ""}"`)}`);
 }
 
 function rowHtml(item) {
@@ -944,10 +944,7 @@ function renderList() {
   const layout = page.host.querySelector(".plans-layout");
   layout.dataset.plansState = ps.data && !ps.data.scanning ? "ready" : "loading";
   const bar = layout.querySelector("[data-plans-bar]");
-  const focused = document.activeElement?.matches("[data-plans-filter]");
-  const caret = focused ? document.activeElement.selectionStart : 0;
-  bar.innerHTML = toolbarHtml();
-  if (focused) { const input = bar.querySelector("[data-plans-filter]"); input.focus(); input.setSelectionRange(caret, caret); }
+  updateToolbar(bar, () => { bar.innerHTML = toolbarHtml(); });
   // Background polls that change nothing leave the table and the inspector's scroll alone.
   for (const [selector, html] of [["[data-plans-list]", listHtml()], ["[data-plans-detail]", detailHtml()]]) {
     const element = layout.querySelector(selector);
@@ -1034,6 +1031,7 @@ function bindPage(container) {
   document.addEventListener("keydown", (event) => {
     if (!onPage() || document.querySelector("dialog[open]") || event.metaKey || event.ctrlKey || event.altKey) return;
     const key = event.key.toLowerCase();
+    if (toolbarKey(event)) return;
     const filter = event.target.closest?.("[data-plans-filter]");
     if (filter) {
       if (key === "escape") { event.stopPropagation(); if (filter.value) { page.query = ""; syncPageUrl(); renderList(); } else filter.blur(); }
