@@ -30,7 +30,7 @@ import { comparePanels, deckFrameOf, deckFrames, deckKind, gitFileKey, inlineSvg
 import { deckBadge, diagramsPageHtml, filterDiagrams } from "./diagrams-page.js";
 import { renderSetupPage } from "./setup-page.js";
 import { bindOutbound, outboundPanel } from "./outbound.js";
-import { MOVE_FILTERS, SORTS, GROUPS, FACETS, facetMenuHtml, presetKinds, attachScorePopover, moveCounts, movePill, promptHtml, showStepLayer, stepActionsHtml, stepBodyHtml, stepInspectorHtml, stepKey, scheduledTasks, stepListHtml, stepRowHtml, stepTitleText, stepsTableHtml, stepsToolbarHtml, stepToggleHtml, taskStepsHtml, visibleSteps } from "./steps-page.js";
+import { MOVE_FILTERS, SORTS, GROUPS, FACETS, facetMenuHtml, presetKinds, attachScorePopover, moveCounts, movePill, promptHtml, showStepLayer, stepActionsHtml, stepBodyHtml, stepInspectorHtml, noteLike, stepKey, workItemKey, scheduledTasks, stepListHtml, stepRowHtml, stepTitleText, stepsTableHtml, stepsToolbarHtml, stepToggleHtml, taskStepsHtml, visibleSteps } from "./steps-page.js";
 import { TASK_DEFAULT_RANGE as DEFAULT_RANGE, TASK_RANGES, axisOf, blocksHtml, eventBlocks, rangeWindow, rangeWords, stripHtml, taskEvents, taskFileCounts, windowLabels } from "./task-activity.js";
 import { cachedPlans, loadPlans, openPlan, planChatItem, planForLink, planTitle, plansSummary, renderPlansPage, searchPlans, setPlanNotice, setPlanViewer } from "./plans.js";
 import { agentApp, agentName, config, issuesOn, referenceConfig, setConfig, startView } from "./config.js";
@@ -2113,7 +2113,7 @@ function workItemGraph(doc, id, noteCount) {
 // It stays open until Esc or ×; J/K walk the rail, ← → the items with updates, G the graph. `?step=TASK-0101:W2.1` reopens it.
 let dialogDoc = null;
 let railMove = "all";
-const dialogStep = (doc, id) => stepsData?.steps.find((step) => step.task === doc?.task?.id && step.id === id);
+const dialogStep = (doc, id) => stepByKey(workItemKey(doc?.task?.id, id));
 const stepDocs = new Map();
 async function fetchTaskDocument(path, fresh = false) {
   if (!fresh && state.document?.path === path) return state.document;
@@ -2126,12 +2126,14 @@ async function fetchTaskDocument(path, fresh = false) {
 }
 // `TASK-0101:W2.1`, or just `TASK-0101` to land on its first step waiting on you, else its first ready one.
 async function openStep(key) {
+  const row = stepByKey(key);
+  if (row && noteLike(row)) return peekDocument(row.path);
   const [task, id = ""] = key.split(":");
   if (!task && id) return openWorkItem(id, state.document); // a work breakdown in a document that is not a task
   if (!/^TASK-\d{4}$/.test(task)) return;
   try {
     const [doc] = await Promise.all([fetchTaskDocument(taskFile(task)), stepsData || loadSteps()]);
-    const steps = stepsData?.steps.filter((step) => step.task === task) || [];
+    const steps = stepsData?.steps.filter((step) => step.path === doc.path) || [];
     const leaves = doc.work.nodes.filter((n) => !doc.work.nodes.some((child) => child.parent === n.id));
     const first = id || steps.find((step) => MOVE_FILTERS.you.includes(step.move))?.id
       || (leaves.find((n) => n.ready) || leaves.find((n) => !isSettled(n.status)) || doc.work.nodes[0])?.id;
@@ -2254,7 +2256,7 @@ function openWorkItem(id, doc = state.document) {
   const url = new URL(location.href);
   url.searchParams.delete("item");
   url.searchParams.delete("step");
-  if (task) url.searchParams.set("step", `${task.id}:${id}`); else url.searchParams.set("item", id);
+  if (task) url.searchParams.set("step", workItemKey(task.id, id)); else url.searchParams.set("item", id);
   if (workItemView === "graph") url.searchParams.set("graph", "1"); else url.searchParams.delete("graph");
   history.replaceState(null, "", url);
 }
@@ -2369,9 +2371,11 @@ function openWorkComposer(id, mode) {
   const node = nodes.find(n => n.id === id);
   if (!node) return;
   closeQuietly();
-  const trigger = elements.chunks.querySelector(`[data-open-step="${CSS.escape(`${doc.task?.id}:${id}`)}"]`);
+  const trigger = elements.chunks.querySelector(`[data-open-step="${CSS.escape(workItemKey(doc.task?.id, id))}"]`);
   openComposer({ key: `work:${mode}:${id}`, scope: "work", mode, node, nodes, path: doc.path, action: doc.nextActions.find(a => a.workItem === id), title: `${mode === "update" ? "Update" : "Advance"} ${id}: ${node.title}` }, trigger);
 }
+
+const doneNotice = (step) => `Marked ${noteLike(step) ? stepTitleText(step.title) : `${step.task} ${step.id}`} done.`;
 
 // Start, Approve and run, Apply and Mark done: the Steps page's inspector and the step dialog both act through this.
 async function runStepAction(step, kind, action) {
@@ -2388,7 +2392,7 @@ async function runStepAction(step, kind, action) {
     action.disabled = true;
     if (kind === "run") { const result = await post("run", { path: step.machinery.path }); showNotice(result.ok ? "Ran it; the output is in its file." : "The statement failed; the error is in its file.", !result.ok); }
     if (kind === "apply") { const result = await post("apply", { path: step.machinery.path }); showNotice(result.added ? `Added ${result.rule} to ${result.file}.` : `${result.file} already allows it.`); }
-    if (kind === "done") { await post("done", { path: step.path, id: step.id }); showNotice(`Marked ${step.task} ${step.id} done.`); }
+    if (kind === "done") { await post("done", { path: step.path, id: step.id }); showNotice(doneNotice(step)); }
     if (kind.startsWith("priority-")) { await post("priority", { path: step.path, priority: kind.slice(9) }); showNotice(`${step.task} is ${kind.slice(9).toUpperCase()} now.`); }
     if (kind === "next") { await post("next", { path: step.path, id: step.id, on: !step.next }); showNotice(step.next ? `Took ${step.task} ${step.id} off Up next.` : `Queued ${step.task} ${step.id} as Up next.`); }
   } catch (error) { showNotice(error.message, true); }
@@ -2879,7 +2883,7 @@ const PAGE_CHAT_ITEMS = {
   plans: () => planChatItem(),
   issues: () => issueChatItem(),
   slack: slackChatItem,
-  steps: () => selectedStep && stepItem(stepsData?.steps.find((step) => stepKey(step) === selectedStep)),
+  steps: () => selectedStep && stepItem(stepByKey(selectedStep)),
   "chat-threads": () => {
     const row = pointedAt("tr[data-thread]");
     const link = row?.querySelector(".chat-thread-link");
@@ -3040,7 +3044,8 @@ function scrollToDocumentAnchor(anchor, behavior = "instant") {
 
 // The Steps page's data (`/api/steps`), kept so the Outbox panel can copy a manual draft's text.
 let stepsData = null;
-attachScorePopover((key) => stepsData?.steps.find((step) => stepKey(step) === key));
+const stepByKey = (key) => stepsData?.steps.find((step) => stepKey(step) === key);
+attachScorePopover(stepByKey);
 const stepsOutboundBody = (path) => stepsData?.drafts?.find((draft) => draft.path === path)?.body || "";
 const stepsParams = () => new URLSearchParams(location.search);
 // The Steps table's grouping is remembered per browser (a URL `&group=` wins), since it is a way of working, not a view of one moment.
@@ -3160,7 +3165,7 @@ function renderStepsPage() {
   // opens beside it for the selected step and closes with × or Esc.
   // Wide enough for the whole table and the inspector: open the top step beside it. Narrower, the table gets the room.
   if (!shown.some((step) => stepKey(step) === selectedStep)) selectedStep = stepsRoomForBoth() && !stepsDetailClosed && shown[0] ? stepKey(shown[0]) : "";
-  const step = steps.find((candidate) => stepKey(candidate) === selectedStep);
+  const step = stepByKey(selectedStep);
   // Typing in the filter box redraws the page; keep the caret where it was.
   const typing = document.activeElement?.matches?.("[data-step-query]") ? [document.activeElement.selectionStart, document.activeElement.selectionEnd] : null;
   elements.chunks.innerHTML = `<section class="task-browser${step ? " has-detail" : ""}" aria-label="Open steps">
@@ -3176,17 +3181,18 @@ let stepsDetailClosed = false; // × or Esc on a wide screen keeps the inspector
 
 const stepDetailHtml = (step) => step ? `<button type="button" class="step-detail-close" data-step-close aria-label="Close the inspector" title="Close (Esc)">${glyph("x", "control-glyph")}</button>${stepInspectorHtml(step, "", stepContext())}` : "";
 function selectStepRow(key) {
+  if (key && !taskPaneVisible()) return openStep(key);
   selectedStep = key;
   stepsDetailClosed = !key;
   updateStepsUrl("replace");
   for (const tr of elements.chunks.querySelectorAll("tr[data-select-step]")) tr.setAttribute("aria-selected", tr.dataset.selectStep === selectedStep);
-  const step = stepsData.steps.find((candidate) => stepKey(candidate) === selectedStep);
+  const step = stepByKey(selectedStep);
   elements.chunks.querySelector(".task-browser")?.classList.toggle("has-detail", Boolean(step));
   document.getElementById("task-detail").innerHTML = stepDetailHtml(step);
 }
 // Inline edits from the table: each posts one change for one step line, then the table redraws from the files.
 async function editStepInline(key, route, body, done) {
-  const step = stepsData?.steps.find((candidate) => stepKey(candidate) === key);
+  const step = stepByKey(key);
   if (!step) return;
   try {
     const response = await fetch(`/api/steps/${route}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: step.path, id: step.id, ...body }) });
@@ -3198,7 +3204,7 @@ async function editStepInline(key, route, body, done) {
 }
 function editStepTitle(cell) {
   const key = cell.closest("[data-select-step]")?.dataset.selectStep;
-  const step = stepsData?.steps.find((candidate) => stepKey(candidate) === key);
+  const step = stepByKey(key);
   if (!step || cell.querySelector("input")) return;
   const input = Object.assign(document.createElement("input"), { className: "step-title-input", value: step.title, ariaLabel: "Step title" });
   cell.replaceChildren(input);
@@ -3222,7 +3228,7 @@ elements.chunks.addEventListener("dblclick", (event) => {
   if (cell) { event.preventDefault(); editStepTitle(cell); }
 });
 elements.chunks.addEventListener("keydown", (event) => {
-  // A focused row: Enter opens it in the inspector, F2 edits its title like a spreadsheet cell.
+  // A focused row: Enter opens it, F2 edits its title like a spreadsheet cell.
   if (state.view !== "steps" || !event.target.matches?.("tr[data-select-step]")) return;
   if (event.key === "Enter") { event.preventDefault(); return selectStepRow(event.target.dataset.selectStep); }
   if (event.key !== "F2") return;
@@ -3381,13 +3387,12 @@ elements.chunks.addEventListener("click", (event) => {
   if (priority) return editStepInline(stepsData.steps.find((step) => step.path === priority.dataset.path) && stepKey(stepsData.steps.find((step) => step.path === priority.dataset.path)), "priority", { priority: priority.dataset.taskPriority }, (step) => `${step.task} is ${priority.dataset.taskPriority.toUpperCase()} now.`);
   const row = !event.target.closest("[data-task-path], a, input, label, select, .outbound-panel, form, [data-step-close]") && event.target.closest("[data-select-step]");
   if (!row) return;
-  if (!taskPaneVisible()) return openStep(row.dataset.selectStep); // no room for the inspector: the step dialog instead
   selectStepRow(row.dataset.selectStep);
 });
 elements.chunks.addEventListener("click", async (event) => {
   const action = state.view === "steps" && event.target.closest("[data-step-action]");
   if (!action || action.disabled) return;
-  const step = stepsData.steps.find((candidate) => stepKey(candidate) === selectedStep);
+  const step = stepByKey(selectedStep);
   if (step && await runStepAction(step, action.dataset.stepAction, action)) refreshSteps();
 });
 elements.chunks.addEventListener("change", (event) => {
@@ -3395,7 +3400,7 @@ elements.chunks.addEventListener("change", (event) => {
   const edit = event.target.closest("[data-step-edit]"), done = event.target.closest("[data-step-done]");
   if (edit || done) {
     const key = event.target.closest("[data-select-step]").dataset.selectStep;
-    if (done) return editStepInline(key, "done", {}, (step) => `Marked ${step.task} ${step.id} done.`);
+    if (done) return editStepInline(key, "done", {}, doneNotice);
     return editStepInline(key, "edit", { [edit.dataset.stepEdit]: edit.value });
   }
   if (event.target.matches("[data-step-group]")) { stepsFilters.group = event.target.value; try { localStorage.setItem("plan-viewer:steps-group", stepsFilters.group); } catch {} }
@@ -3409,7 +3414,7 @@ elements.chunks.addEventListener("submit", async (event) => {
   const form = event.target.closest("[data-step-pick]");
   if (!form) return;
   event.preventDefault();
-  const step = stepsData.steps.find((candidate) => stepKey(candidate) === form.dataset.stepPick);
+  const step = stepByKey(form.dataset.stepPick);
   if (step) await pickStep(step, form);
   refreshSteps();
 });
