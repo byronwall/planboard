@@ -47,11 +47,11 @@ export async function renderSetupPage(element, options) {
 
 async function load() {
   loading = true;
-  if (data && onPage()) drawTabs();
+  if (data && onPage()) host.querySelector(".setup-recheck")?.classList.add("is-spinning");
   try { data = await fetch("/api/setup").then((response) => response.json()); }
   catch (error) { notify(error.message, true); return; }
   finally { loading = false; }
-  if (onPage()) draw();
+  if (onPage()) updateToolbar(host, draw);
 }
 
 const onPage = () => host?.isConnected && host.classList.contains("setup-page");
@@ -516,12 +516,12 @@ function install() {
     const filter = event.target.closest<HTMLInputElement>("[data-setup-filter]");
     if (filter) return filterKey(event, filter);
     if (document.querySelector("dialog[open]") || event.target.closest?.("input, textarea, select, [contenteditable]")) return;
-    if (toolbarKey(event)) return;
     if (key === "f" || key === "/") { event.preventDefault(); host.querySelector("[data-setup-filter]")?.select(); return; }
     if (!data || !isRowKey(key)) return;
     const ids = visible().map((item) => item.id);
     const next = rowIndex(key, ids.indexOf(ui.item), ids.length);
     if (next < 0) return;
+    toolbarKey(event);
     event.preventDefault();
     select(ids[next], { reveal: true });
   });
