@@ -339,6 +339,10 @@ test("an inline edit rewrites only the step line's title, status, kind or size",
   assert.match(withStepEdit(md, "W1.3", { kind: "agent", size: "S" }), /W1\.3: Plain \[waiting\] \{agent, S\}/);
   assert.match(withStepEdit(md, "W1.2", { kind: "", size: "" }), /W1\.2: Ship it \[open\] \(after: W1\.1\) \{next\}$/m);
   assert.equal(withStepEdit(md, "W1.2", {}), md);
+  const refs = "  (pr: #1857, Orbit#12)\t";
+  const tagged = `- W2: Ship [active] {agent, S}${refs}\n`;
+  assert.equal(withStepEdit(tagged, "W2", { size: "M" }), `- W2: Ship [active] {agent, M}${refs}\n`);
+  assert.equal(withStepFlag(tagged, "W2", "next", true), `- W2: Ship [active] {agent, S, next}${refs}\n`);
   assert.throws(() => withStepEdit(md, "W1.2", { status: "completed" }), /Mark done/);
   assert.throws(() => withStepEdit(md, "W1.2", { title: "Two\nlines" }), /one line/);
   assert.throws(() => withStepEdit(md, "W1.2", { kind: "lunch" }), /Unknown kind/);

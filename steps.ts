@@ -7,7 +7,7 @@ import { execFile, spawn } from "node:child_process";
 import { mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, posix, resolve, sep } from "node:path";
 import { promisify } from "node:util";
-import { parseActions, parseWorkBreakdown, STEP_FLAGS, STEP_SIZES } from "./public/actions.ts";
+import { parseActions, parseWorkBreakdown, STEP_FLAGS, STEP_PRS, STEP_SIZES } from "./public/actions.ts";
 import { config, withNote } from "./public/config.ts";
 import { plainInline } from "./public/markdown.ts";
 import { afterSending, draftFromText, outboundFields, type OutboundDraft } from "./outbound.ts";
@@ -331,9 +331,12 @@ export async function setTaskPriority(root: string, path: string, priority: Prio
   await writeFile(absolute, withTaskPriority(await readFile(absolute, "utf8"), priority));
 }
 
+// Match the editable braces. Leave a trailing PR tag and its original spacing outside the replacement.
+const STEP_SUFFIX = String.raw`(?:\s+\{([^}]*)\})?(?:[ \t]*$|(?=${STEP_PRS.source}[ \t]*$))`;
+
 // Up next: adds or removes the `next` flag in a step's `{…}` suffix, leaving its kind and size as they are.
 export function withStepFlag(markdown: string, id: string, flag: string, on: boolean) {
-  const line = new RegExp(`^(\\s*-\\s+${id.replace(/\./g, "\\.")}:\\s.*?\\[(?:open|active|waiting|deferred|completed)\\](?:\\s+\\(after:[^)]*\\))?)(?:\\s+\\{([^}]*)\\})?[ \\t]*$`, "m");
+  const line = new RegExp(`^(\\s*-\\s+${id.replace(/\./g, "\\.")}:\\s.*?\\[(?:open|active|waiting|deferred|completed)\\](?:\\s+\\(after:[^)]*\\))?)${STEP_SUFFIX}`, "m");
   if (!line.test(markdown)) throw new Error(`${id} isn't in the work breakdown.`);
   return markdown.replace(line, (_all, head, suffix = "") => {
     const parts = suffix.split(",").map((part: string) => part.trim()).filter((part: string) => part && part !== flag);
@@ -348,7 +351,7 @@ export function withStepFlag(markdown: string, id: string, flag: string, on: boo
 export const EDITABLE_KINDS = ["agent", "check-in", "decision", "byron", "pick-one", "pick-any", "do-all", ...OUTBOUND_KINDS];
 const STATUSES = ["open", "active", "waiting", "deferred"];
 export function withStepEdit(markdown: string, id: string, edit: { title?: string; status?: string; kind?: string; size?: string }) {
-  const line = new RegExp(`^(\\s*-\\s+${id.replace(/\./g, "\\.")}:\\s+)(.+?)((?:\\s+\\(after:[^)]*\\))?)\\s+\\[(open|active|waiting|deferred|completed)\\]((?:\\s+\\(after:[^)]*\\))?)(?:\\s+\\{([^}]*)\\})?[ \\t]*$`, "m");
+  const line = new RegExp(`^(\\s*-\\s+${id.replace(/\./g, "\\.")}:\\s+)(.+?)((?:\\s+\\(after:[^)]*\\))?)\\s+\\[(open|active|waiting|deferred|completed)\\]((?:\\s+\\(after:[^)]*\\))?)${STEP_SUFFIX}`, "m");
   if (!line.test(markdown)) throw new Error(`${id} isn't in the work breakdown.`);
   if (edit.title !== undefined && (!edit.title.trim() || /[\r\n]/.test(edit.title) || /\[(open|active|waiting|deferred|completed)\]/.test(edit.title))) throw new Error("A step title is one line of text, without a [status].");
   if (edit.status !== undefined && !STATUSES.includes(edit.status)) throw new Error(edit.status === "completed" ? "Use Mark done to complete a step." : `Unknown status ${edit.status}.`);
