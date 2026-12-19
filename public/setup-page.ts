@@ -1,4 +1,4 @@
-import { rowIndex } from "./row-navigation.ts";
+import { isRowKey, rowIndex } from "./row-navigation.ts";
 // The Setup page (`?view=setup&tab=…&item=…`): integrations and whether they work, every setting in config/viewer.json,
 // every prompt the viewer sends, and the config files. Each tab is one list in the shared row grid (status rail, name
 // over one line of detail, value, one action) beside an inspector for the selected row, the same toolbar, list and
@@ -515,6 +515,7 @@ function install() {
     if (filter) return filterKey(event, filter);
     if (document.querySelector("dialog[open]") || event.target.closest?.("input, textarea, select, [contenteditable]")) return;
     if (key === "f" || key === "/") { event.preventDefault(); host.querySelector("[data-setup-filter]")?.select(); return; }
+    if (!data || !isRowKey(key)) return;
     const ids = visible().map((item) => item.id);
     const next = rowIndex(key, ids.indexOf(ui.item), ids.length);
     if (next < 0) return;
