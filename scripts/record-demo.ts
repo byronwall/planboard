@@ -68,7 +68,9 @@ let serverLog = "";
 server.stderr.on("data", (chunk) => { serverLog += chunk; });
 
 // Temporary and checkout paths become a fictional developer's.
-const places: [string, string][] = [[await realpath(root), "/Users/dev/acme"], [root, "/Users/dev/acme"], [repo, "/Users/dev/planboard"]];
+// The fixture uses this Node binary even when PATH points to an older version.
+// Only the recording uses a portable command name.
+const places: [string, string][] = [[process.execPath, "node"], [await realpath(root), "/Users/dev/acme"], [root, "/Users/dev/acme"], [repo, "/Users/dev/planboard"]];
 const scrub = (text: string) => places.reduce((result, [from, to]) => result.replaceAll(from, to).replaceAll(encodeURIComponent(from), encodeURIComponent(to)), text);
 
 const responses: Recording["responses"] = {};

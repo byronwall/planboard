@@ -1,8 +1,8 @@
-import type { Initiative, Figure, createPlans } from "../plans.ts";
+import type { Initiative, createPlans } from "../plans.ts";
+import { escapeHtml } from "./markdown.ts";
+import { PHASE_STAGE, STAGES, milestoneAnchor, milestoneCounts, milestoneState, stageIndex, stageStates } from "./plan-lifecycle.ts";
+import { READER_LINK, figureAt, figureCount, figureFolder, figureKey, figureSrc, figuresHtml, historySection, mapHtml, readerMarkdown, statusMark } from "./plan-content.ts";
 import { count, filterField, listToolbar, segments, toolbarKey, updateToolbar } from "./toolbar.ts";
-import { assetHref, diagramHref, escapeHtml, renderMarkdown } from "./markdown.ts";
-import { gitFileKey } from "./diagram.ts";
-import { deckBadge } from "./diagrams-page.ts";
 import { agentApp, agentName as appName } from "./config.ts";
 import { termMatch } from "./search.ts";
 import { iconButton, sideFacts, when } from "./list-ui.ts";
@@ -125,45 +125,6 @@ const changeWord = (item) => (item.checkout.uncommitted ? "uncommitted" : "unpus
 const bySlug = (repo, slug) => all().find((item) => item.repo === repo && item.slug === slug && item.source === "main") || all().find((item) => item.repo === repo && item.slug === slug);
 const neededBy = (item) => all().filter((other) => other.repo === item.repo && other.dependsOn.includes(item.slug));
 
-// ---------- lifecycle ----------
-
-// Five stages every initiative moves through. The first three are briefs (filled once written), Build is the
-// milestones, Done is the recorded status; the map's current_phase marks where the initiative sits now.
-const STAGES = [
-  { id: "intent", label: "Intent", brief: "intent_brief" },
-  { id: "shape", label: "Shape", brief: "shape_brief" },
-  { id: "plan", label: "Plan", brief: "implementation_plan" },
-  { id: "build", label: "Build" },
-  { id: "done", label: "Done" },
-];
-const PHASE_STAGE = { intent: 0, brainstorm: 0, shape: 1, plan: 2, planning: 2, execution: 3, implementation: 3, build: 3, verify: 3, reconciliation: 4 };
-const DONE_STATES = new Set(["completed", "complete", "done", "closed", "proven"]);
-const ACTIVE_STATES = /progress|start|partial|active|gated/;
-const milestoneState = (status) => (DONE_STATES.has(status) ? "done" : ACTIVE_STATES.test(status) ? "active" : status === "deferred" || status === "cancelled" ? "skipped" : "todo");
-const milestoneCounts = (item: Initiative) => ({ done: item.milestones.filter((m) => milestoneState(m.status) === "done").length, total: item.milestones.filter((m) => milestoneState(m.status) !== "skipped").length });
-const stageIndex = (item: Initiative) => (item.status === "completed" ? 4 : PHASE_STAGE[item.phase] ?? 0);
-
-function stageStates(item: Initiative) {
-  const { done, total } = milestoneCounts(item);
-  return STAGES.map((stage, index) => {
-    let state = "empty";
-    let detail = "not written";
-    if (stage.brief) {
-      const recorded = item.briefs?.[stage.brief];
-      const doc = item.docs.find((candidate) => candidate.role === stage.brief);
-      if (doc && (!recorded || !/not-|removed/.test(recorded))) { state = /stale|draft/.test(recorded || "") ? "partial" : "full"; detail = recorded || "written"; }
-      else if (recorded) detail = recorded.replace(/-/g, " ");
-    } else if (stage.id === "build") {
-      state = total && done === total ? "full" : done || item.milestones.some((m) => milestoneState(m.status) === "active") ? "partial" : "empty";
-      detail = total ? `${done} of ${total} milestones done` : "no milestones";
-    } else {
-      state = item.status === "completed" ? "full" : item.status === "cancelled" ? "cancelled" : "empty";
-      detail = item.status;
-    }
-    return { ...stage, state, detail, current: index === stageIndex(item) };
-  });
-}
-
 // The track: one segment per stage, filled as briefs and milestones land, the current stage ringed.
 function stageTrack(item, { label = true } = {}) {
   const stages = stageStates(item);
@@ -181,18 +142,6 @@ function progress(item) {
 }
 
 // ---------- pieces ----------
-
-const STATUS_MARKS = {
-  planned: "circle", active: "circle-dot", paused: "circle-pause",
-  completed: "circle-check", cancelled: "circle-x", invalid: "triangle-alert",
-};
-function statusMark(item, withLabel = false) {
-  const tip = item.error ? `Invalid map: ${item.error}` : `${item.status}${item.inferred ? ` (inferred: ${item.evidence})` : ""}`;
-  const mark = glyph(STATUS_MARKS[item.status] || STATUS_MARKS.planned, `plan-mark plan-mark-${item.status}${item.inferred ? " is-inferred" : ""}`);
-  return withLabel
-    ? `<span class="plan-status plan-status-${item.status}${item.inferred ? " is-inferred" : ""}" data-tip="${escapeHtml(tip)}">${mark}${escapeHtml(item.error ? "Invalid map" : item.status)}</span>`
-    : `<span class="plan-status" data-tip="${escapeHtml(tip)}" role="img" aria-label="${escapeHtml(tip)}">${mark}</span>`;
-}
 
 const CHANGE_WORDS = { edits: "edits", retires: "removes", proposes: "proposes" };
 function prMark(item, pr) {
@@ -225,30 +174,43 @@ export function planActions(item) {
 
 // In the reader the header names the repository, folder and commit, so the facts leave them out (a merged row's other
 // copies still show, under Also).
-function planFacts(item: Initiative, { reader = false } = {}) {
+function sourceFacts(item: Initiative, reader: boolean): [string, string][] {
+  const copies = byId(item.id).copies || [];
+  if (reader) {
+    if (!copies.length) return [];
+    return [["Also", copies.map(copy => `<span class="code-muted">${escapeHtml(whereText(copy))}</span>`).join("")]];
+  }
   const fetched = repoInfo(item.repo)?.fetchedAt;
   const folder = folderPath(item);
+  return [
+    ["Repo", `<span>${escapeHtml(repoName(item.repo))}</span><span class="code-muted" data-tip="${fetched ? `Last fetched ${escapeHtml(new Date(fetched).toLocaleString())}` : "Never fetched"}">${escapeHtml(whereText(item))}</span>${copies.map((copy) => `<span class="code-muted">also ${escapeHtml(whereText(copy))}</span>`).join("")}`],
+    ["Folder", `<button type="button" class="code-path code-side-path" data-code-copy="${escapeHtml(folder)}" data-tip="${escapeHtml(folder)} · click to copy (Y)">${escapeHtml(item.folder || ".")}</button>`],
+  ];
+}
+
+function editSummary(item: Initiative) {
   const changed = item.checkout ? `${item.checkout.files.length} ${item.checkout.files.length === 1 ? "file" : "files"} changed here` : proposal(item) ? "PR updated" : "committed";
+  return [item.edited && `<span data-tip="${escapeHtml(new Date(item.edited).toLocaleString())}">${changed} ${ago(item.edited)} ago</span>`, item.lastUpdated && `<span class="code-muted">map says ${escapeHtml(item.lastUpdated)}</span>`].filter(Boolean).join("");
+}
+
+function planFacts(item: Initiative, { reader = false } = {}) {
   return sideFacts([
     ["Status", `${statusMark(item, true)}${item.scale ? `<span class="code-muted">${escapeHtml(item.scale)}</span>` : ""}${item.inferred ? `<span class="code-muted">${escapeHtml(item.evidence)}</span>` : ""}`],
     ["Stage", `${stageTrack(item)}${item.phase && !(item.phase in PHASE_STAGE) ? `<span class="code-muted">${escapeHtml(item.phase)}</span>` : ""}`],
     ["Next", item.nextAction ? `<span class="plan-next">${escapeHtml(item.nextAction)}</span>` : ""],
-    ...(reader ? [] : [["Repo", `<span>${escapeHtml(repoName(item.repo))}</span><span class="code-muted" data-tip="${fetched ? `Last fetched ${escapeHtml(new Date(fetched).toLocaleString())}` : "Never fetched"}">${escapeHtml(whereText(item))}</span>${(byId(item.id).copies || []).map((copy) => `<span class="code-muted">also ${escapeHtml(whereText(copy))}</span>`).join("")}`],
-    ["Folder", `<button type="button" class="code-path code-side-path" data-code-copy="${escapeHtml(folder)}" data-tip="${escapeHtml(folder)} · click to copy (Y)">${escapeHtml(item.folder || ".")}</button>`]] satisfies [string, string][]),
-    ...(reader && byId(item.id).copies?.length ? [["Also", byId(item.id).copies.map((copy) => `<span class="code-muted">${escapeHtml(whereText(copy))}</span>`).join("")]] satisfies [string, string][] : []),
-    ["Edited", [item.edited && `<span data-tip="${escapeHtml(new Date(item.edited).toLocaleString())}">${changed} ${ago(item.edited)} ago</span>`, item.lastUpdated && `<span class="code-muted">map says ${escapeHtml(item.lastUpdated)}</span>`].filter(Boolean).join("")],
+    ...sourceFacts(item, reader),
+    ["Edited", editSummary(item)],
   ]);
 }
 
 // The lifecycle briefs, with their recorded state, in stage order.
 const isBrief = (doc) => STAGES.some((stage) => stage.brief === doc.role);
 function briefRows(item, current = "") {
-  return STAGES.filter((stage) => stage.brief).map((stage) => {
+  return stageStates(item).filter(stage => stage.brief).map(stage => {
     const doc = item.docs.find((candidate) => candidate.role === stage.brief);
-    const state = stageStates(item).find((candidate) => candidate.id === stage.id);
     return doc
-      ? `<li><button type="button" class="plan-doc-link${current === doc.path ? " is-current" : ""}" data-plan-open="${escapeHtml(item.id)}" data-doc="${escapeHtml(doc.path)}"><i class="plan-doc-dot is-${state.state}"></i><b>${stage.label}</b><span class="code-muted">${escapeHtml(doc.name)}</span>${state.detail !== "current" && state.detail !== "written" ? `<em>${escapeHtml(state.detail)}</em>` : ""}</button></li>`
-      : `<li><span class="plan-doc-link is-missing"><i class="plan-doc-dot is-empty"></i><b>${stage.label}</b><span class="code-muted">${escapeHtml(state.detail)}</span></span></li>`;
+      ? `<li><button type="button" class="plan-doc-link${current === doc.path ? " is-current" : ""}" data-plan-open="${escapeHtml(item.id)}" data-doc="${escapeHtml(doc.path)}"><i class="plan-doc-dot is-${stage.state}"></i><b>${stage.label}</b><span class="code-muted">${escapeHtml(doc.name)}</span>${stage.detail !== "current" && stage.detail !== "written" ? `<em>${escapeHtml(stage.detail)}</em>` : ""}</button></li>`
+      : `<li><span class="plan-doc-link is-missing"><i class="plan-doc-dot is-empty"></i><b>${stage.label}</b><span class="code-muted">${escapeHtml(stage.detail)}</span></span></li>`;
   }).join("");
 }
 
@@ -306,25 +268,6 @@ function milestonesSection(item) {
 // The plan the milestones live in: the map's implementation plan, else a file named plan.md or implementation-plan.md.
 const planDoc = (item) => item.docs.find((doc) => doc.role === "implementation_plan") || item.docs.find((doc) => /(^|\/)(implementation[-_])?plan\.md$/i.test(doc.name));
 
-// The plan's section for a milestone: a heading that holds its title, else one that names its ID (`M2: …`), else
-// "Milestone 2" for an ID numbered that way. "" when none does.
-export function milestoneAnchor(headings: { title: string; anchor: string }[], milestone: Pick<Milestone, "id" | "title">) {
-  const words = (text) => String(text || "").toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim();
-  const title = words(milestone.title);
-  const id = words(milestone.id);
-  const number = /^(m|milestone)? ?(\d+)$/.exec(id)?.[2];
-  const tests = [
-    (heading) => title && words(heading.title).includes(title),
-    (heading) => id && ` ${words(heading.title)} `.includes(` ${id} `),
-    (heading) => number && new RegExp(`(^| )milestone ${number}( |$)`).test(words(heading.title)),
-  ];
-  for (const test of tests) {
-    const hit = headings.find(test);
-    if (hit) return hit.anchor;
-  }
-  return "";
-}
-
 async function openMilestone(id, index) {
   const item = byId(id);
   const milestone = item?.milestones[index];
@@ -352,51 +295,10 @@ function prSection(item) {
 }
 
 // The side column shows the latest entries, and "All N" opens the map's full Activity; the map lists every entry.
-function historySection(item, full = null) {
-  const entries = full || item.history;
-  if (!entries.length) return "";
-  const count = full || entries.length >= item.historyCount ? `<span>${entries.length}</span>`
-    : `<button type="button" class="plan-history-all" data-plan-open="${escapeHtml(item.id)}" data-doc="map" data-anchor="plan-map-activity" data-tip="Every entry, in the Map tab">All ${item.historyCount}</button>`;
-  return `<section><h4${full ? ' id="plan-map-activity"' : ""}>Activity ${count}</h4><ol class="plan-history">${entries.map((entry) => `<li><time>${escapeHtml(entry.date || "")}</time><b>${escapeHtml(/\s/.test(entry.event || "") ? entry.event : String(entry.event || "").replace(/[-_]/g, " "))}</b>${entry.reason ? `<span>${escapeHtml(entry.reason)}</span>` : ""}</li>`).join("")}</ol></section>`;
-}
-
-
 // The modal's side column: facts, then what's left to do, then what it connects to.
 function planPanel(item: Initiative) {
   return `${item.summary ? `<p class="plan-detail-summary">${escapeHtml(item.summary)}</p>` : ""}${item.error ? `<p class="work-warning">${escapeHtml(item.error)}</p>` : ""}
     ${planFacts(item, { reader: true })}${milestonesSection(item)}${depsSection(item)}${prSection(item)}${historySection(item)}`;
-}
-
-// ---------- diagrams ----------
-
-// An initiative's diagrams (`.draft`) and pictures, from its folder at the initiative's commit or checkout. Each is
-// named to the diagram routes by its `git:` key, so the image viewer draws, pages and copies it as it does a workspace
-// diagram; at a commit it is read-only.
-const figureKey = (item: Initiative, figure: Figure) => gitFileKey(item.ref, figure.path);
-const figureSrc = (item, figure) => (figure.kind === "diagram" ? diagramHref(figureKey(item, figure)) : assetHref(figureKey(item, figure)));
-const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
-function figureCount(item) {
-  const diagrams = item.figures.filter((figure) => figure.kind === "diagram").length;
-  const images = item.figures.length - diagrams;
-  return [diagrams && plural(diagrams, "diagram"), images && plural(images, "image")].filter(Boolean).join(" · ");
-}
-const figureFolder = (figure) => figure.name.split("/").slice(0, -1).join("/");
-
-// The Diagrams tab: every figure as a card (the Diagrams page's look), under its subfolder when there are several.
-function figuresHtml(item) {
-  const folders = [...new Set(item.figures.map(figureFolder))];
-  const card = (figure) => {
-    const index = item.figures.indexOf(figure);
-    return `<button class="markdown-image-trigger diagram-thumb diagram-card plan-figure" type="button" data-plan-figure="${index}" aria-label="Open the ${escapeHtml(figure.title)} ${figure.kind}">
-      <span class="diagram-thumb-frame"><img class="markdown-image" src="${escapeHtml(figureSrc(item, figure))}" alt="${escapeHtml(figure.title)}" loading="lazy" decoding="async">${deckBadge(figure)}</span>
-      <span class="diagram-card-text"><strong>${escapeHtml(figure.title)}</strong>${figure.subtitle ? `<span>${escapeHtml(figure.subtitle)}</span>` : ""}<code class="diagram-card-meta">${escapeHtml(figure.name)}</code></span>
-    </button>`;
-  };
-  const groups = folders.map((folder) => {
-    const figures = item.figures.filter((figure) => figureFolder(figure) === folder);
-    return `${folders.length > 1 ? `<h4 class="plan-figures-folder">${escapeHtml(folder ? `${folder}/` : "This folder")} <span>${figures.length}</span></h4>` : ""}<div class="diagram-strip plan-figures">${figures.map(card).join("")}</div>`;
-  }).join("");
-  return `<h2 class="plan-doc-title">Diagrams</h2><p class="plan-front-matter"><span>${escapeHtml(figureCount(item))}</span><span>${escapeHtml(item.folder || ".")}</span></p>${groups}`;
 }
 
 // Opens the image viewer on the initiative's figures, at one of them; the rail lists the rest.
@@ -409,9 +311,6 @@ function openFigure(item: Initiative, index: number, trigger: HTMLElement) {
   }));
   openViewer(items, index, trigger);
 }
-
-// The figure a repository path names: the diagram itself, or the picture rendered beside it.
-const figureAt = (item, path) => item.figures?.findIndex((figure) => figure.path === path || figure.image === path) ?? -1;
 
 // ---------- agent drafts ----------
 
@@ -440,31 +339,39 @@ async function copyPrompt(button, kind, id, doc = "") {
 
 const openDoc = () => (readerOpen() && reader.doc !== "map" ? reader.doc : "");
 
-// Handles plan-only clicks from the Code page and the reader; returns true when it did.
-export function planClick(dataset: DOMStringMap, target: HTMLElement) {
-  if (dataset.planFolder) {
-    const open = target.getAttribute("aria-expanded") === "true";
-    if (open) openFolders.delete(dataset.planFolder); else openFolders.add(dataset.planFolder);
-    // Closing an ancestor of the open file has to stick, so the open file's path stops forcing it open.
-    if (open) forcedClosed.add(dataset.planFolder); else forcedClosed.delete(dataset.planFolder);
-    if (readerOpen()) renderTabs(byId(reader.id));
-    return true;
+// Closing a folder must override the currently open file's automatic expansion.
+function toggleFolder(folder: string, target: HTMLElement) {
+  if (target.getAttribute("aria-expanded") === "true") {
+    openFolders.delete(folder);
+    forcedClosed.add(folder);
+  } else {
+    openFolders.add(folder);
+    forcedClosed.delete(folder);
   }
-  if (dataset.planOpen) {
-    box()?.querySelector<HTMLElement>("[data-o=files]")?.hidePopover?.();
-    const anchor = dataset.anchor || "";
-    if (readerOpen() && dataset.planOpen === reader.id) showDoc(dataset.doc || "map", { anchor }); else openPlan(dataset.planOpen, dataset.doc || "", { anchor });
-    return true;
-  }
-  if ("planFilesMenu" in dataset) { toggleFiles(target); return true; }
-  if (dataset.planGoto) { openPlan(dataset.planGoto); return true; }
-  if (dataset.planMilestone !== undefined) { openMilestone(dataset.id, Number(dataset.planMilestone)).catch((error) => notify(error.message, true)); return true; }
-  if (dataset.planPr) { openPrOverlay(dataset.slug, Number(dataset.planPr)); return true; }
-  if (dataset.planAgent) { draft(dataset.planAgent, dataset.id, openDoc(), target).catch((error) => notify(error.message, true)); return true; }
-  if (dataset.planCopyPrompt) { copyPrompt(target, dataset.planCopyPrompt, dataset.id, openDoc()).catch((error) => notify(error.message, true)); return true; }
-  return false;
+  if (readerOpen()) renderTabs(byId(reader.id));
 }
 
+function openFromLink(id: string, doc = "", anchor = "") {
+  box()?.querySelector<HTMLElement>("[data-o=files]")?.hidePopover?.();
+  if (readerOpen() && id === reader.id) showDoc(doc || "map", { anchor });
+  else openPlan(id, doc, { anchor });
+}
+
+const reportActionError = (error: Error) => notify(error.message, true);
+
+// Handles plan-only clicks from the Code page and the reader; returns true when it did.
+export function planClick(dataset: DOMStringMap, target: HTMLElement) {
+  if (dataset.planFolder) toggleFolder(dataset.planFolder, target);
+  else if (dataset.planOpen) openFromLink(dataset.planOpen, dataset.doc, dataset.anchor);
+  else if ("planFilesMenu" in dataset) toggleFiles(target);
+  else if (dataset.planGoto) openPlan(dataset.planGoto);
+  else if (dataset.planMilestone !== undefined) openMilestone(dataset.id, Number(dataset.planMilestone)).catch(reportActionError);
+  else if (dataset.planPr) openPrOverlay(dataset.slug, Number(dataset.planPr));
+  else if (dataset.planAgent) draft(dataset.planAgent, dataset.id, openDoc(), target).catch(reportActionError);
+  else if (dataset.planCopyPrompt) copyPrompt(target, dataset.planCopyPrompt, dataset.id, openDoc()).catch(reportActionError);
+  else return false;
+  return true;
+}
 
 // ---------- reader overview ----------
 
@@ -494,137 +401,6 @@ async function fetchMap(item) {
     }).catch((error) => { ps.maps.delete(item.id); throw error; }));
   }
   return ps.maps.get(item.id);
-}
-
-// Relative links between Markdown files become reader links; the rest render as usual.
-const READER_LINK = "https://plan-reader.invalid/";
-function readerMarkdown(source, path, item) {
-  const { facts, body } = frontMatter(source);
-  // The renderer leaves "# " lines alone (documents get their title from the page), so the first becomes the
-  // reader's title and any later one a section.
-  let title = "";
-  let fenced = false;
-  const lines = body.split(/\r?\n/).filter((line) => {
-    if (line.startsWith("```")) fenced = !fenced;
-    if (fenced || !/^#\s+/.test(line) || title) return true;
-    title = line.replace(/^#\s+/, "").replace(/\s+#*$/, "");
-    return false;
-  }).map((line) => (/^#\s+/.test(line) ? `#${line}` : line));
-  const meta = facts.length ? `<p class="plan-front-matter">${facts.map(([key, value]) => `<span data-tip="${escapeHtml(label(key))}">${escapeHtml(value)}</span>`).join("")}</p>` : "";
-  if (item && title.trim().toLowerCase() === item.title.trim().toLowerCase()) title = ""; // the header already says it
-  const head = `${title ? `<h2 class="plan-doc-title">${escapeHtml(title)}</h2>` : ""}${meta}`;
-  return head + linkedMarkdown(lines.join("\n"), path, item);
-}
-
-// A leading YAML block of simple `key: value` lines, shown as facts above the document instead of as text.
-function frontMatter(source) {
-  const match = source.match(/^---\r?\n([\s\S]*?)\r?\n---\s*(?:\r?\n|$)/);
-  if (!match) return { facts: [], body: source };
-  const facts = match[1].split(/\r?\n/).map((line) => line.match(/^([\w-]+):\s*(.*)$/)).filter(Boolean)
-    .map(([, key, value]) => [key, value.replace(/^(["'])(.*)\1$/, "$2")]).filter(([key, value]) => value && !["title", "slug"].includes(key));
-  return { facts, body: source.slice(match[0].length) };
-}
-
-// A relative path from a document to the repository path it names, or "" for a URL, an anchor or an absolute path.
-function resolvePath(href, path) {
-  if (/^[a-z][\w+.-]*:|^#|^\//i.test(href)) return "";
-  try { return decodeURIComponent(new URL(href.split("#")[0], `https://x.invalid/${path}`).pathname.slice(1)); } catch { return ""; }
-}
-
-// An embedded diagram or picture of the initiative (`![What](diagrams/a.png)`) draws as a thumbnail that opens the image
-// viewer; it is swapped in after rendering, since the renderer only knows workspace files.
-const FIGURE_TOKEN = "PLANFIGURE";
-function figureThumb(item, index, label) {
-  const figure = item.figures[index];
-  const name = label || figure.title;
-  return `<button class="markdown-image-trigger diagram-thumb plan-figure" type="button" data-plan-figure="${index}" aria-label="Open the ${escapeHtml(name)} ${figure.kind}"><span class="diagram-thumb-frame"><img class="markdown-image" src="${escapeHtml(figureSrc(item, figure))}" alt="${escapeHtml(name)}" loading="lazy" decoding="async">${deckBadge(figure)}</span><span class="diagram-thumb-caption">${escapeHtml(name)}</span></button>`;
-}
-
-function linkedMarkdown(body, path, item) {
-  const embeds = [];
-  const withFigures = item?.figures?.length ? body.replace(/!\[([^\]]*)\]\(\s*<?([^)\s>]+)>?(?:\s+"[^"]*")?\s*\)/g, (match, label, href) => {
-    const index = figureAt(item, resolvePath(href, path));
-    if (index < 0) return match;
-    embeds.push(figureThumb(item, index, label));
-    return `${FIGURE_TOKEN}${embeds.length - 1}X`;
-  }) : body;
-  const rewritten = withFigures.replace(/\]\(\s*<?([^)\s>]+)>?(\s+"[^"]*")?\s*\)/g, (match, href) => {
-    if (/^[a-z][\w+.-]*:|^#|^\//i.test(href)) return match;
-    const [file, anchor = ""] = href.split("#");
-    // A link to a diagram or its picture opens it in the image viewer (followLink).
-    if (item && figureAt(item, resolvePath(href, path)) >= 0) return `](${READER_LINK}${encodeURI(resolvePath(href, path))})`;
-    if (!/\.(md|json)$/i.test(file)) return match;
-    try {
-      const resolved = decodeURIComponent(new URL(file, `https://x.invalid/${path}`).pathname.slice(1));
-      return `](${READER_LINK}${encodeURI(resolved)}${anchor ? `#${anchor}` : ""})`;
-    } catch { return match; }
-  });
-  const html = renderMarkdown(rewritten, "");
-  return embeds.length ? html.replace(new RegExp(`${FIGURE_TOKEN}(\\d+)X`, "g"), (match, at) => embeds[Number(at)] ?? match) : html;
-}
-
-// The map, laid out for reading: known sections get a shape, anything else still shows as nested facts.
-const label = (key) => key.replace(/[_-]+/g, " ").replace(/^./, (char) => char.toUpperCase());
-function valueHtml(value, depth = 0) {
-  if (value === null || value === undefined || value === "") return `<span class="code-muted">—</span>`;
-  if (typeof value !== "object") return `<span>${escapeHtml(String(value))}</span>`;
-  if (Array.isArray(value)) {
-    if (!value.length) return `<span class="code-muted">none</span>`;
-    if (value.every((entry) => typeof entry !== "object" || entry === null)) return `<ul class="plan-map-list">${value.map((entry) => `<li>${escapeHtml(String(entry))}</li>`).join("")}</ul>`;
-    return `<ol class="plan-map-items">${value.map((entry) => `<li>${itemHtml(entry, depth + 1)}</li>`).join("")}</ol>`;
-  }
-  const entries = Object.entries(value);
-  if (!entries.length) return `<span class="code-muted">none</span>`;
-  return `<dl class="plan-map-facts">${entries.map(([key, entry]) => `<dt>${escapeHtml(label(key))}</dt><dd>${valueHtml(entry, depth + 1)}</dd>`).join("")}</dl>`;
-}
-
-// A section's plain fields as one facts grid, then each list or nested object as its own full-width subsection.
-function sectionHtml(value) {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return valueHtml(value);
-  const entries = Object.entries(value);
-  const plain = entries.filter(([, entry]) => entry === null || typeof entry !== "object");
-  const nested = entries.filter(([, entry]) => entry !== null && typeof entry === "object");
-  return `${plain.length ? valueHtml(Object.fromEntries(plain)) : ""}${nested.map(([key, entry]) => `<h5>${escapeHtml(label(key))}${Array.isArray(entry) ? ` <span>${entry.length}</span>` : ""}</h5>${valueHtml(entry, 1)}`).join("")}`;
-}
-
-// A list entry reads as one line (id, headline, status) followed by its other fields.
-const HEADLINES = ["title", "name", "statement", "summary", "question", "decision", "claim", "description"];
-function itemHtml(entry, depth) {
-  if (!entry || typeof entry !== "object" || Array.isArray(entry)) return valueHtml(entry, depth);
-  const headline = HEADLINES.find((key) => typeof entry[key] === "string" && entry[key]);
-  const { id, status } = entry;
-  const rest = Object.fromEntries(Object.entries(entry).filter(([key]) => key !== headline && !(["id", "status"].includes(key) && typeof entry[key] !== "object")));
-  const head = [id !== undefined && typeof id !== "object" && `<code>${escapeHtml(String(id))}</code>`, headline && `<b>${escapeHtml(entry[headline])}</b>`, status !== undefined && typeof status !== "object" && `<span class="code-muted">${escapeHtml(String(status))}</span>`].filter(Boolean).join("");
-  return `${head ? `<div class="plan-map-item-head">${head}</div>` : ""}${Object.keys(rest).length ? valueHtml(rest, depth) : ""}`;
-}
-
-const MILESTONE_DONE =new Set(["done", "complete", "completed", "closed"]);
-function milestonesHtml(milestones) {
-  return `<ol class="plan-milestones">${milestones.map((milestone) => {
-    const state = String(milestone?.status || "").toLowerCase();
-    const { id, title, name, status, ...rest } = milestone || {};
-    const mark = MILESTONE_DONE.has(state) ? "completed" : /progress|start|partial|active/.test(state) ? "active" : "planned";
-    return `<li><header>${statusMark({ status: mark, inferred: false, evidence: "" })}${id ? `<code>${escapeHtml(String(id))}</code>` : ""}<b>${escapeHtml(String(title || name || ""))}</b><span class="code-muted">${escapeHtml(String(status || ""))}</span></header>${Object.keys(rest).length ? valueHtml(rest, 2) : ""}</li>`;
-  }).join("")}</ol>`;
-}
-
-function mapHtml(item, map) {
-  const sections = [];
-  const order = ["intent", "brainstorm", "shape", "implementation", "closure", "sources", "artifacts"];
-  const keys = [...order.filter((key) => key in map), ...Object.keys(map).filter((key) => !order.includes(key) && !["initiative", "history", "schema_version", "related_initiatives"].includes(key))];
-  for (const key of keys) {
-    const value = map[key];
-    if (value === null || value === undefined) continue;
-    if (key === "implementation" && value && Array.isArray(value.milestones)) {
-      const { milestones, ...rest } = value;
-      sections.push(`<section><h4>Implementation</h4>${Object.keys(rest).length ? sectionHtml(rest) : ""}${milestones.length ? `<h5>Milestones <span>${milestones.length}</span></h5>${milestonesHtml(milestones)}` : ""}</section>`);
-    } else sections.push(`<section><h4>${escapeHtml(label(key))}</h4>${sectionHtml(value)}</section>`);
-  }
-  const history = Array.isArray(map.history) ? [...map.history].reverse().map((entry) => {
-    const event = entry?.event || entry?.action || entry?.change || "";
-    return { date: entry?.date, event, reason: entry?.reason || [entry?.summary, entry?.notes].find((value) => value && value !== event) || "" };
-  }) : [];
-  return `<div class="plan-map">${sections.join("")}${historySection(item, history)}<section><h4>Initiative</h4>${valueHtml(map.initiative)}</section></div>`;
 }
 
 function ensureDialog() {
@@ -664,25 +440,45 @@ function ensureDialog() {
   dialog.addEventListener("keydown", (event) => {
     if (isSummonKey(event)) return;
     event.stopPropagation();
-    if (!(event.target instanceof Element) || event.metaKey || event.ctrlKey || event.altKey || event.target.closest("input, textarea")) return;
-    const key = event.key.toLowerCase();
-    const item = byId(reader.id);
-    const step = { j: 1, k: -1 }[key];
-    const tabs = docTabs(item);
-    if (step) stepOverview(step);
-    else if ((key === "[" || key === "]") && item) showDoc(tabs[(tabs.indexOf(reader.doc) + (key === "]" ? 1 : -1) + tabs.length) % tabs.length]);
-    else if (key === "m" && item) showDoc("map");
-    else if (key === "d" && item?.figures?.length) showDoc("diagrams");
-    else if (key === "b" && reader.back.length) goBack();
-    else if (key === "u" && item) draft(event.shiftKey && FINISHED.has(item.status) ? "retire" : "update", item.id, openDoc()).catch((error) => notify(error.message, true));
-    else if (key === "y" && item) { const folder = folderPath(item); navigator.clipboard.writeText(folder).then(() => notify(`Copied ${folder}`)); }
-    else return;
-    event.preventDefault();
+    if (!(event.target instanceof Element) || modified(event) || event.target.closest("input, textarea")) return;
+    if (readerKey(event.key.toLowerCase(), event.shiftKey)) event.preventDefault();
   });
 }
 
+const modified = (event: KeyboardEvent) => event.metaKey || event.ctrlKey || event.altKey;
+
+// Both surfaces act on the selected initiative. Only the reader attaches a document to a draft.
+function initiativeKey(item: Initiative, key: string, shift: boolean, doc = "") {
+  if (key === "u") {
+    const kind = shift && FINISHED.has(item.status) ? "retire" : "update";
+    draft(kind, item.id, doc).catch(reportActionError);
+  } else if (key === "y") {
+    const folder = folderPath(item);
+    navigator.clipboard.writeText(folder).then(() => notify(`Copied ${folder}`));
+  } else return false;
+  return true;
+}
+
+function readerKey(key: string, shift: boolean) {
+  const step = { j: 1, k: -1 }[key];
+  if (step) stepOverview(step);
+  else if (key === "b" && reader.back.length) goBack();
+  else {
+    const item = byId(reader.id);
+    if (!item) return false;
+    if (key === "[" || key === "]") {
+      const tabs = docTabs(item);
+      const next = tabs.indexOf(reader.doc) + (key === "]" ? 1 : -1);
+      showDoc(tabs[(next + tabs.length) % tabs.length]);
+    } else if (key === "m") showDoc("map");
+    else if (key === "d" && item.figures?.length) showDoc("diagrams");
+    else return initiativeKey(item, key, shift, openDoc());
+  }
+  return true;
+}
+
 // [ and ] step through the briefs, the files listed in the side column, then the map.
-const docTabs = (item) => (item ? [...STAGES.map((stage) => item.docs.find((doc) => doc.role === stage.brief)?.path).filter(Boolean), ...(item.figures?.length ? ["diagrams"] : []), ...[...box().querySelectorAll<HTMLButtonElement>(".plan-tree-file")].map((button) => button.dataset.doc), "map"] : []);
+const docTabs = (item: Initiative) => [...STAGES.map((stage) => item.docs.find((doc) => doc.role === stage.brief)?.path).filter(Boolean), ...(item.figures?.length ? ["diagrams"] : []), ...[...box().querySelectorAll<HTMLButtonElement>(".plan-tree-file")].map((button) => button.dataset.doc), "map"];
 
 function stepOverview(step) {
   const index = reader.list.indexOf(reader.id);
@@ -749,7 +545,7 @@ function toggleFiles(button) {
   menu.showPopover();
 }
 
-async function showDoc(path, { keepBack = false, anchor = "", milestone = null }: ReaderOptions = {}) {
+async function showDoc(path: string, { keepBack = false, anchor = "", milestone = null }: ReaderOptions = {}) {
   const item = byId(reader.id);
   if (!item) return;
   if (!keepBack && path !== reader.doc) reader.back = [];
@@ -771,12 +567,21 @@ async function showDoc(path, { keepBack = false, anchor = "", milestone = null }
   if (reader.id !== item.id || reader.doc !== doc) return; // a newer pick won
   main.removeAttribute("aria-busy");
   main.innerHTML = html;
+  prepareLinks(main);
+  renderOutline(item, doc, main, outline, { anchor, milestone });
+  fadeIn(main, 140);
+}
+
+function prepareLinks(main: Element) {
   // Links between the repo's own files stay in the reader, so they drop the new-tab marker external links get.
   for (const link of main.querySelectorAll(`a[href^="${READER_LINK}"]`)) {
     link.className = "plan-reader-link";
     link.removeAttribute("target");
     link.querySelectorAll(".external-mark, .sr-only").forEach((mark) => mark.remove());
   }
+}
+
+function renderOutline(item: Initiative, doc: string, main: Element, outline: Element, { anchor, milestone }: ReaderOptions) {
   const headings = doc === "map" || doc === "diagrams" ? [] : renderedHeadings(main);
   if (milestone) {
     anchor = milestoneAnchor(headings, milestone);
@@ -786,12 +591,11 @@ async function showDoc(path, { keepBack = false, anchor = "", milestone = null }
   outline.innerHTML = headings.length > 2 ? `<h4>On this page</h4>${headings.map((heading) => `<button type="button" class="plan-outline-${heading.level}" data-outline="${escapeHtml(heading.anchor)}">${escapeHtml(heading.title)}</button>`).join("")}` : "";
   if (!anchor || !scrollToHeading(anchor)) box().querySelector(".plan-reader-body").scrollTop = 0;
   spyOutline();
-  fadeIn(main, 140);
 }
 
 // The document's section headings as rendered, each with a unique id (a plan repeats "Desired end state" under every
 // milestone; the later ones become `desired-end-state-2`, …), so the outline and links reach the right one.
-function renderedHeadings(main) {
+function renderedHeadings(main: Element) {
   const seen = new Map();
   // The renderer draws a Markdown "##" as h3, so the outline's level is one less than the tag's.
   return [...main.querySelectorAll("h2[id], h3[id], h4[id], h5[id], h6[id]")].map((heading) => {
@@ -877,7 +681,7 @@ export function searchPlans(query: string) {
   return all().filter((item) => terms.every((term) => termMatch(term, `${item.title} ${item.slug} ${item.summary} ${repoName(item.repo)}`.toLowerCase())))
     .sort((a, b) => Number(isOpen(b)) - Number(isOpen(a)) || b.edited - a.edited).slice(0, 6);
 }
-export { statusMark as planStatusMark };
+export { milestoneAnchor, statusMark as planStatusMark };
 
 // ---------- Plans page (?view=plans) ----------
 
@@ -1011,28 +815,95 @@ export function renderPlansPage(container = page.host) {
   renderList();
 }
 
+function changeView({ plansStatus, plansGroup, plansSort }: DOMStringMap) {
+  if (plansStatus) page.status = plansStatus;
+  else if (plansGroup) page.group = plansGroup;
+  else if (plansSort) page.sort = plansSort;
+  else return false;
+  syncPageUrl();
+  renderList();
+  return true;
+}
+
+function pageClick(event: MouseEvent) {
+  if (!onPage() || !(event.target instanceof Element)) return;
+  const target = event.target.closest<HTMLElement>("button, input, a[href]");
+  if (!target) {
+    const row = event.target.closest<HTMLElement>("[data-plan-row]");
+    if (!row) return;
+    const showInspector = inspectorShown();
+    selectRow(row.dataset.planRow);
+    if (!showInspector) openPlan(row.dataset.planRow);
+    return;
+  }
+  const { dataset } = target;
+  if (dataset.planTitle !== undefined) {
+    if (event.metaKey || event.ctrlKey || event.shiftKey) return; // a new tab
+    event.preventDefault();
+    selectRow(dataset.planTitle);
+    return openPlan(dataset.planTitle);
+  }
+  if (changeView(dataset)) return;
+  if ("plansRefresh" in dataset) return void loadPlans(true);
+  if (dataset.codeCopy !== undefined) return navigator.clipboard.writeText(dataset.codeCopy).then(() => copied(target));
+  planClick(dataset, target);
+}
+
+function filterKey(filter: HTMLInputElement, key: string, event: KeyboardEvent) {
+  if (key === "escape") {
+    event.stopPropagation();
+    if (!filter.value) return filter.blur();
+    page.query = "";
+    syncPageUrl();
+    renderList();
+  } else if (key === "enter" || key === "arrowdown") {
+    event.preventDefault();
+    filter.blur();
+    const first = tableOrder()[0];
+    if (first) selectRow(first.id, { reveal: true });
+  }
+}
+
+function moveRow(step: number) {
+  const rows = tableOrder();
+  const at = rows.findIndex(item => item.id === page.sel);
+  const next = rows[at < 0 ? (step > 0 ? 0 : rows.length - 1) : at + step];
+  if (next) selectRow(next.id, { reveal: true });
+}
+
+function listKey(key: string, shift: boolean) {
+  const step = { j: 1, k: -1, arrowdown: 1, arrowup: -1 }[key];
+  if (step) moveRow(step);
+  else if (key === "/" || key === "f") {
+    const input = page.host.querySelector("[data-plans-filter]");
+    input.focus();
+    input.select();
+  } else if (key === "r" && !shift) loadPlans(true);
+  else {
+    const item = tableOrder().find(entry => entry.id === page.sel);
+    if (!item) return false;
+    if (key === "enter" || key === "o") openPlan(item.id);
+    else if (key === "escape") selectRow("");
+    else return initiativeKey(item, key, shift);
+  }
+  return true;
+}
+
+function pageKey(event: KeyboardEvent) {
+  if (!onPage() || document.querySelector("dialog[open]") || modified(event)) return;
+  if (toolbarKey(event) || !(event.target instanceof Element)) return;
+  const key = event.key.toLowerCase();
+  const filter = event.target.closest<HTMLInputElement>("[data-plans-filter]");
+  if (filter) return filterKey(filter, key, event);
+  if (event.target.closest("input, textarea, select, [contenteditable]")) return;
+  if (!listKey(key, event.shiftKey)) return;
+  event.preventDefault();
+  event.stopPropagation();
+}
+
 function bindPage(container) {
   page.bound = container;
-  container.addEventListener("click", (event) => {
-    if (!onPage()) return;
-    const target = event.target.closest("button, input, a[href]");
-    const row = event.target.closest("[data-plan-row]");
-    if (target?.dataset.planTitle !== undefined) {
-      if (event.metaKey || event.ctrlKey || event.shiftKey) return; // a new tab
-      event.preventDefault();
-      selectRow(target.dataset.planTitle);
-      return openPlan(target.dataset.planTitle);
-    }
-    if (!target && row) return inspectorShown() ? selectRow(row.dataset.planRow) : (selectRow(row.dataset.planRow), openPlan(row.dataset.planRow));
-    if (!target) return;
-    const { dataset } = target;
-    if (dataset.plansStatus) { page.status = dataset.plansStatus; syncPageUrl(); return renderList(); }
-    if (dataset.plansGroup) { page.group = dataset.plansGroup; syncPageUrl(); return renderList(); }
-    if (dataset.plansSort) { page.sort = dataset.plansSort; syncPageUrl(); return renderList(); }
-    if ("plansRefresh" in dataset) return void loadPlans(true);
-    if (dataset.codeCopy !== undefined) return navigator.clipboard.writeText(dataset.codeCopy).then(() => copied(target));
-    planClick(dataset, target);
-  });
+  container.addEventListener("click", pageClick);
   container.addEventListener("dblclick", (event) => {
     const row = event.target.closest("[data-plan-row]");
     if (!onPage() || !row || event.target.closest("button, a, input")) return;
@@ -1050,36 +921,7 @@ function bindPage(container) {
   if (page.keys) return;
   page.keys = true;
   // Page keys run in the capture phase, ahead of the viewer's global ones (J/K mean other things elsewhere).
-  document.addEventListener("keydown", (event) => {
-    if (!onPage() || document.querySelector("dialog[open]") || event.metaKey || event.ctrlKey || event.altKey) return;
-    const key = event.key.toLowerCase();
-    if (toolbarKey(event)) return;
-    if (!(event.target instanceof Element)) return;
-    const filter = event.target.closest<HTMLInputElement>("[data-plans-filter]");
-    if (filter) {
-      if (key === "escape") { event.stopPropagation(); if (filter.value) { page.query = ""; syncPageUrl(); renderList(); } else filter.blur(); }
-      else if (key === "enter" || key === "arrowdown") { event.preventDefault(); filter.blur(); const first = tableOrder()[0]; if (first) selectRow(first.id, { reveal: true }); }
-      return;
-    }
-    if (event.target.closest?.("input, textarea, select, [contenteditable]")) return;
-    const order = tableOrder().map((entry) => entry.id);
-    const item = order.includes(page.sel) ? byId(page.sel) : null;
-    const step = { j: 1, k: -1, arrowdown: 1, arrowup: -1 }[key];
-    if (step) {
-      const at = order.indexOf(page.sel);
-      const next = order[at < 0 ? (step > 0 ? 0 : order.length - 1) : at + step];
-      if (next) selectRow(next, { reveal: true });
-    } else if (key === "/" || key === "f") { const input = page.host.querySelector("[data-plans-filter]"); input.focus(); input.select(); }
-    else if (key === "r" && !event.shiftKey) loadPlans(true);
-    else if (!item) return;
-    else if (key === "enter" || key === "o") openPlan(item.id);
-    else if (key === "u") draft(event.shiftKey && FINISHED.has(item.status) ? "retire" : "update", item.id).catch((error) => notify(error.message, true));
-    else if (key === "y") { const folder = folderPath(item); navigator.clipboard.writeText(folder).then(() => notify(`Copied ${folder}`)); }
-    else if (key === "escape") selectRow("");
-    else return;
-    event.preventDefault();
-    event.stopPropagation();
-  }, true);
+  document.addEventListener("keydown", pageKey, true);
 }
 
 // A GitHub link to a file or folder inside an initiative (on any branch) opens that initiative in the reader.

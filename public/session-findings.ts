@@ -1,3 +1,5 @@
+import type { Mark, Session, Tool } from "../agent-session.ts";
+
 // Problems and waste in one agent chat session, worst first, for the session overlay's Findings tab. Each finding names
 // the calls and requests it comes from, so the overlay can list them and light them up on the chart. Token figures are
 // estimates: a result's characters / 4, and a result's tokens again for each later request that still carried it.
@@ -16,10 +18,16 @@ export function parseArgs(tool) {
   try { const value = JSON.parse(tool.args); return value && typeof value === "object" ? value : null; } catch { return null; }
 }
 
+function patchText(args, raw: string) {
+  if (!args) return raw;
+  if (typeof args.input === "string") return args.input;
+  return typeof args.patch === "string" ? args.patch : "";
+}
+
 // Paths a tool call read or changed: Claude's file_path/path/notebook_path, Codex's apply_patch headers.
 export function toolFiles(tool) {
   const args = parseArgs(tool);
-  const patch = typeof args?.input === "string" ? args.input : typeof args?.patch === "string" ? args.patch : args ? "" : tool.args;
+  const patch = patchText(args, tool.args);
   if (patch.includes("*** Begin Patch")) return [...patch.matchAll(/^\*\*\* (?:Add|Update|Delete) File: (.+)$/gm)].map((match) => match[1].trim());
   const path = args && (args.file_path || args.notebook_path || (/^(?:Grep|Glob|LS)$/.test(tool.name) ? "" : args.path));
   return typeof path === "string" && path ? [path] : [];
@@ -47,13 +55,47 @@ const tokens = (chars) => Math.round(chars / CHARS_PER_TOKEN);
 const base = (path) => path.split("/").filter(Boolean).at(-1) || path;
 const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
-export function findings(data: import("../agent-session.ts").Session) {
-  const found = [];
+type Call = Tool & { index: number };
+type AgentCalls = Map<number, Call[]>;
+type Detection = {
+  kind: "failed" | "repeat" | "reread" | "handoff" | "big" | "cache" | "slow" | "window";
+  severity: keyof typeof SEVERITY;
+  agent: number;
+  agents?: number[];
+  title: string;
+  detail: string;
+  calls: number[];
+  requests?: number[];
+  tokens: number;
+  cost?: number;
+  ms?: number;
+};
+export type Finding = Detection & { id: string; requests: number[] };
+
+export function findings(data: Session): Finding[] {
   const tools = data.tools.map((tool, index) => ({ ...tool, index }));
   const byAgent = Map.groupBy(tools, (tool) => tool.agent);
   const compactions = data.marks.filter((mark) => mark.kind === "compact");
+  // Detector order breaks ties when severity, tokens and time are equal.
+  const found: Detection[] = [];
+  failedCalls(found, byAgent);
+  repeatedCalls(found, byAgent);
+  repeatedReads(found, byAgent);
+  handoffReads(found, byAgent, tools, data);
+  largeResults(found, byAgent, data, compactions);
+  cacheMisses(found, data, compactions);
+  slowCalls(found, tools);
+  contextWindow(found, data);
 
-  // Failed calls, by tool. A failure run again before anything changed is a blind retry.
+  return found.map((item) => {
+    const requests = item.requests ?? [...new Set(item.calls.map((index) => data.tools[index].request).filter((index) => index >= 0))];
+    const id = `${item.kind}:${item.agent}:${item.calls[0] ?? requests[0] ?? 0}`;
+    return { ...item, requests, id };
+  }).sort((a, b) => SEVERITY[a.severity] - SEVERITY[b.severity] || b.tokens - a.tokens || (b.ms || 0) - (a.ms || 0));
+}
+
+// Failed calls, by tool. A failure run again before anything changed is a blind retry.
+function failedCalls(found: Detection[], byAgent: AgentCalls) {
   const same = (a, b) => a.name === b.name && (command(a) || a.args) === (command(b) || b.args);
   for (const [agent, calls] of byAgent) {
     for (const [name, failed] of Map.groupBy(calls.filter((tool) => tool.error), (tool) => tool.name)) {
@@ -67,22 +109,34 @@ export function findings(data: import("../agent-session.ts").Session) {
         calls: failed.map((tool) => tool.index), tokens: tokens(failed.reduce((sum, tool) => sum + tool.size, 0)) });
     }
   }
+}
 
-  // The same call three or more times in a row with no change in between: polling, or an agent stuck on one step.
-  for (const [agent, calls] of byAgent) {
-    const runs = [];
-    let open = new Map();
-    for (const tool of calls) {
-      if (changed(tool)) { runs.push(...open.values()); open = new Map(); continue; }
-      if (READS.has(tool.name)) continue;
-      const key = `${tool.name}\n${command(tool) || tool.args}`;
-      open.set(key, [...(open.get(key) || []), tool]);
+// The same call three or more times in a row with no change in between: polling, or an agent stuck on one step.
+function unchangedRuns(calls: Call[]) {
+  const runs: Call[][] = [];
+  const open = new Map<string, Call[]>();
+  for (const tool of calls) {
+    if (changed(tool)) {
+      runs.push(...open.values());
+      open.clear();
+      continue;
     }
-    runs.push(...open.values());
+    if (READS.has(tool.name)) continue;
+    const key = `${tool.name}\n${command(tool) || tool.args}`;
+    const run = open.get(key);
+    if (run) run.push(tool);
+    else open.set(key, [tool]);
+  }
+  runs.push(...open.values());
+  return runs.filter((same) => same.length >= 3);
+}
+
+function repeatedCalls(found: Detection[], byAgent: AgentCalls) {
+  for (const [agent, calls] of byAgent) {
     // Runs of one check at different times make one finding, even when its arguments vary a little (a long session
     // polling a server with `df -h` one hour and `df -B1` the next): they group by the command up to its first quote.
     const label = (same) => command(same[0]) || summary(same[0]);
-    const groups = Map.groupBy(runs.filter((same) => same.length >= 3), (same) => (label(same).split(/['"`]/)[0] || label(same)).trim().slice(0, 120));
+    const groups = Map.groupBy(unchangedRuns(calls), (same) => (label(same).split(/['"`]/)[0] || label(same)).trim().slice(0, 120));
     for (const [, group] of groups) {
       const all = group.flat().sort((a, b) => a.t - b.t);
       const waited = all.reduce((sum, tool) => sum + (tool.dur || 0), 0);
@@ -93,19 +147,25 @@ export function findings(data: import("../agent-session.ts").Session) {
         tokens: tokens(group.reduce((sum, same) => sum + same.slice(1).reduce((total, tool) => total + tool.size, 0), 0)) });
     }
   }
+}
 
-  // A file read again with no change to it in between, by the same agent, or by a subagent after the main agent read it.
-  for (const [agent, calls] of byAgent) {
-    const seen = new Map();
-    const again = new Map();
-    for (const tool of calls) {
-      for (const path of toolFiles(tool)) {
-        if (changed(tool)) { seen.delete(path); continue; }
-        if (!READS.has(tool.name)) continue;
-        if (seen.has(path)) again.set(path, [...(again.get(path) || [seen.get(path)]), tool]);
-        else seen.set(path, tool);
-      }
+function repeatedFiles(calls: Call[]) {
+  const seen = new Map<string, Call>();
+  const again = new Map<string, Call[]>();
+  for (const tool of calls) {
+    for (const path of toolFiles(tool)) {
+      if (changed(tool)) { seen.delete(path); continue; }
+      if (!READS.has(tool.name)) continue;
+      if (seen.has(path)) again.set(path, [...(again.get(path) || [seen.get(path)]), tool]);
+      else seen.set(path, tool);
     }
+  }
+  return again;
+}
+
+function repeatedReads(found: Detection[], byAgent: AgentCalls) {
+  for (const [agent, calls] of byAgent) {
+    const again = repeatedFiles(calls);
     const repeats = [...again].flatMap(([, reads]) => reads.slice(1));
     if (!repeats.length) continue;
     const files = [...again.keys()];
@@ -113,6 +173,10 @@ export function findings(data: import("../agent-session.ts").Session) {
       detail: files.map((path) => `${base(path)} ×${again.get(path).length}`).join(", "),
       calls: [...again.values()].flat().map((tool) => tool.index), tokens: tokens(repeats.reduce((sum, tool) => sum + tool.size, 0)) });
   }
+}
+
+// A subagent reads a file its parent already read before the handoff.
+function handoffReads(found: Detection[], byAgent: AgentCalls, tools: Call[], data: Session) {
   for (const [agent, calls] of byAgent) {
     if (!agent) continue;
     const spawn = tools.find((tool) => tool.spawns === agent);
@@ -120,12 +184,15 @@ export function findings(data: import("../agent-session.ts").Session) {
     const known = new Set(before.flatMap(toolFiles));
     const dup = calls.filter((tool) => READS.has(tool.name) && toolFiles(tool).some((path) => known.has(path)));
     if (!dup.length) continue;
-    found.push({ kind: "handoff", severity: "waste", agent, title: `Subagent re-read ${plural(new Set(dup.flatMap(toolFiles)).size, "file")} its parent already had`,
-      detail: `${[...new Set(dup.flatMap(toolFiles))].map(base).join(", ")}. Passing what the parent learned in the prompt would skip these reads.`,
+    const paths = [...new Set(dup.flatMap(toolFiles))];
+    found.push({ kind: "handoff", severity: "waste", agent, title: `Subagent re-read ${plural(paths.length, "file")} its parent already had`,
+      detail: `${paths.map(base).join(", ")}. Passing what the parent learned in the prompt would skip these reads.`,
       calls: dup.map((tool) => tool.index), tokens: tokens(dup.reduce((sum, tool) => sum + tool.size, 0)) });
   }
+}
 
-  // Large results stay in the context for every later request until a compaction.
+// Large results stay in the context for every later request until a compaction.
+function largeResults(found: Detection[], byAgent: AgentCalls, data: Session, compactions: Mark[]) {
   for (const [agent, calls] of byAgent) {
     const big = calls.filter((tool) => tool.size >= BIG_RESULT).map((tool) => {
       const until = compactions.find((mark) => mark.agent === agent && mark.t > tool.t)?.t ?? Infinity;
@@ -137,15 +204,18 @@ export function findings(data: import("../agent-session.ts").Session) {
       detail: `${big.length > 1 ? "Largest: " : ""}${summary(top.tool).slice(0, 120)}, ${tokens(top.tool.size).toLocaleString()} tokens carried through ${plural(top.carried, "later request")}.`,
       calls: big.map(({ tool }) => tool.index), tokens: big.reduce((sum, { tool, carried }) => sum + tokens(tool.size) * Math.max(1, carried), 0) });
   }
+}
 
-  // A request that paid for most of its prompt again: the cache expired (an idle gap) or the prompt changed near the top.
+// A request that paid for most of its prompt again: the cache expired (an idle gap) or the prompt changed near the top.
+function cacheMisses(found: Detection[], data: Session, compactions: Mark[]) {
   for (const [agent, requests] of Map.groupBy(data.requests.map((request, index) => ({ request, index })), ({ request }) => request.agent)) {
-    const misses = requests.filter(({ request }, at) => {
+    const misses = requests.flatMap(({ request, index }, at) => {
       const prior = requests[at - 1]?.request;
       const uncached = request.input - request.cached;
-      if (!prior || uncached < 20_000 || uncached < request.input / 2) return false;
-      return !compactions.some((mark) => mark.agent === agent && mark.t > prior.t && mark.t <= request.t);
-    }).map(({ request, index }) => ({ request, index, gap: request.t - requests[requests.findIndex((item) => item.index === index) - 1].request.t }));
+      if (!prior || uncached < 20_000 || uncached < request.input / 2) return [];
+      if (compactions.some((mark) => mark.agent === agent && mark.t > prior.t && mark.t <= request.t)) return [];
+      return [{ request, index, gap: request.t - prior.t }];
+    });
     if (!misses.length) continue;
     const sent = misses.reduce((sum, { request }) => sum + request.input - request.cached, 0);
     const idle = misses.filter(({ gap }) => gap > CACHE_TTL);
@@ -154,28 +224,26 @@ export function findings(data: import("../agent-session.ts").Session) {
       detail: idle.length ? `${idle.length === misses.length ? (misses.length === 1 ? "It came" : "All came") : `${idle.length} came`} after an idle gap (longest ${seconds(Math.max(...idle.map(({ gap }) => gap)))}), longer than the cache keeps a prompt.` : "The prompt changed near its start, so the cache could not be used.",
       calls: [], requests: misses.map(({ index }) => index), tokens: sent, cost: costs.length ? costs.reduce((a, b) => a + b, 0) : undefined });
   }
+}
 
-  // Long tool calls hold the agent; a long wait is worth a faster command or running it in the background.
+// Long tool calls hold the agent; a long wait is worth a faster command or running it in the background.
+function slowCalls(found: Detection[], tools: Call[]) {
   const slow = tools.filter((tool) => (tool.dur || 0) >= SLOW_CALL && tool.spawns === undefined && !/^(?:Agent|Task|wait|wait_agent)$/.test(tool.name));
   if (slow.length) {
     found.push({ kind: "slow", severity: "info", agent: slow[0].agent, agents: [...new Set(slow.map((tool) => tool.agent))],
       title: `${plural(slow.length, "call")} took over a minute`, detail: slowest(slow),
       calls: slow.map((tool) => tool.index), tokens: 0, ms: slow.reduce((sum, tool) => sum + tool.dur, 0) });
   }
+}
 
-  // Near the context window, a session is about to compact.
+// Near the context window, a session is about to compact.
+function contextWindow(found: Detection[], data: Session) {
   for (const request of data.requests) {
     if (!request.window || request.input < request.window * 0.85) continue;
     found.push({ kind: "window", severity: "info", agent: request.agent, title: `Context reached ${Math.round(100 * request.input / request.window)}% of the window`,
       detail: "Compaction drops detail. Subagents or a fresh session keep the main context smaller.", calls: [], requests: [data.requests.indexOf(request)], tokens: 0 });
     break;
   }
-
-  for (const finding of found) {
-    finding.requests ??= [...new Set(finding.calls.map((index) => data.tools[index].request).filter((index) => index >= 0))];
-    finding.id = `${finding.kind}:${finding.agent}:${finding.calls[0] ?? finding.requests[0] ?? 0}`;
-  }
-  return found.sort((a, b) => SEVERITY[a.severity] - SEVERITY[b.severity] || b.tokens - a.tokens || (b.ms || 0) - (a.ms || 0));
 }
 
 const firstLine = (text) => String(text || "").replace(/<\/?[\w-]+>/g, "").split("\n").map((line) => line.trim()).find((line) => line && !/^(?:Exit code|Wall time|Output):?/.test(line)) || "";

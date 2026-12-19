@@ -1,7 +1,14 @@
+import { reconcileParts, enhanceTaskReferences, type Part, type DrawnPart } from "./document-parts.ts";
+import { composerTemplate, COMPOSER_HINT } from "./composer-template.ts";
+import { cleanChatTitle, stripCardHtml } from "./task-strip-card.ts";
+import { workUpdates, workItemTree, workRail, workItemHeader, workItemDetails } from "./work-item.ts";
+import * as cards from "./navigation-cards.ts";
+import { tipHead, tipRow, tipEmpty, plural } from "./navigation-cards.ts";
+import { DIFF_LAYOUTS, viewerHeader, viewerStage, viewerSource, viewerShortcut, railMatch, type ViewerItem } from "./image-viewer.ts";
 import { setRoutines, routineOwner, sectionDecision, reportHeader, currentRoutine, renderRoutines, inReference, installRoutineActions, taskOrigins } from "./routines.ts";
 import { waitsOnMyReview } from "./review-scope.ts";
 import { contextScore, fuzzyChunks, searchDocuments, searchPrs, termMatch, textScore } from "./search.ts";
-import { isSettled, renderActions, renderWorkGraph, workDiagnostics, workStatusIcon, workStatusLabel } from "./actions.ts";
+import { isSettled, renderActions, renderWorkGraph, workDiagnostics } from "./actions.ts";
 import { applyLinkMetadata, collectLinks, documentFolder, metadataKey, mountReferenceRow, openDocumentFolder, renderDock, selectDocumentSort, selectDockSource, taskDocumentSequence, toggleDocumentNested, updateDocumentBrowser } from "./dock.ts";
 import { brandMark, glyph } from "./icons.js";
 import { enhanceTable } from "./table-viewer.ts";
@@ -10,8 +17,8 @@ import "./table-fit.ts";
 import "./detail-height.ts";
 import "./code-highlight.ts";
 import "./keycaps.ts";
-import { selecting, whenNotSelecting } from "./selection-hold.ts";
-import { assetHref, delimitedTable, diagramHref, documentHref, refreshAssetImages, escapeHtml, inlineMarkdown, isSlackLink, markdownOutline, relativeDate, renderChatLinks, renderMarkdown as renderMarkdownSource, renderUpdates, SERVICE_ICONS, sessionKey } from "./markdown.ts";
+import { whenNotSelecting } from "./selection-hold.ts";
+import { assetHref, delimitedTable, diagramHref, documentHref, refreshAssetImages, escapeHtml, inlineMarkdown, isSlackLink, markdownOutline, renderChatLinks, renderMarkdown as renderMarkdownSource, renderUpdates, SERVICE_ICONS, sessionKey } from "./markdown.ts";
 import { GLOBAL_SHORTCUTS, OVERLAY_SHORTCUTS, PAGE_SHORTCUTS, keyName, overlayFor, pageClaim, isSummonKey, modKey } from "./shortcuts.ts";
 import { icon, setPeople } from "./list-ui.ts";
 import { copyPrompt, hideTip, onTipPointerOver, showTip } from "./feedback.ts";
@@ -29,18 +36,18 @@ import { announceClosed, createOverlay, setOverlayParams } from "./overlay.ts";
 import { installBrief } from "./brief.ts";
 import { bindComposerImages } from "./composer-images.ts";
 import { openNewItem, openNotePopover } from "./note-popover.ts";
-import { comparePanels, deckFrameOf, deckFrames, deckKind, gitFileKey, inlineSvg, isDiffDiagram, isReadOnlyDiagram, parseGitFileKey, sourceHtml } from "./diagram.ts";
+import { comparePanels, deckFrameOf, deckFrames, deckKind, gitFileKey, inlineSvg, isDiffDiagram, parseGitFileKey, sourceHtml } from "./diagram.ts";
 import { deckBadge, diagramsPageHtml, filterDiagrams } from "./diagrams-page.ts";
 import { renderSetupPage } from "./setup-page.ts";
 import { bindOutbound, outboundPanel } from "./outbound.ts";
-import { MOVE_FILTERS, SORTS, GROUPS, FACETS, facetMenuHtml, presetKinds, attachScorePopover, moveCounts, movePill, promptHtml, showStepLayer, stepActionsHtml, stepBodyHtml, stepInspectorHtml, noteLike, stepKey, workItemKey, scheduledTasks, stepListHtml, stepRowHtml, stepTitleText, stepsTableHtml, stepsToolbarHtml, stepToggleHtml, taskStepsHtml, visibleSteps } from "./steps-page.ts";
+import { MOVE_FILTERS, SORTS, GROUPS, FACETS, facetMenuHtml, presetKinds, attachScorePopover, moveCounts, showStepLayer, stepActionsHtml, stepInspectorHtml, noteLike, stepKey, workItemKey, scheduledTasks, stepListHtml, stepRowHtml, stepTitleText, stepsTableHtml, stepsToolbarHtml, taskStepsHtml, visibleSteps } from "./steps-page.ts";
 import { TASK_DEFAULT_RANGE as DEFAULT_RANGE, TASK_RANGES, axisOf, blocksHtml, eventBlocks, rangeWindow, rangeWords, stripHtml, taskEvents, taskFileCounts, windowLabels } from "./task-activity.ts";
 import { cachedPlans, loadPlans, openPlan, planChatItem, planForLink, planTitle, plansSummary, renderPlansPage, searchPlans, setPlanNotice, setPlanViewer } from "./plans.ts";
 import { agentApp, agentName, config, issuesOn, referenceConfig, setConfig, startView } from "./config.ts";
 import { addDays, dateKey, localTodayKey, parseDateKey, startOfWeek, formatDateTime, relativeTime, ago } from "./dates.ts";
 import { dailyFile, dateOfPath, isTaskAsset, isTaskFile, taskFile, taskOfPath, taskRelative } from "./layout.ts";
 
-import type { ChatItem, DiagramPage, listDiagrams, listDocuments, listTaskFiles, loadDocument, stepsIndex } from "../server.ts";
+import type { ChatItem, listDiagrams, listDocuments, listTaskFiles, loadDocument, stepsIndex } from "../server.ts";
 import type { ActivityExtras } from "../activity.ts";
 
 // Delegated clicks can start on SVG children. Resolve the enclosing control from the actual target.
@@ -130,7 +137,6 @@ function storeFlag(key, value) {
 }
 // How a diff diagram draws its changes: "inline" (one drawing with marks), "right" (panels side by side), "down"
 // (stacked), or "" for what the file says.
-const DIFF_LAYOUTS = [["inline", "Inline", "as one drawing with change marks"], ["right", "Side by side", "as before and after panels side by side"], ["down", "Stacked", "as before and after panels one above the other"]];
 function storedPanels() {
   try { const value = localStorage.getItem("plan-viewer:diagram-panels"); return DIFF_LAYOUTS.some(([layout]) => layout === value) ? value : ""; } catch { return ""; }
 }
@@ -139,30 +145,6 @@ function storedPanels() {
 const narrowDiagramViewer = matchMedia("(max-width: 1599px)");
 const defaultShowSource = () => !narrowDiagramViewer.matches && storedFlag("plan-viewer:diagram-source", true);
 type Point = { x: number; y: number };
-type ViewerItem = {
-  alt: string;
-  src?: string;
-  trigger?: HTMLElement;
-  triggers?: HTMLElement[];
-  group?: string;
-  home?: string;
-  width?: number;
-  height?: number;
-  html?: string;
-  diagram?: string;
-  svg?: string;
-  source?: string | null;
-  loaded?: boolean;
-  deck?: string;
-  slides?: number;
-  pages?: DiagramPage[];
-  pagesLoading?: Promise<DiagramPage[]>;
-  frames?: ReturnType<typeof deckFrames>;
-  frame?: number;
-  target?: string;
-  drawnAs?: string;
-  drawings?: Map<string, Promise<{ html: string; width: number; height: number } | null>>;
-};
 type ViewerState = {
   showSource: boolean;
   panels: string;
@@ -377,85 +359,31 @@ function statusMark(task, path) {
 // The rail's page links each carry the one number worth knowing, amber when it needs you (a due check-in, a review
 // request, new Slack replies), and a hover card listing what sits behind it. Each reads data the viewer already loaded.
 let slackThreads = null;
-// A card row; with `open` ("doc:path", "pr:slug#n", "issue:KEY", "slack:url") it is a button that opens that item's overlay.
-const tipRow = (label, title, detail = "", tone = "", open = "") => {
-  const body = `<span class="tip-label"${tone ? ` data-tone="${tone}"` : ""}>${escapeHtml(label)}</span><span><strong>${escapeHtml(title)}</strong>${detail ? `<span>${escapeHtml(detail)}</span>` : ""}</span>`;
-  return open ? `<button type="button" class="tip-row" data-open="${escapeHtml(open)}">${body}</button>` : `<div class="tip-row">${body}</div>`;
-};
-const tipHead = (name, state = "") => `<div class="hover-card-head"><span class="hover-card-name">${escapeHtml(name)}</span>${state ? `<span class="hover-card-state is-quiet">${escapeHtml(state)}</span>` : ""}</div>`;
-const tipEmpty = (text) => `<div class="hover-card-line tip-empty">${escapeHtml(text)}</div>`;
-const recentDocs = (docs, count = 6) => docs.filter((doc) => doc.modified).sort((a, b) => b.modified - a.modified).slice(0, count);
-const docRows = (docs) => recentDocs(docs).map((doc) => tipRow(ago(doc.modified), doc.title, doc.path, "", `doc:${doc.path}`)).join("") || tipEmpty("Nothing here yet.");
-const plural = (count, word) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
-function navSummary(view) {
+function slackSummary(): cards.Summary {
+  if (!slackThreads) return { count: "", card: tipHead("Slack") + tipEmpty("Loading threads…") };
+  const threads = [...slackThreads].sort((a, b) => (Number(freshThread(b)) - Number(freshThread(a))) || lastActive(b) - lastActive(a));
+  const unread = threads.filter(freshThread).length;
+  return { count: unread ? `${unread} new` : "", attention: unread > 0, card: tipHead("Linked threads", unread ? `${unread} with new replies` : plural(threads.length, "thread")) + (threads.slice(0, 7).map((entry) => tipRow(freshThread(entry) ? "New" : ago(lastActive(entry)), opener(entry) || "Thread", channelLabel(entry), freshThread(entry) ? "attention" : "", `slack:${permalink(entry)}`)).join("") || tipEmpty("No linked threads yet.")) };
+}
+
+function navSummary(view: string): cards.Summary {
   const docs = state.documents;
-  if (view === "needs") {
-    const rows = needsAttention(state.view === "needs");
-    const count = rows ? `${rows.length} for you` : "";
-    return { count, attention: !!rows?.length, card: tipHead("Needs you", count) + (rows?.slice(0, 8).map(s =>
-      tipRow(s.state === "merge" ? "Merge" : s.number ? "Review" : "Waiting", s.name || s.title, s.question?.ask || s.outbound?.fields.target || s.slug, "attention", `stream:${s.id}`)).join("") || tipEmpty(rows ? "Nothing waits on you." : "Loading streams…")) };
-  }
-  if (view === "activity") {
-    const midnight = new Date().setHours(0, 0, 0, 0);
-    const today = docs.filter((doc) => doc.modified >= midnight).length;
-    return { count: today ? `${today} today` : "", card: tipHead("Recently changed", today ? `${plural(today, "document")} today` : "") + docRows(docs) };
-  }
-  if (view === "tasks") {
-    const tasks = docs.filter((doc) => doc.task);
-    const due = tasks.filter((doc) => checkInReason(doc.task, doc.path));
-    const by = (status) => tasks.filter((doc) => doc.task.status === status && !due.includes(doc));
-    const live = [...by("active"), ...by("open")];
-    const rows = [...due.map((doc) => tipRow("Check in", doc.task.title, checkInReason(doc.task, doc.path), "attention", `doc:${doc.path}`)),
-      ...live.sort((a, b) => b.task.updated.localeCompare(a.task.updated)).map((doc) => tipRow(TASK_STATUS_LABELS[doc.task.status], doc.task.title, `${doc.task.id} · ${doc.task.project}`, doc.task.status, `doc:${doc.path}`))];
-    const counts = [["active", by("active").length], ["open", by("open").length], ["waiting", by("waiting").length]].filter(([, count]) => count).map(([status, count]) => `${count} ${status}`).join(" · ");
-    return { count: due.length ? plural(due.length, "check-in") : live.length ? `${live.length} open` : "", attention: due.length > 0, card: tipHead("Tasks", counts) + (rows.slice(0, 8).join("") || tipEmpty("No open tasks.")) + (rows.length > 8 ? tipEmpty(`+${rows.length - 8} more on the Tasks page`) : "") };
-  }
-  if (view === "steps" || view === "outbox") {
-    if (!stepsData) return { count: "", card: tipHead(view === "steps" ? "Steps" : "Outbox") + tipEmpty("Loading steps…") };
-    const kind = view === "outbox" ? "outbound" : "any";
-    const mine = visibleSteps(stepsData.steps, { move: "you", kind });
-    const friction = mine.filter((step) => step.move === "you-act").length;
-    const rows = mine.slice(0, 8).map((step) => tipRow(step.move === "you-act" ? "Friction" : "You", stepTitleText(step.title), `${step.task} ${step.id} · ${step.reason}`, step.move === "you-act" ? "attention" : "", `doc:${step.machinery?.path || step.draft?.path || step.path}`));
-    return { count: mine.length ? `${mine.length} for you` : "", attention: mine.length > 0, card: tipHead(view === "steps" ? "Next move is yours" : "Ready to go out", [mine.length - friction && `${mine.length - friction} to decide`, friction && `${friction} friction`].filter(Boolean).join(" · ")) + (rows.join("") || tipEmpty("Nothing waits on you.")) };
-  }
-  if (view === "diagrams") {
-    const diagrams = state.diagrams || [];
-    return { count: diagrams.length ? String(diagrams.length) : "", card: tipHead("Diagrams", diagrams.length ? `${plural(diagrams.length, "diagram")} · newest first` : "")
-      + (diagrams.slice(0, 6).map((diagram) => tipRow(ago(diagram.modified), diagram.title, diagram.task || diagram.path, "", `diagram:${diagram.path}`)).join("") || tipEmpty(state.diagrams ? "No diagrams yet." : "Loading diagrams…")) };
+  switch (view) {
+    case "needs": return cards.needs(needsAttention(state.view === "needs"));
+    case "activity": return cards.activity(docs);
+    case "tasks": return cards.tasks(docs, checkInReason, TASK_STATUS_LABELS);
+    case "steps":
+    case "outbox": return cards.steps(view, stepsData);
+    case "diagrams": return cards.diagrams(state.diagrams);
+    case "plans": return cards.plans(plansSummary());
+    case "code": return cards.code(cachedPrIndex());
+    case "issues": return cards.issues(cachedIssues(), isMyIssue);
+    case "slack": return slackSummary();
   }
   if (view in LIBRARY_VIEWS) {
     const group = view === "routines" ? docs.filter(d => routineOwner(d.path)?.path === d.path) : docs.filter(inReference);
-    return { count: group.length ? String(group.length) : "", card: tipHead(LIBRARY_VIEWS[view].title, group.length ? `${plural(group.length, "document")} · newest first` : "") + docRows(group) };
-  }
-  if (view === "plans") {
-    const summary = plansSummary();
-    if (!summary) return { count: "", card: tipHead("Plans") + tipEmpty("Loading initiatives…") };
-    const rows = summary.open.slice(0, 8).map((item) => tipRow(item.status === "active" ? "Active" : ago(item.edited), item.title, `${item.repo.split("/").pop()} · ${item.folder}`, item.status === "active" ? "active" : "", `plan:${item.id}`));
-    return { count: summary.open.length ? `${summary.open.length} open` : "", card: tipHead("Initiatives", [summary.active && `${summary.active} active`, `${summary.open.length} open`].filter(Boolean).join(" · ")) + (rows.join("") || tipEmpty("No open initiatives.")) };
-  }
-  if (view === "code") {
-    const index = cachedPrIndex();
-    if (!index) return { count: "", card: tipHead("Pull requests") + tipEmpty("Loading pull requests…") };
-    const open = index.prs.filter((pr) => pr.state === "OPEN").sort((a, b) => String(b.updatedAt).localeCompare(String(a.updatedAt)));
-    const review = open.filter(waitsOnMyReview);
-    const mine = open.filter((pr) => pr.author === index.me && !pr.requestedOfMe);
-    const rows = [...review.map((pr) => tipRow("Review", pr.title, `${pr.slug.split("/").pop()}#${pr.number}`, "attention", `pr:${pr.slug}#${pr.number}`)),
-      ...mine.map((pr) => tipRow(pr.draft ? "Draft" : pr.reviewDecision === "APPROVED" ? "Approved" : pr.reviewDecision === "CHANGES_REQUESTED" ? "Changes" : "Yours", pr.title, `${pr.slug.split("/").pop()}#${pr.number}`, pr.reviewDecision === "APPROVED" ? "completed" : "", `pr:${pr.slug}#${pr.number}`))];
-    return { count: review.length ? `${review.length} to review` : mine.length ? `${mine.length} yours` : "", attention: review.length > 0, card: tipHead("Pull requests", [review.length && `${review.length} to review`, mine.length && `${mine.length} yours`].filter(Boolean).join(" · ")) + (rows.slice(0, 8).join("") || tipEmpty(index.prs.length ? "Nothing waiting on you." : "No tracked repositories yet.")) };
-  }
-  if (view === "issues") {
-    const data = cachedIssues();
-    if (!data?.issues) return { count: "", card: tipHead("Issues") + tipEmpty("Loading issues…") };
-    const mine = data.issues.filter((issue) => issue.category !== "done" && isMyIssue(issue)).sort((a, b) => (a.category === "indeterminate" ? 0 : 1) - (b.category === "indeterminate" ? 0 : 1) || String(b.updated).localeCompare(String(a.updated)));
-    const moving = mine.filter((issue) => issue.category === "indeterminate").length;
-    return { count: moving ? `${moving} in progress` : mine.length ? `${mine.length} yours` : "", card: tipHead("Your issues", [moving && `${moving} in progress`, mine.length - moving && `${mine.length - moving} to do`].filter(Boolean).join(" · ")) + (mine.slice(0, 8).map((issue) => tipRow(issue.status, issue.summary, issue.key, issue.category === "indeterminate" ? "active" : "", `issue:${issue.key}`)).join("") || tipEmpty("Nothing assigned to you.")) };
-  }
-  if (view === "slack") {
-    if (!slackThreads) return { count: "", card: tipHead("Slack") + tipEmpty("Loading threads…") };
-    const threads = [...slackThreads].sort((a, b) => (Number(freshThread(b)) - Number(freshThread(a))) || lastActive(b) - lastActive(a));
-    const unread = threads.filter(freshThread).length;
-    return { count: unread ? `${unread} new` : "", attention: unread > 0, card: tipHead("Linked threads", unread ? `${unread} with new replies` : plural(threads.length, "thread")) + (threads.slice(0, 7).map((entry) => tipRow(freshThread(entry) ? "New" : ago(lastActive(entry)), opener(entry) || "Thread", channelLabel(entry), freshThread(entry) ? "attention" : "", `slack:${permalink(entry)}`)).join("") || tipEmpty("No linked threads yet.")) };
+    return cards.library(LIBRARY_VIEWS[view].title, group);
   }
   return { count: "", card: "" };
 }
@@ -707,20 +635,7 @@ function filterSelection(selector: string): [number, number] | null {
   return [input.selectionStart, input.selectionEnd];
 }
 
-function renderTasksPage() {
-  const { tasks, settled, quiet, total } = taskDocuments();
-  const filtering = Boolean(taskQuery.trim()) || quiet > 0;
-  state.view = "tasks";
-  resetPageNavigation();
-  elements.title.textContent = "Tasks";
-  elements.count.textContent = `${filtering ? `${tasks.length} of ${total}` : tasks.length} ${(filtering ? total : tasks.length) === 1 ? "task" : "tasks"}`;
-  elements.chunkNav.hidden = true;
-  elements.chunkNav.replaceChildren();
-  elements.chunks.classList.add("tasks-page");
-  if (!tasks.some((doc) => doc.path === selectedTaskPath)) selectedTaskPath = taskPaneVisible() ? taskGroups(tasks)[0]?.[1][0]?.path || "" : "";
-  // The filter keeps focus and caret across the redraw each keystroke makes.
-  const focused = filterSelection("[data-task-filter]");
-  const caret = focused?.[0];
+function taskIndexHtml({ tasks, settled, quiet }: ReturnType<typeof taskDocuments>, filtering: boolean) {
   const segment = Object.entries(TASK_GROUPS).map(([id, label]) => `<button type="button" data-task-group="${id}" aria-pressed="${taskGroup === id}">${label}</button>`).join("");
   const rangeTips = { day: "Since 7am", work: "The last 3 working days; Saturday and Sunday are left out", week: "The last 7 days", month: "The last 30 days" };
   const ranges = Object.entries(TASK_RANGES).map(([id, label]) => `<button type="button" data-task-range="${id}" aria-pressed="${taskRange === id}" data-tip="${rangeTips[id]}">${label}</button>`).join("");
@@ -743,12 +658,30 @@ function renderTasksPage() {
     : filtering
     ? `No ${showDoneTasks ? "" : "unfinished "}tasks match “${escapeHtml(taskQuery.trim())}”.${settled && !showDoneTasks ? ` ${settled} completed or deferred ${settled === 1 ? "does" : "do"}.` : ""}`
     : "No unfinished tasks found.";
-  // The inspector stays the same element across redraws (a live update, a sort, a filter), so it keeps its scroll;
-  // only the list is drawn again.
-  const index = `<div class="task-index"><div class="task-index-tools"><label class="code-filter task-filter">${glyph("search")}<input type="search" data-task-filter placeholder="Filter  (F)" value="${escapeHtml(taskQuery)}" spellcheck="false" autocomplete="off" aria-label="Filter tasks"></label><span class="code-group-pick"><span class="plan-group-label">Group</span><div class="code-segment">${segment}</div></span><span class="code-group-pick"><span class="plan-group-label">Activity</span><div class="code-segment">${ranges}</div></span><div class="code-segment" aria-label="Strip view">${views}</div>${touchedToggle}${settled ? `<label class="show-done" data-tip="Completed and deferred tasks, below the open ones"><input type="checkbox" data-show-done-tasks${showDoneTasks ? " checked" : ""}> Show ${settled} done</label>` : ""}</div>${tasks.length ? `<table class="task-table">
+  return `<div class="task-index"><div class="task-index-tools"><label class="code-filter task-filter">${glyph("search")}<input type="search" data-task-filter placeholder="Filter  (F)" value="${escapeHtml(taskQuery)}" spellcheck="false" autocomplete="off" aria-label="Filter tasks"></label><span class="code-group-pick"><span class="plan-group-label">Group</span><div class="code-segment">${segment}</div></span><span class="code-group-pick"><span class="plan-group-label">Activity</span><div class="code-segment">${ranges}</div></span><div class="code-segment" aria-label="Strip view">${views}</div>${touchedToggle}${settled ? `<label class="show-done" data-tip="Completed and deferred tasks, below the open ones"><input type="checkbox" data-show-done-tasks${showDoneTasks ? " checked" : ""}> Show ${settled} done</label>` : ""}</div>${tasks.length ? `<table class="task-table">
       <thead><tr>${taskSortHeader("status", `${glyph("circle-dot")}<span class="sr-only">Status</span>`)}${taskSortHeader("id", "ID")}${taskSortHeader("title", "Task")}${taskSortHeader("steps", "Steps")}${taskSortHeader("contents", "Contents")}${taskSortHeader("activity", "Activity", `<span class="task-strip-axis">${escapeHtml(from)} → ${escapeHtml(to)}</span>`)}${taskSortHeader("updated", "Updated")}</tr></thead>
       <tbody>${body}</tbody>
     </table>` : `<p class="task-empty">${empty}</p>`}</div>`;
+}
+
+function renderTasksPage() {
+  const list = taskDocuments();
+  const { tasks, quiet, total } = list;
+  const filtering = Boolean(taskQuery.trim()) || quiet > 0;
+  state.view = "tasks";
+  resetPageNavigation();
+  elements.title.textContent = "Tasks";
+  elements.count.textContent = `${filtering ? `${tasks.length} of ${total}` : tasks.length} ${(filtering ? total : tasks.length) === 1 ? "task" : "tasks"}`;
+  elements.chunkNav.hidden = true;
+  elements.chunkNav.replaceChildren();
+  elements.chunks.classList.add("tasks-page");
+  if (!tasks.some((doc) => doc.path === selectedTaskPath)) selectedTaskPath = taskPaneVisible() ? taskGroups(tasks)[0]?.[1][0]?.path || "" : "";
+  // The filter keeps focus and caret across the redraw each keystroke makes.
+  const focused = filterSelection("[data-task-filter]");
+  const caret = focused?.[0];
+  // The inspector stays the same element across redraws (a live update, a sort, a filter), so it keeps its scroll;
+  // only the list is drawn again.
+  const index = taskIndexHtml(list, filtering);
   const browser = elements.chunks.querySelector(":scope > .task-browser[data-tasks-browser]");
   if (browser) browser.querySelector(".task-index").outerHTML = index;
   else elements.chunks.innerHTML = `<section class="task-browser" data-tasks-browser aria-label="Unfinished tasks">${index}<aside class="task-detail" id="task-detail"></aside></section>`;
@@ -775,7 +708,6 @@ function waitingSection(task, path) {
 // "Show N more", which stays open for that task. A click on a document peeks it; Open (or a double-click) leaves.
 const expandedTaskLists = new Set(); // `${taskId}:${list}`
 let taskDetailShown = { path: "", html: "" };
-const cleanChatTitle = (title) => title.replace(/^[^\p{L}\p{N}#]+/u, "").replace(/^[a-z]+\s·\s/, "").trim() || title;
 function cappedRows(key, items, limit, render) {
   const all = expandedTaskLists.has(key);
   const rows = items.slice(0, all ? items.length : limit).map(render).join("");
@@ -871,7 +803,6 @@ function renderTaskDetail() {
 let stripCardEl: HTMLDivElement | null = null;
 let stripPin = null; // { id, x } while a card is pinned
 const stripOpenRows = new Set(); // unfolded working-file rows, by task
-const localDayKey = (time) => new Date(time).toDateString();
 // The touches under the pointer, as a slice [lo, hi) of the task's touches in time order (they are always contiguous),
 // so a pinned card can widen it: Show earlier and Show later.
 function stripNear(strip, clientX) {
@@ -900,86 +831,6 @@ function stripNear(strip, clientX) {
   if (lo < 0) lo = hi = list.length;
   return { id, axis, list, lo, hi, at };
 }
-function stripCardHtml({ id, axis, list, lo, hi, at }, pinned) {
-  const near = list.slice(lo, hi);
-  const hour = (time) => formatDateTime(time, "en-US", { hour: "numeric", minute: "2-digit" });
-  const clock = (time) => formatDateTime(time, "en-US", axis.multiDay ? { weekday: "short", hour: "numeric", minute: "2-digit" } : { hour: "numeric", minute: "2-digit" });
-  const times = near.map((event) => event.at);
-  const [from, to] = near.length ? [Math.min(...times), Math.max(...times)] : [at, at];
-  const oneDay = localDayKey(from) === localDayKey(to);
-  const dayWord = axis.multiDay && oneDay ? `${formatDateTime(from, "en-US", { weekday: "short" })} ` : "";
-  const stretch = from == null ? "" : oneDay ? `${dayWord}${hour(from)}${to - from >= 60_000 ? `–${hour(to)}` : ""}` : `${clock(from)} – ${clock(to)}`;
-  const rowTime = (time) => oneDay ? hour(time) : clock(time);
-  const folder = `tasks/${id}/`;
-  const groups = new Map();
-  for (const event of near) {
-    const key = `${event.what}:${event.label}`;
-    const group = groups.get(key) || { event, count: 0, last: event.at };
-    group.count += 1;
-    if (event.at >= group.last) { group.last = event.at; group.event = event; }
-    groups.set(key, group);
-  }
-  const all = [...groups.values()].sort((a, b) => b.last - a.last);
-  const isWork = (group) => group.event.what === "save" && group.event.kind === "work";
-  const main = all.filter((group) => !isWork(group));
-  const work = all.filter(isWork);
-  const nameOf = (event) => event.what !== "save" ? cleanChatTitle(event.label) : state.documents.find((doc) => doc.path === event.label)?.title?.replace(/^🚩\s*/u, "") || event.label.replace(folder, "");
-  const iconOf = (event) => event.what === "asked" ? "message-square" : event.what === "run" ? "bot" : event.kind === "work" ? "pen-line" : event.label.endsWith(".draft") ? "workflow" : "file-text";
-  const openAttr = (event) => {
-    if (event.what !== "save") { const key = event.ref && (sessionKey(event.ref) || (/^(claude|codex):/.test(event.ref) ? event.ref : "")); return key ? `data-task-session="${escapeHtml(key)}"` : event.ref ? `data-task-href="${escapeHtml(event.ref)}"` : ""; }
-    if (event.label.endsWith(".draft")) return `data-task-diagram="${escapeHtml(event.label)}"`;
-    return /\.(md|txt)$/.test(event.label) && state.documents.some((doc) => doc.path === event.label) ? `data-task-peek="${escapeHtml(event.label)}"` : "";
-  };
-  const row = (group, extra = "", fact = "") => {
-    const attr = pinned ? openAttr(group.event) : "";
-    const tag = attr ? "button" : "div";
-    return `<${tag}${tag === "button" ? ' type="button"' : ""} class="strip-card-row is-${group.event.kind}${extra}" ${attr}>${glyph(iconOf(group.event))}<span>${escapeHtml(nameOf(group.event))}</span><em>${fact || `${group.count > 1 ? `×${group.count} · ` : ""}${escapeHtml(rowTime(group.last))}`}</em></${tag}>`;
-  };
-  // With fewer than three things under the pointer (often none, between ticks), the card also names the nearest
-  // touches either side, so landing between ticks still says what is close: later ones above, earlier ones below,
-  // each with how far away it is. The very nearest comes first whatever it is; the next is the nearest document or
-  // chat, since a working file says less.
-  const nearby = (from, step, limit) => {
-    const out = [];
-    const seen = new Set();
-    for (let i = from; i >= 0 && i < list.length && out.length < limit; i += step) {
-      const event = list[i];
-      const key = `${event.what}:${event.label}`;
-      if (seen.has(key) || (out.length && event.what === "save" && event.kind === "work")) continue;
-      seen.add(key);
-      out.push(event);
-    }
-    return out;
-  };
-  const gap = (ms) => { const minutes = Math.max(1, Math.round(ms / 60_000)); return minutes < 60 ? `${minutes}m` : minutes < 48 * 60 ? `${Math.round(minutes / 60)}h` : `${Math.round(minutes / 1440)}d`; };
-  const shownGroups = all.filter((group) => !isWork(group)).length + (all.some(isWork) ? 1 : 0);
-  let laterRows = "";
-  let earlierRows = "";
-  if (shownGroups < 3) {
-    const want = Math.max(1, Math.ceil((4 - shownGroups) / 2));
-    const [edgeFrom, edgeTo] = near.length ? [from, to] : [at, at];
-    const context = (event, word, ms) => row({ event, count: 1, last: event.at }, " is-context", `${gap(ms)} ${word} · ${escapeHtml(clock(event.at))}`);
-    const later = nearby(hi, 1, want);
-    const earlier = nearby(lo - 1, -1, want);
-    if (later.length) laterRows = `<div class="strip-card-label">Next →</div>${later.map((event) => context(event, "later", event.at - edgeTo)).join("")}`;
-    if (earlier.length) earlierRows = `<div class="strip-card-label">← Before</div>${earlier.map((event) => context(event, "earlier", edgeFrom - event.at)).join("")}`;
-  }
-  const cap = pinned ? Infinity : 8;
-  let body = main.slice(0, cap).map((group) => row(group)).join("");
-  if (main.length > cap) body += `<div class="strip-card-more">+ ${main.length - cap} more · click to pin the card</div>`;
-  if (work.length) {
-    const saves = work.reduce((sum, group) => sum + group.count, 0);
-    const folders = [...new Set(work.map((group) => group.event.label.slice(folder.length).split("/").slice(0, -1).join("/") || "top level"))];
-    const open = pinned && stripOpenRows.has(id);
-    const summary = `${glyph("pen-line")}<span>${work.length} working file${work.length === 1 ? "" : "s"}${saves > work.length ? `, ${saves} saves` : ""} <i>${escapeHtml(folders.slice(0, 3).join(", "))}${folders.length > 3 ? "…" : ""}</i></span><em>${pinned ? (open ? "hide" : "show") : ""}</em>`;
-    body += pinned ? `<button type="button" class="strip-card-row strip-card-work" data-strip-expand aria-expanded="${open}">${summary}</button>${open ? work.map((group) => row(group, " is-sub")).join("") : ""}` : `<div class="strip-card-row strip-card-work">${summary}</div>`;
-  }
-  const close = pinned ? `<button type="button" class="strip-card-close" data-strip-close aria-label="Close">${glyph("x")}</button>` : "";
-  // Newest first, so later touches come in at the top and earlier ones at the bottom, STRIP_STEP at a time.
-  const later = pinned && hi < list.length ? `<button type="button" class="strip-card-reach" data-strip-reach="later">Show later <span>${list.length - hi}</span></button>` : "";
-  const earlier = pinned && lo > 0 ? `<button type="button" class="strip-card-reach" data-strip-reach="earlier">Show earlier <span>${lo}</span></button>` : "";
-  return `<div class="strip-card-head"><b>${escapeHtml(stretch)}</b><span>${near.length ? `${near.length} touch${near.length === 1 ? "" : "es"}` : "nothing here"}</span>${close}</div>${later}${laterRows}${body ? `${laterRows || earlierRows ? '<div class="strip-card-label">Here</div>' : ""}${body}` : ""}${earlierRows}${earlier}`;
-}
 const STRIP_STEP = 25;
 function stripCard(strip, clientX, pinned = false, reach = null) {
   const rect = strip.getBoundingClientRect();
@@ -994,7 +845,7 @@ function stripCard(strip, clientX, pinned = false, reach = null) {
   }
   stripCardEl.classList.toggle("is-pinned", pinned);
   stripCardEl.setAttribute("role", pinned ? "dialog" : "tooltip");
-  stripCardEl.innerHTML = stripCardHtml(model, pinned);
+  stripCardEl.innerHTML = stripCardHtml(model, pinned, state.documents, stripOpenRows.has(model.id));
   stripCardEl.hidden = false;
   stripCardEl.style.maxHeight = "";
   const width = stripCardEl.offsetWidth;
@@ -1119,23 +970,24 @@ elements.chunks.addEventListener("click", (event) => {
   renderTasksPage();
 });
 // F focuses the filter; in it, Esc clears it (then leaves it) and Enter or ↓ selects the first listed task.
+function taskFilterKey(event: KeyboardEvent, filter: HTMLInputElement) {
+  if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); if (filter.value) { taskQuery = ""; updateTasksUrl("replace"); renderTasksPage(); } else filter.blur(); }
+  else if (event.key === "Enter" || event.key === "ArrowDown") {
+    event.preventDefault();
+    const first = elements.chunks.querySelector<HTMLTableRowElement>("tr[data-select-task]");
+    filter.blur();
+    if (!first) return;
+    if (!taskPaneVisible()) return selectDocument(first.dataset.selectTask);
+    selectedTaskPath = first.dataset.selectTask;
+    updateTasksUrl("replace");
+    renderTasksPage();
+  }
+}
+
 document.addEventListener("keydown", (event) => {
   if (state.view !== "tasks" || event.metaKey || event.ctrlKey || event.altKey || document.querySelector("dialog[open]")) return;
   const filter = closest<HTMLInputElement>(event, "[data-task-filter]");
-  if (filter) {
-    if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); if (filter.value) { taskQuery = ""; updateTasksUrl("replace"); renderTasksPage(); } else filter.blur(); }
-    else if (event.key === "Enter" || event.key === "ArrowDown") {
-      event.preventDefault();
-      const first = elements.chunks.querySelector<HTMLTableRowElement>("tr[data-select-task]");
-      filter.blur();
-      if (!first) return;
-      if (!taskPaneVisible()) return selectDocument(first.dataset.selectTask);
-      selectedTaskPath = first.dataset.selectTask;
-      updateTasksUrl("replace");
-      renderTasksPage();
-    }
-    return;
-  }
+  if (filter) return taskFilterKey(event, filter);
   if (event.shiftKey || closest(event, "input, textarea, select, [contenteditable]")) return;
   // J/K and the arrows walk the rows; Enter or O opens the selected task.
   const key = event.key.toLowerCase();
@@ -1507,72 +1359,6 @@ function renderActivity() {
   renderActivityPage(elements.chunks, state.documents, { openDocument: (path, anchor) => selectDocument(path, { historyMode: "push", anchor }), openDiagram: (path) => openDiagram(path) });
 }
 
-const COMPOSER_HINT = "<kbd>Enter</kbd> save note · <kbd>⌘</kbd><kbd>Enter</kbd> open";
-
-function composerTemplate(target) {
-  const hint = `<p class="composer-hint">${COMPOSER_HINT}</p>`;
-  // Save note is the default (Enter): notes batch up under Up next. Opening a draft now is ⌘Enter.
-  const actions = (open) => `<footer class="composer-actions">${hint}<button class="cancel-button" type="button">Cancel</button><button class="copy-prompt-button" type="button" title="Copy the prompt" aria-label="Copy the prompt">${glyph("copy")}</button><button class="send-button" type="submit" title="Open it in ${agentName()} now (⌘Enter)">${open}</button><button class="note-button" type="button" title="Save it for an agent thread: it waits under Up next (Enter)">Save note</button></footer>`;
-  const close = `<button class="popover-close" type="button" aria-label="Close dialog">${glyph("x", "control-glyph")}</button>`;
-  const heading = (meta) => `<header class="composer-heading"><div><h3>${escapeHtml(target.title)}</h3>${meta ? `<p class="composer-meta">${meta}</p>` : ""}</div>${close}</header>`;
-  if (target.scope === "work") {
-    const { node, nodes, action, mode } = target;
-    const label = workStatusLabel(node, nodes);
-    const waiting = node.deps.filter((id) => nodes.find((n) => n.id === id)?.status !== "completed");
-    const path = target.path || state.selectedPath;
-    const meta = `<span title="${escapeHtml(path)}">${escapeHtml(path.split("/").pop())}</span> · ${escapeHtml(node.id)} · ${node.ready ? escapeHtml(label) : `<span class="action-waiting">${escapeHtml(label)}${waiting.length ? ` · after ${escapeHtml(waiting.join(", "))}` : ""}</span>`}`;
-    const preview = mode === "run" && action ? `<div class="action-prompt-preview" aria-label="Stored action prompt"><div class="markdown">${renderMarkdownSource(action.prompt, path)}</div></div>` : "";
-    const field = mode === "update"
-      ? `<label for="work-context">What should change? <span class="optional-label">optional</span></label><textarea id="work-context" name="commentary" placeholder="Split it, reword it, mark it done, add or drop a prerequisite… Leave empty to bring it in line with the latest updates."></textarea>`
-      : `<label for="work-context">Add context <span class="optional-label">optional</span></label><textarea id="work-context" name="commentary" placeholder="${node.ready ? "A constraint, recent finding, or where to start…" : "Say whether the prerequisites are done, or what can safely start now…"}"></textarea>`;
-    return `<form class="composer" data-composer-key="${escapeHtml(target.key)}" data-scope="work" data-source-path="${escapeHtml(path)}" data-work-item="${escapeHtml(node.id)}" data-work-mode="${mode}">
-      ${heading(meta)}
-      <div class="composer-body">${preview}<div class="composer-field">${field}<div class="composer-images" hidden></div></div></div>
-      ${actions(`Open in ${agentName()}`)}
-    </form>`;
-  }
-  if (target.scope === "action") {
-    const { action } = target;
-    const meta = `<span title="${escapeHtml(action.sourcePath)}">${escapeHtml(action.sourcePath.split("/").pop())}</span>${action.workItem ? ` · ${escapeHtml(action.workItem)}` : ""}${action.blocked ? ` · <span class="action-waiting">${escapeHtml(action.blockedReason || "Waiting on prerequisites")}</span>` : ""}`;
-    return `<form class="composer" data-composer-key="${escapeHtml(target.key)}" data-scope="action" data-source-path="${escapeHtml(action.sourcePath)}" data-action-id="${escapeHtml(action.id)}" data-expected-prompt="${escapeHtml(action.prompt)}">
-      ${heading(meta)}
-      <div class="composer-body">
-        <div class="action-prompt-preview" aria-label="Prompt"><div class="markdown">${renderMarkdownSource(action.prompt, action.sourcePath)}</div></div>
-        <div class="composer-field">
-          <label for="action-context">Add context <span class="optional-label">optional</span></label>
-          <textarea id="action-context" name="commentary" placeholder="A constraint, recent finding, or where to start…"></textarea>
-          <div class="composer-images" hidden></div>
-        </div>
-      </div>
-      ${actions(`Open in ${agentName()}`)}
-    </form>`;
-  }
-  const context = target.scope === "chunk"
-    ? `<div class="composer-context"><div class="composer-context-body" id="composer-context-body"><div class="markdown">${renderMarkdownSource(target.chunk.markdown, state.selectedPath)}</div></div><button class="context-toggle" type="button" aria-expanded="false" aria-controls="composer-context-body" hidden>Show full chunk</button></div>`
-    : target.selection
-      ? `<div class="composer-context"><div class="composer-context-body" id="composer-context-body"><blockquote class="composer-selection">${escapeHtml(target.selection)}</blockquote></div><button class="context-toggle" type="button" aria-expanded="false" aria-controls="composer-context-body" hidden>Show full selection</button></div>`
-      : "";
-  // A draft about a page's selected item (`openFocusComposer`) names it: the document's path, or the item's kind and reference.
-  const path = target.path ?? state.selectedPath;
-  const meta = target.item ? `<span class="composer-kind">${escapeHtml(target.item.kind)}</span>${target.item.ref || target.item.diagram ? ` · ${escapeHtml(target.item.ref || target.item.diagram)}` : ""}${target.item.path && target.item.ref ? ` · ${escapeHtml(target.item.path)}` : ""}`
-    : target.scope === "document" || (target.scope === "global" && state.view === "document") ? escapeHtml(target.section ? `${path} · ${target.section}` : path) : "";
-  const fieldLabel = target.scope === "chunk" ? `What should ${agentName()} do with this chunk?` : target.selection ? `What should ${agentName()} do with this selection?` : target.item ? `What should ${agentName()} do with this ${target.item.kind}?` : `What should ${agentName()} do?`;
-  const subject = "path" in target ? `data-source-path="${escapeHtml(target.path)}"` : "";
-  const item = target.scope === "item" ? `data-item="${escapeHtml(JSON.stringify(target.item))}"` : target.scope === "diagram" ? `data-diagram="${escapeHtml(target.item.diagram)}"` : "";
-  return `<form class="composer" data-composer-key="${escapeHtml(target.key)}" data-scope="${target.scope}" ${subject} ${item} ${target.chunk ? `data-chunk-id="${target.chunk.id}"` : ""} ${target.selection ? `data-selection="${escapeHtml(target.selection)}" data-section="${escapeHtml(target.section)}"` : ""}>
-    ${heading(meta)}
-    <div class="composer-body">
-      ${context}
-      <div class="composer-field">
-        <label for="comment-${target.key}">${fieldLabel}</label>
-        <textarea id="comment-${target.key}" name="commentary" placeholder="Add direction, a question, or the outcome you want…" required>${escapeHtml(target.commentary || '')}</textarea>
-        <div class="composer-images" hidden></div>
-      </div>
-    </div>
-    ${actions(`Open draft in ${agentName()}`)}
-  </form>`;
-}
-
 function resizeComposerTextarea(textarea) {
   if (!textarea) return;
   const maxHeight = Math.max(140, Math.min(480, window.innerHeight - 250));
@@ -1742,40 +1528,14 @@ function renderImageViewer() {
     if (!item.loaded && !usePrefetchedDiagram(item)) loadDiagram(item);
     if (hasPages(item)) loadDeckPages(item);
   }
-  const deck = item.diagram && hasPages(item);
-  const paging = count > 1 || deck;
-  const stage = `<div class="image-viewer-stage" tabindex="0" aria-label="Zoomable image. Use arrow keys to browse, plus and minus to zoom, and zero to reset.">
-        ${item.svg ? `<div class="image-viewer-main-image image-viewer-diagram" role="img" aria-label="${escapeHtml(item.alt)}">${item.svg}</div>` : item.html ? `<div class="image-viewer-main-image image-viewer-graph">${item.html}</div>` : `<img class="image-viewer-main-image" src="${escapeHtml(item.src)}" alt="${escapeHtml(item.alt)}" draggable="false">`}
-        ${paging ? `<button class="image-viewer-nav image-viewer-previous" type="button" data-image-action="previous" aria-label="${deck ? "Previous page" : "Previous image"}">${glyph("arrow-left", "control-glyph")}</button><button class="image-viewer-nav image-viewer-next" type="button" data-image-action="next" aria-label="${deck ? "Next page" : "Next image"}">${glyph("arrow-right", "control-glyph")}</button>` : ""}
-      </div>`;
-  const dimensions = item.width && item.height ? `${item.width} × ${item.height}` : "Loading dimensions…";
+  const deck = Boolean(item.diagram && hasPages(item));
+  const stage = viewerStage(item, count, deck);
   elements.imageViewer.innerHTML = `<section class="image-viewer-shell">
-    <header class="image-viewer-header">
-      <div class="image-viewer-heading">
-        ${count > 1 ? `<span>${imageViewerState.index + 1} / ${count}</span>` : ""}
-        <h2 id="image-viewer-title">${escapeHtml(item.alt)}</h2>
-        <p>${deck ? `← → pages${count > 1 ? " · ↑ ↓ diagrams" : ""} · Scroll to zoom · Drag to pan` : item.diagram ? "Scroll to zoom · Drag to pan · Hover a box to find its line" : `<span data-image-dimensions>${dimensions}</span> · Scroll to zoom · Drag to pan`}</p>
-      </div>
-      <div class="image-viewer-controls" aria-label="Image controls">
-        ${item.diagram && isDiffDiagram(item.source) ? panelsToggle(item) : ""}
-        ${item.diagram ? `<button class="image-viewer-text" type="button" data-image-action="toggle-source" aria-pressed="${imageViewerState.showSource}" data-tip="Show the .draft source beside the drawing (S)">Source</button><button class="image-viewer-text" type="button" data-image-action="copy-png" data-tip="Copy the drawing as a PNG that carries its source (C)">Copy PNG</button><button class="image-viewer-text" type="button" data-image-action="report-diagram" data-tip="Report a bad drawing to draftably: opens its report page with this diagram, words hidden, to mark what is wrong (R)">Report</button>${isReadOnlyDiagram(item.diagram) ? "" : `<button class="image-viewer-text image-viewer-edit" type="button" data-image-action="edit-diagram" data-tip="Open ${escapeHtml(item.diagram.split("/").pop())} in the draftably editor; saves redraw here (E)">Edit</button>`}` : ""}
-        <button type="button" data-image-action="zoom-out" aria-label="Zoom out">${glyph("minus", "control-glyph")}</button>
-        <button class="image-viewer-reset" type="button" data-image-action="reset" aria-label="Reset image to fit"><span data-image-zoom>Fit</span><span>Reset</span></button>
-        <button type="button" data-image-action="zoom-in" aria-label="Zoom in">${glyph("plus", "control-glyph")}</button>
-        <button class="image-viewer-close" type="button" data-image-action="close" aria-label="Close image viewer">${glyph("x", "control-glyph")}</button>
-      </div>
-    </header>
+    ${viewerHeader(item, count, deck, imageViewerState)}
     <div class="image-viewer-body${count === 1 ? " is-single" : ""}${source ? " has-source" : ""}">
       ${count > 1 ? imageViewerRail() : ""}
       ${deck ? `<div class="image-viewer-deck">${stage}${deckStrip(item)}</div>` : stage}
-      ${source ? `<aside class="diagram-source" aria-label="Diagram source">
-        <header><span data-tip="${escapeHtml(item.diagram)}">${escapeHtml(item.diagram.split("/").pop())}</span><button type="button" data-image-action="copy-source" data-tip="Copy the source">${glyph("copy")}<span>Copy</span></button></header>
-        <pre>${item.source === undefined ? `<span class="draft-loading">Loading…</span>` : item.source === null ? `<span class="draft-loading">Could not load the diagram. <button type="button" data-image-action="retry-diagram">Retry</button></span>` : sourceHtml(item.source)}</pre>
-        <form class="diagram-ask" data-diagram-ask>
-          <textarea rows="1" aria-label="Ask ${escapeHtml(agentName())} about this diagram" placeholder="Ask ${escapeHtml(agentName())} to change this diagram (D)…">${escapeHtml(diagramDrafts.get(item.diagram) || "")}</textarea>
-          <footer><span class="note-pop-hint"><kbd>Enter</kbd> save note · <kbd>⌘</kbd><kbd>Enter</kbd> open</span><button type="button" class="note-pop-icon" data-image-action="copy-prompt" data-tip="Copy the prompt" aria-label="Copy the prompt">${glyph("copy")}</button><button type="button" class="note-pop-send" data-image-action="diagram-open">Open in ${escapeHtml(agentName())}</button><button class="note-pop-save" type="submit">Save note</button></footer>
-        </form>
-      </aside>` : ""}
+      ${source ? viewerSource(item, agentName(), diagramDrafts.get(item.diagram) || "") : ""}
     </div>
   </section>`;
   const mainImage = elements.imageViewer.querySelector<HTMLImageElement>("img.image-viewer-main-image");
@@ -1966,7 +1726,7 @@ function openComposer(target, trigger) {
   // Over an overview the composer lives inside its <dialog>: anything outside a modal dialog is inert.
   const host = trigger?.closest("dialog[open]") || [...document.querySelectorAll("dialog[open]")].pop() || document.body;
   if (elements.handoffPopover.parentElement !== host) host.append(elements.handoffPopover);
-  elements.handoffPopover.innerHTML = composerTemplate(target);
+  elements.handoffPopover.innerHTML = composerTemplate(target, state.selectedPath, state.view, agentName());
   trigger?.setAttribute("aria-expanded", "true");
   if (!elements.handoffPopover.matches(":popover-open")) elements.handoffPopover.showPopover();
   const textarea = elements.handoffPopover.querySelector("textarea");
@@ -2116,58 +1876,9 @@ function holdNavigationSelection(target) {
   navigationScrollTimer = window.setTimeout(releaseNavigationScrollLock, 1400);
 }
 
-// An update whose bold title names a work item, as in `- **2026-10-23 — Delete list (W2.3):** …`, belongs to that item, nested lines included.
-function workUpdates(doc) {
-  const updates = doc?.chunks.find(c => /^updates$/i.test(c.title))?.markdown || "";
-  const byItem = new Map();
-  for (const entry of updates.split(/\n(?=[-*]\s)/)) {
-    const ids = entry.match(/^[-*]\s+\*\*(.+?)\*\*/)?.[1]?.match(/[\w.-]+/g)?.map(token => token.replace(/\.$/, "")) || [];
-    for (const id of new Set(ids)) byItem.set(id, [...(byItem.get(id) || []), entry.trim()]);
-  }
-  return byItem;
-}
-
 const workItemDialog = document.querySelector<HTMLDialogElement>("#work-item-dialog");
 // "item" reads one item; "graph" shows the whole work stream with the item outlined. Sticky across opens; `&graph=1`.
 let workItemView = new URLSearchParams(location.search).get("graph") === "1" ? "graph" : "item";
-
-// A dated update reads as a titled note; its nested bullets become the note's own list.
-function workItemNote(entry, path = state.selectedPath) {
-  const [, date = "", title = "", rest = ""] = entry.match(/^[-*]\s+\*\*(?:(\d{4}-\d{2}-\d{2})\s*[—–-]\s*)?(.+?):?\*\*:?\s*([\s\S]*)$/) || [];
-  if (!title) return `<article class="work-item-note"><div class="markdown">${renderMarkdownSource(entry, path)}</div></article>`;
-  const [first, ...nested] = rest.split("\n");
-  const body = [first, "", ...nested.map(line => line.replace(/^ {2}/, ""))].join("\n");
-  const when = date ? `<time datetime="${date}">${escapeHtml(formatDate(date))} · ${escapeHtml(relativeDate(date))}</time>` : "";
-  return `<article class="work-item-note"><header><h4>${inlineMarkdown(title, path)}</h4>${when}</header><div class="markdown">${renderMarkdownSource(body, path)}</div></article>`;
-}
-
-// Lines elsewhere in the task that mention a work item without being filed under it (an update about something else, a
-// finding), as the sentences that name it, grouped by where they appear. Fenced prompts and `Work item:` lines are skipped.
-function workMentions(doc, id, own) {
-  const token = new RegExp(`(?<![\\w.])${id.replace(/\./g, "\\.")}(?![\\w]|\\.\\w)`);
-  const mentions = [];
-  for (const chunk of doc.chunks) {
-    if (/^work breakdown$/i.test(chunk.title)) continue;
-    const updates = /^updates$/i.test(chunk.title);
-    let source = chunk.title, skip = false, fenced = false;
-    for (const line of chunk.markdown.split("\n")) {
-      if (/^\s*```/.test(line)) { fenced = !fenced; continue; }
-      if (fenced) continue;
-      const entry = updates && line.match(/^[-*]\s+\*\*(?:(\d{4}-\d{2}-\d{2})\s*[—–-]\s*)?(.+?):?\*\*/);
-      if (entry) { source = entry[2]; skip = own.some((note) => note.startsWith(line.trim())); }
-      if (skip || !token.test(line) || /^\s*Work item:/i.test(line)) continue;
-      // A table row reads as its cells joined, not as raw pipes.
-      const text = /^\s*\|/.test(line) ? line.split("|").map((cell) => cell.trim()).filter(Boolean).join(" · ")
-        : line.replace(/^\s*(?:[-*]|\d+\.|#{1,6})\s+/, "").replace(/^\*\*[^*]+\*\*:?\s*/, "");
-      const sentences = text.split(/(?<=[.;!?])\s+(?=[A-Z(`])/).filter((sentence) => token.test(sentence));
-      const group = mentions.find((m) => m.source === source && m.chunkId === chunk.id) || mentions[mentions.push({ source, chunkId: chunk.id, date: entry?.[1] || mentions.at(-1)?.date || "", lines: [] }) - 1];
-      group.lines.push(...sentences);
-    }
-  }
-  return mentions.filter((m) => m.lines.length);
-}
-
-const markId = (html, id) => html.replace(new RegExp(`(?<![\\w.])(${id.replace(/\./g, "\\.")})(?![\\w]|\\.\\w)(?![^<]*>)`, "g"), "<mark>$1</mark>");
 
 // The same dependency graph as the task's Steps panel (honoring its completed toggle unless the item itself is hidden
 // there), with the open item outlined.
@@ -2236,89 +1947,20 @@ function openWorkItem(id: string, doc = state.document) {
   if (!openViewerDialog(workItemDialog, { stack: true })) return;
   if (!stepsData) loadSteps().then((data) => { if (data && workItemDialog.open && workItemDialog.dataset.item === id && dialogDoc === doc) openWorkItem(id, doc); });
   dialogDoc = doc;
-  const path = doc.path;
-  const byId = new Map<string, { id: string; parent: string; title: string }>(nodes.map(n => [n.id, n]));
-  const updates = workUpdates(doc), notes = updates.get(id) || [];
-  // The item's own Next actions line only repeats the Prompt section's title.
-  const action = doc.nextActions.find(a => a.workItem === id);
-  const mentions = workMentions(doc, id, notes).filter(m => !(action && /^next actions$/i.test(m.source)));
-  const kids = (parent) => nodes.filter(n => n.parent === parent);
-  const depthOf = (n) => { let d = 0; for (let p = byId.get(n.parent); p; p = byId.get(p.parent)) d++; return d; };
-  const leaves = nodes.filter(n => !kids(n.id).length);
-  const doneLeaves = leaves.filter(n => n.status === "completed").length;
-  const stepper = nodes.filter(n => updates.has(n.id)), position = nodes.indexOf(node);
-  // From an item without updates, ← → still go to the nearest items that have them.
-  const neighbors = { prev: [...stepper].reverse().find(n => nodes.indexOf(n) < position), next: stepper.find(n => nodes.indexOf(n) > position) };
-  const noteCount = (n) => updates.get(n.id)?.length ? `<span class="work-item-notes-count">${glyph("message-square")}${updates.get(n.id).length}</span>` : "";
-  const step = dialogStep(doc, id);
-  // You and Agent list only the steps that wait on that mover, flat; All is the whole breakdown as a tree.
-  const railNodes = railMove === "all" ? nodes : nodes.filter(n => MOVE_FILTERS[railMove].includes(dialogStep(doc, n.id)?.move));
-  const rail = railNodes.length ? railNodes.map(n => `<li><button type="button" class="work-item-rail-row${n === node ? " is-current" : ""}${isSettled(n.status) ? " is-settled" : ""}${railMove === "all" && kids(n.id).length ? " is-parent" : ""}" style="--depth:${railMove === "all" ? depthOf(n) : 0}" data-work-item="${escapeHtml(n.id)}"${n === node ? ' aria-current="true"' : ' tabindex="-1"'}><code>${escapeHtml(n.id)}</code>${workStatusIcon(n, nodes)}<span>${escapeHtml(n.title)}</span>${noteCount(n)}</button></li>`).join("")
-    : `<li class="work-item-empty">No steps wait on ${railMove === "you" ? "you" : "an agent"}.</li>`;
-  // Every related item (waits on, unblocks, contains) is the same full-title row, so the facts read as one list.
-  const ref = (n) => `<button type="button" class="work-item-ref" data-work-item="${escapeHtml(n.id)}"><code>${escapeHtml(n.id)}</code>${workStatusIcon(n, nodes)}<span>${escapeHtml(n.title)}</span>${noteCount(n)}</button>`;
-  const waitsOn = node.deps.map(dep => byId.get(dep)).filter(Boolean), unblocks = nodes.filter(n => n.deps.includes(id));
-  const contained = kids(id);
+  const tree = workItemTree(doc, node);
+  const { neighbors, updates } = tree;
   const task = doc.task;
-  const label = workStatusLabel(node, nodes);
-  // A settled item has no frontier to be off; only open work that isn't ready yet warns before it goes to an agent.
-  const frontier = node.ready || isSettled(node.status) ? "" : " is-off-frontier";
-  const offFrontier = node.ready ? "" : ` title="${escapeHtml(`${id} is ${label.toLowerCase()}, not ready: the draft says what it still waits on`)}"`;
-  const parent = byId.get(node.parent);
+  const step = dialogStep(doc, id);
+  const rail = workRail(tree, railMove, (key) => dialogStep(doc, key));
   // The step's own action (Mark decided, Start, Approve and run, Apply) leads; Send to agent follows; Update is quiet.
   const own = step ? stepActionsHtml(step, { ...stepContext(), compact: true }) : "";
-  // A reason that only restates the pill ("decide", "ready") says nothing; friction and longer reasons do.
-  // A reason that only restates the pill or the strip says nothing ("decide", "ready", "after W1.2"); "approve",
-  // "pick one", "retry or send back", "apply a rule", a draft's state and friction's why and fix do.
-  // "pick one" and "pick any" are said by the choice's own heading; a blocked step's reason by its Waits on row.
-  const said = new Set(["decide", "ready", "in progress", "running", "waiting", "watching", "no kind or prompt", "pick one", "pick any"]);
-  const reason = !step || step.move === "blocked" || said.has(step.reason) ? "" : step.running ? "running" : step.reason;
-  // An outgoing draft's panel says its own fix beside its buttons.
-  const fix = step?.move === "you-act" && step.fix && !step.draft ? `<span class="work-item-fix">Fix: ${escapeHtml(step.fix)}</span>` : "";
-  const bodyTitle = step?.options ? (step.kind === "pick-any" ? "Pick any" : "Pick one") : step?.draft ? "Outgoing draft" : step?.machinery ? "To run" : step?.notes?.length ? "Notes for an agent" : "";
-  // A body with no heading of its own (an untyped step's how-to) is the reason, so it sits in the Next move row.
-  const body = step ? stepBodyHtml(step) : "", aside = bodyTitle ? "" : body.replace(/^<p class="outbound-note">|<\/p>$/g, "");
-  // The facts: who moves next and why, then the items around this one. One label column, one row style, no rules between.
-  const fact = (label, html) => `<dt>${label}</dt><dd>${html}</dd>`;
-  const facts = [
-    step ? fact("Next move", `<span class="work-item-move">${movePill(step)}${reason ? `<span>${escapeHtml(reason[0].toUpperCase() + reason.slice(1))}</span>` : ""}${fix}${aside ? `<span>${aside}</span>` : ""}</span>`) : "",
-    waitsOn.length ? fact("Waits on", waitsOn.map(ref).join("")) : "",
-    unblocks.length ? fact("Unblocks", unblocks.map(ref).join("")) : "",
-    // A choice's children are its options, listed in the choice below.
-    contained.length && !step?.options ? fact("Contains", contained.map(ref).join("")) : "",
-  ].join("");
-  // Each section has the same heading and the same hairline above it, so the pane reads top to bottom as one rhythm.
-  const section = (title, count, body, className = "") => `<section class="work-item-section${className}"><h3>${title}${count === "" ? "" : ` <span>${count}</span>`}</h3>${body}</section>`;
-  const mentionCount = mentions.reduce((sum, m) => sum + m.lines.length, 0);
-  const mentionHtml = mentions.map(m => `<li><header><button type="button" class="work-item-mention-source" data-work-jump="${escapeHtml(m.chunkId)}">${escapeHtml(m.source)}</button>${m.date ? `<time datetime="${m.date}">${escapeHtml(formatDate(m.date))}</time>` : ""}</header>${m.lines.map(line => `<p>${markId(inlineMarkdown(line, path), id)}</p>`).join("")}</li>`).join("");
   workItemDialog.dataset.item = id;
   // ← → step through the items with updates from the keyboard; the rail's footer names the keys.
   workItemDialog.dataset.prev = neighbors.prev?.id || "";
   workItemDialog.dataset.next = neighbors.next?.id || "";
-  workItemDialog.innerHTML = `<header class="work-item-task">
-      <button type="button" class="work-item-task-link" data-step-open-task title="${escapeHtml(task ? `Open ${task.id} · ${task.title} · ${TASK_STATUS_LABELS[task.status] || task.status}` : `Open ${doc.title}`)}">${task ? `<code>${escapeHtml(task.id)}</code>` : ""}<span>${escapeHtml(task ? task.title : doc.title)}</span></button>
-      <span class="work-item-progress" title="${doneLeaves} of ${leaves.length} work items completed"><span style="--done:${leaves.length ? doneLeaves / leaves.length : 0}"></span>${doneLeaves}/${leaves.length} done</span>
-      <span class="work-item-views" role="tablist" aria-label="View">${[["item", "Item"], ["graph", "Graph"]].map(([view, label]) => `<button type="button" role="tab" data-work-view="${view}" aria-selected="${workItemView === view}" title="${label} (G)">${label}</button>`).join("")}</span>
-      <button type="button" class="work-item-icon-button" data-dialog-close aria-label="Close">${glyph("x")}</button>
-    </header>
-    <nav class="work-item-rail" aria-label="Steps">${task ? `<div class="work-item-rail-head">${stepToggleHtml(railMove, null, ["you", "agent", "all"])}</div>` : ""}<ol>${rail}</ol><p><span><kbd>J</kbd><kbd>K</kbd> steps</span><span><kbd>←</kbd><kbd>→</kbd> updates</span><span><kbd>G</kbd> graph</span></p></nav>
-    ${workItemView === "graph" ? `<div class="work-item-main is-graph" tabindex="-1"><div class="work-item-graph" tabindex="0" aria-label="Work stream graph">${workItemGraph(doc, id, (key) => updates.get(key)?.length || 0)}</div>${workGraphTools}</div>` : `<div class="work-item-main" tabindex="-1">
-      <header class="work-item-heading">
-        <p class="work-item-kicker"><code>${escapeHtml(node.id)}</code>${workStatusIcon(node, nodes)}<span class="work-item-status is-${label.toLowerCase()}">${escapeHtml(label)}</span>${parent ? `<span class="work-item-in">in</span><button type="button" class="work-item-parent" data-work-item="${escapeHtml(parent.id)}" title="${escapeHtml(`${parent.id} · ${parent.title}`)}"><code>${escapeHtml(parent.id)}</code> ${escapeHtml(parent.title)}</button>` : ""}</p>
-        <h2 id="work-item-title">${escapeHtml(node.title)}</h2>
-        <div class="work-item-actions">
-          ${own}
-          <button type="button" class="work-item-agent-button${own || isSettled(node.status) ? " is-secondary" : ""}${frontier}" data-work-agent="run"${offFrontier}>${glyph("play")}Send to agent</button>
-          <button type="button" class="work-item-agent-button is-quiet" data-work-agent="update" title="Draft a revision of this item in the task file, without doing the work">${glyph("pen-line")}Update</button>
-        </div>
-      </header>
-      ${facts ? `<dl class="work-item-facts">${facts}</dl>` : ""}
-      ${bodyTitle ? section(bodyTitle, "", body, " is-move") : ""}
-      ${notes.length ? section("Updates", notes.length, notes.map(entry => workItemNote(entry, path)).join("")) : ""}
-      ${action ? section(`Prompt <span class="step-action-title">${escapeHtml(action.title)}</span>`, "", promptHtml(action.prompt, path)) : ""}
-      ${mentions.length ? section("Mentioned elsewhere", mentionCount, `<ul class="work-item-mentions">${mentionHtml}</ul>`) : ""}
-      ${!notes.length && !mentions.length && !action && !bodyTitle ? `<p class="work-item-empty">No updates, prompt or mentions yet. An update titled “… (${escapeHtml(id)}):” shows up here.</p>` : ""}
-    </div>`}`;
+  workItemDialog.innerHTML = `${workItemHeader(tree, workItemView, TASK_STATUS_LABELS)}
+    ${rail}
+    ${workItemView === "graph" ? `<div class="work-item-main is-graph" tabindex="-1"><div class="work-item-graph" tabindex="0" aria-label="Work stream graph">${workItemGraph(doc, id, (key) => updates.get(key)?.length || 0)}</div>${workGraphTools}</div>` : workItemDetails(tree, step, own, formatDate)}`;
   const main = workItemDialog.querySelector<HTMLElement>(".work-item-main");
   main.scrollTop = 0;
   // Keys (J/K, ← →, G, space to scroll) need focus inside; after the composer closes it would otherwise sit on the page.
@@ -2550,6 +2192,10 @@ workItemDialog.addEventListener("click", async (event) => {
   if (item?.closest(".work-item-graph")) workItemView = "item";
   if (item) return openWorkItem(item.dataset.workItem, dialogDoc);
   if (closest(event, ".outbound-panel, .step-choice")) return;
+  followWorkItemLink(event);
+});
+
+function followWorkItemLink(event: MouseEvent) {
   const jump = closest(event, "[data-work-jump]");
   const documentLink = closest(event, ".markdown-document-link");
   // A link that opens a new tab leaves the dialog where it was; one that navigates here closes it.
@@ -2565,7 +2211,7 @@ workItemDialog.addEventListener("click", async (event) => {
     closeOverview();
     selectDocument(documentLink.dataset.documentPath, { historyMode: "push", anchor: documentLink.dataset.documentAnchor });
   }
-});
+}
 workItemDialog.addEventListener("submit", async (event) => {
   const form = closest<HTMLFormElement>(event, "[data-step-pick]");
   if (!form) return;
@@ -2776,11 +2422,7 @@ function stepTaskDocument(direction) {
   selectDocument(sequence.at((index + direction) % sequence.length).path);
 }
 
-function renderDocument() {
-  const doc = state.document;
-  if (!doc) return;
-  state.view = "document";
-  resetPageNavigation();
+function renderDocumentHeader(doc: ViewerDocument) {
   // Written only when they differ, so a live refresh leaves a selection in the header alone.
   if (elements.title.textContent !== doc.title) elements.title.textContent = doc.title;
   const meta = documentBreadcrumb(doc) + documentStepper(doc);
@@ -2790,6 +2432,32 @@ function renderDocument() {
   elements.copyTaskPath.title = `Copy ${doc.absolutePath || doc.path}`;
   elements.taskDocumentPath.hidden = false;
   elements.count.textContent = doc.format === "text" ? "Plain text" : "";
+}
+
+function restoreComposerTrigger() {
+  if (state.openComposer === "global") {
+    handoffTrigger = elements.globalHandoff;
+    handoffTrigger.setAttribute("aria-expanded", "true");
+  } else if (state.openComposer === "document") {
+    handoffTrigger = elements.documentHandoff;
+    handoffTrigger?.setAttribute("aria-expanded", "true");
+  } else if (state.openComposer?.startsWith("action:")) {
+    const [, key, index] = state.openComposer.split(":");
+    handoffTrigger = elements.chunks.querySelector<HTMLElement>(`[data-action-key="${key}"][data-action-index="${index}"]`);
+    handoffTrigger?.setAttribute("aria-expanded", "true");
+  } else if (state.openComposer?.startsWith("chunk:")) {
+    const chunkId = state.openComposer.slice("chunk:".length);
+    handoffTrigger = elements.chunks.querySelector<HTMLElement>(`.handoff-button[data-chunk-id="${chunkId}"]`);
+    handoffTrigger?.setAttribute("aria-expanded", "true");
+  }
+}
+
+function renderDocument() {
+  const doc = state.document;
+  if (!doc) return;
+  state.view = "document";
+  resetPageNavigation();
+  renderDocumentHeader(doc);
   prepareChunkOutlines(doc);
   actionGroups.clear();
   for (const chunk of doc.chunks) {
@@ -2812,7 +2480,7 @@ function renderDocument() {
   ].filter(Boolean));
   markDocumentChanges();
   renderDocumentDock(doc);
-  enhanceTaskReferences();
+  enhanceTaskReferences(elements.chunks, state.documents);
   state.activeChunkId = doc.chunks[0]?.id || "";
   state.activeOutlinePath = [];
   for (const chunk of doc.chunks) {
@@ -2825,21 +2493,7 @@ function renderDocument() {
   }
   renderChunkNavigation();
   syncGlobalHandoff();
-  if (state.openComposer === "global") {
-    handoffTrigger = elements.globalHandoff;
-    handoffTrigger.setAttribute("aria-expanded", "true");
-  } else if (state.openComposer === "document") {
-    handoffTrigger = elements.documentHandoff;
-    handoffTrigger?.setAttribute("aria-expanded", "true");
-  } else if (state.openComposer?.startsWith("action:")) {
-    const [, key, index] = state.openComposer.split(":");
-    handoffTrigger = elements.chunks.querySelector<HTMLElement>(`[data-action-key="${key}"][data-action-index="${index}"]`);
-    handoffTrigger?.setAttribute("aria-expanded", "true");
-  } else if (state.openComposer?.startsWith("chunk:")) {
-    const chunkId = state.openComposer.slice("chunk:".length);
-    handoffTrigger = elements.chunks.querySelector<HTMLElement>(`.handoff-button[data-chunk-id="${chunkId}"]`);
-    handoffTrigger?.setAttribute("aria-expanded", "true");
-  }
+  restoreComposerTrigger();
   syncActiveChunk();
 }
 
@@ -2847,88 +2501,19 @@ function renderDocument() {
 // with its HTML and nodes. A redraw of the same document replaces only the parts whose HTML changed, so a write to
 // one section leaves every other section's DOM (selection, focus, open details, table scroll, find matches) alone.
 // A changed part that holds the text selection keeps its old nodes until the selection clears (`is-update-held`).
-let renderedParts = null;
+let renderedParts: { path: string; parts: Map<string, DrawnPart> } | null = null;
 let renderedMeta = "";
-let renderedDock = null;
-function patchDocumentParts(path, parts) {
-  const old = renderedParts?.path === path ? renderedParts.parts : new Map();
-  const range = selecting() && getSelection().rangeCount ? getSelection().getRangeAt(0) : null;
-  const attached = (part) => part?.nodes.length && part.nodes.every((node) => node.parentNode === elements.chunks);
-  // Parts kept in place must stay in their old order; one that moved is redrawn.
-  const keep = new Map();
-  let last = -1;
-  const order = [...old.keys()];
-  for (const part of parts) {
-    const prev = old.get(part.key);
-    if (!attached(prev)) continue;
-    const held = prev.html !== part.html && range && prev.nodes.some((node) => range.intersectsNode(node));
-    if (prev.html !== part.html && !held) continue;
-    const index = order.indexOf(part.key);
-    if (index < last) continue;
-    last = index;
-    keep.set(part.key, { ...prev, held });
-  }
-  // Focus in a part that is redrawn moves to the same control in its new copy.
-  const FOCUSABLE = "a[href], button, input, select, textarea, summary, [tabindex]";
-  const focusables = (nodes) => nodes.flatMap((node) => node.nodeType === Node.ELEMENT_NODE ? [...(node.matches(FOCUSABLE) ? [node] : []), ...node.querySelectorAll(FOCUSABLE)] : []);
-  const focused = document.activeElement;
-  const [focusKey] = [...old].find(([key, part]) => !keep.has(key) && part.nodes.some((node) => node.contains(focused))) || [];
-  const focusIndex = focusKey ? focusables(old.get(focusKey).nodes).indexOf(focused) : -1;
-  const kept = new Set([...keep.values()].flatMap((part) => part.nodes));
-  if (!renderedParts || renderedParts.path !== path) renderedDock = null;
-  for (const node of [...elements.chunks.childNodes]) if (!kept.has(node) && node !== renderedDock?.node) node.remove();
-  const next = new Map();
-  let anchor = [...elements.chunks.childNodes].find((node) => kept.has(node)) || null;
-  for (const part of parts) {
-    const prev = keep.get(part.key);
-    if (prev) {
-      for (const node of prev.nodes) {
-        node.classList?.toggle("is-update-held", prev.held);
-        const badge = node.querySelector?.(".chunk-index");
-        if (prev.held) badge?.setAttribute("data-tip", "Changed since it was drawn: the update shows once you clear your selection");
-        else badge?.removeAttribute("data-tip");
-      }
-      next.set(part.key, { html: prev.html, nodes: prev.nodes });
-      anchor = prev.nodes.at(-1).nextSibling;
-      continue;
-    }
-    const template = document.createElement("template");
-    template.innerHTML = part.html;
-    const nodes = [...template.content.childNodes];
-    elements.chunks.insertBefore(template.content, anchor);
-    next.set(part.key, { html: part.html, nodes });
-  }
+let renderedDock: { html: string; node: Element } | null = null;
+function patchDocumentParts(path: string, parts: Part[]) {
+  const same = renderedParts?.path === path;
+  if (!same) renderedDock = null;
+  const old = same ? renderedParts.parts : new Map<string, DrawnPart>();
+  const { next, focus, held } = reconcileParts(elements.chunks, old, parts, renderedDock?.node);
   renderedParts = { path, parts: next };
-  if (focusIndex >= 0) focusables(next.get(focusKey)?.nodes || [])[focusIndex]?.focus({ preventScroll: true });
-  // Held parts draw their update once the selection clears.
-  if ([...keep.values()].some((part) => part.held)) whenNotSelecting("held-parts", () => { if (state.view === "document" && state.selectedPath === path) refreshFromMarkdown(new Set([path])); });
-}
-
-function enhanceTaskReferences() {
-  for (const link of elements.chunks.querySelectorAll<HTMLAnchorElement & { enhancedHtml?: string }>('.markdown-document-link[data-document-path^="tasks/"]:not(.dock-link)')) {
-    const doc = state.documents.find((candidate) => candidate.path === link.dataset.documentPath);
-    if (!doc?.task) continue;
-    const before = link.previousSibling;
-    const leadsItem = link.parentElement.matches("li, header") && (!before || (before.nodeType === Node.TEXT_NODE && !before.textContent.trim()));
-    const taskNumber = doc.task.id.replace(/^TASK-/i, "");
-    // A section a live refresh kept was enhanced before: only a changed task status or title is written again.
-    const enhanced = link.classList.contains("task-reference");
-    const leads = enhanced ? link.classList.contains("task-reference-item") : leadsItem;
-    for (const name of [...link.classList]) if (name.startsWith("task-reference-status-")) link.classList.remove(name);
-    link.classList.add("task-reference", `task-reference-status-${doc.task.status}`, leads ? "task-reference-item" : "task-reference-inline");
-    link.setAttribute("aria-label", `Open ${doc.task.id}: ${doc.task.title}. ${doc.task.summary}`);
-    link.removeAttribute("data-tip");
-    const inner = `${SERVICE_ICONS.task}&#8288;<span class="task-reference-id">${escapeHtml(leads ? taskNumber : doc.task.id)}</span>${leads ? `<span class="task-reference-description">${escapeHtml(doc.task.title)}</span>` : ""}`;
-    if (link.enhancedHtml !== inner) link.innerHTML = link.enhancedHtml = inner;
-    // Chats live on the task page; in lists, the trailing "— note" becomes a quiet second line.
-    if (!enhanced && leadsItem && link.parentElement.matches("li") && !link.nextElementSibling?.matches(".task-reference-note")) {
-      const note = document.createElement("span");
-      note.className = "task-reference-note";
-      while (link.nextSibling && !(link.nextSibling instanceof Element && link.nextSibling.matches("ul, ol"))) note.append(link.nextSibling);
-      if (note.firstChild?.nodeType === Node.TEXT_NODE) note.firstChild.textContent = note.firstChild.textContent.replace(/^[\s\u2060]*[—–-]\s*/, "");
-      if (note.textContent.trim()) link.after(note);
-    }
-  }
+  if (focus instanceof HTMLElement || focus instanceof SVGElement) focus.focus({ preventScroll: true });
+  if (held) whenNotSelecting("held-parts", () => {
+    if (state.view === "document" && state.selectedPath === path) refreshFromMarkdown(new Set([path]));
+  });
 }
 
 function setActiveChunk(chunkId, outlinePath = null) {
@@ -3564,7 +3149,34 @@ async function selectDocument(path, { historyMode = "push", anchor = "", scrollY
   }
 }
 
-async function refreshFromMarkdown(changedPaths) {
+// A Markdown refresh must keep the reader at the same card and reopen the same dock panel.
+function captureDocumentPosition() {
+  const scrollY = window.scrollY;
+  const pinned = [...elements.chunks.querySelectorAll(".chunk-card")].find((card) => card.getBoundingClientRect().bottom > 0);
+  const pinnedId = pinned?.id;
+  const pinnedTop = pinned?.getBoundingClientRect().top;
+  const openPanel = elements.chunks.querySelector(".doc-dock-panel:popover-open")?.id;
+  const openSource = elements.chunks.querySelector<HTMLElement>('.dock-source[aria-selected="true"]')?.dataset.dockSource;
+  return { scrollY, pinnedId, pinnedTop, openPanel, openSource };
+}
+
+function restoreDocumentPosition(position: ReturnType<typeof captureDocumentPosition>, currentPath: string) {
+  const { scrollY, pinnedId, pinnedTop, openPanel, openSource } = position;
+  const newPinned = pinnedId ? document.getElementById(pinnedId) : null;
+  if (newPinned && pinnedTop != null) window.scrollBy({ top: newPinned.getBoundingClientRect().top - pinnedTop, behavior: "instant" });
+  else window.scrollTo({ top: scrollY, behavior: "instant" });
+  if (workItemDialog.open && dialogDoc?.path === currentPath) openWorkItem(workItemDialog.dataset.item, state.document);
+  // A kept dock still has its panel open; a redrawn one reopens it on the same source.
+  const panel = openPanel && document.getElementById(openPanel);
+  if (panel && !panel.matches(":popover-open")) {
+    panel.showPopover();
+    elements.chunks.querySelector<HTMLElement>(`[data-dock-source="${openSource}"]`)?.click();
+  }
+
+  window.requestAnimationFrame(syncActiveChunk);
+}
+
+async function refreshFromMarkdown(changedPaths: Set<string>) {
   const currentPath = state.selectedPath;
   // A refresh held while the mouse was down runs on release, the moment a click opens another page. Every await below
   // checks the reader is still here, or the late answer redraws the page they just left.
@@ -3573,16 +3185,11 @@ async function refreshFromMarkdown(changedPaths) {
   const moved = () => pageMoved(opens, view, currentPath);
   for (const path of changedPaths) stepDocs.delete(path);
   // Steps derive from every task, so a task edit reloads them before anything that lists steps renders again.
-  if ([...changedPaths].some((path) => path.startsWith("tasks/"))) await loadSteps(true);
+  const taskChanged = [...changedPaths].some((path) => path.startsWith("tasks/"));
+  if (taskChanged) await loadSteps(true);
   if (workItemDialog.open && dialogDoc && dialogDoc.path !== currentPath && changedPaths.has(dialogDoc.path)) reloadStepDialog();
   const currentChanged = changedPaths.has(currentPath);
-  // Live refreshes keep the reader where they are: pin the first card still on screen to its current offset.
-  const scrollY = window.scrollY;
-  const pinned = [...elements.chunks.querySelectorAll(".chunk-card")].find((card) => card.getBoundingClientRect().bottom > 0);
-  const pinnedId = pinned?.id;
-  const pinnedTop = pinned?.getBoundingClientRect().top;
-  const openPanel = elements.chunks.querySelector(".doc-dock-panel:popover-open")?.id;
-  const openSource = elements.chunks.querySelector<HTMLElement>('.dock-source[aria-selected="true"]')?.dataset.dockSource;
+  const position = captureDocumentPosition();
 
   try {
     const libraryResponse = await fetch("/api/documents");
@@ -3601,7 +3208,6 @@ async function refreshFromMarkdown(changedPaths) {
       return;
     }
 
-    const taskChanged = [...changedPaths].some((path) => path.startsWith("tasks/"));
     if (!currentChanged && !taskChanged) {
       renderLibrary();
       return;
@@ -3621,25 +3227,14 @@ async function refreshFromMarkdown(changedPaths) {
     renderLibrary();
     elements.chunks.classList.add("is-live-refresh");
     renderDocument();
-    const newPinned = pinnedId ? document.getElementById(pinnedId) : null;
-    if (newPinned && pinnedTop != null) window.scrollBy({ top: newPinned.getBoundingClientRect().top - pinnedTop, behavior: "instant" });
-    else window.scrollTo({ top: scrollY, behavior: "instant" });
-    if (workItemDialog.open && dialogDoc?.path === currentPath) openWorkItem(workItemDialog.dataset.item, state.document);
-    // A kept dock still has its panel open; a redrawn one reopens it on the same source.
-    const panel = openPanel && document.getElementById(openPanel);
-    if (panel && !panel.matches(":popover-open")) {
-      panel.showPopover();
-      elements.chunks.querySelector<HTMLElement>(`[data-dock-source="${openSource}"]`)?.click();
-    }
-
-    window.requestAnimationFrame(syncActiveChunk);
+    restoreDocumentPosition(position, currentPath);
   } catch (error) {
     showNotice(`Live refresh failed: ${error.message}`, true);
   }
 }
 
 let liveRefreshTimer = 0;
-const pendingMarkdownPaths = new Set();
+const pendingMarkdownPaths = new Set<string>();
 function scheduleMarkdownRefresh(path) {
   pendingMarkdownPaths.add(path);
   window.clearTimeout(liveRefreshTimer);
@@ -4096,6 +3691,22 @@ function stackPlace(slug, pr) {
   }
   return [below.length ? `on #${below.join(", #")}` : `into ${pr.base}`, above.length ? `#${above.join(", #")} on top` : ""].filter(Boolean);
 }
+function pullRequestFacts(meta, slug: string) {
+  const lines: string[] = [];
+  const pr = meta.pr;
+  const live = meta.tone === "open" || meta.tone === "draft";
+  const gate = live ? [REVIEW[pr.review], CHECKS[pr.checks], pr.mergeable === "CONFLICTING" ? ["Conflicts", "bad", "conflict"] : null].filter(Boolean).map(tipFact) : [];
+  if (gate.length) lines.push(gate.join(""));
+  lines.push([meta.person, ...stackPlace(slug, pr)].filter(Boolean).map(escapeHtml).join(" · "));
+  lines.push(diffSize(pr) + (live ? ` · <code>${escapeHtml(pr.head)}</code>` : "")); // the head branch only matters while it can still change
+  return lines;
+}
+
+function issueFacts(meta, source: string) {
+  const facts = [meta.person || (meta.state && source !== "slack" ? "Unassigned" : ""), meta.priority && `${meta.priority} priority`].filter(Boolean);
+  return facts.length ? [facts.map(escapeHtml).join(" · ")] : [];
+}
+
 // Header (source and state), title, then the facts that decide the next move; for a PR that is whether it can land.
 function linkTipHtml(link, meta) {
   const key = metadataKey(link.href);
@@ -4107,18 +3718,7 @@ function linkTipHtml(link, meta) {
   const commit = key.includes("@");
   const state = meta.state && source !== "slack" ? `<span class="hover-card-state" data-tone="${commit ? "" : escapeHtml(meta.tone || "")}">${escapeHtml(commit ? "Committed" : meta.state)}${meta.when ? ` <span>${ago(meta.when)} ago</span>` : ""}</span>` : "";
   const sourceIcon = link.querySelector(".service-icon")?.outerHTML || SERVICE_ICONS[source] || ""; // a PR on the references line shows its state glyph instead
-  const lines = [];
-  const pr = meta.pr;
-  if (pr) {
-    const live = meta.tone === "open" || meta.tone === "draft";
-    const gate = live ? [REVIEW[pr.review], CHECKS[pr.checks], pr.mergeable === "CONFLICTING" ? ["Conflicts", "bad", "conflict"] : null].filter(Boolean).map(tipFact) : [];
-    if (gate.length) lines.push(gate.join(""));
-    lines.push([meta.person, ...stackPlace(github[1], pr)].filter(Boolean).map(escapeHtml).join(" · "));
-    lines.push(diffSize(pr) + (live ? ` · <code>${escapeHtml(pr.head)}</code>` : "")); // the head branch only matters while it can still change
-  } else {
-    const facts = [meta.person || (meta.state && source !== "slack" ? "Unassigned" : ""), meta.priority && `${meta.priority} priority`].filter(Boolean);
-    if (facts.length) lines.push(facts.map(escapeHtml).join(" · "));
-  }
+  const lines = meta.pr ? pullRequestFacts(meta, github[1]) : issueFacts(meta, source);
   const target = inAppTarget(link);
   const hint = target ? `Click for overview · ${modKey}-click opens ${target.site}` : SITES[source] ? `Click opens ${SITES[source]}` : link.dataset.documentPath || "";
   return `<div class="hover-card-head">${sourceIcon}<span class="hover-card-name">${escapeHtml(name)}</span>${state}</div>`
@@ -4321,24 +3921,24 @@ document.addEventListener("click", (event) => {
   const imageLink = closest<HTMLAnchorElement>(event, "dialog a[data-image-link]");
   if (imageLink) openImageLink(event, imageLink);
 });
-elements.chunks.addEventListener("click", (event) => {
+function handleDockClick(event: MouseEvent): boolean {
   if (closest(event, "[data-dock-draft]")) {
     openDocumentComposer();
-    return;
+    return true;
   }
   const jump = closest(event, "[data-dock-jump]");
   if (jump) {
     jump.closest<HTMLElement>("[popover]")?.hidePopover();
     document.getElementById(jump.dataset.dockJump)?.scrollIntoView({ block: "start", behavior: matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth" });
-    return;
+    return true;
   }
   const source = closest(event, "[data-dock-source]");
-  if (source) return selectDockSource(source);
+  if (source) { selectDockSource(source); return true; }
   const documentSort = closest(event, "[data-doc-sort]");
   if (documentSort) {
     selectDocumentSort(documentSort);
     if (state.document) elements.meta.innerHTML = documentBreadcrumb(state.document) + documentStepper(state.document);
-    return;
+    return true;
   }
   const docFolder = closest(event, "[data-doc-folder]");
   if (docFolder) {
@@ -4346,66 +3946,80 @@ elements.chunks.addEventListener("click", (event) => {
     updateDocumentBrowser(panel, { folder: docFolder.dataset.docFolder });
     // The clicked row or crumb is redrawn away, so focus lands in the filter, where ↓ reaches the new rows.
     panel.querySelector<HTMLInputElement>("[data-doc-filter]")?.focus({ preventScroll: true });
-    return;
+    return true;
   }
   const docNested = closest(event, "[data-doc-nested]");
-  if (docNested) return toggleDocumentNested(docNested);
-  const dockPanel = closest(event, ".doc-dock-panel");
-  if (dockPanel && closest(event, "a[href], [data-action-key], [data-work-item], .handoff-button")) queueMicrotask(() => dockPanel.matches(":popover-open") && dockPanel.hidePopover());
+  if (docNested) { toggleDocumentNested(docNested); return true; }
+  return false;
+}
+
+function handleMediaClick(event: MouseEvent): boolean {
   const imageTrigger = closest(event, ".markdown-image-trigger");
   if (imageTrigger) {
     showImageViewer(imageTrigger);
-    return;
+    return true;
   }
   const imageLink = closest<HTMLAnchorElement>(event, "a[data-image-link]");
-  if (imageLink && openImageLink(event, imageLink)) return;
+  if (imageLink && openImageLink(event, imageLink)) return true;
   const diagramLink = closest<HTMLAnchorElement>(event, "a[data-diagram-link]");
   if (diagramLink && !(event.metaKey || event.ctrlKey || event.shiftKey)) {
     event.preventDefault();
     const set = diagramLink.closest(".dock-diagrams");
     if (set) openDiagramSet([...set.querySelectorAll("a[data-diagram-link]")], diagramLink);
     else openDiagram(diagramLink.dataset.diagramLink, diagramLink);
-    return;
+    return true;
   }
   const graphExpand = closest(event, "[data-graph-expand]");
   if (graphExpand) {
     event.preventDefault();
     showGraphViewer(graphExpand);
-    return;
+    return true;
   }
+  return false;
+}
+
+function handleTaskClick(event: MouseEvent): boolean {
   const sort = closest(event, "[data-task-sort]");
   if (sort) {
     taskSort.dir = taskSort.key === sort.dataset.taskSort ? -taskSort.dir : defaultDir(sort.dataset.taskSort);
     taskSort.key = sort.dataset.taskSort;
     updateTasksUrl("replace");
     renderTasksPage();
-    return;
+    return true;
   }
   // The Tasks inspector's lists: Show N more stays open for this task; a row peeks, draws or opens in place.
   const more = closest(event, "[data-task-more]");
-  if (more) { expandedTaskLists.add(more.dataset.taskMore); renderTaskDetail(); return; }
+  if (more) { expandedTaskLists.add(more.dataset.taskMore); renderTaskDetail(); return true; }
   const peek = closest(event, "[data-task-peek]");
-  if (peek) { peekDocument(peek.dataset.taskPeek); return; }
+  if (peek) { peekDocument(peek.dataset.taskPeek); return true; }
   const drawing = closest(event, "[data-task-diagram]");
-  if (drawing) { openDiagram(drawing.dataset.taskDiagram, drawing); return; }
+  if (drawing) { openDiagram(drawing.dataset.taskDiagram, drawing); return true; }
   const session = closest(event, "[data-task-session]");
-  if (session) { openSession(session.dataset.taskSession); return; }
+  if (session) { openSession(session.dataset.taskSession); return true; }
   const chat = closest(event, "[data-task-href]");
-  if (chat) { if (chat.dataset.taskHref) location.href = chat.dataset.taskHref; return; }
+  if (chat) { if (chat.dataset.taskHref) location.href = chat.dataset.taskHref; return true; }
   const selectTask = !closest(event, "[data-task-path], a, [data-action-key], [data-status-path]") && closest(event, "[data-select-task]");
   if (selectTask) {
-    if (!taskPaneVisible()) { selectDocument(selectTask.dataset.selectTask); return; }
+    if (!taskPaneVisible()) { selectDocument(selectTask.dataset.selectTask); return true; }
     selectedTaskPath = selectTask.dataset.selectTask;
     updateTasksUrl("replace");
     for (const row of elements.chunks.querySelectorAll<HTMLTableRowElement>("tr[data-select-task]")) row.setAttribute("aria-selected", String(row.dataset.selectTask === selectedTaskPath));
     renderTaskDetail();
-    return;
+    return true;
   }
   const task = closest(event, "[data-task-path]");
   if (task) {
     selectDocument(task.dataset.taskPath);
-    return;
+    return true;
   }
+  return false;
+}
+
+elements.chunks.addEventListener("click", (event) => {
+  if (handleDockClick(event)) return;
+  const dockPanel = closest(event, ".doc-dock-panel");
+  if (dockPanel && closest(event, "a[href], [data-action-key], [data-work-item], .handoff-button")) queueMicrotask(() => dockPanel.matches(":popover-open") && dockPanel.hidePopover());
+  if (handleMediaClick(event) || handleTaskClick(event)) return;
   const documentLink = closest<HTMLAnchorElement>(event, ".markdown-document-link");
   if (documentLink) {
     event.preventDefault();
@@ -4488,6 +4102,31 @@ elements.handoffPopover.addEventListener("click", (event) => {
   else if (closest(event, ".note-button")) saveComposerNote(closest<HTMLFormElement>(event, "form"));
   else if (closest(event, ".popover-close")) requestComposerClose(true);
 });
+// Buttons and stage shortcuts share actions. A click that uses its own button or data stays in the click handler.
+const viewerActions = {
+  previous: () => pageImageViewer(-1),
+  next: () => pageImageViewer(1),
+  "zoom-in": () => zoomImageViewer(1.25),
+  "zoom-out": () => zoomImageViewer(.8),
+  reset: resetImageViewerTransform,
+  "edit-diagram": () => openDiagramEditor(imageViewerState.items[imageViewerState.index]?.diagram),
+  "toggle-source": toggleDiagramSource,
+  "copy-png": copyDiagramPng,
+  "report-diagram": reportDiagram,
+};
+
+const viewerKeyActions = {
+  ...viewerActions,
+  "previous-image": () => selectImageViewerItem(imageViewerState.index - 1),
+  "next-image": () => selectImageViewerItem(imageViewerState.index + 1),
+  ask: focusDiagramAsk,
+  "cycle-panels": () => {
+    const current = imageViewerState.panels || comparePanels(currentDiagram().source);
+    const at = DIFF_LAYOUTS.findIndex(([layout]) => layout === current);
+    setDiagramPanels(DIFF_LAYOUTS[(at + 1) % DIFF_LAYOUTS.length][0]);
+  },
+};
+
 elements.imageViewer.addEventListener("click", (event) => {
   if (event.target === elements.imageViewer) {
     if (elements.imageViewer.querySelector<HTMLTextAreaElement>("[data-diagram-ask] textarea")?.value.trim()) return; // typed text stays put
@@ -4507,19 +4146,11 @@ elements.imageViewer.addEventListener("click", (event) => {
   }
   const action = closest(event, "[data-image-action]")?.dataset.imageAction;
   if (action === "close") closeImageViewer();
-  else if (action === "previous") pageImageViewer(-1);
-  else if (action === "next") pageImageViewer(1);
-  else if (action === "zoom-in") zoomImageViewer(1.25);
-  else if (action === "zoom-out") zoomImageViewer(.8);
-  else if (action === "reset") resetImageViewerTransform();
-  else if (action === "edit-diagram") openDiagramEditor(imageViewerState.items[imageViewerState.index]?.diagram);
-  else if (action === "toggle-source") toggleDiagramSource();
+  else if (Object.hasOwn(viewerActions, action)) viewerActions[action]();
   else if (action === "copy-source") copyDiagramSource(closest<HTMLButtonElement>(event, "button"));
   else if (action === "retry-diagram") { const item = currentDiagram(); if (item) { item.source = undefined; item.loaded = false; renderImageViewer(); } }
   else if (action === "copy-prompt") askAboutDiagram(true);
   else if (action === "diagram-open") askAboutDiagram(false, true);
-  else if (action === "copy-png") copyDiagramPng();
-  else if (action === "report-diagram") reportDiagram();
   else if (action === "panels") setDiagramPanels(closest(event, "[data-panels]").dataset.panels);
   else if (!imageViewerState.moved) {
     const link = closest<SVGElement>(event, ".image-viewer-diagram [data-href]");
@@ -4535,12 +4166,6 @@ elements.imageViewer.addEventListener("click", (event) => {
     }
   }
 });
-
-// Inline, side by side or stacked, for a diff diagram. The pressed one is what is drawn.
-function panelsToggle(item) {
-  const panels = imageViewerState.panels || comparePanels(item.source);
-  return `<span class="image-viewer-segmented" role="group" aria-label="How the changes are drawn">${DIFF_LAYOUTS.map(([value, label, how]) => `<button class="image-viewer-text" type="button" data-image-action="panels" data-panels="${value}" aria-pressed="${panels === value}" data-tip="Draw the changes ${how} (L cycles)">${label}</button>`).join("")}</span>`;
-}
 
 function setDiagramPanels(panels) {
   const item = currentDiagram();
@@ -5063,20 +4688,28 @@ document.addEventListener("keydown", (event) => {
   if (elements.imageViewer.open && (event.target === document.body || event.target === document.documentElement)) imageViewerKeydown(event);
 }, true);
 elements.imageViewer.addEventListener("keydown", imageViewerKeydown);
+function handleRailKey(event: KeyboardEvent, input: HTMLInputElement) {
+  if (event.key === "Escape") {
+    event.preventDefault();
+    if (input.value) {
+      input.value = imageViewerState.railQuery = "";
+      filterImageViewerRail();
+    } else elements.imageViewer.querySelector<HTMLElement>(".image-viewer-stage")?.focus();
+    return;
+  }
+  const matches = [...elements.imageViewer.querySelectorAll<HTMLElement>(".image-viewer-rail [data-image-index]:not([hidden])")].map(row => Number(row.dataset.imageIndex));
+  const index = railMatch(event.key, matches, imageViewerState.index);
+  if (index === undefined) return;
+  event.preventDefault();
+  selectImageViewerItem(index);
+  elements.imageViewer.querySelector<HTMLInputElement>(".image-viewer-rail-filter")?.focus();
+}
+
 function imageViewerKeydown(event: KeyboardEvent) {
   if (!elements.imageViewer.open) return;
   const railFilter = closest<HTMLInputElement>(event, ".image-viewer-rail-filter");
   if (railFilter) {
-    // Enter shows the first match; Esc clears the filter, then leaves it; arrows still step through the matches.
-    const matches = [...elements.imageViewer.querySelectorAll<HTMLElement>(".image-viewer-rail [data-image-index]:not([hidden])")].map((row) => Number(row.dataset.imageIndex));
-    if (event.key === "Enter" && matches.length) { event.preventDefault(); selectImageViewerItem(matches[0]); elements.imageViewer.querySelector<HTMLElement>(".image-viewer-rail-filter")?.focus(); }
-    else if (event.key === "Escape") { event.preventDefault(); if (railFilter.value) { railFilter.value = ""; imageViewerState.railQuery = ""; filterImageViewerRail(); } else elements.imageViewer.querySelector<HTMLElement>(".image-viewer-stage")?.focus(); }
-    else if ((event.key === "ArrowDown" || event.key === "ArrowUp") && matches.length) {
-      event.preventDefault();
-      const at = matches.indexOf(imageViewerState.index);
-      selectImageViewerItem(matches[(at + (event.key === "ArrowDown" ? 1 : -1) + matches.length) % matches.length]);
-      elements.imageViewer.querySelector<HTMLElement>(".image-viewer-rail-filter")?.focus();
-    }
+    handleRailKey(event, railFilter);
     event.stopPropagation();
     return;
   }
@@ -5087,19 +4720,9 @@ function imageViewerKeydown(event: KeyboardEvent) {
     event.stopPropagation();
     return;
   }
-  const key = event.key.toLowerCase();
-  if ((event.key === "ArrowLeft" || event.key === "ArrowRight") && !(event.metaKey || event.ctrlKey || event.altKey)) pageImageViewer(event.key === "ArrowLeft" ? -1 : 1);
-  else if ((event.key === "ArrowUp" || event.key === "ArrowDown") && imageViewerState.items.length > 1 && !(event.metaKey || event.ctrlKey || event.altKey)) selectImageViewerItem(imageViewerState.index + (event.key === "ArrowUp" ? -1 : 1));
-  else if (event.key === "+" || event.key === "=") zoomImageViewer(1.25);
-  else if (event.key === "-") zoomImageViewer(.8);
-  else if (key === "0") resetImageViewerTransform();
-  else if (key === "s" && currentDiagram() && !(event.metaKey || event.ctrlKey || event.altKey)) toggleDiagramSource();
-  else if (key === "e" && currentDiagram() && !isReadOnlyDiagram(currentDiagram().diagram) && !(event.metaKey || event.ctrlKey || event.altKey)) openDiagramEditor(currentDiagram().diagram);
-  else if (key === "d" && currentDiagram() && !(event.metaKey || event.ctrlKey || event.altKey)) focusDiagramAsk();
-  else if (key === "c" && currentDiagram() && !(event.metaKey || event.ctrlKey || event.altKey)) copyDiagramPng();
-  else if (key === "r" && currentDiagram() && !(event.metaKey || event.ctrlKey || event.altKey)) reportDiagram();
-  else if (key === "l" && isDiffDiagram(currentDiagram()?.source) && !(event.metaKey || event.ctrlKey || event.altKey)) setDiagramPanels(DIFF_LAYOUTS[(DIFF_LAYOUTS.findIndex(([layout]) => layout === (imageViewerState.panels || comparePanels(currentDiagram().source))) + 1) % DIFF_LAYOUTS.length][0]);
-  else return;
+  const action = viewerShortcut(event, imageViewerState.items.length, currentDiagram());
+  if (!action) return;
+  viewerKeyActions[action]();
   event.preventDefault();
   event.stopPropagation();
 }
@@ -5838,51 +5461,61 @@ window.addEventListener("keydown", (event) => {
   });
 }, true);
 
-document.addEventListener("keydown", (event) => {
-  if (event.defaultPrevented || event.isComposing || event.repeat) return;
-  const key = event.key.toLowerCase();
-  const modal = document.querySelector("dialog[open]");
-  if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey && key === "k") {
-    event.preventDefault();
-    openSearch(); // over any overlay, so it is always one keystroke away
-    return;
-  }
-  if ((event.metaKey || event.ctrlKey) && key === "d") {
-    event.preventDefault(); // instead of the browser's own bookmark
-    toggleFavorite();
-    return;
-  }
-  // ? opens the guide over any overview, with that overview's keys first.
-  if (event.key === "?" && !event.metaKey && !event.ctrlKey && !event.altKey && !elements.shortcutsDialog.open && !closest(event, "input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox']")) {
-    const overlay = overlayFor(event.target) || overlayFor(modal);
-    if (modal && !overlay) return;
-    event.preventDefault();
-    openShortcutGuide("", overlay ? `overlay:${overlay}` : "");
-    return;
-  }
-  if (isSummonKey(event) && event.key !== "?" && !historyMenu.matches(":popover-open")) {
-    event.preventDefault();
-    openHistoryMenu();
-    return;
-  }
-  if (modal) return;
-  if (event.metaKey || event.ctrlKey || event.altKey || (event.shiftKey && event.key !== "?")) return;
-  if (closest(event, "input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox']")) return;
+const editableField = "input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox']";
+
+function dockKey(event: KeyboardEvent, key: string) {
   // In the open links panel, 1–9 pick a tab and ← → cycle through them.
   const linkTabs = [...document.querySelectorAll<HTMLElement>(".doc-dock-panel-links:popover-open [data-dock-source]")];
   const current = linkTabs.findIndex((tab) => tab.getAttribute("aria-selected") === "true");
   const linkTab = linkTabs.length && (/^[1-9]$/.test(key) ? linkTabs[Number(key) - 1]
     : key === "arrowright" ? linkTabs[(current + 1) % linkTabs.length]
     : key === "arrowleft" ? linkTabs[(current - 1 + linkTabs.length) % linkTabs.length] : null);
-  if (linkTab) { event.preventDefault(); linkTab.click(); return; }
+  if (linkTab) { event.preventDefault(); linkTab.click(); return true; }
   // ↑ ↓ step through the rows of an open dock list.
   const rows = (key === "arrowdown" || key === "arrowup") && [...document.querySelectorAll<HTMLElement>(".doc-dock-panel:popover-open .dock-source-list:not([hidden]) .dock-link")];
   if (rows?.length) {
     event.preventDefault();
     const at = rows.findIndex(item => item === document.activeElement);
     rows[at < 0 ? (key === "arrowdown" ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, at + (key === "arrowdown" ? 1 : -1)))].focus();
-    return;
+    return true;
   }
+  return false;
+}
+
+function globalShortcut(event: KeyboardEvent, key: string, modal: Element | null) {
+  const command = event.metaKey || event.ctrlKey;
+  if (command && !event.altKey && !event.shiftKey && key === "k") {
+    event.preventDefault();
+    openSearch();
+    return true;
+  }
+  if (command && key === "d") {
+    event.preventDefault();
+    toggleFavorite();
+    return true;
+  }
+  if (event.key === "?" && !command && !event.altKey && !elements.shortcutsDialog.open && !closest(event, editableField)) {
+    const overlay = overlayFor(event.target) || overlayFor(modal);
+    if (modal && !overlay) return true;
+    event.preventDefault();
+    openShortcutGuide("", overlay ? `overlay:${overlay}` : "");
+    return true;
+  }
+  if (isSummonKey(event) && event.key !== "?" && !historyMenu.matches(":popover-open")) {
+    event.preventDefault();
+    openHistoryMenu();
+    return true;
+  }
+  return false;
+}
+
+document.addEventListener("keydown", (event) => {
+  if (event.defaultPrevented || event.isComposing || event.repeat) return;
+  const key = event.key.toLowerCase();
+  const modal = document.querySelector("dialog[open]");
+  if (globalShortcut(event, key, modal) || modal) return;
+  if (event.metaKey || event.ctrlKey || event.altKey || (event.shiftKey && event.key !== "?")) return;
+  if (closest(event, editableField) || dockKey(event, key)) return;
   if (state.openComposer || document.querySelector(":popover-open:not(.code-tip):not(.tab-brief)")) return;
   if (pageClaim(state.view, key)) return; // the open page's own key (public/shortcuts.js); its handler acts on it
   const shortcut = shortcuts.find(shortcut => shortcut.run && shortcut.keys.some(binding => keyName(binding) === key));
@@ -6217,6 +5850,16 @@ new MutationObserver(placeOverviewActions).observe(document.body, { childList: t
 const prNumberLabel = (slug, number) => `${slug === referenceConfig().defaultSlug ? "" : slug.split("/")[1]}#${number}`;
 const findPr = (slug, number) => cachedPrIndex()?.prs.find((pr) => pr.slug === slug && pr.number === number);
 
+const visitPages: Record<string, [string, string, string]> = {
+  "plans": ["initiative", "Plans", "Initiatives by repo and status"],
+  "needs": ["needs", "Needs you", "Agent decisions and review requests"],
+  "chat-threads": ["chats", "Chat Threads", "Codex and Claude"],
+  "setup": ["settings", "Setup", "Integrations and settings"],
+  "slack": ["slack", "Slack", "Linked threads"],
+  "activity": ["activity", "Activity", "Everything that changed"],
+  "diagrams": ["diagram", "Diagrams", "Every diagram in the workspace"],
+};
+
 // A recorded URL as ⌘K would show it: the PR or worktree overview it had open, else the page or document.
 function visitResult(href: string): ResultRow {
   const params = new URL(href, location.href).searchParams;
@@ -6225,16 +5868,13 @@ function visitResult(href: string): ResultRow {
   const view = params.get("view");
   const doc = (path) => state.documents.find((candidate) => candidate.path === path);
   const page = (icon, title, detail) => ({ icon, title: escapeHtml(title), detail: escapeHtml(detail), side: "Page" });
-  if (view === "tasks") return doc(taskFile(params.get("task"))) ? docResult(doc(taskFile(params.get("task"))), []) : page("task", "Tasks", "Every task by status");
+  if (view === "tasks") {
+    const task = doc(taskFile(params.get("task")));
+    return task ? docResult(task, []) : page("task", "Tasks", "Every task by status");
+  }
   if (view === "code") return page(codePageIcon(params.get("tab")), "Code", CODE_TABS[params.get("tab") || "prs"] || "Pull requests");
-  if (view === "plans") return page("initiative", "Plans", "Initiatives by repo and status");
   if (view === "issues") return page("issue", "Issues", ISSUE_TABS[params.get("tab") || "all"] || "All");
-  if (view === "needs") return page("needs", "Needs you", "Agent decisions and review requests");
-  if (view === "chat-threads") return page("chats", "Chat Threads", "Codex and Claude");
-  if (view === "setup") return page("settings", "Setup", "Integrations and settings");
-  if (view === "slack") return page("slack", "Slack", "Linked threads");
-  if (view === "activity") return page("activity", "Activity", "Everything that changed");
-  if (view === "diagrams") return page("diagram", "Diagrams", "Every diagram in the workspace");
+  if (Object.hasOwn(visitPages, view)) return page(...visitPages[view]);
   if (view in LIBRARY_VIEWS) return page("reference", LIBRARY_VIEWS[view].title, LIBRARY_VIEWS[view].intro);
   const path = params.get("path") || homePath();
   // A work item dialog (`?item=`) is its own place, not the task behind it.

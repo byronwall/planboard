@@ -25,7 +25,8 @@ test("boot, Back/Forward and the live refresh route pages only through VIEWS", (
     assert.doesNotMatch(source, new RegExp(`requestedView === "${view}"`), `boot special-cases ${view}`);
     assert.doesNotMatch(source, new RegExp(`params\\.get\\("view"\\) === "${view}"\\) \\{`), `popstate special-cases ${view}`);
   }
-  const refresh = source.slice(source.indexOf("async function refreshFromMarkdown"), source.indexOf("const taskChanged", source.indexOf("async function refreshFromMarkdown")));
+  const start = source.indexOf("async function refreshFromMarkdown");
+  const refresh = source.slice(start, source.indexOf("\n}", start));
   assert.match(refresh, /if \(state\.view !== "document"\) \{[^}]*VIEWS\[state\.view\]/);
 });
 

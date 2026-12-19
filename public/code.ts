@@ -9,6 +9,7 @@ import { dateOfPath, isTaskFile, taskFile, taskOfPath } from "./layout.ts";
 import { agentApp, agentName as appName, config, escapeRegExp, withNote } from "./config.ts";
 import { decorate, lineClasses, markWords } from "./word-diff.ts";
 import { splitHighlightedLines } from "./code-highlight.ts";
+import { commitCaption, diffHeading, diffProgress } from "./diff-heading.ts";
 import { mapHtml, mapSvg, moveGroups, svgToPng, tileCard } from "./diff-map.ts";
 import { anchorNote } from "./note-anchor.ts";
 import { draftsKeepingMyRequest, hasMyReview, myReview, reviewBackToMe, waitsOnMyReview } from "./review-scope.ts";
@@ -17,6 +18,10 @@ import { openNotePopover } from "./note-popover.ts";
 import { announceClosed, createOverlay, setOverlayParams } from "./overlay.ts";
 import { avatar, displayName, icon, iconButton, nameHue, sideFacts, sideHead, sideStatus, when } from "./list-ui.ts";
 import { copied, copyPrompt, fadeIn, hideTip, onTipPointerOver, showTip } from "./feedback.ts";
+import {
+  bytes, folderCell, ignoredFiles, repoName, shortPath, treeWhere, worktreeCommitEnds, worktreeHistory,
+  worktreePath, worktreeStatus, type Worktree, type WorktreeDetail,
+} from "./worktree-view.ts";
 import { planning } from "./planning.ts";
 import { ago, DAY_MS as DAY, heat } from "./dates.ts";
 import { altKey, isSummonKey, modKey } from "./shortcuts.ts";
@@ -40,7 +45,6 @@ type CodeData = Omit<Awaited<ReturnType<Dashboard["load"]>>, "prs" | "donePrs"> 
   donePrs: PullRequest[];
 };
 type PrIndex = Awaited<ReturnType<Dashboard["prIndex"]>>;
-type Worktree = CodeData["worktrees"][number];
 // A commit can outlive its scanned worktree. Only its path and branch survive in that case.
 type ActionTree = Pick<Worktree, "path" | "branch"> & { repo?: string };
 type Commit = Awaited<ReturnType<Dashboard["commits"]>>["commits"][number];
@@ -93,41 +97,6 @@ function prEditorButton(pr: PullRequest, tree: ActionTree | null, keys = false) 
 const branchLabel = (branch: string, className: string) => { const cut = className === "code-branch" ? branch.lastIndexOf("/") + 1 : 0; return cut ? `<span><small class="code-branch-prefix">${escapeHtml(branch.slice(0, cut))}</small>${escapeHtml(branch.slice(cut))}</span>` : `<span>${escapeHtml(branch)}</span>`; };
 const branchChip = (branch: string, className = "code-sub-branch") => `<button type="button" class="${className}" data-code-copy="${escapeHtml(branch)}" data-tip="${escapeHtml(branch)} · click to copy">${className === "code-sub-branch" ? icon("branch") : ""}${branchLabel(branch, className)}</button>`;
 
-const bytes = (size: number) => size < 1024 ? `${size} B` : size < 1048576 ? `${(size / 1024).toFixed(size < 10240 ? 1 : 0)} KB` : size < 1073741824 ? `${(size / 1048576).toFixed(1)} MB` : `${(size / 1073741824).toFixed(1)} GB`;
-const shortPath = (path: string) => path.replace(/^\/Users\/[^/]+\/repos\//, "").replace(/^\/Users\/[^/]+/, "~");
-const repoName = (path: string) => path.split("/").pop();
-// A worktree's folder in two parts: where it sits (`.claude`, `.codex`, `tmp`, the folder beside the repo) and the one
-// segment that names it. Repo names, `worktrees` and UUIDs are dropped, and so is a name that only repeats the branch.
-// A temp copy whose path embeds another worktree's path (dashes for slashes) is named after that worktree.
-const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-const dashed = (path: string) => path.replace(/[^a-zA-Z0-9]/g, "-");
-const whereCache = new WeakMap<Worktree, { root: string; name: string; from?: Worktree }>();
-function treeWhere(tree: Worktree) {
-  if (whereCache.has(tree)) return whereCache.get(tree);
-  const parent = (path) => path.slice(0, path.lastIndexOf("/"));
-  const temp = tree.path.match(/^\/(?:private\/)?(?:tmp|var\/folders)\/(.+)$/);
-  const home = tree.path.match(/^\/(?:Users|home)\/[^/]+\/(.+)$/);
-  let root: string, rest: string[];
-  if (tree.main) [root, rest] = ["main checkout", []];
-  else if (tree.path.startsWith(`${tree.repo}/`)) { const parts = tree.path.slice(tree.repo.length + 1).split("/"); [root, rest] = parts.length > 1 ? [parts[0], parts.slice(1)] : ["in repo", parts]; }
-  else if (parent(tree.path) === parent(tree.repo)) [root, rest] = [shortPath(parent(tree.path)), [repoName(tree.path)]];
-  else if (temp) [root, rest] = ["tmp", temp[1].split("/")];
-  else if (home) { const parts = home[1].split("/"); [root, rest] = [parts[0], parts.slice(1)]; }
-  else { const parts = tree.path.split("/").filter(Boolean); [root, rest] = [`/${parts[0]}`, parts.slice(1)]; }
-  const from = temp && ui.data?.worktrees.find((other) => other !== tree && !other.main && rest.includes(dashed(other.path)));
-  const named = rest.filter((part) => part !== repoName(tree.repo) && part !== "worktrees" && !UUID.test(part));
-  let name = from ? treeWhere(from).name || from.branch.split("/").pop() : named.at(-1) || "";
-  const tail = dashed(tree.branch.split("/").pop());
-  if (!from && name && (dashed(tree.branch).endsWith(dashed(name)) || dashed(name).endsWith(tail))) name = "";
-  const where = { root, name, from };
-  whereCache.set(tree, where);
-  return where;
-}
-// One line, click to copy the full path; the tip shows it in full.
-function folderCell(tree: Worktree, key = "") {
-  const { root, name, from } = treeWhere(tree);
-  return `<td class="code-col-path"><button type="button" class="code-path" data-code-copy="${escapeHtml(tree.path)}" data-tip="${escapeHtml(shortPath(tree.path))}${from ? ` · a temp copy made from ${escapeHtml(from.branch)}` : ""} · copy path${key}"><span class="code-where-root">${escapeHtml(root)}</span>${name ? `<span class="code-where-name">${from ? "↳ " : ""}${escapeHtml(name)}</span>` : ""}</button></td>`;
-}
 const worktreeFor = (pr: PullRequest) => !pr.isCrossRepository && ui.data.worktrees.find((tree) => tree.repo === pr.repo && tree.branch === pr.branch && !ui.removed.has(tree.path));
 const prFor = (tree: Pick<Worktree, "repo" | "branch">) => ui.data.prs.find((pr) => !pr.isCrossRepository && pr.repo === tree.repo && pr.branch === tree.branch);
 const matches = (text: string) => !ui.filter || ui.filter.toLowerCase().split(/\s+/).every((word) => text.toLowerCase().includes(word));
@@ -285,25 +254,40 @@ function treeRow(tree: Worktree) {
     <td class="code-col-pr">${pr ? prChip(pr) : historyChip(tree)}</td>
     <td class="code-col-ab">${aheadBehind(tree)}</td>
     <td class="code-col-when code-heat-${heat(tree.activity)}">${when(tree.activity)}</td>
-    ${folderCell(tree, " (Y)")}
+    ${folderCell(tree, ui.data?.worktrees, " (Y)")}
     <td class="code-col-actions">${treeActions(tree)}</td></tr>`;
 }
 
 // Names everything narrowing the list and offers one way back to all of it.
-function emptyState(noun: string) {
+function authorFilterLabel() {
+  if (ui.authors.size !== 1) return "picked authors";
+  const name = authorName([...ui.authors][0]);
+  return name === "you" ? "yours" : `${name}'s`;
+}
+
+function activeFilters() {
   const scopes = { requested: "review requested", reviewed: "your reviews", today: "last 24h", week: "this week", dirty: "uncommitted", pr: "with an open PR" };
-  const narrowing = [
-    ui.tab === "prs" && ui.prState !== "done" && ui.prScope !== "all" && scopes[ui.prScope],
-    ui.tab === "prs" && ui.prState !== "done" && ui.hideDrafts && "no drafts",
-    ui.tab === "prs" && ui.prState !== "done" && ui.failingOnly && "failing CI",
-    ui.tab === "prs" && ui.prState !== "done" && ui.readyOnly && "ready to merge",
-    ui.tab === "worktrees" && ui.treeScope !== "all" && scopes[ui.treeScope],
-    ui.tab === "commits" && (ui.branches.size || ui.prefixes.size) && "picked branches",
-    ui.repos.size && (ui.repos.size === 1 ? [...ui.repos][0] : "picked repos"),
-    ui.tab !== "worktrees" && ui.authors.size && (ui.authors.size === 1 ? (authorName([...ui.authors][0]) === "you" ? "yours" : `${authorName([...ui.authors][0])}'s`) : "picked authors"),
-    ui.tab === "prs" && ui.prState !== "done" && ui.prLayout === "stacks" && ui.boardMove !== "all" && (MOVES[ui.boardMove].label),
-    ui.tab === "prs" && ui.prState !== "done" && ui.prLayout === "stacks" && ui.stackedOnly && "stacked only",
-  ].filter(Boolean);
+  const filters: string[] = [];
+  const openPrs = ui.tab === "prs" && ui.prState !== "done";
+  if (openPrs) {
+    if (scopes[ui.prScope]) filters.push(scopes[ui.prScope]);
+    if (ui.hideDrafts) filters.push("no drafts");
+    if (ui.failingOnly) filters.push("failing CI");
+    if (ui.readyOnly) filters.push("ready to merge");
+  }
+  if (ui.tab === "worktrees" && scopes[ui.treeScope]) filters.push(scopes[ui.treeScope]);
+  if (ui.tab === "commits" && (ui.branches.size || ui.prefixes.size)) filters.push("picked branches");
+  if (ui.repos.size) filters.push(ui.repos.size === 1 ? [...ui.repos][0] : "picked repos");
+  if (ui.tab !== "worktrees" && ui.authors.size) filters.push(authorFilterLabel());
+  if (openPrs && ui.prLayout === "stacks") {
+    if (ui.boardMove !== "all") filters.push(MOVES[ui.boardMove].label);
+    if (ui.stackedOnly) filters.push("stacked only");
+  }
+  return filters;
+}
+
+function emptyState(noun: string) {
+  const narrowing = activeFilters();
   if (!ui.filter && !narrowing.length) return `<div class="code-empty"><p>No ${noun} yet.</p></div>`;
   const query = ui.filter ? ` match <b>“${escapeHtml(ui.filter)}”</b>` : "";
   const within = narrowing.length ? ` in ${narrowing.map(escapeHtml).join(", ")}` : "";
@@ -320,7 +304,7 @@ type TreeGroup = [string, Worktree[]];
 function treeGroups(trees: Worktree[]) {
   const by = (keyOf: (tree: Worktree) => string, label: (key: string) => string) => [...new Set(trees.map(keyOf))].map<TreeGroup>((key) => [label(key), trees.filter((tree) => keyOf(tree) === key)]).sort((a, b) => b[1].length - a[1].length);
   if (ui.treeGroup === "repo") return by((tree) => tree.repo, (repo) => `${repoBadge(repo)}${escapeHtml(repoName(repo))}`);
-  if (ui.treeGroup === "folder") return by((tree) => treeWhere(tree).root, (root) => root === "main checkout" ? "Main checkouts" : `<span class="code-where-root">${escapeHtml(root)}</span>`).sort((a, b) => Number(b[0] === "Main checkouts") - Number(a[0] === "Main checkouts"));
+  if (ui.treeGroup === "folder") return by((tree) => treeWhere(tree, ui.data?.worktrees).root, (root) => root === "main checkout" ? "Main checkouts" : `<span class="code-where-root">${escapeHtml(root)}</span>`).sort((a, b) => Number(b[0] === "Main checkouts") - Number(a[0] === "Main checkouts"));
   const seen = new Set();
   return AGE_GROUPS.map<TreeGroup>(([label, age]) => {
     const rows = trees.filter((tree) => !seen.has(tree.path) && Date.now() - tree.activity < age);
@@ -1289,104 +1273,167 @@ function ensureDiffDialog() {
       diffDialog.focus({ preventScroll: true });
     }
   });
-  // A drag that starts inside (resizing the map, selecting text) and ends outside clicks the dialog itself; only a
-  // press that also began on the backdrop closes it.
-  diffDialog.addEventListener("click", (event) => {
-    if (!(event.target instanceof Element) || event.target === diffDialog) return;
-    const planningLink = event.target.closest<HTMLAnchorElement>("a[data-planning-path]");
-    if (planningLink && !event.metaKey && !event.ctrlKey) {
-      event.preventDefault();
-      return planning.peek(planningLink.dataset.planningPath);
-    }
-    const reviewDraft = event.target.closest<HTMLElement>("[data-code-review]");
-    if (reviewDraft) return planning.peek(reviewDraft.dataset.codeReview);
-    const commitPr = event.target.closest<HTMLElement>("[data-commit-pr]");
-    if (commitPr) { const [slug, number] = commitPr.dataset.commitPr.split("#"); return openPrOverlay(slug, Number(number)); }
-    const noteButton = event.target.closest<HTMLElement>("[data-note-file], [data-note-new], [data-note-save], [data-note-cancel], [data-note-edit], [data-note-delete], [data-note-jump], [data-note-filter], [data-note-clear]");
-    if (noteButton) {
-      const { dataset } = noteButton;
-      if (dataset.noteFile) noteOnFile(Number(dataset.noteFile));
-      else if ("noteNew" in dataset) { const target = selectedLines(); if (target) openComposer(target); }
-      else if ("noteSave" in dataset) saveComposer();
-      else if ("noteCancel" in dataset) closeComposer();
-      else if (dataset.noteEdit) openComposer(null, allNotes().find((note) => note.id === dataset.noteEdit));
-      else if (dataset.noteDelete) changeNote({ op: "delete", id: dataset.noteDelete }, allNotes().find((note) => note.id === dataset.noteDelete)?.stack);
-      else if (dataset.noteJump) jumpToNote(dataset.noteJump);
-      else if (dataset.noteFilter) { notesFilter[noteButton.closest<HTMLElement>("[data-note-kind]")?.dataset.noteKind || "pr"] = dataset.noteFilter; renderDiff(); }
-      else if ("noteClear" in dataset) clearStaleNotes(noteButton, dataset.noteClear || "pr");
-      return;
-    }
-    if (event.target.closest("[data-code-skill], [data-code-open], [data-code-checkout], [data-code-session], [data-code-preview], [data-code-run], [data-code-stop-run]")) return handleClick(event);
-    const button = event.target.closest<HTMLElement>("[data-diff-hide], [data-diff-list], [data-map-zoom], [data-map-move], [data-map-edges], [data-map-export], [data-map-full], [data-diff-viewed], [data-diff-collapse], [data-diff-local-dir], [data-diff-file], [data-diff-mode], [data-diff-layout], [data-diff-view], [data-diff-scope], [data-diff-pr], [data-diff-wt], [data-diff-local], [data-diff-load], [data-diff-close], [data-diff-wide], [data-diff-bots], [data-diff-refresh], [data-code-copy]");
-    if (!button) return;
-    const { dataset } = button;
-    if ("diffWide" in dataset) return toggleDiffWide();
-    if ("diffRefresh" in dataset) return refreshOverview();
-    if ("diffBots" in dataset) { showBotComments = !showBotComments; return renderDiff(); }
-    if ("diffHide" in dataset) return toggleHideViewed();
-    if (dataset.diffList) return setFileListMode(dataset.diffList);
-    if ("mapZoom" in dataset) { diff.zoom = dataset.mapZoom; return renderDiffFiles(); }
-    if (dataset.mapMove) return pinMove(Number(dataset.mapMove));
-    if ("mapEdges" in dataset) return toggleEdges();
-    if ("mapFull" in dataset) return toggleMapFull();
-    if (dataset.mapExport) return exportMap(button, dataset.mapExport);
-    if (dataset.diffViewed) { toggleViewed(diff.files[Number(dataset.diffViewed)]); return renderDiff(); }
-    if (dataset.diffCollapse) {
-      const file = diff.files[Number(dataset.diffCollapse)];
-      diff.collapsed.set(file.path, !isCollapsed(file));
-      return renderDiff();
-    }
-    if (dataset.codeCopy !== undefined) return copy(button, dataset.codeCopy);
-    if ("diffClose" in dataset) return diffDialog.close();
-    if (dataset.diffPr) { const [slug, number] = dataset.diffPr.split("#"); return openPrOverlay(slug, Number(number)); }
-    if (dataset.diffWt) return openWorktreeOverlay(dataset.diffWt);
-    if (dataset.diffLocal !== undefined) return openLocalFile(dataset.diffLocal, dataset.kind);
-    if (dataset.diffLocalDir) return toggleLocalDir(dataset.diffLocalDir);
-    if (dataset.diffScope) return selectScope(dataset.diffScope);
-    if (dataset.diffLoad) return renderSection(button.closest<HTMLElement>("[data-diff-lazy]"), true);
-    if (dataset.diffMode) diff.mode = dataset.diffMode;
-    if (dataset.diffLayout) { diffLayout = dataset.diffLayout; storage.set("code-diff-layout", diffLayout); }
-    if (dataset.diffView) { diffView = dataset.diffView; storage.set("code-diff-view", diffView); }
-    if (dataset.mapTile) diff.move = dataset.move === undefined ? null : Number(dataset.move); // selecting a renamed file keeps its move lit
-    if (dataset.diffFile) return focusFile(Number(dataset.diffFile));
-    renderDiff();
-    if (dataset.diffView) scrollToFile();
-  });
+  diffDialog.addEventListener("click", handleDiffClick);
   diffDialog.addEventListener("pointerover", onTipPointerOver);
   diffDialog.addEventListener("pointerleave", hideTip);
-  diffDialog.addEventListener("keydown", (event) => {
-    if (isSummonKey(event)) return; // H, ⌘K and ⌘D open Recently viewed, search and favorite above the overlay
-    event.stopPropagation(); // keep the page's J/K and other global shortcuts out of the overlay
-    if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !diffDialog.querySelector<Composer>(".code-note-composer").hidden) { event.preventDefault(); return saveComposer(); }
-    if (event.metaKey || event.ctrlKey || event.altKey || !(event.target instanceof Element) || event.target.closest("input, textarea")) return;
-    const key = event.key.toLowerCase();
-    const step = { j: 1, arrowdown: 1, k: -1, arrowup: -1 }[key];
-    const commitStep = { n: 1, p: -1 }[key];
-    if (step && diff.files?.length && !isDocScope()) stepFile(step);
-    else if (commitStep && subject()) stepScope(commitStep);
-    else if (key === "x" && subject() && diff.files?.[diff.index]) markViewedAndAdvance();
-    else if (key === "/") diffDialog.querySelector<HTMLInputElement>("[data-diff-filter]").focus();
-    else if (key === "u" && subject()) toggleHideViewed();
-    else if (key === "e" && fileListMode === "map") toggleEdges();
-    else if (key === "f" && fileListMode === "map") toggleMapFull();
-    else if (key === "t") setFileListMode(fileListMode === "map" ? "list" : "map");
-    else if (event.key === "Backspace" && fileListMode === "map" && diff.zoom) { diff.zoom = diff.zoom.includes("/") ? diff.zoom.slice(0, diff.zoom.lastIndexOf("/")) : ""; renderDiffFiles(); }
-    else if ((key === "[" || key === "]") && diff.pr) stepStack(key === "]" ? 1 : -1);
-    else if (key === "d" && diff.pr) selectScope("description");
-    else if (key === "d" && subject()) cycleMainView();
-    else if (key === "c" && diff.pr && !isDocScope() && diff.files?.[diff.index]) selectedLines() ? openComposer(selectedLines()) : noteOnFile(diff.index); // no selection: a note on the whole current file
-    else if (/^[1-9]$/.test(key) && diffDialog.querySelectorAll<HTMLElement>(".code-side-skills [data-code-skill]:not([data-copy-prompt])")[Number(key) - 1]) diffDialog.querySelectorAll<HTMLElement>(".code-side-skills [data-code-skill]:not([data-copy-prompt])")[Number(key) - 1].click();
-    else if (key === "w" && diffDialog.querySelector<HTMLElement>(diff.pr ? ".code-side-facts [data-diff-wt]" : ".code-side-facts [data-diff-pr]")) diffDialog.querySelector<HTMLElement>(diff.pr ? ".code-side-facts [data-diff-wt]" : ".code-side-facts [data-diff-pr]").click();
-    else if (key === "l" && diffDialog.querySelector<HTMLElement>(".code-side-facts :is([data-code-run], [data-code-stop-run])")) diffDialog.querySelector<HTMLElement>(".code-side-facts :is([data-code-run], [data-code-stop-run])").click();
-    else if (key === "y" && diff.pr && diffDialog.querySelector<HTMLElement>("[data-copy-pr-link]")) diffDialog.querySelector<HTMLElement>("[data-copy-pr-link]").click();
-    else if (key === "v") { diffView = diffView === "all" ? "single" : "all"; storage.set("code-diff-view", diffView); renderDiff(); scrollToFile(); }
-    else if (key === "m" && diffView === "single") { diff.mode = diff.mode === "rendered" ? "diff" : "rendered"; renderDiff(); }
-    else if (key === "g") toggleDiffWide();
-    else if (key === "r" && subject()) refreshOverview();
-    else if (key === "s") { diffLayout = diffLayout === "split" ? "unified" : "split"; storage.set("code-diff-layout", diffLayout); renderDiff(); }
-    else return;
+  diffDialog.addEventListener("keydown", handleDiffKey);
+}
+
+function openLinkedPr(key: string) {
+  const [slug, number] = key.split("#");
+  return openPrOverlay(slug, Number(number));
+}
+
+function noteAction(noteButton: HTMLElement) {
+  const { dataset } = noteButton;
+  if (dataset.noteFile) noteOnFile(Number(dataset.noteFile));
+  else if ("noteNew" in dataset) { const target = selectedLines(); if (target) openComposer(target); }
+  else if ("noteSave" in dataset) saveComposer();
+  else if ("noteCancel" in dataset) closeComposer();
+  else if (dataset.noteEdit) openComposer(null, allNotes().find((note) => note.id === dataset.noteEdit));
+  else if (dataset.noteDelete) changeNote({ op: "delete", id: dataset.noteDelete }, allNotes().find((note) => note.id === dataset.noteDelete)?.stack);
+  else if (dataset.noteJump) jumpToNote(dataset.noteJump);
+  else if (dataset.noteFilter) { notesFilter[noteButton.closest<HTMLElement>("[data-note-kind]")?.dataset.noteKind || "pr"] = dataset.noteFilter; renderDiff(); }
+  else if ("noteClear" in dataset) clearStaleNotes(noteButton, dataset.noteClear || "pr");
+}
+
+function diffMapAction(button: HTMLElement) {
+  const { dataset } = button;
+  if ("mapZoom" in dataset) { diff.zoom = dataset.mapZoom; return renderDiffFiles(); }
+  if (dataset.mapMove) return pinMove(Number(dataset.mapMove));
+  if ("mapEdges" in dataset) return toggleEdges();
+  if ("mapFull" in dataset) return toggleMapFull();
+  if (dataset.mapExport) return exportMap(button, dataset.mapExport);
+  return unhandled;
+}
+
+function diffFileAction(button: HTMLElement) {
+  const { dataset } = button;
+  if (dataset.diffViewed) { toggleViewed(diff.files[Number(dataset.diffViewed)]); return renderDiff(); }
+  if (dataset.diffCollapse) {
+    const file = diff.files[Number(dataset.diffCollapse)];
+    diff.collapsed.set(file.path, !isCollapsed(file));
+    return renderDiff();
+  }
+  if (dataset.codeCopy !== undefined) return copy(button, dataset.codeCopy);
+  if ("diffClose" in dataset) return diffDialog.close();
+  if (dataset.diffPr) return openLinkedPr(dataset.diffPr);
+  if (dataset.diffWt) return openWorktreeOverlay(dataset.diffWt);
+  if (dataset.diffLocal !== undefined) return openLocalFile(dataset.diffLocal, dataset.kind);
+  if (dataset.diffLocalDir) return toggleLocalDir(dataset.diffLocalDir);
+  if (dataset.diffScope) return selectScope(dataset.diffScope);
+  if (dataset.diffLoad) return renderSection(button.closest<HTMLElement>("[data-diff-lazy]"), true);
+  return unhandled;
+}
+
+// Buttons and shortcuts must persist the same view, then scroll after the new layout renders.
+function applyDiffView(dataset: DOMStringMap) {
+  if (dataset.diffMode) diff.mode = dataset.diffMode;
+  if (dataset.diffLayout) { diffLayout = dataset.diffLayout; storage.set("code-diff-layout", diffLayout); }
+  if (dataset.diffView) { diffView = dataset.diffView; storage.set("code-diff-view", diffView); }
+  if (dataset.mapTile) diff.move = dataset.move === undefined ? null : Number(dataset.move); // selecting a renamed file keeps its move lit
+  if (dataset.diffFile) return focusFile(Number(dataset.diffFile));
+  renderDiff();
+  if (dataset.diffView) scrollToFile();
+}
+
+function handleDiffClick(event: MouseEvent) {
+  // A drag that ends outside the dialog can click the dialog itself. Only the backdrop handler closes it.
+  if (!(event.target instanceof Element) || event.target === diffDialog) return;
+  const planningLink = event.target.closest<HTMLAnchorElement>("a[data-planning-path]");
+  if (planningLink && !event.metaKey && !event.ctrlKey) {
     event.preventDefault();
-  });
+    return planning.peek(planningLink.dataset.planningPath);
+  }
+  const reviewDraft = event.target.closest<HTMLElement>("[data-code-review]");
+  if (reviewDraft) return planning.peek(reviewDraft.dataset.codeReview);
+  const commitPr = event.target.closest<HTMLElement>("[data-commit-pr]");
+  if (commitPr) return openLinkedPr(commitPr.dataset.commitPr);
+  const noteButton = event.target.closest<HTMLElement>("[data-note-file], [data-note-new], [data-note-save], [data-note-cancel], [data-note-edit], [data-note-delete], [data-note-jump], [data-note-filter], [data-note-clear]");
+  if (noteButton) return noteAction(noteButton);
+  if (event.target.closest("[data-code-skill], [data-code-open], [data-code-checkout], [data-code-session], [data-code-preview], [data-code-run], [data-code-stop-run]")) return handleClick(event);
+  const button = event.target.closest<HTMLElement>("[data-diff-hide], [data-diff-list], [data-map-zoom], [data-map-move], [data-map-edges], [data-map-export], [data-map-full], [data-diff-viewed], [data-diff-collapse], [data-diff-local-dir], [data-diff-file], [data-diff-mode], [data-diff-layout], [data-diff-view], [data-diff-scope], [data-diff-pr], [data-diff-wt], [data-diff-local], [data-diff-load], [data-diff-close], [data-diff-wide], [data-diff-bots], [data-diff-refresh], [data-code-copy]");
+  if (!button) return;
+  const { dataset } = button;
+  if ("diffWide" in dataset) return toggleDiffWide();
+  if ("diffRefresh" in dataset) return refreshOverview();
+  if ("diffBots" in dataset) { showBotComments = !showBotComments; return renderDiff(); }
+  if ("diffHide" in dataset) return toggleHideViewed();
+  if (dataset.diffList) return setFileListMode(dataset.diffList);
+  for (const handle of [diffMapAction, diffFileAction]) {
+    const result = handle(button);
+    if (result !== unhandled) return result;
+  }
+  return applyDiffView(dataset);
+}
+
+// These shortcuts only take effect if the corresponding action is present in the current sidebar.
+function diffShortcutButton(key: string) {
+  if (/^[1-9]$/.test(key)) return diffDialog.querySelectorAll<HTMLElement>(".code-side-skills [data-code-skill]:not([data-copy-prompt])")[Number(key) - 1];
+  if (key === "w") return diffDialog.querySelector<HTMLElement>(diff.pr ? ".code-side-facts [data-diff-wt]" : ".code-side-facts [data-diff-pr]");
+  if (key === "l") return diffDialog.querySelector<HTMLElement>(".code-side-facts :is([data-code-run], [data-code-stop-run])");
+  if (key === "y" && diff.pr) return diffDialog.querySelector<HTMLElement>("[data-copy-pr-link]");
+}
+
+function commentOnSelection() {
+  const selection = selectedLines();
+  if (selection) openComposer(selection);
+  else noteOnFile(diff.index);
+}
+
+function zoomOut() {
+  diff.zoom = diff.zoom.includes("/") ? diff.zoom.slice(0, diff.zoom.lastIndexOf("/")) : "";
+  renderDiffFiles();
+}
+
+function diffKeyActions() {
+  const actions: Record<string, () => void> = {
+    "/": () => diffDialog.querySelector<HTMLInputElement>("[data-diff-filter]").focus(),
+    g: toggleDiffWide,
+    t: () => setFileListMode(fileListMode === "map" ? "list" : "map"),
+    v: () => applyDiffView({ diffView: diffView === "all" ? "single" : "all" }),
+    s: () => applyDiffView({ diffLayout: diffLayout === "split" ? "unified" : "split" }),
+  };
+  if (diffView === "single") actions.m = () => applyDiffView({ diffMode: diff.mode === "rendered" ? "diff" : "rendered" });
+  if (diff.files?.length && !isDocScope()) {
+    actions.j = actions.arrowdown = () => stepFile(1);
+    actions.k = actions.arrowup = () => stepFile(-1);
+    if (diff.pr && diff.files[diff.index]) actions.c = commentOnSelection;
+  }
+  if (subject()) {
+    actions.n = () => stepScope(1);
+    actions.p = () => stepScope(-1);
+    actions.d = diff.pr ? () => selectScope("description") : cycleMainView;
+    actions.u = toggleHideViewed;
+    actions.r = refreshOverview;
+    if (diff.files?.[diff.index]) actions.x = markViewedAndAdvance;
+  }
+  if (diff.pr) {
+    actions["["] = () => stepStack(-1);
+    actions["]"] = () => stepStack(1);
+  }
+  if (fileListMode === "map") {
+    actions.e = toggleEdges;
+    actions.f = toggleMapFull;
+    if (diff.zoom) actions.backspace = zoomOut;
+  }
+  return actions;
+}
+
+function handleDiffKey(event: KeyboardEvent) {
+  if (isSummonKey(event)) return; // H, ⌘K and ⌘D open Recently viewed, search and favorite above the overlay
+  event.stopPropagation(); // keep the page's J/K and other global shortcuts out of the overlay
+  if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !diffDialog.querySelector<Composer>(".code-note-composer").hidden) { event.preventDefault(); return saveComposer(); }
+  if (event.metaKey || event.ctrlKey || event.altKey || !(event.target instanceof Element) || event.target.closest("input, textarea")) return;
+  const key = event.key.toLowerCase();
+  const button = diffShortcutButton(key);
+  if (button) button.click();
+  else {
+    const actions = diffKeyActions();
+    if (!Object.hasOwn(actions, key)) return;
+    actions[key]();
+  }
+  event.preventDefault();
 }
 
 function showDiffDialog() {
@@ -1807,7 +1854,11 @@ function prReviewers(pr: Partial<PullRequest>) {
 }
 
 // Skills as icons in one row; 1–9 press them from anywhere in the overlay.
-const sideSkills = (pr, workspace, tree, copy = false) => `<span class="code-side-skills">${skillButtons(pr, workspace, tree, copy)}</span>`;
+function skillFacts(pr: Partial<PullRequest> | null, tree: ActionTree | null): [string, string][] {
+  if (!pr) return [];
+  const buttons = (copy: boolean) => `<span class="code-side-skills">${skillButtons(pr, tree?.path || pr.repo, tree, copy)}</span>`;
+  return [[appName(), buttons(false)], ["Copy", buttons(true)]];
+}
 
 // R in a PR or worktree overview: re-read just that one (details, CI, comments, diff, notes) and stay on the same
 // file and view, instead of rescanning the whole Code page.
@@ -1857,25 +1908,40 @@ const wtCommits = () => [...(ui.detail.get(`tree:${diff.wt?.path}`)?.commits || 
 const scopeButton = (scope, label, extra = "") => `<button type="button" class="code-diff-scope" data-diff-scope="${escapeHtml(scope)}" aria-current="${diff.scope === scope}">${label}${extra}</button>`;
 const countLabel = (value) => (value === null || value === undefined ? "" : ` <span class="code-muted">${value.toLocaleString()}</span>`);
 
+function worktreePrButton(pr: Pick<PullRequest, "number" | "slug"> & Partial<PullRequest>, overlay: boolean) {
+  const key = prKey(pr.slug, pr.number);
+  const attrs = overlay
+    ? `data-diff-pr="${escapeHtml(key)}" data-tip="Open the pull request (W)"`
+    : `data-code-goto-pr="${escapeHtml(`pr:${key}`)}" data-tip="Inspect the pull request"`;
+  return `<button type="button" class="code-side-pr" ${attrs}>${ciBadge(pr)}<b>#${pr.number}</b><span>${escapeHtml(pr.title || "")}</span></button>`;
+}
+
+function wtCommitsSection(tree: Worktree, detail?: WorktreeDetail) {
+  const commits = wtCommits();
+  const base = tree.main ? "" : ` not on ${escapeHtml(detail?.base || "main")}`;
+  const title = sideHead(tree.main ? "Recent commits" : "Commits", detail ? `${commits.length}${base}` : "");
+  const body = !detail ? `<p class="code-muted">Loading…</p>`
+    : !commits.length ? `<p class="code-muted">None. Everything committed here is on main.</p>`
+    : scopeCommits(commits, worktreeCommitEnds(tree, detail));
+  return `<section>${title}${body}</section>`;
+}
+
 function wtColumn() {
   const { path } = diff.wt;
   const detail = ui.detail.get(`tree:${path}`);
   const tree = ui.data?.worktrees.find((candidate) => candidate.path === path) || detail?.tree;
   if (!tree) return `<p class="code-muted">${ui.detailErrors.has(`tree:${path}`) ? "Couldn't load this worktree." : "Loading…"}</p>`;
   const pr = detail?.pr || (ui.data ? prFor(tree) : null);
-  const commits = wtCommits();
   const prValue = pr
-    ? `<button type="button" class="code-side-pr" data-diff-pr="${escapeHtml(prKey(pr.slug, pr.number))}" data-tip="Open the pull request (W)">${ciBadge(pr)}<b>#${pr.number}</b><span>${escapeHtml(pr.title || "")}</span></button>${{ MERGED: sideStatus("merged", "merge", "Merged"), CLOSED: sideStatus("quiet", "fail", "Closed") }[pr.state] || ""}`
+    ? worktreePrButton(pr, true) + ({ MERGED: sideStatus("merged", "merge", "Merged"), CLOSED: sideStatus("quiet", "fail", "Closed") }[pr.state] || "")
     : `<span class="code-muted">None for this branch</span>`;
   return sideFacts([
-    ["Path", `<button type="button" class="code-path code-side-path" data-code-copy="${escapeHtml(path)}" data-tip="${escapeHtml(path)} · click to copy">${escapeHtml(shortPath(path))}</button>`],
-    ["Status", tree.main ? "Main checkout" : `<span data-tip="Commits ahead of and behind origin/main">↑${tree.ahead ?? "?"} ↓${tree.behind ?? "?"} vs main</span>${tree.activity ? `<span class="code-muted">changed ${when(tree.activity)} ago</span>` : ""}`],
+    ["Path", worktreePath(path)],
+    ["Status", worktreeStatus(tree, "overview")],
     ["PR", prValue],
-    [appName(), pr?.state === "OPEN" && pr.url ? sideSkills(pr, tree.path, tree) : ""],
-    ["Copy", pr?.state === "OPEN" && pr.url ? sideSkills(pr, tree.path, tree, true) : ""],
+    ...skillFacts(pr?.state === "OPEN" && pr.url ? pr : null, tree),
     ["Open", `<span class="code-side-tools">${treeActions(tree, false)}</span>`],
-  ])
-    + `<section>${sideHead(tree.main ? "Recent commits" : "Commits", detail ? `${commits.length}${tree.main ? "" : ` not on ${escapeHtml(detail.base || "main")}`}` : "")}${!detail ? `<p class="code-muted">Loading…</p>` : !commits.length ? `<p class="code-muted">None. Everything committed here is on main.</p>` : scopeCommits(commits, { base: tree.main ? "" : `origin/${detail.base || "main"}`, head: tree.branch || "" })}</section>`;
+  ]) + wtCommitsSection(tree, detail);
 }
 
 // Everything on this disk that no PR or commit would carry: untracked files and folders, and ignored files that look
@@ -1995,8 +2061,7 @@ function prFacts(pr, tree, wtPath, overlay = false) {
     ["Size", pr.additions !== undefined ? `<span class="code-side-size"><span class="code-add">+${pr.additions}</span><span class="code-del">−${pr.deletions}</span></span>${labelDots(pr)}` : ""],
     ["Reviews", prReviewers(pr)],
     ["You", reviewFacts(pr)],
-    [appName(), open ? sideSkills(pr, tree?.path || pr.repo, tree) : ""],
-    ["Copy", open ? sideSkills(pr, tree?.path || pr.repo, tree, true) : ""],
+    ...skillFacts(open ? pr : null, tree),
     ["Open", overlay && pr.url ? `<span class="code-side-tools">${meta().previews?.includes(pr.repo) ? previewButton(pr, "") : ""}${iconButton("copy", "Copy PR link (Y)", `data-code-copy="${escapeHtml(pr.url)}" data-copy-pr-link`)}<a class="code-icon-button" href="${escapeHtml(pr.url)}" target="_blank" rel="noreferrer" data-tip="Open PR on GitHub" aria-label="Open PR on GitHub">${brandMark("github", "code-icon")}</a></span>` : ""],
     ["Local", pr.isCrossRepository ? "Branch is in a fork" : wtPath ? `<span class="code-side-tools">${iconButton("branch", `Worktree overview${overlay ? " (W)" : ""}`, `data-diff-wt="${escapeHtml(wtPath)}"`)}${tree ? treeActions(tree, !overlay, pr) : ""}</span>` : open && pr.branch ? `<span class="code-side-tools">${checkoutButton(pr.repo, pr.branch)}${prEditorButton(pr, null, !overlay)}${runButton(pr.repo, null, pr.branch, pr)}</span><span class="code-muted">Not checked out</span>` : ""],
   ]);
@@ -2738,47 +2803,59 @@ function discussionHtml(pr, info) {
   return `<section class="code-discussion"><h4>Comments <span class="code-muted">${shown.length}</span>${toggle}</h4>${rows || `<p class="code-muted">No comments from people yet.</p>`}</section>`;
 }
 
-function renderDiff() {
-  if (!diffDialog) return;
-  const { files, pr, wt } = diff;
-  const description = Boolean(pr) && diff.scope === "description";
-  const local = Boolean(wt) && diff.scope === "local";
-  const all = diffView === "all" && !description && !local;
-  const file = description || local ? null : files?.[diff.index];
-  const markdown = !all && file && isMarkdown(file.path) && file.status !== "D";
-  const rendered = markdown && diff.mode === "rendered";
-  if (rendered) loadFileText(file);
-  const text = file && diff.texts.get(file.path);
-  const info = pr ? prInfo(pr.slug, pr.number) : null;
-  const commits = info?.commits || [];
-  const commit = pr ? commits.find((candidate) => candidate.sha === diff.scope) : null;
-  const wtInfo = wt ? ui.detail.get(`tree:${wt.path}`) : null;
-  const wtCommit = wt ? wtCommits().find((candidate) => candidate.sha === diff.scope) : null;
-  const wtScope = { local: "Local files", all: wtInfo?.base ? `All changes vs ${wtInfo.base}` : "All changes", uncommitted: "Uncommitted" }[diff.scope];
-  const title = wt ? `${icon("branch")} ${escapeHtml(wtInfo?.tree?.branch || shortPath(wt.path))}`
-    : pr ? `<a class="code-pr-link" href="${escapeHtml(info.url || `https://github.com/${pr.slug}/pull/${pr.number}`)}" target="_blank" rel="noreferrer" data-external data-tip="Open on GitHub">#${pr.number}</a> ${escapeHtml(info.title || "")}` : escapeHtml(diff.title);
-  const sub = wt ? `${escapeHtml(shortPath(wt.path))} · ${wtCommit ? `commit ${wtCommits().indexOf(wtCommit) + 1} of ${wtCommits().length} · ${escapeHtml(wtCommit.sha.slice(0, 7))} ${escapeHtml(wtCommit.subject)}` : wtScope || ""}`
-    : pr ? `${escapeHtml(pr.slug.split("/")[1])} · ${commit ? `commit ${commits.indexOf(commit) + 1} of ${commits.length} · ${escapeHtml(commit.sha.slice(0, 7))} ${escapeHtml(commit.subject)}` : description ? "Description" : diff.scope === "stack" ? `Whole stack vs ${escapeHtml(prStack().stack[0]?.base || "")}` : "All changes"}` : escapeHtml(diff.sub) + (diff.params?.source === "commit" ? commitPlace(diff.context) : "");
-  const viewedCount = subject() && files && !description && !local ? files.filter(isViewed).length : 0;
-  const progress = subject() && files?.length && !description && !local
-    ? ` · <span class="code-diff-progress${viewedCount === files.length ? " is-done" : viewedCount ? "" : " is-none"}">${viewedCount === files.length ? `All ${files.length} viewed` : `${viewedCount} of ${files.length} viewed`}</span>` : "";
-  const keys = [["J K", "next / previous file"], ...(subject() ? [["X", "mark viewed"], ["U", "unviewed only"], ["D", wt ? "next view" : "description"], ["N P", wt ? "next / previous scope" : "next / previous commit"]] : []), ["/", "filter files"], ["T", "change map"], ["V", "one file / all files"], ["S", "split / unified"], ["G", "full width"], ...(subject() ? [["R", wt ? "re-read this worktree" : "re-read this PR"]] : []), ...(markdown ? [["M", "rendered markdown"]] : []), ...(pr ? [["C", "note on selected lines"]] : []), ...(pr && prStack().stack.length > 1 ? [["[ ]", "down / up the stack"]] : [])];
-  const hints = `<button type="button" class="code-diff-keys" data-tip="${escapeHtml(keys.map(([key, what]) => `${key} — ${what}`).join("\n"))}" aria-label="Keyboard shortcuts">${icon("keyboard")}</button>`;
-  diffRegion("head", `<div class="code-diff-title"><h3>${title}</h3><p class="code-muted">${sub}${files && !description && !local && !progress ? ` · ${files.length} ${files.length === 1 ? "file" : "files"}` : ""}${progress}</p></div>${diffViews()}${segments("Files shown", "data-diff-view", diffView, { single: "One file", all: "All files" })}${segments("Diff layout", "data-diff-layout", diffLayout, { split: "Split", unified: "Unified" })}${subject() ? iconButton("refresh", wt ? "Re-read this worktree (R)" : "Re-read this PR from GitHub (R)", "data-diff-refresh").replace('class="code-icon-button"', `class="code-icon-button${diff.refreshing ? " is-spinning" : ""}"`) : ""}${iconButton(diffWide ? "minimize" : "expand", diffWide ? "Restore size (G)" : "Full width (G)", `data-diff-wide aria-pressed="${diffWide}"`)}${hints}<button type="button" class="code-icon-button" data-diff-close aria-label="Close (Esc)">${icon("fail")}</button>`);
-  diffDialog.toggleAttribute("data-wide", diffWide);
-  diffDialog.querySelector<HTMLElement>(".code-diff-split").classList.toggle("has-pr", Boolean(subject()));
-  diffDialog.toggleAttribute("data-notes", Boolean(pr));
-  diffRegion("pr", wt ? wtColumn() : pr ? prColumn() : "");
-  renderDiffFiles();
-  diffRegion("filehead", file && !all ? `<div class="code-diff-file-head">${fileHeadInner(file, markdown ? segments("File view", "data-diff-mode", rendered ? "rendered" : "diff", { rendered: "Rendered", diff: "Diff" }) : "")}${viewedBox(file)}</div>` : "");
-  const body = local ? localFilesBody()
-    : description ? (info.discussion ? `<div class="markdown code-diff-markdown">${info.body ? prBodyHtml(pr.slug, pr.number, info.body) : `<p class="code-muted">No description.</p>`}</div>${discussionHtml(pr, info)}` : `<p class="code-muted">Loading…</p>`)
-    : !files ? `<p class="code-muted">Loading diff…</p>`
-    : diff.error ? `<p class="work-warning code-diff-error">Couldn't load this diff: ${escapeHtml(diff.error)}</p>`
-    : !files.length ? `<p class="code-muted">No changes.</p>`
-    : all ? `<div class="code-diff-all" data-layout="${diffLayout}">${files.map((item, index) => `<section class="code-diff-section" data-diff-section="${index}"><header class="code-diff-file-head"><button type="button" class="code-diff-chevron" data-diff-collapse="${index}" aria-label="Collapse or expand ${escapeHtml(item.path)}">${glyph("chevron-down", "control-glyph")}</button>${fileHeadInner(item)}${subject() ? `<label class="code-diff-viewed"><input type="checkbox" data-diff-viewed="${index}"> Viewed</label>` : ""}</header><div data-diff-lazy="${index}" style="height:${Math.max(36, item.lines.length * ROW_PX)}px"></div></section>`).join("")}</div>`
-    : rendered ? (text === null || text === undefined ? `<p class="code-muted">Loading…</p>` : typeof text !== "string" ? `<p class="work-warning">${escapeHtml(text.error)}</p>${diffTable(file)}` : `<div class="markdown code-diff-markdown">${renderMarkdown(text)}</div>`)
-    : diffTable(file);
+function diffCaption(info: ReturnType<typeof prInfo>) {
+  const { wt, pr, scope } = diff;
+  if (wt) {
+    const wtInfo = ui.detail.get(`tree:${wt.path}`);
+    const title = `${icon("branch")} ${escapeHtml(wtInfo?.tree?.branch || shortPath(wt.path))}`;
+    const labels = { local: "Local files", all: wtInfo?.base ? `All changes vs ${wtInfo.base}` : "All changes", uncommitted: "Uncommitted" };
+    const detail = commitCaption(wtCommits(), scope) || labels[scope] || "";
+    return { title, sub: `${escapeHtml(shortPath(wt.path))} · ${detail}` };
+  }
+  if (pr) {
+    const title = `<a class="code-pr-link" href="${escapeHtml(info.url || `https://github.com/${pr.slug}/pull/${pr.number}`)}" target="_blank" rel="noreferrer" data-external data-tip="Open on GitHub">#${pr.number}</a> ${escapeHtml(info.title || "")}`;
+    const detail = commitCaption(info.commits || [], scope) || prScopeLabel(scope);
+    return { title, sub: `${escapeHtml(pr.slug.split("/")[1])} · ${detail}` };
+  }
+  const place = diff.params?.source === "commit" ? commitPlace(diff.context) : "";
+  return { title: escapeHtml(diff.title), sub: escapeHtml(diff.sub) + place };
+}
+
+function prScopeLabel(scope: string) {
+  if (scope === "description") return "Description";
+  if (scope === "stack") return `Whole stack vs ${escapeHtml(prStack().stack[0]?.base || "")}`;
+  return "All changes";
+}
+
+function renderDiffHeading(info: ReturnType<typeof prInfo>, files: PatchFile[] | null, markdown: boolean) {
+  const { pr, wt, refreshing } = diff;
+  const viewed = subject() && files ? files.filter(isViewed).length : null;
+  diffRegion("head", diffHeading({
+    ...diffCaption(info), progress: diffProgress(files?.length, viewed), views: diffViews(),
+    kind: wt ? "worktree" : pr ? "pr" : "commit", stacked: Boolean(pr && prStack().stack.length > 1),
+    view: diffView, layout: diffLayout, wide: diffWide, refreshing, markdown,
+  }));
+}
+
+function diffBody(file: PatchFile | null, all: boolean, rendered: boolean) {
+  const { files } = diff;
+  if (!files) return `<p class="code-muted">Loading diff…</p>`;
+  if (diff.error) return `<p class="work-warning code-diff-error">Couldn't load this diff: ${escapeHtml(diff.error)}</p>`;
+  if (!files.length) return `<p class="code-muted">No changes.</p>`;
+  if (all) return `<div class="code-diff-all" data-layout="${diffLayout}">${files.map((item, index) => `<section class="code-diff-section" data-diff-section="${index}"><header class="code-diff-file-head"><button type="button" class="code-diff-chevron" data-diff-collapse="${index}" aria-label="Collapse or expand ${escapeHtml(item.path)}">${glyph("chevron-down", "control-glyph")}</button>${fileHeadInner(item)}${subject() ? `<label class="code-diff-viewed"><input type="checkbox" data-diff-viewed="${index}"> Viewed</label>` : ""}</header><div data-diff-lazy="${index}" style="height:${Math.max(36, item.lines.length * ROW_PX)}px"></div></section>`).join("")}</div>`;
+  if (!rendered) return diffTable(file);
+  const text = diff.texts.get(file.path);
+  if (text == null) return `<p class="code-muted">Loading…</p>`;
+  if (typeof text !== "string") return `<p class="work-warning">${escapeHtml(text.error)}</p>${diffTable(file)}`;
+  return `<div class="markdown code-diff-markdown">${renderMarkdown(text)}</div>`;
+}
+
+function descriptionBody(pr: typeof diff.pr, info: ReturnType<typeof prInfo>) {
+  return info.discussion ? `<div class="markdown code-diff-markdown">${info.body ? prBodyHtml(pr.slug, pr.number, info.body) : `<p class="code-muted">No description.</p>`}</div>${discussionHtml(pr, info)}` : `<p class="code-muted">Loading…</p>`;
+}
+
+function updateDiffBody(body: string, all: boolean, rendered: boolean) {
+  const { files } = diff;
   const scroller = diffDialog.querySelector<HTMLElement>('[data-d="body"]');
   const replaced = diffRegion("body", body);
   const bodyKey = JSON.stringify([diff.params, diff.scope, all || diff.index, rendered, diff.local?.path]);
@@ -2790,6 +2867,34 @@ function renderDiff() {
   if (all && files?.length) syncSections();
   // Replacing markup can drop focus to <body>, where J/K/M would miss the overlay's key handler.
   if (diffDialog.open && !diffDialog.contains(document.activeElement)) diffDialog.focus({ preventScroll: true });
+}
+
+function diffSelection() {
+  const { pr, wt, files } = diff;
+  const description = Boolean(pr) && diff.scope === "description";
+  const local = Boolean(wt) && diff.scope === "local";
+  const all = diffView === "all" && !description && !local;
+  const file = description || local ? null : files?.[diff.index];
+  const markdown = !all && file && isMarkdown(file.path) && file.status !== "D";
+  const rendered = markdown && diff.mode === "rendered";
+  return { description, local, all, file, markdown, rendered };
+}
+
+function renderDiff() {
+  if (!diffDialog) return;
+  const { files, pr, wt } = diff;
+  const { description, local, all, file, markdown, rendered } = diffSelection();
+  if (rendered) loadFileText(file);
+  const info = pr ? prInfo(pr.slug, pr.number) : null;
+  renderDiffHeading(info, local || description ? null : files, markdown);
+  diffDialog.toggleAttribute("data-wide", diffWide);
+  diffDialog.querySelector<HTMLElement>(".code-diff-split").classList.toggle("has-pr", Boolean(subject()));
+  diffDialog.toggleAttribute("data-notes", Boolean(pr));
+  diffRegion("pr", wt ? wtColumn() : pr ? prColumn() : "");
+  renderDiffFiles();
+  diffRegion("filehead", file && !all ? `<div class="code-diff-file-head">${fileHeadInner(file, markdown ? segments("File view", "data-diff-mode", rendered ? "rendered" : "diff", { rendered: "Rendered", diff: "Diff" }) : "")}${viewedBox(file)}</div>` : "");
+  const body = local ? localFilesBody() : description ? descriptionBody(pr, info) : diffBody(file, all, rendered);
+  updateDiffBody(body, all, rendered);
 }
 
 // ---------- cleanup ----------
@@ -2842,7 +2947,7 @@ function cleanupBody() {
         <td class="code-col-reason"><span class="code-tag code-tag-${cleanupTone(tree.cleanup.reason)}">${escapeHtml(tree.cleanup.reason)}</span></td>
         <td class="code-col-ab">${aheadBehind(tree)}</td>
         <td class="code-col-when">${when(tree.activity)}</td>
-        ${folderCell(tree)}
+        ${folderCell(tree, ui.data?.worktrees)}
         <td class="code-col-actions">${removed ? "" : treeActions(tree)}</td></tr>`;
     }).join("")}</tbody>`;
   }).join("");
@@ -2900,28 +3005,30 @@ function diffTarget() {
   return commitTarget({ repo: commit.repo, sha: commit.sha, ...(pr ? { slug: pr.slug } : {}) }, commit.subject, `${repoName(commit.repo)} · ${commit.sha.slice(0, 8)} · ${commit.author} · ${ago(commit.time)} ago`, context);
 }
 
-function treeDetail(tree: Worktree) {
+function worktreeFacts(tree: Worktree) {
   const pr = prFor(tree);
-  const extra = ui.detail.get(`tree:${tree.path}`);
-  const ages = [tree.created && `created ${ago(tree.created)} ago`, tree.commitTime && `last commit ${ago(tree.commitTime)} ago`, tree.ownCommits !== undefined && `${tree.ownCommits} own ${tree.ownCommits === 1 ? "commit" : "commits"}`].filter(Boolean).join(" · ");
   const review = pr && REVIEW[backToMe(pr) ? "AGAIN" : pr.reviewDecision];
-  const { from } = treeWhere(tree);
+  const { from } = treeWhere(tree, ui.data?.worktrees);
+  return sideFacts([
+    ["Path", worktreePath(tree.path, from)],
+    ["Head", detached(tree) && tree.subject ? escapeHtml(tree.subject) : ""],
+    ["Status", worktreeStatus(tree, "inspector")],
+    ["History", worktreeHistory(tree)],
+    ["PR", pr ? worktreePrButton(pr, false) + (review ? `<span class="code-muted">${review[1]}</span>` : "") : historyChip(tree)],
+    ["Cleanup", tree.cleanup ? `<span class="code-side-cleanup code-side-${{ safe: "pass", review: "pending", keep: "quiet", pending: "quiet" }[tree.cleanup.level] || "quiet"}">${escapeHtml(tree.cleanup.reason)}</span>` : ""],
+    ...skillFacts(pr, tree),
+    ["Open", `<span class="code-side-tools">${treeActions(tree)}</span>`],
+  ]);
+}
+
+function treeDetail(tree: Worktree) {
+  const extra: WorktreeDetail | undefined = ui.detail.get(`tree:${tree.path}`);
   return `<header class="code-detail-head"><h3>${detached(tree) ? `Detached at ${escapeHtml(tree.head.slice(0, 7))}` : escapeHtml(tree.branch)}</h3><span class="code-side-tools">${iconButton("expand", "Worktree overview (Enter)", "data-code-wt-overlay")}${detached(tree) ? copyButton(tree.head, "Copy SHA") : copyButton(tree.branch, "Copy branch")}</span></header>
-    ${sideFacts([
-      ["Path", `<button type="button" class="code-path code-side-path" data-code-copy="${escapeHtml(tree.path)}" data-tip="${escapeHtml(tree.path)} · click to copy">${escapeHtml(shortPath(tree.path))}</button>${from ? `<span class="code-muted">a temp copy made from ${escapeHtml(from.branch)}</span>` : ""}`],
-      ["Head", detached(tree) && tree.subject ? escapeHtml(tree.subject) : ""],
-      ["Status", `${tree.main ? "Main checkout" : tree.ahead === undefined ? "" : `<span data-tip="Commits ahead of and behind origin/main">↑${tree.ahead ?? "?"} ↓${tree.behind ?? "?"} vs main</span>`}<span class="${tree.dirty ? "code-side-pending" : "code-muted"}">${tree.dirty === null ? "checking…" : tree.dirty ? `${tree.dirty} uncommitted` : "clean"}</span><span class="code-muted">changed ${ago(tree.activity)} ago</span>`],
-      ["History", ages && `<span class="code-muted">${ages}</span>`],
-      ["PR", pr ? `<button type="button" class="code-side-pr" data-code-goto-pr="${escapeHtml(`pr:${pr.slug}#${pr.number}`)}" data-tip="Inspect the pull request">${ciBadge(pr)}<b>#${pr.number}</b><span>${escapeHtml(pr.title || "")}</span></button>${review ? `<span class="code-muted">${review[1]}</span>` : ""}` : historyChip(tree)],
-      ["Cleanup", tree.cleanup ? `<span class="code-side-cleanup code-side-${{ safe: "pass", review: "pending", keep: "quiet", pending: "quiet" }[tree.cleanup.level] || "quiet"}">${escapeHtml(tree.cleanup.reason)}</span>` : ""],
-      [appName(), pr ? sideSkills(pr, tree.path, tree) : ""],
-      ["Copy", pr ? sideSkills(pr, tree.path, tree, true) : ""],
-      ["Open", `<span class="code-side-tools">${treeActions(tree)}</span>`],
-    ])}
+    ${worktreeFacts(tree)}
     ${runSection(tree.path)}
     <section><h4>Uncommitted files <span>${tree.files?.length || 0}${tree.dirty > 40 ? ` of ${tree.dirty}` : ""}</span></h4>${tree.files?.length ? fileTree(statusFiles(tree.files), diffFileLink) : `<p class="code-muted">${tree.dirty === null ? "Checking…" : "Working tree clean."}</p>`}</section>
-    <section><h4>${tree.main ? "Recent commits" : "Commits"} <span>${extra ? extra.commits.length : ""}</span></h4>${inspectorTrail(extra && [...extra.commits].reverse(), "None. Everything here is on main.", { base: tree.main ? "" : `origin/${extra?.base || "main"}`, head: tree.branch || "" }, (sha) => commitOpen({ wt: tree.path, sha }))}</section>
-    <section><h4>Ignored local files <span>${extra ? extra.ignoredCount : ""}</span></h4>${!extra ? `<p class="code-muted">Loading…</p>` : extra.ignored.length ? `<ul class="code-files code-files-ignored">${extra.ignored.map((file) => `<li><span class="code-file-code code-file-ign">!!</span><span>${escapeHtml(file.path)}</span><span class="code-ignored-size">${file.path.endsWith("/") ? `${file.files.toLocaleString()} ${file.files === 1 ? "file" : "files"} · ` : ""}${file.truncated ? "≥ " : ""}${bytes(file.bytes)}${file.newest ? ` · ${ago(file.newest)}` : ""}</span></li>`).join("")}</ul><p class="code-muted">Removing the worktree deletes these. Dependency and build caches are not listed.</p>` : `<p class="code-muted">Only dependency and build caches. Nothing hand-made.</p>`}</section>`;
+    <section><h4>${tree.main ? "Recent commits" : "Commits"} <span>${extra ? extra.commits.length : ""}</span></h4>${inspectorTrail(extra && [...extra.commits].reverse(), "None. Everything here is on main.", worktreeCommitEnds(tree, extra), (sha) => commitOpen({ wt: tree.path, sha }))}</section>
+    ${ignoredFiles(extra)}`;
 }
 
 // The running (or exited) local server's URL and the tail of its output.
@@ -3633,33 +3740,27 @@ function move(step: number) {
 }
 
 // Page keys run before the global shortcuts (which skip prevented events), so J/K move rows here instead of sections.
-function handleKey(event: KeyboardEvent) {
-  if (!(event.target instanceof Element)) return;
-  if (!host?.querySelector("[data-code-dashboard]") || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
-  if (toolbarKey(event)) return;
-  if (document.querySelector("dialog[open], :popover-open:not(.code-tip):not(.tab-brief)")) return;
-  const filter = event.target instanceof HTMLInputElement && event.target.matches("[data-code-filter]") ? event.target : null;
-  if (event.target.closest?.("input, textarea, select, [contenteditable]")) {
-    // Esc clears the search; on an empty list it also clears the filters, as the empty state's button says
-    if (filter && event.key === "Escape") { if (host.querySelector("[data-code-reset]")) resetFilters(); ui.filter = ""; filter.value = ""; filter.blur(); render(); event.preventDefault(); }
-    if (filter && event.key === "ArrowDown") { filter.blur(); move(1); event.preventDefault(); }
-    return;
+function filterKey(event: KeyboardEvent) {
+  const filter = event.target;
+  if (!(filter instanceof HTMLInputElement) || !filter.matches("[data-code-filter]")) return;
+  // On an empty list Esc also clears filters, as the empty state's button says.
+  if (event.key === "Escape") {
+    if (host.querySelector("[data-code-reset]")) resetFilters();
+    ui.filter = "";
+    filter.value = "";
+    filter.blur();
+    render();
+    event.preventDefault();
   }
-  const key = event.key.toLowerCase();
-  const item = selectedItem();
+  if (event.key === "ArrowDown") { filter.blur(); move(1); event.preventDefault(); }
+}
+
+function rowKeyActions(item: ReturnType<typeof selectedItem>) {
   const tree = item.tree || (item.pr && worktreeFor(item.pr)) || (item.commit?.worktree && ui.data.worktrees.find((candidate) => candidate.path === item.commit.worktree));
   const rowAnchor = () => host.querySelector<HTMLElement>(`[data-code-row="${CSS.escape(ui.sel)}"]`) || host;
-  const skill = (index) => item.pr && ui.data.skills[index] && skillNote(rowAnchor(), ui.data.skills[index].id, item.pr.url, tree?.path || item.pr.repo);
-  const copyText = (text) => navigator.clipboard.writeText(text).then(() => notify(`Copied ${text}`));
-  const actions = {
-    arrowdown: () => move(1), j: () => move(1), arrowup: () => move(-1), k: () => move(-1),
-    f: () => host.querySelector<HTMLInputElement>("[data-code-filter]")?.focus(),
-    r: () => { host.querySelector("[data-code-refresh]")?.classList.add("is-spinning"); return load(true); },
-    escape: () => { if (!host.querySelector("[data-code-reset]")) return; resetFilters(); render({ animate: true }); },
-    b: () => ui.tab === "commits" && host.querySelector<HTMLElement>("#code-branches")?.showPopover(),
-    a: () => host.querySelector<HTMLElement>("#code-authors")?.showPopover(),
-    m: () => ["prs", "commits"].includes(ui.tab) && toggleMine(),
-    g: () => host.querySelector<HTMLElement>("#code-repos")?.showPopover(),
+  const skill = (index: number) => item.pr && ui.data.skills[index] && skillNote(rowAnchor(), ui.data.skills[index].id, item.pr.url, tree?.path || item.pr.repo);
+  const copyText = (text: string) => navigator.clipboard.writeText(text).then(() => notify(`Copied ${text}`));
+  return {
     enter: () => item.commit ? openDiff() : item.pr ? openPrOverlay(item.pr.slug, item.pr.number) : item.tree && openWorktreeOverlay(item.tree.path),
     e: () => item.pr?.branch && !item.pr.isCrossRepository ? checkoutPr({ repo: item.pr.repo, branch: item.pr.branch, open: "vscode" }) : tree && post("open", { kind: "vscode", path: tree.path }),
     x: () => tree && post("open", { kind: "terminal", path: tree.path }),
@@ -3678,9 +3779,33 @@ function handleKey(event: KeyboardEvent) {
     ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [n, () => skill(n - 1)])),
     o: () => { const review = item.pr && myReview(item.pr, myLogin()); if (!review) return item.pr?.myNotes?.length ? planning.peek(item.pr.myNotes[0].path) : notify(`No review of #${item.pr?.number ?? ""} yet.`); return review.path ? planning.peek(review.path) : openPrOverlay(item.pr.slug, item.pr.number); },
   };
-  const always = ["arrowdown", "arrowup", "j", "k", "f", "r", "a", "b", "g", "m", "escape"];
+}
+
+function handleKey(event: KeyboardEvent) {
+  if (!(event.target instanceof Element)) return;
+  if (!host?.querySelector("[data-code-dashboard]") || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
+  if (toolbarKey(event)) return;
+  if (document.querySelector("dialog[open], :popover-open:not(.code-tip):not(.tab-brief)")) return;
+  if (event.target.closest?.("input, textarea, select, [contenteditable]")) return filterKey(event);
+  const key = event.key.toLowerCase();
+  const actions: Record<string, () => unknown> = {
+    arrowdown: () => move(1), j: () => move(1), arrowup: () => move(-1), k: () => move(-1),
+    f: () => host.querySelector<HTMLInputElement>("[data-code-filter]")?.focus(),
+    r: () => { host.querySelector("[data-code-refresh]")?.classList.add("is-spinning"); return load(true); },
+    escape: () => { if (!host.querySelector("[data-code-reset]")) return; resetFilters(); render({ animate: true }); },
+    b: () => ui.tab === "commits" && host.querySelector<HTMLElement>("#code-branches")?.showPopover(),
+    a: () => host.querySelector<HTMLElement>("#code-authors")?.showPopover(),
+    m: () => ["prs", "commits"].includes(ui.tab) && toggleMine(),
+    g: () => host.querySelector<HTMLElement>("#code-repos")?.showPopover(),
+  };
   if (key === "a" && !["prs", "commits"].includes(ui.tab)) return; // elsewhere A stays the global Activity shortcut
-  if (!actions[key] || (!always.includes(key) && !item.tree && !item.pr && !item.commit)) return;
+  if (!Object.hasOwn(actions, key)) {
+    const item = selectedItem();
+    if (!item.tree && !item.pr && !item.commit) return;
+    const row = rowKeyActions(item);
+    if (!Object.hasOwn(row, key)) return;
+    actions[key] = row[key];
+  }
   event.preventDefault();
   Promise.resolve(actions[key]()).catch((error) => notify(error.message, true));
 }
