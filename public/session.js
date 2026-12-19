@@ -156,14 +156,24 @@ export function openSession(key, { tab = "", agent = "", pick = "" } = {}) {
   });
 }
 
-function loadNotes(key) {
+// A reopen needs a fresh read after its own pending write has reached disk.
+const noteWrites = new Map();
+
+async function loadNotes(key) {
+  const pending = noteWrites.get(key);
+  if (pending) await pending.catch(() => {});
   return fetch(`/api/session-notes?key=${encodeURIComponent(key)}`).then((response) => response.json()).catch(() => ({}));
 }
 
 async function changeNote(change) {
   const opened = ui;
-  const response = await fetch("/api/session-notes", { method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ key: dialog.dataset.key, title: data.title, log: home(data.path), ...change }) });
+  const key = dialog.dataset.key;
+  const write = fetch("/api/session-notes", { method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ key, title: data.title, log: home(data.path), ...change }) });
+  noteWrites.set(key, write);
+  const response = await write.finally(() => {
+    if (noteWrites.get(key) === write) noteWrites.delete(key);
+  });
   const body = await response.json();
   if (!response.ok) throw new Error(body.error || "Couldn't save the note.");
   if (dialog.open && ui === opened) {
