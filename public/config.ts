@@ -144,6 +144,8 @@ const merge = (overrides: { [K in keyof typeof DEFAULT_CONFIG]?: Partial<typeof 
   streams: { ...DEFAULT_CONFIG.streams, ...overrides.streams },
   github: { ...DEFAULT_CONFIG.github, ...overrides.github },
   code: { ...DEFAULT_CONFIG.code, ...overrides.code },
+  diagrams: { ...DEFAULT_CONFIG.diagrams, ...overrides.diagrams },
+  slack: { ...DEFAULT_CONFIG.slack, ...overrides.slack },
   outbound: { ...DEFAULT_CONFIG.outbound, ...overrides.outbound },
   steps: { ...DEFAULT_CONFIG.steps, ...overrides.steps },
   issues: { ...DEFAULT_CONFIG.issues, ...overrides.issues, triage: { ...DEFAULT_CONFIG.issues.triage, ...overrides.issues?.triage }, linear: { ...DEFAULT_CONFIG.issues.linear, ...overrides.issues?.linear } },
