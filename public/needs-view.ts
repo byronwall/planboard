@@ -5,8 +5,7 @@ import { brandMark, glyph } from "./icons.js";
 import { config, STREAM_HEADER_KEYS } from "./config.ts";
 import { taskFile } from "./layout.ts";
 import { formatDateTime } from "./dates.ts";
-import { avatar } from "./list-ui.ts";
-import { personName } from "./code.ts";
+import { avatar, displayName } from "./list-ui.ts";
 import { modelCell } from "./model-cell.ts";
 import { mergeNotes, mergeStatus } from "./needs-merge.ts";
 
@@ -33,7 +32,6 @@ export const plural = (n, noun) => n === 1 ? noun : noun + "s";
 
 export const replyTip = "Replies will be available with delivery. Open the thread to reply now.";
 export type Reply = { at: number; kind: string; label: string; pending?: boolean; path?: string; closed?: boolean };
-export const sending = new Map<string, Reply>();
 const replyLabel = sent => (sent.pending ? "Queuing: " : "Sent: ") + sent.label;
 
 function replyContent(label: string, key: string, icon: string, selected: boolean, busy: boolean) {
@@ -50,7 +48,7 @@ function replyButton(s, kind, label, style, icon = "", key = "", value = label) 
   const selected = sentReply(s.sent, kind, value);
   const off = config().streams.deliver !== "note";
   const tip = kind === "refresh" ? "Refresh will be available with delivery." : replyTip;
-  const disabled = off || s.sent || sending.has(s.id);
+  const disabled = off || s.sent || s.replyPending;
   const busy = selected && s.sent.pending;
   return `<button class="nv-btn ${style}${selected ? " is-sent" : ""}" data-needs-reply="${kind}" data-reply-key="${key}"${value !== label ? ` data-reply-text="${esc(value)}"` : ""}
     ${disabled ? "disabled" : ""}${off ? ` data-tip="${tip}"` : ""}>${replyContent(label, key, icon, selected, busy)}</button>`;
@@ -119,9 +117,9 @@ function kids(s) {
   return `<span class="nv-kids" data-tip="${esc(s.children.map(c => c.name).join(", "))}">${g("git-branch")}started ${s.children.length}${live ? ` · <em>${live} running</em>` : ""}</span>`;
 }
 
-export function facts(pr) {
+export function facts(pr, me: string | undefined) {
   const [tone, status] = ciStates[pr.ci] || ["", pr.state === "merge" ? "No checks" : "No CI data"];
-  return `${avatar(pr.author)}<span class="nv-by">${esc(personName(pr.author))}</span><span class="nv-prfacts">
+  return `${avatar(pr.author)}<span class="nv-by">${esc(displayName(pr.author, me))}</span><span class="nv-prfacts">
     <span class="nv-repo">${prLink(pr, esc(pr.slug.split("/").pop()) + ` <b>#${pr.number}</b>`)}</span>
     <span class="nv-size"><i class="is-add">+${pr.additions}</i> <i class="is-del">−${pr.deletions}</i> · ${pr.changedFiles} ${plural(pr.changedFiles, "file")}</span>
     <span class="nv-cistate is-${tone}">${ciDot(pr.ci)}${status}</span></span>`;
@@ -203,10 +201,10 @@ function rowMark(s, fields) {
   return sessionMark(s);
 }
 
-function rowMeta(s, fields) {
+function rowMeta(s, fields, me: string | undefined) {
   if (s.workNote) return stateMark("hourglass", "Up next · Awaiting pickup") + artifactCount(s);
   if (fields) return draftState(fields) + keys(s, true);
-  if (s.number) return facts(s);
+  if (s.number) return facts(s, me);
   return lineage(s) + kids(s) + keys(s, true) + artifactCount(s);
 }
 
@@ -235,7 +233,7 @@ function rowSummary(s) {
   return reportSummary(s);
 }
 
-export function streamRow(s) {
+export function renderRow(s, me: string | undefined) {
   if (s.recommendation) return recommendationRow(s);
   const fields = s.outbound?.fields;
   const title = s.name || s.title;
@@ -243,7 +241,7 @@ export function streamRow(s) {
     <div class="nv-line"><span class="nv-mark is-${s.sent ? "new" : s.state}" data-tip="${esc(fields ? outboundKindLabel(fields.outbound) : s.workNote ? "Up next note" : s.title)}">${rowMark(s, fields)}</span><span class="nv-name" title="${esc(title)}">${esc(title)}</span>
     ${staleMark(s, true)}${age(s)}</div>
     <div class="nv-summary">${rowSummary(s)}</div>
-    <div class="nv-line nv-meta">${rowMeta(s, fields)}</div>
+    <div class="nv-line nv-meta">${rowMeta(s, fields, me)}</div>
   </td></tr>`;
 }
 

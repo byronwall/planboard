@@ -162,7 +162,7 @@ const PR_STATES = { MERGED: ["merged", "merge"], CLOSED: ["fail", "fail"], draft
 // Bots (Copilot, anything[bot]) are requested automatically, so they don't count as asking someone for a review.
 const humanReviewers = (pr: PullRequest) => (pr.reviewers || []).filter((login) => !/copilot|\[bot\]$/i.test(login));
 // Your GitHub login: from the Code view when it has loaded, else from the PR index a PR overlay opened elsewhere loads.
-const myLogin = () => ui.data?.me || prIndexData?.me;
+export const myLogin = () => ui.data?.me || prIndexData?.me;
 // People other than you (and the author) whose latest review approves, so a request of you reads as either the
 // approval GitHub still needs ("needed") or a request left over after someone else approved ("optional").
 const otherApprovers = (pr: Partial<PullRequest>) => (pr.reviews || []).filter((review) => review.state === "APPROVED" && review.login !== myLogin() && review.login !== pr.author && !/copilot|\[bot\]$/i.test(review.login)).map((review) => review.login);
@@ -462,7 +462,7 @@ function prsBody() {
 
 // ---------- stacks layout ----------
 // Open PRs as stacks sorted into lanes by who moves next, like a hand-drawn "what lands this week" diagram.
-export const personName = (login: string) => login === myLogin() ? "you" : displayName(login);
+export const personName = (login: string) => displayName(login, myLogin());
 // What a PR needs next, as [tone, text]; the first rule that holds wins. Only fix, merge and mine are colored.
 function nextStep(pr: PullRequest): [string, string] {
   const parent = stackParent(pr);
