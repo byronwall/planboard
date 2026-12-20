@@ -39,7 +39,7 @@ import { chatThreadItem, diagramItem, docItem, focusTarget, issueItem, sessionIt
 import { announceClosed, createOverlay, onDialogClose, pendingDialog, presentDialog, setOverlayParams, topDialog } from "./overlay.ts";
 import { installBrief } from "./brief.ts";
 import { bindComposerImages } from "./composer-images.ts";
-import { bindMenu, sharedTrigger, syncExpanded, toggleExpanded } from "./disclosure.ts";
+import { bindMenu, dismissPreview, sharedTrigger, syncExpanded, toggleExpanded } from "./disclosure.ts";
 import { openNewItem, openNotePopover } from "./note-popover.ts";
 import { diagramsPageHtml, filterDiagrams } from "./diagrams-page.ts";
 import { setupKey, setupFieldKey, renderSetupPage } from "./setup-page.ts";
@@ -916,9 +916,6 @@ elements.chunks.addEventListener("click", (event) => {
 }, true);
 document.addEventListener("pointerdown", (event) => {
   if (stripPin && !closest(event, ".strip-card, .task-strip[data-strip-task]")) unpinStripCard();
-}, true);
-document.addEventListener("keydown", (event) => {
-  if (stripPin && event.key === "Escape") { event.stopPropagation(); event.preventDefault(); unpinStripCard(); }
 }, true);
 window.addEventListener("scroll", (event) => { if (!containsTarget(stripCardEl, event.target)) unpinStripCard(); }, { capture: true, passive: true });
 
@@ -3436,7 +3433,6 @@ railCard.addEventListener("keydown", (event) => {
 });
 addEventListener("scroll", (event) => { if (!containsTarget(railCard, event.target)) closeRailCard(); }, { capture: true, passive: true });
 addEventListener("scroll", hideLinkTip, { capture: true, passive: true });
-window.addEventListener("keydown", (event) => { if (event.key === "Escape") hideLinkTip(); });
 elements.documents.addEventListener("click", (event) => {
   const button = closest(event, "[data-path]");
   if (button?.dataset.path) selectDocument(button.dataset.path);
@@ -4410,10 +4406,32 @@ document.addEventListener("click", (event) => {
   if (closest(event, ".table-viewer a[href]:not([data-image-link])")) elements.tableViewer.close();
 });
 
+// A menu or a modal takes priority over previews pinned to the page.
+document.addEventListener("beforetoggle", event => {
+  if (!(event instanceof ToggleEvent) || event.newState !== "open") return;
+  const target = event.target;
+  if (!(target instanceof HTMLDialogElement) && !(target instanceof HTMLElement && target.popover === "auto")) return;
+  unpinStripCard();
+  hideLinkTip();
+  dismissPreview();
+}, true);
+
+function escapePreview(event: KeyboardEvent) {
+  if (event.isComposing || event.defaultPrevented) return;
+  hideLinkTip();
+  if (!dismissPreview()) {
+    if (!stripPin || topDialog() || document.querySelector(":popover-open")) return;
+    unpinStripCard();
+  }
+  event.preventDefault();
+  event.stopPropagation();
+}
+
 // C over an overview drafts about what it shows. Overviews keep their keys to themselves (they stop propagation), so C
 // is caught on the way down and acted on once the overview has had it: one that takes C itself (the PR diff's line
 // note, the step graph, the image viewer's copy) has prevented its default by then.
 window.addEventListener("keydown", (event) => {
+  if (event.key === "Escape") return escapePreview(event);
   if (event.key.toLowerCase() !== "c" || event.repeat || event.isComposing || hasShortcutModifier(event) || event.shiftKey || state.openComposer) return;
   const dialog = topDialog();
   if (!dialog || !overlayFor(dialog) || closest(event, editableField) || closest(event, ":popover-open")) return;

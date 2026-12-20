@@ -1,3 +1,4 @@
+import { pendingPreview, previewPanel } from "./disclosure.ts";
 import { hasShortcutModifier } from "./shell-dom.ts";
 import type { createCodeDashboard } from "../code-dashboard.ts";
 import type { Note } from "../pr-notes.ts";
@@ -3584,7 +3585,7 @@ let cardTimer = 0;
 
 function commitCard() {
   if (card) return card;
-  const box = Object.assign(document.body.appendChild(document.createElement("div")), { className: "hover-card code-hovercard", popover: "manual" });
+  const box = previewPanel("hover-card code-hovercard", hideCard);
   card = box;
   box.addEventListener("pointerenter", () => window.clearTimeout(cardTimer));
   box.addEventListener("pointerleave", () => hideCardSoon());
@@ -3694,7 +3695,8 @@ export function installCommitCards({ showNotice }: { showNotice?: Notice } = {})
     if (!link || !match) return;
     window.clearTimeout(cardTimer);
     if (cardFor === link) return;
-    cardTimer = window.setTimeout(() => showCard(link, match[1], match[2]), 200);
+    const current = pendingPreview();
+    cardTimer = window.setTimeout(() => { if (current() && link.isConnected) showCard(link, match[1], match[2]); }, 200);
   });
   document.addEventListener("pointerout", (event) => {
     const link = event.target instanceof Element ? event.target.closest<HTMLAnchorElement>("a[href]") : null;
@@ -3707,7 +3709,6 @@ export function installCommitCards({ showNotice }: { showNotice?: Notice } = {})
     if (link && match && cardFor !== link) showCard(link, match[1], match[2]);
   });
   document.addEventListener("focusout", (event) => { if (cardFor && event.target instanceof Element && cardFor === event.target.closest("a[href]")) hideCard(); });
-  document.addEventListener("keydown", (event) => { if (event.key === "Escape" && cardFor) hideCard(); });
   document.addEventListener("scroll", () => { if (cardFor) hideCard(); }, { capture: true, passive: true });
 }
 

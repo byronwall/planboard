@@ -1,3 +1,4 @@
+import { pendingPreview, previewPanel } from "./disclosure.ts";
 import { cleanChatTitle, plural } from "./labels.ts";
 import { hasLinkModifier } from "./shell-dom.ts";
 import { LANES, activityModel, isDone, taskLinks, topLevelMarkdown, workBursts } from "./activity-model.ts";
@@ -847,7 +848,7 @@ const askKey = (thread: Thread) => thread.session || sessionKey(thread.url) || "
 
 function askBox() {
   if (askCard) return askCard;
-  askCard = Object.assign(document.body.appendChild(document.createElement("div")), { className: "hover-card activity-ask-card activity-peek-card", popover: "manual" });
+  askCard = previewPanel("hover-card activity-ask-card activity-peek-card", hideAsk);
   return askCard;
 }
 // Your words as you typed them: harness wrappers (system reminders, pasted-content tags) and image placeholders go;
@@ -910,10 +911,14 @@ document.addEventListener("pointermove", (event) => {
   const open = askCard?.matches(":popover-open");
   window.clearTimeout(askTimer);
   askPending = id;
-  askTimer = window.setTimeout(() => { askTimer = 0; askPending = ""; showAsk(id); }, open ? 0 : 450); // a passing pointer opens nothing
+  const current = pendingPreview();
+  askTimer = window.setTimeout(() => {
+    askTimer = 0;
+    askPending = "";
+    if (current()) showAsk(id);
+  }, open ? 0 : 450);
 }, { passive: true });
 document.addEventListener("pointerdown", () => { if (askRow || askTimer) hideAsk(); }, true);
-document.addEventListener("keydown", (event) => { if (event.key === "Escape" && askRow) hideAsk(); }, true);
 document.addEventListener("scroll", () => { if (askRow) hideAsk(); }, true);
 
 function toggleDone() {

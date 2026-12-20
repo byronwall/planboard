@@ -1,3 +1,4 @@
+import { pendingPreview, previewPanel } from "./disclosure.ts";
 import type { DocumentSummary } from "../server.ts";
 import type { PullRequest } from "./code-prs.ts";
 import { escapeRegExp } from "./config.ts";
@@ -114,7 +115,7 @@ let mentionFor: HTMLElement | null = null;
 let mentionTimer = 0;
 function mentionBox() {
   if (mentionCard) return mentionCard;
-  mentionCard = Object.assign(document.body.appendChild(document.createElement("div")), { className: "hover-card mention-card", popover: "manual" });
+  mentionCard = previewPanel("hover-card mention-card", hideMentions);
   mentionCard.addEventListener("pointerenter", () => window.clearTimeout(mentionTimer));
   mentionCard.addEventListener("pointerleave", () => hideMentionsSoon());
   mentionCard.addEventListener("click", (event) => {
@@ -174,7 +175,8 @@ export function installMentionCards() {
     if (!row) return;
     window.clearTimeout(mentionTimer);
     if (mentionFor === row) return;
-    mentionTimer = window.setTimeout(() => showMentions(row), 450);
+    const current = pendingPreview();
+    mentionTimer = window.setTimeout(() => { if (current() && row.isConnected) showMentions(row); }, 450);
   });
   document.addEventListener("pointerout", (event) => {
     const row = event.target instanceof Element && event.target.closest<HTMLElement>("[data-mentions]");
@@ -191,7 +193,6 @@ export function installMentionCards() {
     for (const row of more.closest("ul")?.querySelectorAll<HTMLElement>("li[hidden]") ?? []) row.hidden = false;
     more.closest("li")?.remove();
   });
-  document.addEventListener("keydown", (event) => { if (event.key === "Escape" && mentionCard?.matches(":popover-open")) { event.stopPropagation(); event.preventDefault(); hideMentions(); } }, true);
   // The page scrolling away from the row closes the card; scrolling the card's own list doesn't.
   addEventListener("scroll", (event) => { if (mentionFor && !(event.target instanceof Node && mentionCard?.contains(event.target))) hideMentions(); }, true);
 }
