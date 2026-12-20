@@ -58,7 +58,10 @@ test("a scalar edit changes only its key in config/viewer.json, and Reset remove
   assert.deepEqual(pending.settings.filter(row => row.set), []);
   const owner = pending.settings.find(row => row.key === "github.owner");
   assert.ok(owner);
-  assert.doesNotMatch(settingPrompt(root, owner), /not in the file/);
+  assert.equal(owner.value, DEFAULT_CONFIG.github.owner);
+  const prompt = settingPrompt(root, owner);
+  assert.ok(prompt.includes(JSON.stringify(owner.value) + " (default in the last accepted settings)"));
+  assert.doesNotMatch(prompt, /not in the file/);
   const accepted = { raw, cfg: setConfig(raw) };
   const applied = await setupData(root, accepted, deps({}));
   assert.equal(applied.start.nameSet, true);
@@ -73,6 +76,10 @@ test("a scalar edit changes only its key in config/viewer.json, and Reset remove
     await assert.rejects(writeSetting(root, "title", "Edited"));
     assert.equal(await readFile(file, "utf8"), source);
   }
+  await writeFile(file, "{}");
+  const repaired = await setupData(root, accepted, deps({}));
+  assert.equal(repaired.settingsError, false);
+  assert.deepEqual(repaired.settings, applied.settings);
   setConfig({});
   await rm(root, { recursive: true });
 });
