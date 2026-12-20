@@ -1,10 +1,13 @@
-import { execFile } from "node:child_process";
-import { open, readFile, readdir, stat } from "node:fs/promises";
+import { execFile, type ExecFileException } from "node:child_process";
+import { open, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
-import { emptyReport, firstPull, questionParts, readReportLine, reports } from "./streams.ts";
-
+import { emptyReport, firstPull, questionParts, readReportLine, reports, running } from "./streams.ts";
+import {
+  children, claudeDesktop, claudeMessage, claudeSettings, claudeTitle, codexQuery, codexResponse, codexSettings, fields, fileInfo, parseRecord, string, threadSpawn,
+  type ClaudeBlock, type ClaudeDesktop, type ClaudeMessage, type ConversationMessage, type Fields,
+} from "./agent-logs.ts";
 import { conversationLine } from "./agent-session.ts";
 
 const run = promisify(execFile);
@@ -21,7 +24,7 @@ type Usage = { tokens: number; input: number; cached: number; output: number };
 // label is short enough for one line; detail, when present, is the full command for a tooltip.
 type Task = { kind: "command" | "agent"; label: string; detail?: string };
 type AgentDetails = { model?: string; usage?: Usage; cliId?: string; live?: boolean; tasks?: Task[]; effort?: string; role?: string; nickname?: string; parent?: string; kind?: "subagent" | "automation" | "agent";
-  tokens?: number | null; branch?: string; startedAt?: number;
+  tokens?: number | null; branch?: string | null; startedAt?: number;
   // session: the key /api/chat-session reads this thread's log by ("codex:<id>" or "claude:<cli session id>").
   session?: string };
 export type Thread = AgentDetails & {
@@ -36,14 +39,12 @@ export type Thread = AgentDetails & {
   url: string | null;
 };
 export type Inventory = { active: Thread[]; completed: Thread[]; issues: string[] };
-type JSONObject = Record<string, any>;
 
-type CodexIndexRow = AgentDetails & {
+type CodexIndexRow = Pick<AgentDetails, "tokens" | "model" | "effort" | "role" | "nickname" | "branch" | "startedAt"> & {
   id: string;
   path: string;
   cwd: string;
   title: string;
-  updatedAt: number;
   source: string;
   originator: string;
   origin?: string;
@@ -51,32 +52,25 @@ type CodexIndexRow = AgentDetails & {
 
 type Turn = { state: Thread["state"]; updatedAt: number; decision?: { closing: string; parts: Record<string, string> } };
 
-const object = (line: string): JSONObject => JSON.parse(line);
-const string = (value: unknown) => typeof value === "string" ? value : "";
+function claudeProcess(row: Fields) {
+  return {
+    sessionId: string(row.sessionId), hostSessionId: string(row.hostSessionId), pid: row.pid, pidDomain: row.pidDomain,
+    name: string(row.name), cwd: string(row.cwd), status: string(row.status), updatedAt: row.updatedAt, startedAt: row.startedAt,
+  };
+}
+type ClaudeProcess = ReturnType<typeof claudeProcess>;
+
 const displayTitle = (value: string, fallback: string) => {
   const title = value.trim().split(/\r?\n/, 1)[0];
   return title.length > 160 ? `${title.slice(0, 159).trimEnd()}…` : title || fallback;
 };
 
 async function readObject(file: string) {
-  try { return object(await readFile(file, "utf8")); }
-  catch (error: any) {
-    if (error.code === "ENOENT" || error instanceof SyntaxError) return null;
+  try { return parseRecord(await readFile(file, "utf8")); }
+  catch (error: unknown) {
+    if (fields(error).code === "ENOENT" || error instanceof SyntaxError) return null;
     throw error;
   }
-}
-
-async function entries(path: string) {
-  try { return await readdir(path, { withFileTypes: true }); }
-  catch (error: any) {
-    if (error.code === "ENOENT") return [];
-    throw error;
-  }
-}
-
-async function children(path: string, directories: boolean, name: RegExp) {
-  return (await entries(path)).filter(entry => (directories ? entry.isDirectory() : entry.isFile()) && name.test(entry.name))
-    .map(entry => join(path, entry.name));
 }
 
 export function openAgentFiles(output: string) {
@@ -153,7 +147,8 @@ async function readOpenFiles() {
   try {
     const { stdout } = await run("/usr/sbin/lsof", ["-a", "-u", String(process.getuid?.()), "-c", "/^(codex|claude)/i", "-Fpcfan"], { timeout: 3000, maxBuffer: 8 * 1024 * 1024 });
     return openAgentFiles(stdout);
-  } catch (error: any) {
+  } catch (cause: unknown) {
+    const error = cause as ExecFileException;
     if (error.code === 1 && !error.stderr) return openAgentFiles(error.stdout || "");
     throw error;
   }
@@ -162,6 +157,25 @@ async function readOpenFiles() {
 const turnStates: Record<string, Turn["state"]> = {
   task_started: "active", task_complete: "completed", turn_aborted: "interrupted",
 };
+
+function turnEdge(line: Buffer, forStreams: boolean, atEnd: boolean): Turn | undefined {
+  const prefix = line.subarray(0, 256);
+  if (!prefix.includes('"type":"event_msg"')) return;
+  const header = prefix.toString();
+  const edge = /"type":"event_msg","payload":\{"type":"(task_started|task_complete|turn_aborted)"/.exec(header)?.[1];
+  if (!edge) return;
+  const updatedAt = Date.parse(/"timestamp":"([^"]+)"/.exec(header)?.[1] || "");
+  if (!Number.isFinite(updatedAt)) return;
+  const turn: Turn = { state: turnStates[edge], updatedAt };
+  if (forStreams && edge === "task_complete" && (line.at(-1) === 10 || atEnd)) {
+    try {
+      const closing = string(fields(parseRecord(line.toString()).payload).last_agent_message);
+      const parts = questionParts(closing);
+      if (parts) turn.decision = { closing, parts };
+    } catch { /* A partial write will be read again when the log grows. */ }
+  }
+  return turn;
+}
 
 async function lastCodexTurn(path: string, size: number, forStreams: boolean): Promise<Turn | null> {
   const file = await open(path, "r");
@@ -179,23 +193,8 @@ async function lastCodexTurn(path: string, size: number, forStreams: boolean): P
         const newline = lineEnd > 1 ? block.lastIndexOf(10, lineEnd - 2) : -1;
         if (newline === -1 && start > 0) break;
         const line = block.subarray(newline + 1, lineEnd);
-        const prefix = line.subarray(0, 256);
-        if (prefix.includes('"type":"event_msg"')) {
-          const header = prefix.toString();
-          const edge = /"type":"event_msg","payload":\{"type":"(task_started|task_complete|turn_aborted)"/.exec(header)?.[1];
-          const updatedAt = Date.parse(/"timestamp":"([^"]+)"/.exec(header)?.[1] || "");
-          if (edge && Number.isFinite(updatedAt)) {
-            const turn: Turn = { state: turnStates[edge], updatedAt };
-            if (forStreams && edge === "task_complete" && (line.at(-1) === 10 || start + lineEnd === size)) {
-              try {
-                const closing = string(object(line.toString()).payload?.last_agent_message);
-                const parts = questionParts(closing);
-                if (parts) turn.decision = { closing, parts };
-              } catch { /* A partial write will be read again when the log grows. */ }
-            }
-            return turn;
-          }
-        }
+        const turn = turnEdge(line, forStreams, start + lineEnd === size);
+        if (turn) return turn;
         lineEnd = newline + 1;
       }
       // If a record spans a chunk, retain its beginning next time. Only event records of interest need decoding.
@@ -206,11 +205,6 @@ async function lastCodexTurn(path: string, size: number, forStreams: boolean): P
   } finally { await file.close(); }
 }
 
-async function fileInfo(path: string) {
-  try { return await stat(path); }
-  catch (error: any) { if (error.code === "ENOENT") return null; throw error; }
-}
-
 async function firstRecord(path: string) {
   const file = await open(path, "r");
   try {
@@ -219,100 +213,119 @@ async function firstRecord(path: string) {
   } finally { await file.close(); }
 }
 
-// Runs SQL against the newest Codex state database, or returns null when Codex has none.
-export async function codexQuery(home: string) {
-  const databases = await children(home, false, /^state_\d+\.sqlite$/);
-  const database = databases.sort((a, b) => Number(basename(b).match(/\d+/)?.[0]) - Number(basename(a).match(/\d+/)?.[0]))[0];
-  if (!database) return null;
-  const open = (file: string, sql: string) => run("/usr/bin/sqlite3", ["-readonly", "-json", "-cmd", ".timeout 1000", file, sql], { timeout: 3000, maxBuffer: 8 * 1024 * 1024 });
-  // A read-only open fails (SQLITE_CANTOPEN) when the database is in WAL mode and has no -shm file to share, as after Codex
-  // quits. With no -wal file there are no pending writes, so reading the file as immutable is safe then.
-  return (sql: string) => open(database, sql).catch(async (error) => {
-    if (error.code !== 14 || await fileInfo(`${database}-wal`)) throw error;
-    return open(`file:${encodeURI(database)}?immutable=1`, sql);
-  });
-}
-
-async function codexIndex(home: string) {
+async function codexIndex(home: string): Promise<CodexIndexRow[]> {
   const query = await codexQuery(home);
-  if (!query) return [] as CodexIndexRow[];
+  if (!query) return [];
   // Columns arrive independently across Codex releases. Select only fields this index supports.
   const schema = await query("PRAGMA table_info(threads)");
-  const columns = new Set(JSON.parse(schema.stdout || "[]").map((column: JSONObject) => column.name));
+  const columns = new Set(schema.map(column => column.name));
   const field = (name: string) => columns.has(name) ? name : "NULL";
   const result = await query(`
     SELECT id, rollout_path AS path, cwd, substr(coalesce(nullif(${field("name")}, ''), title), 1, 400) AS title,
-      updated_at * 1000 AS updatedAt, source, ${field("originator")} AS originator, ${field("tokens_used")} AS tokens,
+      source, ${field("originator")} AS originator, ${field("tokens_used")} AS tokens,
       ${field("model")} AS model, ${field("agent_role")} AS role, ${field("git_branch")} AS branch,
       ${field("reasoning_effort")} AS effort, ${field("agent_nickname")} AS nickname, ${field("thread_source")} AS origin,
       ${columns.has("created_at") ? "created_at * 1000" : "NULL"} AS startedAt
     FROM threads WHERE archived = 0 AND source NOT LIKE '%"guardian"%'
     ORDER BY updated_at DESC`);
-  return JSON.parse(result.stdout || "[]") as CodexIndexRow[];
-}
-
-// A subagent's source is JSON naming its parent thread and the path its orchestrator gave it.
-function spawn(source: string) {
-  if (!source.includes('"thread_spawn"')) return null;
-  try { return JSON.parse(source).subagent?.thread_spawn as JSONObject; } catch { return null; }
+  return result.map(row => ({
+    id: string(row.id), path: string(row.path), cwd: string(row.cwd), title: string(row.title),
+    source: string(row.source), originator: string(row.originator), origin: string(row.origin),
+    role: string(row.role), nickname: string(row.nickname), model: string(row.model), effort: string(row.effort),
+    branch: row.branch === null ? null : string(row.branch), tokens: typeof row.tokens === "number" ? row.tokens : null,
+    startedAt: Number(row.startedAt) || undefined,
+  }));
 }
 
 type LiveFiles = ReturnType<typeof openAgentFiles>;
-async function codexThreads(home: string, files: LiveFiles | null, turns: Map<string, { key: string; turn: Turn | null }>, taskCache: CodexTaskCache, forStreams = false) {
+type TurnCache = Map<string, { key: string; turn: Turn | null }>;
+
+async function rolloutRow(id: string, path: string): Promise<CodexIndexRow | null> {
+  const meta = await firstRecord(path).then(lines => fields(parseRecord(lines[0]).payload)).catch(() => null);
+  if (meta?.id !== id) return null;
+  return { id, path, cwd: string(meta.cwd), title: "", branch: string(fields(meta.git).branch), source: JSON.stringify(meta.source) || "", originator: string(meta.originator) };
+}
+
+function codexOrigin(row: CodexIndexRow) {
+  const cli = ["exec", "cli"].includes(row.source) || ["codex_exec", "codex-tui"].includes(row.originator);
+  const source = cli ? "CLI" : row.originator === "Codex Desktop" ? "Desktop" : "Local";
+  const spawned = threadSpawn(row.source);
+  const role = row.role || spawned?.role || spawned?.taskName || "";
+  const kind: Thread["kind"] = spawned || row.source.includes('"subagent"') ? "subagent"
+    : row.origin === "automation" ? "automation" : row.origin === "agent_created_thread" ? "agent" : undefined;
+  return { source, role, nickname: row.nickname || spawned?.nickname || undefined,
+    parent: spawned?.parent || undefined, kind };
+}
+
+function codexThread(row: CodexIndexRow, turn: Turn, live: string | undefined, mtimeMs: number, tasks: Task[]): Thread {
+  const state = tasks.length ? "background" : turn.state === "active" && !live ? "interrupted" : turn.state;
+  const updatedAt = state === "active" ? mtimeMs : turn.updatedAt;
+  const { id, cwd } = row;
+  const { source, role, nickname, parent, kind } = codexOrigin(row);
+  return { id, session: `codex:${id}`, provider: "Codex", source, model: row.model || undefined, effort: row.effort || undefined,
+    role, nickname, parent, kind, tokens: row.tokens, branch: row.branch, startedAt: row.startedAt,
+    title: displayTitle(row.title || role.replaceAll("_", " "), basename(cwd) || "Codex thread"), cwd,
+    updatedAt, state, url: `codex://threads/${id}`, ...(tasks.length ? { tasks } : {}) };
+}
+
+// A pending decision takes priority over background work, even after the writer closes.
+function includeStream(thread: Thread, turn: Turn, live: string | undefined) {
+  if (turn.decision && thread.kind !== "subagent") {
+    const { parts, closing } = turn.decision;
+    const suggested = "Follow recommendation";
+    reports.set(thread, { ...emptyReport(), closing, recap: parts.context,
+      ask: parts.choice, actions: [suggested], suggested, askedAt: turn.updatedAt, stoppedAt: turn.updatedAt });
+    return true;
+  }
+  if (!live || thread.state === "completed") return false;
+  logPaths.set(thread, live);
+  return true;
+}
+
+async function codexThreads(home: string, files: LiveFiles | null, turns: TurnCache, taskCache: CodexTaskCache, forStreams = false) {
   const rollouts = files?.rollouts;
   const index: { rows: CodexIndexRow[]; issue: string } = await codexIndex(home).then(rows => ({ rows, issue: "" }), () => ({ rows: [], issue: "Codex history is unavailable." }));
   const rows = new Map(index.rows.filter(row => idPattern.test(row.id)).map(row => [row.id, row]));
   const active: Thread[] = [];
   const completed: Thread[] = [];
-  async function load(id: string) {
-    const live = rollouts?.get(id);
-    let row = rows.get(id);
-    const path = live || row?.path;
-    if (!path) return null;
-    const info = await fileInfo(path);
-    if (!info?.isFile()) return null;
-    if (!row) {
-      const meta = await firstRecord(path).then(lines => object(lines[0]).payload).catch(() => null);
-      if (meta?.id !== id) return null;
-      row = { id, path, cwd: string(meta.cwd), title: "", branch: string(meta.git?.branch), source: JSON.stringify(meta.source) || "", originator: string(meta.originator), updatedAt: info.mtimeMs };
-    }
-    if (row.source.includes('"guardian"')) return null;
-    const key = `${info.size}:${info.mtimeMs}`;
+
+  async function latest(path: string, { size, mtimeMs }: { size: number; mtimeMs: number }) {
+    const key = `${size}:${mtimeMs}`;
     const cached = turns.get(path);
-    const turn = cached?.key === key ? cached.turn : await lastCodexTurn(path, info.size, forStreams).catch(error => {
+    if (cached?.key === key) return cached.turn;
+    const turn = await lastCodexTurn(path, size, forStreams).catch((error: NodeJS.ErrnoException) => {
       if (error.code === "ENOENT") return null;
       throw error;
     });
     turns.set(path, { key, turn });
+    return turn;
+  }
+
+  async function liveTasks(id: string, path: string, size: number, files: LiveFiles, turn: Turn) {
+    // Only a completed turn without a decision can become a background task.
+    if (turn.state !== "completed" || turn.decision) return [];
+    const pid = files.writers.get(id) || 0;
+    return codexTasks(path, size, taskCache, files.started.get(pid) || 0, files.descendants?.get(pid) ?? null).catch(() => []);
+  }
+
+  async function load(id: string) {
+    const live = rollouts?.get(id);
+    const indexed = rows.get(id);
+    const path = live || indexed?.path;
+    if (!path) return null;
+    const info = await fileInfo(path);
+    if (!info?.isFile()) return null;
+    const row = indexed || await rolloutRow(id, path);
+    if (!row || row.source.includes('"guardian"')) return null;
+    const turn = await latest(path, info);
+    // A failed writer scan cannot distinguish a running turn from an interruption.
     if (!turn || (turn.state === "active" && !rollouts)) return null;
     if (forStreams && !live && !turn.decision) return null;
-    let state: Thread["state"] = turn.state === "active" && !live ? "interrupted" : turn.state;
-    const tasks = live && state === "completed" && !turn.decision
-      ? await codexTasks(path, info.size, taskCache, files?.started.get(files.writers.get(id) || 0) || 0,
-        files?.descendants?.get(files.writers.get(id) || 0) ?? null).catch(() => [])
-      : [];
-    if (tasks.length) state = "background";
-    const source = row.source === "exec" || ["codex_exec", "codex-tui"].includes(row.originator) || row.source === "cli" ? "CLI"
-      : row.originator === "Codex Desktop" ? "Desktop" : "Local";
-    const spawned = spawn(row.source);
-    const role = row.role || string(spawned?.agent_role) || string(spawned?.agent_path).split("/").filter(Boolean).at(-1) || "";
-    const kind = spawned || row.source.includes('"subagent"') ? "subagent" : row.origin === "automation" ? "automation" : row.origin === "agent_created_thread" ? "agent" : undefined;
-    const thread: Thread = { id, session: `codex:${id}`, provider: "Codex", source, model: row.model || undefined, effort: row.effort || undefined, role, nickname: row.nickname || string(spawned?.agent_nickname) || undefined,
-      parent: string(spawned?.parent_thread_id) || undefined, kind, tokens: row.tokens, branch: row.branch, startedAt: Number(row.startedAt) || undefined,
-      title: displayTitle(row.title || role.replaceAll("_", " "), basename(row.cwd) || "Codex thread"), cwd: row.cwd,
-      updatedAt: state === "active" ? info.mtimeMs : turn.updatedAt, state, url: `codex://threads/${id}`, ...(tasks.length ? { tasks } : {}) };
-    if (forStreams) {
-      // A tool can outlive the completed turn. Keep its task in Chat Threads, but
-      // give the user's pending decision priority over background work in Needs you.
-      if (turn.decision && !spawned && kind !== "subagent") {
-        const { parts, closing } = turn.decision;
-        const suggested = "Follow recommendation";
-        reports.set(thread, { ...emptyReport(), closing, recap: parts.context,
-          ask: parts.choice, actions: [suggested], suggested, askedAt: turn.updatedAt, stoppedAt: turn.updatedAt });
-      } else if (!live || state === "completed") return null;
-      else logPaths.set(thread, path);
-    }
-    (state === "active" || state === "background" ? active : completed).push(thread);
+
+    const tasks = live && files ? await liveTasks(id, live, info.size, files, turn) : [];
+    const thread = codexThread(row, turn, live, info.mtimeMs, tasks);
+    if (forStreams && !includeStream(thread, turn, live)) return null;
+    (running(thread) ? active : completed).push(thread);
     return thread;
   }
   // Live threads first, then the latest finished top-level threads, then the subagents of everything listed.
@@ -329,23 +342,33 @@ async function codexThreads(home: string, files: LiveFiles | null, turns: Map<st
     return { threads: [...active, ...completed], issue: index.issue };
   }
   let roots = 0;
+  const parents = new Map<string, string>();
   for (const [id, row] of rows) {
-    if (roots >= historyLimit) break;
-    if (listed.has(id) || spawn(row.source) || row.source.includes('"subagent"')) continue;
+    if (listed.has(id)) continue;
+    const spawned = threadSpawn(row.source);
+    if (spawned?.parent) parents.set(id, spawned.parent);
+    if (roots >= historyLimit || spawned || row.source.includes('"subagent"')) continue;
     const thread = await load(id);
     if (!thread) continue;
     listed.add(id);
     if (thread.state !== "active") roots++;
   }
-  for (let depth = 0, added = true; added && depth < 4; depth++) {
-    added = false;
-    for (const [id, row] of rows) {
-      const parent = spawn(row.source)?.parent_thread_id;
-      if (listed.has(id) || !parent || !listed.has(parent)) continue;
-      if (await load(id)) { listed.add(id); added = true; }
+  await includeDescendants(parents, listed, load);
+  return { threads: [...active, ...completed], issue: index.issue };
+}
+
+// A child can precede its parent in the index. A pass that added no threads
+// cannot reveal another generation.
+async function includeDescendants(parents: Map<string, string>, listed: Set<string>, load: (id: string) => Promise<Thread | null>) {
+  for (let depth = 0, size = -1; depth < 4 && size !== listed.size; depth++) {
+    size = listed.size;
+    for (const [id, parent] of parents) {
+      if (listed.has(parent) && await load(id)) {
+        listed.add(id);
+        parents.delete(id);
+      }
     }
   }
-  return { threads: [...active, ...completed], issue: index.issue };
 }
 
 async function claudeDesktopThreads(root: string) {
@@ -353,10 +376,12 @@ async function claudeDesktopThreads(root: string) {
   const groups = (await Promise.all(accounts.map(path => children(path, true, /./)))).flat();
   const paths = (await Promise.all(groups.map(path => children(path, false, /^local_[\w-]+\.json$/)))).flat();
   // Bound file concurrency when a Desktop history has thousands of entries.
-  const sessions = new Map<string, JSONObject>();
+  const sessions = new Map<string, ClaudeDesktop>();
   for (let i = 0; i < paths.length; i += 32) {
-    for (const session of await Promise.all(paths.slice(i, i + 32).map(readObject))) {
-      if (session && claudeDesktopId.test(string(session.sessionId))) sessions.set(session.sessionId, session);
+    for (const data of await Promise.all(paths.slice(i, i + 32).map(readObject))) {
+      if (!data) continue;
+      const session = claudeDesktop(data);
+      if (claudeDesktopId.test(session.sessionId)) sessions.set(session.sessionId, session);
     }
   }
   return sessions;
@@ -383,12 +408,12 @@ async function claudeCliHistory(config: string, known: Set<string>) {
     let title = "";
     for (const line of lines) {
       try {
-        const event = object(line);
-        if (event.type === "custom-title" || event.type === "ai-title") title ||= string(event.customTitle || event.aiTitle);
+        const event = parseRecord(line);
+        title ||= claudeTitle(event);
         if (event.type !== "user" || event.isSidechain || event.isMeta) continue;
         cwd ||= string(event.cwd);
-        const content = event.message?.content;
-        const prompt = typeof content === "string" ? content : Array.isArray(content) ? string(content.find(item => item?.type === "text")?.text) : "";
+        const { content, blocks } = claudeMessage(event);
+        const prompt = typeof content === "string" ? content : string(blocks.find(item => item.type === "text")?.text);
         if (!title && prompt && !prompt.startsWith("<")) title = prompt;
       } catch { /* The last line of the bounded read can be incomplete. */ }
     }
@@ -399,9 +424,28 @@ async function claudeCliHistory(config: string, known: Set<string>) {
   return history;
 }
 
-function claudeState(row: JSONObject): Thread["state"] {
+function claudeState(row: ClaudeProcess): Thread["state"] {
   if (row.status === "idle") return "completed";
-  return /^waiting/.test(string(row.status)) ? "waiting" : "active";
+  return /^waiting/.test(row.status) ? "waiting" : "active";
+}
+
+function desktopThread(session: ClaudeDesktop, cliId: string, state: Thread["state"], row?: ClaudeProcess): Thread {
+  const cwd = string(session.cwd || row?.cwd);
+  const parent = session.parent;
+  return { id: session.sessionId, cliId, live: !!row, provider: "Claude", source: "Desktop", cwd, state, model: session.model, effort: session.effort || undefined,
+    parent: parent || undefined, kind: parent ? "agent" : undefined, startedAt: Number(session.createdAt) || undefined,
+    title: displayTitle(string(session.title || row?.name), basename(cwd) || "Claude Code session"),
+    updatedAt: Number(row?.updatedAt || session.lastActivityAt || session.createdAt) || 0,
+    url: `claude://claude.ai/epitaxy/${session.sessionId}` };
+}
+
+function liveThread(row: ClaudeProcess): Thread {
+  const state = claudeState(row);
+  const desktopId = claudeDesktopId.test(row.hostSessionId) ? row.hostSessionId : "";
+  const cwd = row.cwd;
+  return { id: desktopId || row.sessionId, cliId: row.sessionId, live: true, provider: "Claude", source: desktopId ? "Desktop" : "CLI", cwd, state,
+    title: displayTitle(row.name, basename(cwd) || "Claude Code session"), updatedAt: Number(row.updatedAt || row.startedAt) || 0, startedAt: Number(row.startedAt) || undefined,
+    url: desktopId ? `claude://claude.ai/epitaxy/${desktopId}` : null };
 }
 
 async function claudeThreads(config: string, desktopRoot: string, pids: Set<number>, streams = false) {
@@ -409,35 +453,26 @@ async function claudeThreads(config: string, desktopRoot: string, pids: Set<numb
     claudeDesktopThreads(desktopRoot),
     children(join(config, "sessions"), false, /^\d+\.json$/).then(paths => Promise.all(paths.map(readObject))),
   ]);
-  const live = new Map<string, JSONObject>();
-  for (const row of records) {
-    if (row && idPattern.test(string(row.sessionId)) && pids.has(row.pid) && (!row.pidDomain || row.pidDomain === process.platform)) live.set(row.sessionId, row);
+  const live = new Map<string, ClaudeProcess>();
+  for (const data of records) {
+    if (!data) continue;
+    const row = claudeProcess(data);
+    if (idPattern.test(row.sessionId) && typeof row.pid === "number" && pids.has(row.pid) && (!row.pidDomain || row.pidDomain === process.platform)) live.set(row.sessionId, row);
   }
   const threads: Thread[] = [];
   const known = new Set(live.keys());
   for (const session of sessions.values()) {
-    const cliId = string(session.cliSessionId);
+    const cliId = session.cliSessionId;
     known.add(cliId);
     const row = live.get(cliId);
-    if (session.isArchived && (streams || !row)) { live.delete(cliId); continue; }
+    if (session.archived && (streams || !row)) { live.delete(cliId); continue; }
     const state = row ? claudeState(row) : "completed";
-    if (!streams && state === "completed" && !session.completedTurns && !session.lastTurnEdgeAt) continue;
-    const cwd = string(session.cwd || row?.cwd);
-    const parent = string(session.spawnedFrom?.sessionId);
-    threads.push({ id: session.sessionId, cliId, live: !!row, provider: "Claude", source: "Desktop", cwd, state, model: string(session.model), effort: string(session.effort) || undefined,
-      parent: parent || undefined, kind: parent ? "agent" : undefined, startedAt: Number(session.createdAt) || undefined,
-      title: displayTitle(string(session.title || row?.name), basename(cwd) || "Claude Code session"),
-      updatedAt: Number(row?.updatedAt || session.lastActivityAt || session.createdAt) || 0,
-      url: `claude://claude.ai/epitaxy/${session.sessionId}` });
+    if (!streams && state === "completed" && !session.hasTurns) continue;
+    threads.push(desktopThread(session, cliId, state, row));
     live.delete(cliId);
   }
   for (const row of live.values()) {
-    const state = claudeState(row);
-    const desktopId = claudeDesktopId.test(string(row.hostSessionId)) ? row.hostSessionId : "";
-    const cwd = string(row.cwd);
-    threads.push({ id: desktopId || row.sessionId, cliId: row.sessionId, live: true, provider: "Claude", source: desktopId ? "Desktop" : "CLI", cwd, state,
-      title: displayTitle(string(row.name), basename(cwd) || "Claude Code session"), updatedAt: Number(row.updatedAt || row.startedAt) || 0, startedAt: Number(row.startedAt) || undefined,
-      url: desktopId ? `claude://claude.ai/epitaxy/${desktopId}` : null });
+    threads.push(liveThread(row));
   }
   return [...threads, ...await claudeCliHistory(config, known)];
 }
@@ -447,7 +482,8 @@ async function claudeThreads(config: string, desktopRoot: string, pids: Set<numb
 // The same pass tracks background tasks: a tool call with run_in_background starts one, and the <task-notification>
 // naming its tool call ID (or an error result for it) ends it.
 // TaskStop (or KillShell) ends one by the short ID its launch result gave, and writes no notification.
-type UsageCache = Map<string, Usage & { report: ReturnType<typeof emptyReport>; offset: number; ids: Set<string>; tasks: Map<string, Task>; aliases: Map<string, string> }>;
+type Transcript = Usage & { report: ReturnType<typeof emptyReport>; offset: number; ids: Set<string>; tasks: Map<string, Task>; aliases: Map<string, string> };
+type UsageCache = Map<string, Transcript>;
 // Reads only what was appended to a log since the last call, line by line. Logs only grow; a shorter file starts over.
 async function readAppended(path: string, entry: { offset: number }, size: number, onLine: (line: string) => void) {
   if (size === entry.offset) return;
@@ -483,7 +519,7 @@ async function lastTurnOffset(path: string, size: number, report: ReturnType<typ
   try {
     for await (const line of file.readLines({ autoClose: false })) {
       try {
-        if (readReportLine(report, object(line))) break;
+        if (readReportLine(report, parseRecord(line))) break;
         if (report.sdk) return size;
       } catch { /* malformed */ }
     }
@@ -502,7 +538,7 @@ async function lastTurnOffset(path: string, size: number, report: ReturnType<typ
         if (left < 0) break;
         const line = chunk.toString("utf8", left + 1, right);
         if (line.includes('"user"') && !line.includes('"tool_result"')) {
-          try { if (readReportLine(emptyReport(), object(line))) return start + left + 1; } catch { /* malformed */ }
+          try { if (readReportLine(emptyReport(), parseRecord(line))) return start + left + 1; } catch { /* malformed */ }
         }
         right = left;
       }
@@ -513,56 +549,70 @@ async function lastTurnOffset(path: string, size: number, report: ReturnType<typ
   } finally { await file.close(); }
 }
 
+function taskResults({ tasks, aliases }: Transcript, content: ClaudeBlock[]) {
+  for (const part of content) {
+    if (part.type !== "tool_result" || !tasks.has(part.id)) continue;
+    const { id } = part;
+    if (part.error) { tasks.delete(id); continue; }
+    const text = typeof part.content === "string" ? part.content : JSON.stringify(part.content);
+    const alias = /running in background with ID: ([\w-]+)/.exec(text)?.[1] || /agentId: ([\w-]+)/.exec(text)?.[1];
+    if (alias) aliases.set(alias, id);
+  }
+}
+
+function taskCalls({ tasks, aliases }: Transcript, content: ClaudeBlock[]) {
+  for (const part of content) {
+    if (part.type !== "tool_use") continue;
+    const input = fields(part.input);
+    const { name } = part;
+    if (["TaskStop", "KillShell"].includes(name)) tasks.delete(aliases.get(string(input.task_id || input.shell_id)) || "");
+    if (input.run_in_background === true) {
+      const label = displayTitle(string(input.description || input.command || name), name);
+      tasks.set(part.id, { kind: name === "Bash" ? "command" : "agent", label });
+    }
+  }
+}
+
+function countReply(entry: Transcript, id: string, usage: NonNullable<ClaudeMessage["usage"]>) {
+  // Usage repeats across content blocks. Track all calls but count each reply once.
+  if (!id || entry.ids.has(id)) return;
+  entry.ids.add(id);
+  const cached = usage.cached + usage.write;
+  const input = usage.fresh + cached;
+  const { output } = usage;
+  entry.input += input; entry.cached += cached; entry.output += output; entry.tokens += input + output;
+}
+
+function readTranscriptLine(entry: Transcript, line: string, streams: boolean) {
+  if (line.includes("<task-notification>")) {
+    for (const match of line.matchAll(/<tool-use-id>(toolu_\w+)<\/tool-use-id>/g)) entry.tasks.delete(match[1]);
+    for (const match of line.matchAll(/<task-id>([\w-]+)<\/task-id>/g)) entry.tasks.delete(entry.aliases.get(match[1]) || "");
+    return;
+  }
+  if (!line.includes('"assistant"') && !line.includes('"user"') && !(streams && line.includes('"sdk-cli"'))) return;
+  try {
+    const event = parseRecord(line);
+    const message = claudeMessage(event);
+    if (streams) readReportLine(entry.report, event, message);
+    if (event.type === "user") return taskResults(entry, message.blocks);
+    if (event.type !== "assistant" || !message.usage) return;
+    taskCalls(entry, message.blocks);
+    if (!streams) countReply(entry, message.id, message.usage);
+  } catch { /* a line written mid-read is retried next time */ }
+}
+
 async function transcriptUsage(path: string, cache: UsageCache, streams: boolean) {
   const info = await fileInfo(path);
   if (!info?.isFile()) return null;
-  let entry = cache.get(path);
-  if (!entry || info.size < entry.offset) {
+  const cached = cache.get(path);
+  let entry: Transcript;
+  if (!cached || info.size < cached.offset) {
     const report = emptyReport();
     const offset = streams ? await lastTurnOffset(path, info.size, report) : 0;
     entry = { report, tokens: 0, input: 0, cached: 0, output: 0, offset, ids: new Set(), tasks: new Map(), aliases: new Map() };
-  }
-  cache.set(path, entry);
-  const { tasks, aliases, ids } = entry;
-  const total = entry;
-  await readAppended(path, entry, info.size, line => {
-    if (line.includes("<task-notification>")) {
-      for (const match of line.matchAll(/<tool-use-id>(toolu_\w+)<\/tool-use-id>/g)) tasks.delete(match[1]);
-      for (const match of line.matchAll(/<task-id>([\w-]+)<\/task-id>/g)) tasks.delete(aliases.get(match[1]) || "");
-      return;
-    }
-    try {
-      if (!line.includes('"assistant"') && !line.includes('"user"') && !(streams && line.includes('"sdk-cli"'))) return;
-      const event = object(line);
-      if (streams) readReportLine(total.report, event);
-      const message = event.message;
-      if (event.type === "user" && Array.isArray(message?.content)) {
-        for (const part of message.content) {
-          if (part?.type !== "tool_result" || !tasks.has(part.tool_use_id)) continue;
-          if (part.is_error) { tasks.delete(part.tool_use_id); continue; }
-          const text = typeof part.content === "string" ? part.content : JSON.stringify(part.content);
-          const alias = /running in background with ID: ([\w-]+)/.exec(text)?.[1] || /agentId: ([\w-]+)/.exec(text)?.[1];
-          if (alias) aliases.set(alias, part.tool_use_id);
-        }
-        return;
-      }
-      if (event.type !== "assistant" || !message?.usage) return;
-      for (const part of message?.content || []) {
-        if (part?.type !== "tool_use") continue;
-        if (["TaskStop", "KillShell"].includes(part.name)) tasks.delete(aliases.get(string(part.input?.task_id || part.input?.shell_id)) || "");
-        if (part.input?.run_in_background === true) {
-          tasks.set(part.id, { kind: part.name === "Bash" ? "command" : "agent", label: displayTitle(string(part.input.description || part.input.command || part.name), part.name) });
-        }
-      }
-      const usage = message?.usage;
-      if (streams || !usage || !message.id || ids.has(message.id)) return;
-      ids.add(message.id);
-      const cached = (Number(usage.cache_read_input_tokens) || 0) + (Number(usage.cache_creation_input_tokens) || 0);
-      const input = (Number(usage.input_tokens) || 0) + cached;
-      const output = Number(usage.output_tokens) || 0;
-      total.input += input; total.cached += cached; total.output += output; total.tokens += input + output;
-    } catch { /* a line written mid-read is retried next time */ }
-  });
+    cache.set(path, entry);
+  } else entry = cached;
+  await readAppended(path, entry, info.size, line => readTranscriptLine(entry, line, streams));
   return entry;
 }
 
@@ -576,6 +626,13 @@ export function commandLabel(command: string) {
   const text = command.replace(/^\s*cd\s+(?:"[^"]*"|'[^']*'|\S+)\s*&&\s*/, "").replace(/\s+/g, " ").trim();
   return text.length > 60 ? `${text.slice(0, 59).trimEnd()}…` : text;
 }
+// Terminal responses can wrap JSON in text blocks, or send the JSON itself.
+function terminalOutput(output: unknown) {
+  if (typeof output === "string") return output;
+  if (Array.isArray(output)) return output.map((part: unknown) => string(fields(part).text)).join("\n");
+  return JSON.stringify(output ?? "");
+}
+
 // `processes` holds when each process below the Codex process started; null when the process table is unknown.
 export async function codexTasks(path: string, size: number, cache: CodexTaskCache, since: number, processes: number[] | null = null): Promise<Task[]> {
   let entry = cache.get(path);
@@ -583,24 +640,22 @@ export async function codexTasks(path: string, size: number, cache: CodexTaskCac
   cache.set(path, entry);
   const { calls, running } = entry;
   await readAppended(path, entry, size, line => {
-    const call = line.includes('"type":"custom_tool_call"') || line.includes('"type":"function_call"');
-    const result = line.includes('"type":"custom_tool_call_output"') || line.includes('"type":"function_call_output"');
-    if (!call && !result) return;
+    if (!/"type":"(?:custom_tool|function)_call(?:_output)?"/.test(line)) return;
     try {
-      const record = object(line);
-      const payload = record.payload || {};
-      if (call) {
-        const input = string(payload.input ?? payload.arguments);
-        if (/session_id|exec_command/.test(input)) calls.set(payload.call_id, { input, at: Date.parse(string(record.timestamp)) || 0 });
+      const record = parseRecord(line);
+      const part = codexResponse(fields(record.payload));
+      if (!part || part.kind === "message") return;
+      const at = Date.parse(string(record.timestamp)) || 0;
+      if (part.kind === "call") {
+        const input = string(part.input ?? part.arguments);
+        if (/session_id|exec_command/.test(input)) calls.set(part.id, { input, at });
         return;
       }
-      const output = typeof payload.output === "string" ? payload.output
-        : Array.isArray(payload.output) ? payload.output.map((part: JSONObject) => string(part?.text)).join("\n") : JSON.stringify(payload.output ?? "");
-      const { input, at: from } = calls.get(payload.call_id) || { input: "", at: 0 };
-      calls.delete(payload.call_id);
+      const output = terminalOutput(part.output);
+      const { input, at: from } = calls.get(part.id) || { input: "", at: 0 };
+      calls.delete(part.id);
       const seen = new Set([...output.matchAll(/"session_id"\s*:\s*(\d+)/g)].map(match => match[1]));
-      const commands = [...input.matchAll(/\bcmd["']?\s*:\s*"((?:[^"\\]|\\.)*)"/g)].map(match => { try { return JSON.parse(`"${match[1]}"`); } catch { return match[1]; } });
-      const at = Date.parse(string(record.timestamp)) || 0;
+      const commands = [...input.matchAll(/\bcmd["']?\s*:\s*"((?:[^"\\]|\\.)*)"/g)].map(match => { try { return string(JSON.parse(`"${match[1]}"`)); } catch { return match[1]; } });
       for (const id of seen) if (!running.has(id)) running.set(id, { commands, from: from || at, at });
       for (const match of input.matchAll(/session_id["']?\s*:\s*(\d+)/g)) if (!seen.has(match[1])) running.delete(match[1]);
     } catch { /* a line written mid-read is retried next time */ }
@@ -652,11 +707,11 @@ const logPaths = new WeakMap<Thread, string>();
 // Separate from the latest-turn report. Read only active logs, incrementally, and
 // discard the private conversation as soon as the session stops.
 function conversationReader() {
-  const cache = new Map<string, { offset: number; messages: NonNullable<ReturnType<typeof conversationLine>>[]; model?: string; effort?: string }>();
+  const cache = new Map<string, { offset: number; messages: ConversationMessage[]; model?: string; effort?: string }>();
   return async (threads: Thread[]) => {
     const live = new Set<string>();
     for (const t of threads) {
-      if (t.state !== "active" && t.state !== "background") continue;
+      if (!running(t)) continue;
       const path = logPaths.get(t);
       if (!path || reports.get(t)?.sdk) continue;
       live.add(path);
@@ -666,14 +721,18 @@ function conversationReader() {
       const entry = hit && hit.offset <= info.size ? hit : { offset: 0, messages: [] };
       await readAppended(path, entry, info.size, line => {
         try {
-          const event = object(line);
+          const event = parseRecord(line);
           if (event.isSidechain) return;
-          if (event.type === "assistant" && event.message?.model && event.message.model !== "<synthetic>") {
-            entry.model = event.message.model;
-            entry.effort = event.perTurnEffort || event.effort || entry.effort;
+          if (event.type === "assistant") {
+            const { model, effort } = claudeSettings(event);
+            if (model && model !== "<synthetic>") {
+              entry.model = model;
+              entry.effort = effort || entry.effort;
+            }
           } else if (event.type === "turn_context") {
-            entry.model = event.payload?.model || entry.model;
-            entry.effort = event.payload?.effort || event.payload?.collaboration_mode?.settings?.reasoning_effort || entry.effort;
+            const { model, effort } = codexSettings(fields(event.payload));
+            entry.model = model || entry.model;
+            entry.effort = effort || entry.effort;
           }
           const msg = conversationLine(event, t.provider);
           if (!msg) return;
@@ -716,7 +775,7 @@ export function createStreamThreads({
   const desktop = join(home, "Library", "Application Support", "Claude", "claude-code-sessions");
   const cache: UsageCache = new Map();
   const conversations = conversationReader();
-  const turns = new Map<string, { key: string; turn: Turn | null }>(), tasks: CodexTaskCache = new Map();
+  const turns: TurnCache = new Map(), tasks: CodexTaskCache = new Map();
   let pending: Promise<Inventory> | undefined;
   async function scan(): Promise<Inventory> {
     const files = await readLiveFiles().catch(() => null);
@@ -735,7 +794,7 @@ export function createChatThreads({
   claudeConfig = process.env.CLAUDE_CONFIG_DIR || join(home, ".claude"), readLiveFiles = liveFiles,
 } = {}) {
   const desktop = join(home, "Library", "Application Support", "Claude", "claude-code-sessions");
-  const turns = new Map<string, { key: string; turn: Turn | null }>();
+  const turns: TurnCache = new Map();
   const usage: UsageCache = new Map();
   const codexTaskCache: CodexTaskCache = new Map();
   let pending: Promise<Inventory> | null = null;

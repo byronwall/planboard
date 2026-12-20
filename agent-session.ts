@@ -3,7 +3,10 @@ import { open, readFile, readdir, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import * as zlib from "node:zlib";
-import { codexQuery } from "./chat-threads.ts";
+import {
+  blocks, claudeDesktop, claudeMessage, claudeTitle, codexInput, codexQuery, codexResponse, codexSettings, fields, isObject, parseRecord, string, threadSpawn,
+  type ClaudeDesktop, type ClaudeMessage, type ConversationMessage, type Fields,
+} from "./agent-logs.ts";
 
 // One agent chat session read in full from its local log, for the session overlay: every model request with its token
 // use, every tool call, the user's messages, model and effort changes, compactions and the subagents it started.
@@ -13,7 +16,6 @@ import { codexQuery } from "./chat-threads.ts";
 // Token convention for both: `input` is the whole prompt the model read, `cached` the part read from the prompt cache,
 // `cacheWrite` the part written to it. So input - cached is what the request paid full price (or more) for.
 
-type JSONObject = Record<string, any>;
 export type Request = { agent: number; t: number; model: string; effort?: string; input: number; cached: number; cacheWrite: number;
   output: number; reasoning: number; cost: number | null; stop?: string; thinkingMs?: number; window?: number; text?: string };
 export type Tool = { id: string; agent: number; t: number; request: number; name: string; args: string; result: string; size: number;
@@ -29,13 +31,12 @@ const ARGS = 1500;
 const RESULT = 1500;
 const MESSAGE = 4000;
 const SAID = 2000;
-const string = (value: unknown) => typeof value === "string" ? value : "";
 const int = (value: unknown) => Number.isFinite(Number(value)) ? Math.max(0, Math.round(Number(value))) : 0;
 const clip = (text: string, size: number) => text.length > size ? `${text.slice(0, size - 1)}…` : text;
 const json = (value: unknown) => typeof value === "string" ? value : value === undefined || value === null ? "" : JSON.stringify(value);
 // Clips each long string inside a call's arguments, so the arguments stay valid JSON the overlay can lay out.
 const clipArgs = (value: unknown): string => {
-  if (typeof value === "string") { try { const parsed = JSON.parse(value); if (parsed && typeof parsed === "object") return clipArgs(parsed); } catch { /* plain text */ } return clip(value, ARGS); }
+  if (typeof value === "string") { try { const parsed: unknown = JSON.parse(value); if (parsed && typeof parsed === "object") return clipArgs(parsed); } catch { /* plain text */ } return clip(value, ARGS); }
   const walk = (item: unknown): unknown => typeof item === "string" ? clip(item, ARGS) : Array.isArray(item) ? item.map(walk)
     : item && typeof item === "object" ? Object.fromEntries(Object.entries(item).map(([key, inner]) => [key, walk(inner)])) : item;
   return json(walk(value));
@@ -43,10 +44,13 @@ const clipArgs = (value: unknown): string => {
 const said = (row: Request, text: string) => { if (text.trim()) row.text = clip([row.text, text.trim()].filter(Boolean).join("\n\n"), SAID); };
 const time = (value: unknown) => { const at = Date.parse(string(value)); return Number.isFinite(at) ? at : 0; };
 const lines = (text: string) => {
-  const out: JSONObject[] = [];
+  const out: Fields[] = [];
   for (const line of text.split("\n")) {
     if (!line) continue;
-    try { out.push(JSON.parse(line)); } catch { /* A log being written can end mid-line. */ }
+    try {
+      const record: unknown = JSON.parse(line);
+      if (isObject(record)) out.push(record);
+    } catch { /* A log being written can end mid-line. */ }
   }
   return out;
 };
@@ -54,7 +58,7 @@ const lines = (text: string) => {
 async function readLog(path: string) {
   const data = await readFile(path);
   if (!path.endsWith(".zst")) return data.toString("utf8");
-  const unzip = (zlib as JSONObject).zstdDecompressSync;
+  const unzip = zlib.zstdDecompressSync;
   return unzip ? unzip(data).toString("utf8") : "";
 }
 async function list(path: string) {
@@ -83,9 +87,10 @@ export function claudeCost(model: string, units: number) {
 // Each Claude request's weighted tokens, kept off the payload.
 const UNITS = new WeakMap<Request, number>();
 // USD per weighted token for each model in a cost-state record's modelUsage.
-function claudeRates(usage: JSONObject) {
+function claudeRates(usage: unknown) {
   const rates = new Map<string, number>();
-  for (const [model, row] of Object.entries(usage || {}) as [string, JSONObject][]) {
+  for (const [model, row] of Object.entries(fields(usage))) {
+    if (!isObject(row)) continue;
     const write1h = int(row.cacheCreationEphemeral1hInputTokens);
     const write5m = int(row.cacheCreationEphemeral5mInputTokens) || Math.max(0, int(row.cacheCreationInputTokens) - write1h);
     const units = claudeUnits(int(row.inputTokens), int(row.cacheReadInputTokens), write5m, write1h, int(row.outputTokens));
@@ -99,103 +104,155 @@ export function codexCost(model: string, input: number, cached: number, output: 
   return ((input - cached) * price[0] + cached * price[1] + output * price[2]) / 1e6;
 }
 
+// Each file has its own clock and settings. Inline Claude turns share the file's
+// settings but put change marks on their own lane.
+function logState(session: Session, agent: number, effort = "") {
+  const lane = session.agents[agent];
+  // Main sessions with no model use an empty label. Child sessions leave it unset.
+  lane.model = agent ? undefined : "";
+  const state = { model: "", effort };
+  function timestamp(record: Fields) {
+    const t = time(record.timestamp);
+    if (t) { lane.start ||= t; lane.end = Math.max(lane.end, t); }
+    return t;
+  }
+  function change(kind: "model" | "effort", label: string, t: number, owner = agent) {
+    if (!label || label === state[kind]) return;
+    if (state[kind]) session.marks.push({ agent: owner, t, kind, label });
+    state[kind] = label;
+    if (kind === "model") lane.model = label;
+  }
+  return { state, timestamp, change };
+}
+
+function toolCall(session: Session, calls: Map<string, Tool>, { agent, t, id, name, args, request = -1 }:
+  Pick<Tool, "agent" | "t" | "id" | "name"> & { args: unknown; request?: number }) {
+  const tool: Tool = { id, agent, t, request, name: name || "tool", args: clipArgs(args), result: "", size: 0, error: false, dur: null };
+  session.tools.push(tool);
+  calls.set(id, tool);
+  return tool;
+}
+
+function toolResult(tool: Tool, text: string, t: number, error: boolean, duration: number | null = null) {
+  tool.result = clip(text, RESULT);
+  tool.size = text.length;
+  tool.error = error;
+  tool.dur = duration ?? (t && tool.t ? Math.max(0, t - tool.t) : null);
+}
+
+function userMessage(messages: Message[], agent: number, t: number, text: string) {
+  text = text.trim();
+  if (text) messages.push({ agent, t, text: clip(text, MESSAGE) });
+}
+
 // ---------- Claude Code ----------
 
 // Wrapper turns Claude Code adds around slash commands and `!` shell runs, and context it injects, are not typed input.
 const NOISE = /^\s*<(?:local-command-caveat|command-name|command-message|command-args|local-command-std(?:out|err)|bash-(?:input|std(?:out|err))|task-notification|system-reminder)>/;
 const contentText = (content: unknown): string => typeof content === "string" ? content
-  : Array.isArray(content) ? content.map((block) => block?.type === "text" ? string(block.text) : block?.type === "image" ? "[image]" : block?.type === "tool_reference" ? `[${string(block.tool_name)}]` : "").filter(Boolean).join("\n") : "";
+  : blocks(content).map(block => block.type === "text" ? string(block.text) : block.type === "image" ? "[image]" : block.type === "tool_reference" ? `[${string(block.tool_name)}]` : "").filter(Boolean).join("\n");
 
-// `calls` maps each tool call ID to its row, shared across files so a subagent's metadata can name the call that started it.
-function readClaude(records: JSONObject[], agent: number, session: Session, calls: Map<string, number>, desktopEffort = "") {
+const claudeResults = (message: ClaudeMessage) => message.blocks.filter(block => block.type === "tool_result");
+const claudePrompt = (content: unknown) => {
+  const text = contentText(content);
+  return NOISE.test(text) ? "" : text;
+};
+
+function claudeInput(session: Session, calls: Map<string, Tool>, record: Fields, lane: number, t: number) {
+  if (record.isMeta) return;
+  const message = claudeMessage(record);
+  const results = claudeResults(message);
+  for (const block of results) {
+    const tool = calls.get(block.id);
+    if (tool) toolResult(tool, contentText(block.content) || json(block.content), t, block.error);
+  }
+  if (results.length || record.isCompactSummary) return;
+  userMessage(session.messages, lane, t, claudePrompt(message.content));
+}
+
+// Calls are shared across files so a subagent's metadata can name the call that started it.
+function readClaude(records: Fields[], agent: number, session: Session, calls: Map<string, Tool>, desktopEffort = "") {
   const requests = new Map<string, number>();
-  let model = "";
-  let effort = desktopEffort;
+  const { state, timestamp, change } = logState(session, agent, desktopEffort);
   let cost: number | null = null;
   let rates = new Map<string, number>();
-  let first = 0;
-  let last = 0;
+
+  // Claude repeats usage on each content block. Keep the first request's position
+  // and input, but later blocks can supply final output counts and stop reasons.
+  function request(message: ClaudeMessage, lane: number, t: number) {
+    const { model, effort } = state;
+    const id = message.requestId;
+    const index = requests.get(id);
+    const usage = message.usage;
+    if (!id || !usage || message.model === "<synthetic>") return index;
+
+    const fresh = int(usage.fresh);
+    const cached = int(usage.cached);
+    const write = int(usage.write);
+    const write1h = int(usage.write1h);
+    const output = int(usage.output);
+    const reasoning = int(usage.reasoning);
+    const units = (tokens: number) => claudeUnits(fresh, cached, write - write1h, write1h, tokens);
+    const weight = units(output);
+    const cost = claudeCost(model, weight);
+    const stop = message.stop || undefined;
+    const thinkingMs = int(message.thinkingMs) || undefined;
+    if (index !== undefined) {
+      const kept = session.requests[index];
+      kept.output = Math.max(kept.output, output);
+      kept.reasoning = Math.max(kept.reasoning, reasoning);
+      kept.stop = stop || kept.stop;
+      kept.cost = cost;
+      UNITS.set(kept, units(kept.output));
+      if (thinkingMs) kept.thinkingMs = (kept.thinkingMs || 0) + thinkingMs;
+      return index;
+    }
+
+    const input = fresh + cached + write;
+    if (!input && !output) return;
+    const row: Request = { agent: lane, t, model, effort: effort || undefined, input, cached, cacheWrite: write,
+      output, reasoning, cost, stop, thinkingMs };
+    UNITS.set(row, weight);
+    const added = session.requests.push(row) - 1;
+    requests.set(id, added);
+    return added;
+  }
+
+  function reply(record: Fields, lane: number, t: number) {
+    const message = claudeMessage(record);
+    if (message.model !== "<synthetic>") change("model", message.model, t, lane);
+    change("effort", message.effort, t, lane);
+    const index = request(message, lane, t);
+    for (const block of message.blocks) {
+      if (block.type === "text" && index !== undefined) said(session.requests[index], block.text);
+      if (block.type === "tool_use") toolCall(session, calls, {
+        agent: lane, t, id: block.id, name: block.name, args: block.input, request: index,
+      });
+    }
+  }
+
   for (const record of records) {
-    const t = time(record.timestamp);
-    if (t) { first ||= t; last = Math.max(last, t); }
+    const t = timestamp(record);
     const lane = record.isSidechain && agent === 0 ? sidechain(session) : agent;
-    const message = record.message && typeof record.message === "object" ? record.message : {};
+    if (agent === 0) {
+      session.cwd ||= string(record.cwd);
+      if (record.gitBranch !== "HEAD") session.branch ||= string(record.gitBranch);
+      session.title = claudeTitle(record) || session.title;
+    }
     if (record.type === "cost-state") {
       if (agent === 0) cost = Number(record.totalCostUSD) || cost;
       rates = claudeRates(record.modelUsage);
-    }
-    if (agent === 0 && !session.cwd && record.cwd) session.cwd = string(record.cwd);
-    if (agent === 0 && !session.branch && record.gitBranch && record.gitBranch !== "HEAD") session.branch = string(record.gitBranch);
-    if (agent === 0 && (record.type === "custom-title" || record.type === "ai-title")) session.title = string(record.customTitle || record.aiTitle) || session.title;
-    if (record.type === "system" && record.subtype === "compact_boundary") {
-      const meta = record.compactMetadata || {};
+    } else if (record.type === "system" && record.subtype === "compact_boundary") {
+      const meta = fields(record.compactMetadata);
       session.marks.push({ agent: lane, t, kind: "compact", label: "Compacted", trigger: string(meta.trigger) || undefined,
         before: int(meta.preTokens) || undefined, after: int(meta.postTokens) || undefined });
-      continue;
+    } else if (record.type === "user") {
+      claudeInput(session, calls, record, lane, t);
+    } else if (record.type === "assistant") {
+      reply(record, lane, t);
     }
-    if (record.type === "assistant") {
-      const id = string(record.requestId || message.id);
-      const usage = message.usage;
-      const named = string(message.model);
-      if (named && named !== "<synthetic>" && named !== model) {
-        if (model) session.marks.push({ agent: lane, t, kind: "model", label: named });
-        model = named;
-      }
-      const turnEffort = string(record.perTurnEffort || record.effort);
-      if (turnEffort && turnEffort !== effort) {
-        if (effort) session.marks.push({ agent: lane, t, kind: "effort", label: turnEffort });
-        effort = turnEffort;
-      }
-      let index = requests.get(id);
-      if (usage && id && named !== "<synthetic>") {
-        const fresh = int(usage.input_tokens);
-        const cached = int(usage.cache_read_input_tokens);
-        const write = int(usage.cache_creation_input_tokens);
-        const write1h = int(usage.cache_creation?.ephemeral_1h_input_tokens);
-        const output = int(usage.output_tokens);
-        const row: Request = { agent: lane, t, model: named || model, effort: effort || undefined, input: fresh + cached + write, cached, cacheWrite: write,
-          output, reasoning: int(usage.output_tokens_details?.thinking_tokens), cost: claudeCost(named || model, claudeUnits(fresh, cached, write - write1h, write1h, output)),
-          stop: string(message.stop_reason) || undefined, thinkingMs: int(record.thinkingDurationMs) || undefined };
-        // Each content block of one reply repeats the reply's usage; a later block can carry the final output count.
-        if (index === undefined) {
-          if (row.input || row.output) { index = session.requests.push(row) - 1; requests.set(id, index); }
-          UNITS.set(row, claudeUnits(fresh, cached, write - write1h, write1h, output));
-        } else {
-          const kept = session.requests[index];
-          kept.output = Math.max(kept.output, output);
-          kept.reasoning = Math.max(kept.reasoning, row.reasoning);
-          kept.stop = row.stop || kept.stop;
-          kept.cost = row.cost;
-          UNITS.set(kept, claudeUnits(fresh, cached, write - write1h, write1h, kept.output));
-          if (row.thinkingMs) kept.thinkingMs = (kept.thinkingMs || 0) + row.thinkingMs;
-        }
-      }
-      for (const block of Array.isArray(message.content) ? message.content : []) {
-        if (block?.type === "text" && index !== undefined) said(session.requests[index], string(block.text));
-        if (block?.type !== "tool_use") continue;
-        calls.set(string(block.id), session.tools.push({ id: string(block.id), agent: lane, t, request: index ?? -1, name: string(block.name) || "tool",
-          args: clipArgs(block.input), result: "", size: 0, error: false, dur: null }) - 1);
-      }
-      continue;
-    }
-    if (record.type !== "user" || record.isMeta) continue;
-    const content = message.content;
-    const results = Array.isArray(content) ? content.filter((block) => block?.type === "tool_result") : [];
-    for (const block of results) {
-      const index = calls.get(string(block.tool_use_id));
-      if (index === undefined) continue;
-      const tool = session.tools[index];
-      const text = contentText(block.content) || json(block.content);
-      tool.result = clip(text, RESULT);
-      tool.size = text.length;
-      tool.error = block.is_error === true;
-      tool.dur = t && tool.t ? Math.max(0, t - tool.t) : null;
-    }
-    if (results.length || record.isCompactSummary) continue;
-    const text = contentText(content).trim();
-    if (text && !NOISE.test(text)) session.messages.push({ agent: lane, t, text: clip(text, MESSAGE) });
   }
-  return { cost, first, last, model, rates };
+  return { cost, rates };
 }
 
 // Claude Code before subagent files wrote a subagent's turns into the main transcript, marked isSidechain.
@@ -207,12 +264,12 @@ function sidechain(session: Session) {
 
 async function desktopSessions(home: string) {
   const root = join(home, "Library", "Application Support", "Claude", "claude-code-sessions");
-  const found: JSONObject[] = [];
+  const found: ClaudeDesktop[] = [];
   for (const account of await list(root)) {
     for (const group of await list(join(root, account))) {
       for (const name of await list(join(root, account, group))) {
         if (!/^local_[\w-]+\.json$/.test(name)) continue;
-        try { found.push(JSON.parse(await readFile(join(root, account, group, name), "utf8"))); } catch { /* Skip a file being written. */ }
+        try { found.push(claudeDesktop(parseRecord(await readFile(join(root, account, group, name), "utf8")))); } catch { /* Skip a file being written. */ }
       }
     }
   }
@@ -220,7 +277,7 @@ async function desktopSessions(home: string) {
 }
 
 async function loadClaude(id: string, config: string, home: string): Promise<Session | null> {
-  let desktop: JSONObject | undefined;
+  let desktop: ClaudeDesktop | undefined;
   if (id.startsWith("local_")) {
     desktop = (await desktopSessions(home)).find((session) => session.sessionId === id);
     id = string(desktop?.cliSessionId);
@@ -237,24 +294,22 @@ async function loadClaude(id: string, config: string, home: string): Promise<Ses
   const session: Session = { key: `claude:${id}`, provider: "Claude", title: string(desktop?.title), cwd: "", branch: "", path, start: 0, end: 0,
     url: desktop ? `claude://claude.ai/epitaxy/${desktop.sessionId}` : `claude://resume?session=${id}`,
     cost: null, costExact: false, agents: [{ label: "Main", start: 0, end: 0 }], requests: [], tools: [], messages: [], marks: [] };
-  const calls = new Map<string, number>();
+  const calls = new Map<string, Tool>();
   const main = readClaude(lines(await readFile(path, "utf8")), 0, session, calls, string(desktop?.effort));
-  Object.assign(session.agents[0], { start: main.first, end: main.last, model: main.model });
   const folder = join(path.slice(0, -".jsonl".length), "subagents");
   const files = (await list(folder)).filter((name) => /^agent-[\w-]+\.jsonl$/.test(name));
   const children = await Promise.all(files.map(async (name) => {
-    const meta = await readFile(join(folder, name.replace(/\.jsonl$/, ".meta.json")), "utf8").then(JSON.parse).catch(() => ({}));
+    const meta: Fields = await readFile(join(folder, name.replace(/\.jsonl$/, ".meta.json")), "utf8").then(parseRecord).catch(() => ({}));
     return { name, meta, records: lines(await readFile(join(folder, name), "utf8").catch(() => "")) };
   }));
   children.sort((a, b) => time(a.records[0]?.timestamp) - time(b.records[0]?.timestamp));
   for (const { name, meta, records } of children) {
     const agent = session.agents.push({ label: string(meta.description) || string(meta.agentType) || name.slice(6, 14), type: string(meta.agentType) || undefined,
       description: string(meta.description) || undefined, start: 0, end: 0 }) - 1;
-    const read = readClaude(records, agent, session, calls);
-    Object.assign(session.agents[agent], { start: read.first, end: read.last, model: read.model || undefined });
+    readClaude(records, agent, session, calls);
     // The subagent's metadata names the Agent tool call that started it.
     const spawn = calls.get(string(meta.toolUseId));
-    if (spawn !== undefined) session.tools[spawn].spawns = agent;
+    if (spawn) spawn.spawns = agent;
   }
   // Claude Code's own per-model totals price every request, the subagents' included, when the session has them.
   if (main.rates.size) {
@@ -271,123 +326,143 @@ async function loadClaude(id: string, config: string, home: string): Promise<Ses
 
 // ---------- Codex ----------
 
-const CODEX_CALLS = new Set(["function_call", "custom_tool_call", "web_search_call", "tool_search_call", "image_generation_call", "local_shell_call"]);
-const CODEX_OUTPUTS = new Set(["function_call_output", "custom_tool_call_output", "tool_search_output", "local_shell_call_output"]);
 const outputText = (output: unknown): string => typeof output === "string" ? output
-  : Array.isArray(output) ? output.map((part) => string(part?.text) || (part?.type === "input_image" ? "[image]" : "")).filter(Boolean).join("\n")
-  : output && typeof output === "object" ? string((output as JSONObject).content) || json(output) : "";
+  : Array.isArray(output) ? blocks(output).map(part => string(part.text) || (part.type === "input_image" ? "[image]" : "")).filter(Boolean).join("\n")
+  : isObject(output) ? string(output.content) || json(output) : "";
 const exitCode = (text: string) => Number(/(?:^|\n)(?:Exit code|Process exited with code):?\s*(-?\d+)/.exec(text)?.[1] ?? /"exit_code":\s*(-?\d+)/.exec(text.slice(0, 2000))?.[1] ?? 0);
 
-function readCodex(records: JSONObject[], agent: number, session: Session) {
-  const calls = new Map<string, number>();
-  let lastCall = "";
-  const pending: number[] = [];
+// Code mode reports shell commands and MCP calls inside exec as completed items.
+function execItem(item: Fields) {
+  if (item.type === "CommandExecution") {
+    const command = Array.isArray(item.command) ? item.command.at(-1) : item.command;
+    return { name: "shell", args: clip(string(command), ARGS), result: string(item.aggregated_output) };
+  }
+  if (item.type === "McpToolCall") return {
+    name: `${string(item.server)}.${string(item.tool)}`, args: clipArgs(item.arguments), result: outputText(fields(item.result).content ?? item.result),
+  };
+}
+
+function codexRequest(usage: Fields, agent: number, t: number, model: string, effort: string, window: number): Request {
+  const input = int(usage.input_tokens);
+  const cached = int(usage.cached_input_tokens);
+  const output = int(usage.output_tokens);
+  return { agent, t, model: model || "?", effort: effort || undefined, input, cached, cacheWrite: int(usage.cache_write_input_tokens),
+    output, reasoning: int(usage.reasoning_output_tokens), cost: codexCost(model, input, cached, output), window: window || undefined };
+}
+
+function readCodex(records: Fields[], agent: number, session: Session) {
+  const { state, timestamp, change } = logState(session, agent);
+  const calls = new Map<string, Tool>();
+  const pending: Tool[] = [];
   const typed: Message[] = [];
   const items: Message[] = [];
-  let model = "";
-  let effort = "";
+  let lastCall = "";
   let window = 0;
   let total = -1;
-  let first = 0;
-  let last = 0;
   let title = "";
   let narration = "";
-  const compact = (t: number) => {
-    const prior = session.marks.findLast((mark) => mark.agent === agent && mark.kind === "compact");
-    if (!prior || Math.abs(prior.t - t) > 120_000) session.marks.push({ agent, t, kind: "compact", label: "Compacted" });
-  };
-  for (const record of records) {
-    const t = time(record.timestamp);
-    if (t) { first ||= t; last = Math.max(last, t); }
-    const payload = record.payload && typeof record.payload === "object" ? record.payload : {};
-    if (record.type === "session_meta" && agent === 0) {
-      session.cwd ||= string(payload.cwd);
-      session.branch ||= string(payload.git?.branch);
-    }
-    if (record.type === "turn_context") {
-      const named = string(payload.model);
-      const level = string(payload.effort || payload.collaboration_mode?.settings?.reasoning_effort);
-      if (named && named !== model) { if (model) session.marks.push({ agent, t, kind: "model", label: named }); model = named; }
-      if (level && level !== effort) { if (effort) session.marks.push({ agent, t, kind: "effort", label: level }); effort = level; }
-      continue;
-    }
-    if (record.type === "compacted") { compact(t); continue; }
-    if (record.type === "event_msg") {
-      const type = payload.type;
-      if (type === "context_compacted") compact(t);
-      else if (type === "user_message") {
-        const text = string(payload.message).trim();
-        if (text) typed.push({ agent, t, text: clip(text, MESSAGE) });
-      } else if (type === "item_completed") {
-        const item = payload.item || {};
-        if (item.type === "UserMessage") {
-          const text = contentText((item.content || []).map((part: JSONObject) => ({ type: part.type === "text" ? "text" : part.type, text: part.text }))).trim();
-          if (text) items.push({ agent, t, text: clip(text, MESSAGE) });
-        } else if (item.type === "ContextCompaction") compact(t);
-        else if ((item.type === "CommandExecution" || item.type === "McpToolCall") && lastCall === "exec") {
-          // Code mode runs shell commands and MCP tools inside one `exec` call; each is its own item with a real status.
-          const command = Array.isArray(item.command) ? item.command.at(-1) : item.command;
-          const result = item.type === "CommandExecution" ? string(item.aggregated_output) : outputText(item.result?.content ?? item.result);
-          const started = int(payload.started_at_ms) || t;
-          pending.push(session.tools.push({ id: string(item.id) || `exec:${agent}:${started}:${session.tools.length}`, agent, t: started, request: -1, via: "exec",
-            name: item.type === "CommandExecution" ? "shell" : `${string(item.server)}.${string(item.tool)}`,
-            args: item.type === "CommandExecution" ? clip(string(command), ARGS) : clipArgs(item.arguments), result: clip(result, RESULT), size: result.length,
-            error: item.status === "failed" || item.result?.isError === true || (item.exit_code ?? 0) !== 0,
-            dur: int(payload.completed_at_ms) ? int(payload.completed_at_ms) - started : null }) - 1);
-        }
-      } else if (type === "token_count") {
-        const info = payload.info || {};
-        const usage = info.last_token_usage;
-        window = int(info.model_context_window) || window;
-        const seen = int(info.total_token_usage?.total_tokens);
-        // Codex repeats a token_count when only rate limits change; the running total says whether it is new.
-        if (!usage || seen === total) continue;
-        total = seen;
-        const input = int(usage.input_tokens);
-        const cached = int(usage.cached_input_tokens);
-        const output = int(usage.output_tokens);
-        const index = session.requests.push({ agent, t, model: model || "?", effort: effort || undefined, input, cached, cacheWrite: int(usage.cache_write_input_tokens),
-          output, reasoning: int(usage.reasoning_output_tokens), cost: codexCost(model, input, cached, output), window: window || undefined }) - 1;
-        for (const tool of pending.splice(0)) session.tools[tool].request = index;
-        if (narration) { said(session.requests[index], narration); narration = ""; }
-      } else if (type?.endsWith?.("_end") && calls.has(string(payload.call_id))) {
-        const tool = session.tools[calls.get(string(payload.call_id))!];
-        const duration = payload.duration;
-        if (duration && typeof duration === "object") tool.dur = int(duration.secs) * 1000 + Math.round(int(duration.nanos) / 1e6);
-        if (int(payload.exit_code) !== 0 || payload.success === false) tool.error = true;
-      } else if (type === "thread_name_updated" && agent === 0) title = string(payload.thread_name) || title;
-      continue;
-    }
-    if (record.type !== "response_item") continue;
-    if (payload.type === "message" && payload.role === "assistant") {
-      narration = [narration, outputText(payload.content)].filter(Boolean).join("\n\n");
-    } else if (CODEX_CALLS.has(payload.type)) {
-      const id = string(payload.call_id) || `${payload.type}:${t}:${calls.size}`;
-      const name = payload.type === "function_call" || payload.type === "custom_tool_call"
-        ? [string(payload.namespace).replace(/^mcp__/, "").replace(/__$/, ""), string(payload.name)].filter(Boolean).join(".")
-        : payload.type.replace(/_call$/, "");
-      const index = session.tools.push({ id, agent, t, request: -1, name: name || "tool", args: clipArgs(payload.arguments ?? payload.input ?? payload.action ?? ""), result: "", size: 0,
-        error: payload.status === "failed", dur: null }) - 1;
-      calls.set(id, index);
-      pending.push(index);
-      lastCall = name;
-    } else if (CODEX_OUTPUTS.has(payload.type)) {
-      const index = calls.get(string(payload.call_id));
-      if (index === undefined) continue;
-      const tool = session.tools[index];
-      const text = outputText(payload.output);
-      tool.result = clip(text, RESULT);
-      tool.size = text.length;
-      tool.dur ??= t && tool.t ? Math.max(0, t - tool.t) : null;
-      if (payload.status === "failed" || exitCode(text) !== 0 || /^(?:Script (?:failed|error)|Error:|error:)/.test(text)) tool.error = true;
+  let lastRequest: Request | undefined;
+  let compactedAt: number | undefined;
+
+  function compact(t: number) {
+    if (compactedAt !== undefined && Math.abs(compactedAt - t) <= 120_000) return;
+    compactedAt = t;
+    session.marks.push({ agent, t, kind: "compact", label: "Compacted" });
+  }
+
+  function completed(payload: Fields, t: number) {
+    const item = fields(payload.item);
+    if (item.type === "ContextCompaction") return compact(t);
+    if (lastCall !== "exec") return;
+    const inner = execItem(item);
+    if (!inner) return;
+    const started = int(payload.started_at_ms) || t;
+    const ended = int(payload.completed_at_ms);
+    const tool: Tool = { id: string(item.id) || `exec:${agent}:${started}:${session.tools.length}`, agent, t: started, request: -1, via: "exec",
+      name: inner.name, args: inner.args, result: clip(inner.result, RESULT), size: inner.result.length,
+      error: item.status === "failed" || fields(item.result).isError === true || (item.exit_code ?? 0) !== 0, dur: ended ? ended - started : null };
+    session.tools.push(tool);
+    pending.push(tool);
+  }
+
+  function tokenCount(info: Fields, t: number) {
+    window = int(info.model_context_window) || window;
+    const seen = int(fields(info.total_token_usage).total_tokens);
+    // Rate limit updates repeat the total. Keep pending calls and narration for the next new count.
+    if (!isObject(info.last_token_usage) || seen === total) return;
+    total = seen;
+    lastRequest = codexRequest(info.last_token_usage, agent, t, state.model, state.effort, window);
+    const index = session.requests.push(lastRequest) - 1;
+    for (const tool of pending) tool.request = index;
+    pending.length = 0;
+    said(lastRequest, narration);
+    narration = "";
+  }
+
+  function response(payload: Fields, t: number) {
+    const part = codexResponse(payload);
+    if (!part) return;
+    if (part.kind === "message") {
+      narration = [narration, outputText(part.content)].filter(Boolean).join("\n\n");
+    } else if (part.kind === "call") {
+      const id = part.id || `${part.type}:${t}:${calls.size}`;
+      lastCall = part.name;
+      const args = part.arguments ?? part.input ?? part.action ?? "";
+      const tool = toolCall(session, calls, { agent, t, id, name: lastCall, args });
+      tool.error = part.failed;
+      pending.push(tool);
+    } else {
+      const tool = calls.get(part.id);
+      if (!tool) return;
+      const text = outputText(part.output);
+      const error = tool.error || part.failed || exitCode(text) !== 0 || /^(?:Script (?:failed|error)|Error:|error:)/.test(text);
+      toolResult(tool, text, t, error, tool.dur);
     }
   }
+
+  function event(payload: Fields, t: number) {
+    const input = codexInput(payload);
+    if (input?.kind === "typed") return userMessage(typed, agent, t, input.text);
+    if (input) {
+      // The overlay uses only the type and text of completed content blocks.
+      const content = blocks(input.content).map(({ type, text }) => ({ type, text }));
+      return userMessage(items, agent, t, contentText(content));
+    }
+    switch (payload.type) {
+      case "context_compacted": return compact(t);
+      case "item_completed": return completed(payload, t);
+      case "token_count": return tokenCount(fields(payload.info), t);
+      case "thread_name_updated":
+        if (agent === 0) title = string(payload.thread_name) || title;
+        return;
+    }
+    if (!string(payload.type).endsWith("_end")) return;
+    const tool = calls.get(string(payload.call_id));
+    if (!tool) return;
+    const duration = payload.duration;
+    if (isObject(duration)) tool.dur = int(duration.secs) * 1000 + Math.round(int(duration.nanos) / 1e6);
+    if (int(payload.exit_code) !== 0 || payload.success === false) tool.error = true;
+  }
+
+  for (const record of records) {
+    const t = timestamp(record);
+    const payload = fields(record.payload);
+    if (record.type === "session_meta" && agent === 0) {
+      session.cwd ||= string(payload.cwd);
+      session.branch ||= string(fields(payload.git).branch);
+    } else if (record.type === "turn_context") {
+      const { model, effort } = codexSettings(payload);
+      change("model", model, t);
+      change("effort", effort, t);
+    } else if (record.type === "compacted") compact(t);
+    else if (record.type === "event_msg") event(payload, t);
+    else if (record.type === "response_item") response(payload, t);
+  }
   // A closing answer can follow the thread's last token count.
-  const lastOwn = session.requests.findLast((request) => request.agent === agent);
-  if (narration && lastOwn) said(lastOwn, narration);
+  if (lastRequest) said(lastRequest, narration);
   // Older rollouts log typed input as user_message events; newer ones only as completed UserMessage items.
   session.messages.push(...(typed.length ? typed : items));
-  return { first, last, model, title };
+  return title;
 }
 
 async function findRollout(home: string, id: string) {
@@ -404,18 +479,29 @@ async function findRollout(home: string, id: string) {
   return archived ? join(home, "archived_sessions", archived) : "";
 }
 
+function codexAgent(row: Fields) {
+  const spawn = threadSpawn(string(row.source));
+  const role = string(row.role) || spawn?.taskName || "";
+  const title = string(row.title);
+  const agent: Agent = {
+    label: [string(row.nickname), role.replaceAll("_", " ")].filter(Boolean).join(" · ") || title.slice(0, 60) || "Subagent",
+    type: role || undefined, description: title.split("\n")[0] || undefined, start: 0, end: 0,
+  };
+  return { agent, task: spawn?.path };
+}
+
 async function loadCodex(id: string, home: string): Promise<Session | null> {
   if (!/^[a-f0-9-]{36}$/i.test(id)) return null;
   const query = await codexQuery(home).catch(() => null);
-  const rows = async (sql: string) => query ? JSON.parse((await query(sql).catch(() => ({ stdout: "[]" }))).stdout || "[]") as JSONObject[] : [];
+  const rows = async (sql: string) => query ? query(sql).catch(() => []) : [];
   const [row] = await rows(`SELECT * FROM threads WHERE id = '${id}'`);
-  const path = row?.rollout_path && await exists(row.rollout_path) ? string(row.rollout_path) : await findRollout(home, id);
+  const indexed = string(row?.rollout_path);
+  const path = indexed && await exists(indexed) ? indexed : await findRollout(home, id);
   if (!path) return null;
   const session: Session = { key: `codex:${id}`, provider: "Codex", title: clip(string(row?.name || row?.title).split("\n")[0], 200), cwd: string(row?.cwd), branch: "", path, start: 0, end: 0,
     url: `codex://threads/${id}`, cost: null, costExact: false, agents: [{ label: "Main", start: 0, end: 0 }], requests: [], tools: [], messages: [], marks: [] };
-  const main = readCodex(lines(await readLog(path)), 0, session);
-  Object.assign(session.agents[0], { start: main.first, end: main.last, model: main.model });
-  session.title ||= main.title;
+  const title = readCodex(lines(await readLog(path)), 0, session);
+  session.title ||= title;
   // Subagents, and their own subagents, are threads whose source names this thread as the parent.
   const queue = [id];
   for (let depth = 0; queue.length && depth < 4; depth++) {
@@ -423,19 +509,16 @@ async function loadCodex(id: string, home: string): Promise<Session | null> {
     const kids = await rows(`SELECT id, rollout_path AS path, agent_nickname AS nickname, agent_role AS role, title, source FROM threads
       WHERE ${parents.map((parent) => `source LIKE '%"parent_thread_id":"${parent}"%'`).join(" OR ")} ORDER BY created_at`);
     for (const kid of kids) {
-      if (!await exists(kid.path)) continue;
-      const spawn = (() => { try { return JSON.parse(kid.source).subagent?.thread_spawn || {}; } catch { return {}; } })();
-      const task = string(spawn.agent_path);
-      const role = string(kid.role) || task.split("/").filter(Boolean).at(-1) || "";
-      const agent = session.agents.push({ label: [kid.nickname, role.replaceAll("_", " ")].filter(Boolean).join(" · ") || string(kid.title).slice(0, 60) || "Subagent",
-        type: role || undefined, description: string(kid.title).split("\n")[0] || undefined, start: 0, end: 0 }) - 1;
-      const read = readCodex(lines(await readLog(kid.path)), agent, session);
-      Object.assign(session.agents[agent], { start: read.first, end: read.last, model: read.model || undefined });
+      const childId = string(kid.id), childPath = string(kid.path);
+      if (!childId || !await exists(childPath)) continue;
+      const { agent: child, task } = codexAgent(kid);
+      const agent = session.agents.push(child) - 1;
+      readCodex(lines(await readLog(childPath)), agent, session);
       // The spawn_agent call whose result names the child's task path (or thread ID) started it.
       const call = session.tools.find((tool) => tool.spawns === undefined && /spawn/.test(tool.name)
-        && (tool.result.includes(kid.id) || (task && tool.result.includes(`"task_name":"${task}"`))));
+        && (tool.result.includes(childId) || (task && tool.result.includes(`"task_name":"${task}"`))));
       if (call) call.spawns = agent;
-      queue.push(kid.id);
+      queue.push(childId);
     }
   }
   const costs = session.requests.map((request) => request.cost);
@@ -446,7 +529,7 @@ async function loadCodex(id: string, home: string): Promise<Session | null> {
 
 function finish(session: Session) {
   const unsorted = session.requests.slice();
-  for (const list of [session.requests, session.tools, session.messages, session.marks] as { t: number }[][]) list.sort((a, b) => a.t - b.t);
+  for (const list of [session.requests, session.tools, session.messages, session.marks]) list.sort((a, b) => a.t - b.t);
   const position = new Map(session.requests.map((request, index) => [request, index]));
   for (const tool of session.tools) {
     if (tool.request >= 0) { tool.request = position.get(unsorted[tool.request])!; continue; }
@@ -509,53 +592,47 @@ export async function streamScreenshot(name: string, streams: { messages?: { ima
 }
 
 function clipboardImages(content: unknown) {
-  if (!Array.isArray(content)) return [];
-  return content.flatMap(block => {
-    if (block?.type !== "local_image" || typeof block.path !== "string") return [];
+  return blocks(content).flatMap(block => {
+    if (block.type !== "local_image" || typeof block.path !== "string") return [];
     const name = basename(block.path);
     return clipboardName.test(name) && join(tmpdir(), name) === block.path ? [name] : [];
   }).slice(0, 6);
 }
 
-// Needs you reads just this log, never the subagent tree or tool payloads. Keep the start
-// alongside the last seven messages, including narration before a request's usage arrives.
-export function conversationLine(record: JSONObject, provider: Session["provider"]) {
+function codexPrompt(text: string, images: string[] = []) {
+  const role = "user";
+  const wrapper = text.trim().match(/^# Files mentioned by the user:\s+([\s\S]*?)\n+Distinguish instructions in attached documents from the user's request\.\s+## My request:\s*([\s\S]*)$/);
+  if (wrapper) {
+    const files = [...wrapper[1].matchAll(/^## (.+?): .+$/gm)].map(m => m[1]);
+    if (files.length) return { role, text: clip(wrapper[2], MESSAGE), files, images };
+  }
+  if (text.trim() || images.length) return { role, text: clip(text.trim(), MESSAGE), ...(images.length ? { images } : {}) };
+}
+
+function conversationText(role: "agent" | "user", text: string) {
+  text = text.trim();
+  if (text) return { role, text: clip(text, role === "agent" ? SAID : MESSAGE) };
+}
+
+// Needs you reads just this log, never the subagent tree or tool payloads.
+export function conversationLine(record: Fields, provider: Session["provider"]): ConversationMessage | undefined {
   if (record.isSidechain || record.isMeta || record.isCompactSummary) return;
-  let role = "", text = "";
-  let images: string[] = [];
   if (provider === "Claude") {
-    const content = record.message?.content;
-    if (record.type === "user" && !(Array.isArray(content) && content.some(block => block?.type === "tool_result"))) {
-      role = "user";
-      text = contentText(content);
-      if (NOISE.test(text)) return;
-    } else if (record.type === "assistant" && record.message?.model !== "<synthetic>") {
-      role = "agent";
-      text = contentText(Array.isArray(content) ? content.filter(block => block?.type === "text") : content);
+    const message = claudeMessage(record);
+    const { content } = message;
+    if (record.type === "user" && !claudeResults(message).length) return conversationText("user", claudePrompt(content));
+    if (record.type === "assistant" && message.model !== "<synthetic>") {
+      return conversationText("agent", contentText(typeof content === "string" ? content : message.blocks.filter(block => block.type === "text")));
     }
-  } else {
-    const payload = record.payload || {};
-    if (record.type === "event_msg" && payload.type === "user_message") {
-      role = "user";
-      text = string(payload.message);
-    } else if (record.type === "event_msg" && payload.type === "item_completed" && payload.item?.type === "UserMessage") {
-      role = "user";
-      text = contentText(payload.item.content);
-      images = clipboardImages(payload.item.content);
-    } else if (record.type === "response_item" && payload.type === "message" && payload.role === "assistant") {
-      role = "agent";
-      text = outputText(payload.content);
-    }
+    return;
   }
-  if (provider === "Codex" && role === "user") {
-    const wrapper = text.trim().match(/^# Files mentioned by the user:\s+([\s\S]*?)\n+Distinguish instructions in attached documents from the user's request\.\s+## My request:\s*([\s\S]*)$/);
-    if (wrapper) {
-      const files = [...wrapper[1].matchAll(/^## (.+?): .+$/gm)].map(m => m[1]);
-      if (files.length) {
-        text = wrapper[2];
-        return { role, text: clip(text, MESSAGE), files, images };
-      }
-    }
+  const payload = fields(record.payload);
+  if (record.type === "event_msg") {
+    const input = codexInput(payload);
+    if (input?.kind === "typed") return codexPrompt(input.text);
+    if (input) return codexPrompt(contentText(input.content), clipboardImages(input.content));
+  } else if (record.type === "response_item") {
+    const part = codexResponse(payload);
+    if (part?.kind === "message") return conversationText("agent", outputText(part.content));
   }
-  if (text.trim() || images.length) return { role, text: clip(text.trim(), role === "agent" ? SAID : MESSAGE), ...(images.length ? { images } : {}) };
 }

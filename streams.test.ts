@@ -610,7 +610,9 @@ test("a PR title from metadata is eligible, a GitHub issue and unknown or ambigu
   report.closing = "acme/atlas#902 and #903 and #904";
   const meta = { title: "Invite mail", state: "Open", tone: "open" as const, fetchedAt: asked };
   const { streams: [s] } = buildStreams({ active: [], completed: [thread], issues: [] }, {
-    now: asked, metadata: { "github:acme/orbit#901": { ...meta, pr: { checks: "SUCCESS" } as any }, "github:acme/atlas#902": meta },
+    now: asked, metadata: { "github:acme/orbit#901": { ...meta, pr: {
+      review: "APPROVED", checks: "SUCCESS", mergeable: "MERGEABLE", base: "main", head: "invites", additions: 4, deletions: 1, files: 1,
+    } }, "github:acme/atlas#902": meta },
     prs: ["acme/atlas", "acme/orbit"].map(slug => ({ slug, number: 904, title: "Retry", state: "OPEN" })),
   });
   assert.equal(s.name, "#901 Invite mail");
@@ -847,8 +849,8 @@ test("routine recommendations and chat questions with the same wording keep inde
 
 test("a draft names the pull request it goes to, so its number opens the PR overview", () => {
   const draft = (title: string, target: string) => ({ path: "tasks/TASK-0101/comment.md", title, body: "Gate passed.", sha: "abc", modified: 0,
-    fields: { outbound: "github-pr-comment", target, status: "ready" } }) as any;
-  const prs = [{ slug: "acme/web", number: 41, title: "Invite expiry", state: "OPEN", ci: "SUCCESS" }, { slug: "acme/api", number: 7, title: "Rate limits", state: "OPEN", draft: true }] as any;
+    fields: { outbound: "github-pr-comment", target, status: "ready" } });
+  const prs = [{ slug: "acme/web", number: 41, title: "Invite expiry", state: "OPEN", ci: "SUCCESS" }, { slug: "acme/api", number: 7, title: "Rate limits", state: "OPEN", draft: true }];
   const [pr] = draftPulls(draft("Gate comment", "https://github.com/acme/web/pull/41#issuecomment-1"), prs);
   assert.deepEqual([pr.slug, pr.number, pr.label, pr.ci], ["acme/web", 41, "Invite expiry", "SUCCESS"]);
   assert.deepEqual(draftPulls(draft("Review notes for #7", "https://acme.slack.com/archives/C1/p2"), prs).map(k => [k.slug, k.state]), [["acme/api", "DRAFT"]]);
