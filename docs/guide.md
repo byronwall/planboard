@@ -195,7 +195,7 @@ The same reader opens from anywhere else: ⌘K, Recently viewed, the sidebar's P
 
 ## Issues
 
-If issue details fail to load, select **Try again** in the inspector or overview. Planboard keeps the previous description and comments visible if a refresh fails. Press `R` on the Issues page to retry a failed list refresh.
+If issue details fail to load, select **Try again** in the inspector or overview. Planboard labels the previous description and comments while it refreshes them. They stay visible if the refresh fails. Press `R` on the Issues page to retry a failed list refresh.
 
 If the tracker is off or unavailable, a link can still open the original issue outside Planboard.
 

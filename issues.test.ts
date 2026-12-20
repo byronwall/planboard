@@ -76,7 +76,24 @@ test("a sync reads the scope, its parents and epic children, and joins issues to
   assert.ok(data.activity.some((row) => row.kind === "comment" && row.key === "OPS-112"));
   assert.equal(tracker.aliasMetadata(["linear:ATL-2845"])["linear:ATL-2845"].state, "Backlog · now OPS-113");
   assert.ok(!("description" in data.issues[0]), "long text stays in the detail call");
-  assert.match(tracker.detail("OPS-112").description, /Show three templates/);
+  const detail = tracker.detail("OPS-112");
+  assert.match(detail.description, /Show three templates/);
+
+  // The index can return a new status before its replacement details arrive.
+  const { installIssues, ui } = await import("./public/issue-model.ts");
+  const { inspectorHtml, overviewHtml } = await import("./public/issue-content.ts");
+  const row = data.issues.find((issue) => issue.key === detail.key);
+  assert.ok(row);
+  installIssues(data, false, "");
+  const value = { ...detail, description: "", comments: [], resources: [{ name: "Prior instructions", url: "https://acme.test/setup" }] };
+  ui.detail.set(row.key, { value, state: "ready" });
+  assert.doesNotMatch(inspectorHtml(row), /Showing the previous copy/);
+  const updated = { ...row, updated: "2030-01-01T00:00:00Z", status: "In review" };
+  installIssues({ ...data, issues: [updated] }, false, "");
+  for (const html of [inspectorHtml(updated), overviewHtml(updated, { list: [] }).main]) {
+    assert.match(html, /Showing the previous copy/);
+    assert.match(html, /Prior instructions/);
+  }
 });
 
 test("a Jira key outside the scope is read on demand as context", async (t) => {

@@ -474,7 +474,8 @@ function commentsSection(issue: IssueRow, detail: Issue, full: boolean) {
 function textSections(issue: IssueRow, full: boolean) {
   const entry = ui.detail.get(issue.key);
   const detail = entry?.value;
-  const warning = entry?.failed ? `<section><p role="alert">${detail ? "Could not refresh details. Showing the previous copy." : "Could not load issue details."} <button type="button" class="code-bar-button" data-issue-retry="${escapeHtml(issue.key)}">Try again</button></p></section>` : "";
+  const warning = entry?.state === "failed" ? `<section><p role="alert">${detail ? "Could not refresh details. Showing the previous copy." : "Could not load issue details."} <button type="button" class="code-bar-button" data-issue-retry="${escapeHtml(issue.key)}">Try again</button></p></section>`
+    : detail && entry.state !== "ready" ? '<section><p class="code-muted" role="status">Refreshing details. Showing the previous copy.</p></section>' : "";
   if (!detail) return warning || '<section><p class="code-muted">Loading…</p></section>';
   const update = detail.statusUpdate ? `<section>${sideHead("Status update")}${markdownBlock(detail.statusUpdate, issue)}</section>` : "";
   const description = `<section>${sideHead("Description")}${detail.description ? markdownBlock(full || detail.description.length < 900 ? detail.description : `${detail.description.slice(0, 900)}…`, issue) : '<p class="code-muted">No description.</p>'}</section>`;

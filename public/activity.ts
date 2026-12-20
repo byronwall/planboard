@@ -928,15 +928,16 @@ function toggleDone() {
   render();
 }
 
+// Join a retry from either the inspector or the overview, even if the overview closes first.
+document.addEventListener("issue-retry", (event: CustomEvent<string>) => {
+  if (live() && ui.sel === `issue:${event.detail}`) renderInspector();
+});
+
 function inspectorClick(event: MouseEvent, target: Element) {
   if (target.closest("[data-activity-expand], [data-slack-open-row]")) return openFull();
   const copy = target.closest<HTMLElement>("[data-activity-copy]");
   if (copy?.dataset.activityCopy) return navigator.clipboard.writeText(copy.dataset.activityCopy).then(() => copied(copy));
-  if (target.closest("[data-issue-retry]")) {
-    handleIssueClick(event);
-    return renderInspector();
-  }
-  if (target.closest("[data-issue-open], [data-issue-copy], [data-issue-skill], [data-issue-pr], [data-issue-wt], a[data-planning-path]")) return handleIssueClick(event);
+  if (target.closest("[data-issue-retry], [data-issue-open], [data-issue-copy], [data-issue-skill], [data-issue-pr], [data-issue-wt], a[data-planning-path]")) return handleIssueClick(event);
 }
 
 const isSource = (key: string): key is keyof typeof SOURCES => Object.hasOwn(SOURCES, key);

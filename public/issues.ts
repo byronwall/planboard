@@ -33,7 +33,7 @@ export function issueChatItem(key = host?.isConnected ? ui.sel : "") {
 // A redraw joins the same read, including a failed one. Only an explicit retry or a fresh index replaces it.
 function loadDetail(key: string, retry = false) {
   const cached = ui.detail.get(key);
-  if (cached?.read && !(retry && cached.failed)) return cached.read;
+  if (cached?.read && !(retry && cached.state === "failed")) return cached.read;
   const entry: IssueDetail = { value: cached?.value };
   ui.detail.set(key, entry);
   entry.read = readDetail(key, entry);
@@ -46,8 +46,9 @@ async function readDetail(key: string, entry: IssueDetail) {
     const body = await response.json();
     if (!response.ok) throw new Error(body.error || "Could not load the issue.");
     entry.value = body;
+    entry.state = "ready";
   } catch {
-    entry.failed = true;
+    entry.state = "failed";
   }
   if (ui.detail.get(key) !== entry) return;
   if (ui.sel === key) renderDetail();
@@ -427,6 +428,7 @@ function inspectorAction(target: HTMLElement, alt: boolean) {
   if (dataset.issueRetry) {
     const key = dataset.issueRetry;
     const read = loadDetail(key, true);
+    document.dispatchEvent(new CustomEvent("issue-retry", { detail: key }));
     if (ui.sel === key) renderDetail();
     if (dialog?.open && overview.key === key) renderOverview();
     return read;

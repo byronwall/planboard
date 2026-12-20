@@ -7,7 +7,7 @@ const storage = { get: (key: string, fallback: string) => { try { return localSt
 export type IssueResponse = Awaited<ReturnType<ReturnType<typeof createIssueTracker>["load"]>>;
 export type IssueIndex = Extract<IssueResponse, { issues: unknown[] }>;
 export type IssueRow = IssueIndex["issues"][number];
-export type IssueDetail = { value?: Issue; read?: Promise<void>; failed?: boolean };
+export type IssueDetail = { value?: Issue; read?: Promise<void>; state?: "ready" | "failed" };
 type IssueState = {
   tab: string; data: IssueResponse | null; filter: string; scope: string; people: Set<string>;
   showBots: boolean; showDone: boolean; hideSeen: boolean; sel: string; detail: Map<string, IssueDetail>;
