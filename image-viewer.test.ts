@@ -5,11 +5,13 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 
-const app = readFileSync(new URL("./public/app.ts", import.meta.url), "utf8");
+const viewer = readFileSync(new URL("./public/viewer-controller.ts", import.meta.url), "utf8");
+const viewport = readFileSync(new URL("./public/viewer-viewport.ts", import.meta.url), "utf8");
 const handler = (type: string) => {
-  const start = app.indexOf(`elements.imageViewer.addEventListener("${type}"`);
+  const app = type.startsWith("pointer") ? viewport : viewer;
+  const start = app.indexOf(`dialog.addEventListener("${type}"`);
   assert.ok(start > 0, `the image viewer has a ${type} handler`);
-  return app.slice(start, app.indexOf("\n});\n", start));
+  return app.slice(start, app.indexOf("\n  });\n", start));
 };
 
 test("pointerdown leaves the click on what was pressed", () => {
@@ -17,16 +19,16 @@ test("pointerdown leaves the click on what was pressed", () => {
 });
 
 test("the pointer is captured once a drag starts", () => {
-  assert.match(handler("pointermove"), /imageViewerState\.moved = true;[\s\S]*setPointerCapture/);
+  assert.match(handler("pointermove"), /view\.moved = true;[\s\S]*setPointerCapture/);
 });
 
 test("a click that wasn't a drag follows a link in the drawing", () => {
-  assert.match(handler("click"), /!imageViewerState\.moved[\s\S]*\[data-href\][\s\S]*openDiagramLink/);
+  assert.match(handler("click"), /!viewport\.moved[\s\S]*\[data-href\][\s\S]*openDiagramLink/);
 });
 
 test("a diagram link is tried from the diagram's folder, then from the workspace root", () => {
-  const start = app.indexOf("function openDiagramLink(");
-  const body = app.slice(start, app.indexOf("\n}\n", start));
+  const start = viewer.indexOf("function openDiagramLink(");
+  const body = viewer.slice(start, viewer.indexOf("\n  }\n", start));
   assert.match(body, /const tries = \[resolve\(folder \? `\$\{folder\}\/` : ""\), resolve\(""\)\];/);
   assert.match(body, /tries\.find\(known\) \|\| tries\[0\]/);
 });
