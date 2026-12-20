@@ -143,9 +143,9 @@ const discussionFields = {
   path: optional(str), line: maybe(num), original_line: maybe(num), state: optional(str),
 };
 const comment = fields({ ...discussionFields, created_at: str });
-const review = fields({ ...discussionFields, submitted_at: nullable(str) });
+const review = fields({ ...discussionFields, submitted_at: maybe(str) });
 type Comment = DiscussionItem & { created_at: string };
-type Review = DiscussionItem & { submitted_at: string | null };
+type Review = DiscussionItem & { submitted_at?: string | null };
 
 export function prDiscussion(issueComments: Comment[], lineComments: Comment[], reviews: Review[]) {
   const entry = (kind: "comment" | "line" | "review", item: DiscussionItem, at: string | null) => ({
@@ -157,7 +157,7 @@ export function prDiscussion(issueComments: Comment[], lineComments: Comment[], 
   return [
     ...issueComments.map((item) => entry("comment", item, item.created_at)),
     ...lineComments.map((item) => entry("line", item, item.created_at)),
-    ...reviews.filter((item) => item.body?.trim()).map((item) => entry("review", item, item.submitted_at)),
+    ...reviews.filter((item) => item.body?.trim()).map((item) => entry("review", item, item.submitted_at ?? null)),
   ].filter((item) => item.body.trim()).sort((a, b) => String(a.at).localeCompare(String(b.at)));
 }
 

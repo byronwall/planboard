@@ -548,14 +548,14 @@ function stacksBody({ columns }: NonNullable<RequestView["board"]>) {
 }
 
 // The move popover: what the section's agent prompt will ask, room for a note, and draft / save note / copy.
-function movePrompt(move: string, login: string, note: string) {
+function movePrompt(move: string, login: string) {
   const prs = boardSection(move, login);
   const lines = prs.map((pr) => {
     const parent = stackParent(pr);
     const files = pr.changedFiles ? `, ${pr.changedFiles} files` : "";
     return `- ${pr.url} — ${pr.title} (${nextStep(pr)[1]}; +${pr.additions} −${pr.deletions}${files}; author ${personName(pr.author)}${parent ? `; stacked on #${parent.number}` : ""})`;
   });
-  return { prs, title: `${moveVerb(move, login)}: ${prs.length} PR${prs.length === 1 ? "" : "s"}`, prompt: `${MOVES[move].ask(login)}\n\n${lines.join("\n")}${note.trim() ? `\n\nNote: ${note.trim()}` : ""}\n` };
+  return { prs, title: `${moveVerb(move, login)}: ${prs.length} PR${prs.length === 1 ? "" : "s"}`, prompt: `${MOVES[move].ask(login)}\n\n${lines.join("\n")}` };
 }
 
 function openMovePop(button: CodeControl) {
@@ -563,15 +563,16 @@ function openMovePop(button: CodeControl) {
   const pop = host.querySelector<HTMLElement>("#code-move");
   const { move, column } = { move: button.dataset.boardMove, column: button.dataset.boardColumn };
   if (!pop || !move || column === undefined) return;
-  const { prs } = movePrompt(move, column, "");
+  const { prs, title, prompt } = movePrompt(move, column);
   host.querySelectorAll<HTMLElement>(".code-lane h4, .code-idle h4").forEach((item) => { item.style.removeProperty("anchor-name"); item.classList.remove("is-open"); });
   const head = button.closest("h4");
   if (!head) return;
   head.style.setProperty("anchor-name", "--code-move");
   head.classList.add("is-open");
   pop.ontoggle = (event) => { if (event.newState === "closed") head.classList.remove("is-open"); };
-  pop.dataset.move = move;
-  pop.dataset.column = column;
+  // Keep the PRs shown in the open note even when the board changes underneath.
+  pop.dataset.moveTitle = title;
+  pop.dataset.movePrompt = prompt;
   pop.innerHTML = `<header>${glyph(MOVES[move].glyph, "code-icon")}<b>${escapeHtml(moveVerb(move, column))}</b><span>${prs.length} PR${prs.length === 1 ? "" : "s"}</span></header>
     <p class="code-move-ask">${escapeHtml(MOVES[move].ask(column))}</p>
     <p class="code-move-prs">${prs.map((pr) => `#${pr.number}`).join(" ")}</p>
@@ -585,9 +586,10 @@ function openMovePop(button: CodeControl) {
 async function sendMove(kind: string, button: CodeControl) {
   if (!host) return;
   const pop = host.querySelector<HTMLElement>("#code-move");
-  if (!pop?.dataset.move || pop.dataset.column === undefined) return;
-  const note = part<HTMLTextAreaElement>(pop, "[data-move-note]").value;
-  const { title, prompt } = movePrompt(pop.dataset.move, pop.dataset.column, note);
+  if (!pop?.dataset.moveTitle || !pop.dataset.movePrompt) return;
+  const title = pop.dataset.moveTitle;
+  const note = part<HTMLTextAreaElement>(pop, "[data-move-note]").value.trim();
+  const prompt = `${pop.dataset.movePrompt}${note ? `\n\nNote: ${note}` : ""}\n`;
   if (kind === "copy") return copyPrompt(post("group-move", { title, prompt, copy: true }), button);
   const result = await post("group-move", { title, prompt, app: agentApp(), note: kind === "note", commentary: title });
   pop.hidePopover();

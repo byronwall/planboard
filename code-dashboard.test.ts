@@ -140,7 +140,11 @@ test("PR details use the origin owner and repository, and skip local branches fo
   await mkdir(join(root, "config"));
   await writeFile(join(root, "config/code-repos.json"), JSON.stringify({ repos: [wrong, right] }));
   await writeFile(join(root, "gh"), `#!/bin/sh
-if [ "$1" = "api" ]; then echo '[]'
+if [ "$1" = "api" ]; then
+  case "$*" in
+    */reviews) echo '[[{"id":1,"state":"PENDING","body":"In progress"}]]' ;;
+    *) echo '[]' ;;
+  esac
 elif [ "$3" = "2" ]; then echo '{"headRefName":"feature","isCrossRepository":true}'
 else echo '{"headRefName":"feature","isCrossRepository":false}'; fi
 `, { mode: 0o755 });
@@ -149,6 +153,7 @@ else echo '{"headRefName":"feature","isCrossRepository":false}'; fi
   t.after(() => { process.env.PATH = path; });
   const dashboard = createCodeDashboard(root);
   const sameRepo = await dashboard.prDetail("ACME/app", 1);
+  assert.equal(sameRepo.discussion[0].body, "In progress");
   assert.equal(sameRepo.repo, right);
   assert.equal(sameRepo.worktree, right);
   assert.equal((await dashboard.prDetail("acme/app", 2)).worktree, "");
