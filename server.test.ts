@@ -11,7 +11,20 @@ import { config, setConfig } from "./public/config.ts";
 import { comparePanels, isDiffDiagram, sourceHtml, statementId } from "./public/diagram.ts";
 import { taskFileCounts } from "./public/task-activity.ts";
 import { parseUpdates, renderUpdates } from "./public/markdown.ts";
-import { ROOT, buildCodexPrompt, describeChange, saveHandoffImages, planFocus, buildDocumentCodexPrompt, buildGlobalCodexPrompt, isViewableDocumentPath, listDocuments, watchMarkdownSources, loadDocument, markdownHeadingId, outline, parseChunks, parseTaskDocument, buildDiagramPrompt, buildItemPrompt, chatItem, listDiagrams, listTaskFiles, parseOutline, diagramPages, renderDiagram, copyDiagram, diagramReportLink, forgetDiagramDrawings, safeAssetPath, withDiagramFile, withPanels, setTaskStatus, slackDeepLink, summarize, waitingSignals, watchedReferences } from "./server.ts";
+import { requestJson } from "./fixtures/http.ts";
+import { handleRequest, ROOT, buildCodexPrompt, describeChange, saveHandoffImages, planFocus, buildDocumentCodexPrompt, buildGlobalCodexPrompt, isViewableDocumentPath, listDocuments, watchMarkdownSources, loadDocument, markdownHeadingId, outline, parseChunks, parseTaskDocument, buildDiagramPrompt, buildItemPrompt, chatItem, listDiagrams, listTaskFiles, parseOutline, diagramPages, renderDiagram, copyDiagram, diagramReportLink, forgetDiagramDrawings, safeAssetPath, withDiagramFile, withPanels, setTaskStatus, slackDeepLink, summarize, waitingSignals, watchedReferences } from "./server.ts";
+
+test("HTTP routes distinguish methods, exact paths and action families", async () => {
+  const headers = { host: "localhost" };
+  const get = (url: string) => requestJson(handleRequest, url, headers);
+  const post = (url: string) => requestJson(handleRequest, url, headers, {});
+  assert.equal((await get("/api/config?fresh")).body.title, config().title);
+  assert.equal((await post("/api/config")).status, 404);
+  assert.equal((await get("/api/config/")).status, 404);
+  assert.deepEqual(await post("/api/outbound/unknown"), { status: 404, body: { error: "Unknown outbound action." } });
+  assert.match(String((await post("/api/code/unknown")).body.error), /ENOENT/);
+  assert.deepEqual(await requestJson(handleRequest, "/api/code/group-move", headers, { copy: true, prompt: "Move" }), { status: 200, body: { prompt: "Move" } });
+});
 
 test("Slack refresh updates renamed channels, adds linked channels, and preserves other Markdown", async (t) => {
   const previous = process.env.SLACK_TOKEN;
