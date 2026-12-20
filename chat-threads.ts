@@ -342,14 +342,25 @@ async function codexThreads(home: string, files: LiveFiles | null, turns: TurnCa
     // turn edge, cached by size and mtime, without loading conversation history.
     // Closed logs can only contribute completed decisions. Bound open files and
     // append each batch in index order, even when a slow read finishes last.
-    const batch: Promise<Thread | null>[] = [];
+    const batch: string[] = [];
     async function flush() {
-      for (const thread of await Promise.all(batch)) if (thread) completed.push(thread);
+      const results = await Promise.allSettled(batch.map(read));
+      for (const [i, result] of results.entries()) {
+        if (result.status === "rejected") {
+          // After the other files close, retry descriptor exhaustion one log at a time.
+          const code = recordOrEmpty(result.reason).code;
+          if (code !== "EMFILE" && code !== "ENFILE") continue;
+        } else if (!result.value) continue;
+        // A session may have resumed while another read was pending. The turn
+        // cache makes this a stat only for an unchanged decision.
+        const thread = await read(batch[i]).catch(() => null);
+        if (thread) completed.push(thread);
+      }
       batch.length = 0;
     }
     for (const [id, row] of rows) {
       if (rollouts?.has(id) || row.source.includes('"subagent"')) continue;
-      batch.push(read(id).catch(() => null));
+      batch.push(id);
       if (batch.length === 8) await flush();
     }
     if (batch.length) await flush();
