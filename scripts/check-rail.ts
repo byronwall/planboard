@@ -205,6 +205,38 @@ try {
     await page.locator(".is-map-full").waitFor({ state: "hidden" });
     if (!await page.locator("dialog.code-diff:modal").count()) failures.push("Map Escape closed the overview.");
   }
+
+  // A sibling embed belongs to the opening document. A drawing added through a link does not.
+  const sourceDoc = "tasks/TASK-0101/TASK-0101.md";
+  await page.setViewportSize({ width: 1920, height: 1080 });
+  await page.route("**/api/diagram?*", route => route.fulfill({ contentType: "image/svg+xml",
+    body: '<svg xmlns="http://www.w3.org/2000/svg" width="600" height="400"><rect width="300" height="200" data-href="../TASK-0102/webhook-queue.draft"/></svg>' }));
+  await page.route("**/api/dispatch", route => route.fulfill({ json: { note: "saved" } }));
+  const checkSource = async (drawing: string, path: string) => {
+    const field = page.locator("[data-diagram-ask] textarea");
+    await field.fill("Move the legend");
+    const submitted = page.waitForRequest("**/api/dispatch");
+    await field.press("Enter");
+    const body = (await submitted).postDataJSON();
+    if (body.diagram !== drawing || body.path !== path || body.commentary !== "Move the legend" || !body.note) {
+      failures.push("Wrong diagram note source: " + JSON.stringify(body));
+    }
+    await page.waitForFunction(() => !document.querySelector<HTMLTextAreaElement>("[data-diagram-ask] textarea")?.value);
+  };
+  for (const fromPeek of [true, false]) {
+    await page.goto(new URL(fromPeek ? "/?path=tasks/TASK-0102/TASK-0102.md&peek=" + sourceDoc : "/?path=" + sourceDoc, base).href);
+    if (fromPeek) {
+      await page.locator('.doc-peek [data-diagram$="invite-flow.draft"]').first().click();
+      await page.locator('.image-viewer-thumbnail.is-diagram[data-image-index="1"]').click();
+      await checkSource("tasks/TASK-0101/invite-lifecycle.draft", sourceDoc);
+    } else {
+      await page.locator('[popovertarget="dock-diagrams"]').click();
+      await page.locator('.dock-diagrams [data-diagram-link$="invite-flow.draft"]').click();
+    }
+    await page.locator(".image-viewer-diagram [data-href]").first().click();
+    await page.waitForURL(url => url.searchParams.get("diagram")?.endsWith("webhook-queue.draft") === true);
+    await checkSource("tasks/TASK-0102/webhook-queue.draft", "");
+  }
 } finally {
   await browser.close();
   server.kill();

@@ -127,6 +127,10 @@ export function createImageViewer(dialog: HTMLDialogElement, chunks: HTMLElement
     view.items = items;
     view.index = index;
     view.trigger = trigger;
+    // Only the opening gallery belongs to this document. A link in a drawing can add a different diagram later.
+    const documentPath = trigger?.closest<HTMLDialogElement>("dialog.doc-peek[open]")?.dataset.path
+      || (state.view === "document" ? state.selectedPath : "");
+    for (const item of items) item.documentPath = documentPath;
     resetView();
     presentDialog(dialog);
     viewport.fit();
@@ -348,7 +352,7 @@ export function createImageViewer(dialog: HTMLDialogElement, chunks: HTMLElement
     if (!button) return;
     button.disabled = true;
     try {
-      const result = await requestDispatch({ scope: "diagram", diagram: item.diagram, path: state.view === "document" ? state.selectedPath : "", commentary, note: !copy && !open }, copy);
+      const result = await requestDispatch({ scope: "diagram", diagram: item.diagram, path: item.documentPath || "", commentary, note: !copy && !open }, copy);
       if (copy) {
         await navigator.clipboard.writeText(result.prompt);
         flashCopy(button);
