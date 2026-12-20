@@ -2414,7 +2414,7 @@ function stepCountsHtml(taskId: string, separator = " · ") {
     .map(([n, label]) => `<span${label === "you" ? ' class="step-count-you"' : ""}>${n} ${label}</span>`).join(separator);
 }
 
-const stepContext = () => ({ startConfigured: Boolean(stepsData?.startConfigured), runConfigured: Boolean(config().steps.run?.length), freeSlots: (stepsData?.slots || 0) - (stepsData?.runs?.length || 0) });
+const stepContext = () => ({ startConfigured: Boolean(stepsData?.startConfigured), runConfigured: Boolean(config().steps.run.length), freeSlots: (stepsData?.slots || 0) - (stepsData?.runs?.length || 0) });
 
 // A failed first read must stop here. Rendering the loading state again starts another read.
 function renderLoadedSteps() {
@@ -3496,7 +3496,7 @@ function inAppTarget(link: Pick<HTMLAnchorElement, "href" | "dataset">) {
     const [slug, number] = ref.split("#");
     return { open: () => openPrOverlay(slug, Number(number)), site: "GitHub" };
   }
-  if (/^https:\/\/[\w-]+\.slack\.com\/archives\//.test(link.href) && config().slack.codex?.length) return { open: () => openSlackThread(link.href, link.dataset.meta ? JSON.parse(link.dataset.meta).state || "" : ""), site: "Slack" };
+  if (/^https:\/\/[\w-]+\.slack\.com\/archives\//.test(link.href) && config().slack.codex.length) return { open: () => openSlackThread(link.href, link.dataset.meta ? JSON.parse(link.dataset.meta).state || "" : ""), site: "Slack" };
   if (kind !== "linear" && kind !== "jira") return null;
   const key = kind === "linear" ? `linear:${ref}` : ref;
   if (cachedIssues()?.issues?.some(issue => issue.key === key)) return { open: () => openIssue(key), site: kind === "linear" ? "Linear" : "Jira" };
@@ -4060,7 +4060,7 @@ const PAGES: { title: string; detail: string; icon: string; issues?: boolean; sl
   ...Object.entries(ISSUE_TABS).map(([tab, title]) => ({ title: tab === "all" ? "Issues" : `${title} issues`, detail: `Issues · ${title}`, icon: "issue", issues: true, run: () => showPage("issues", { tab: tab === "all" ? "" : tab }) })),
   { title: "Slack", detail: "Slack threads the planning documents link", icon: "slack", slack: true, run: () => showPage("slack") },
 ];
-const searchPages = (query: string) => { const terms = query.toLowerCase().split(/\s+/).filter(Boolean); return PAGES.filter((page) => (!page.issues || issuesOn()) && (!page.slack || config().slack.codex?.length) && terms.every((term) => termMatch(term, `${page.title} ${page.detail}`.toLowerCase()))).map((page) => ({ page })); };
+const searchPages = (query: string) => { const terms = query.toLowerCase().split(/\s+/).filter(Boolean); return PAGES.filter((page) => (!page.issues || issuesOn()) && (!page.slack || config().slack.codex.length) && terms.every((term) => termMatch(term, `${page.title} ${page.detail}`.toLowerCase()))).map((page) => ({ page })); };
 
 const EXACT_ID = 1000;
 const LIVE_TASK = new Set(["open", "active"]);
@@ -4682,7 +4682,7 @@ const OVERLAYS: Overlay[] = [
     closed: (value) => { const key = value; const issue = cachedIssues()?.issues?.find((candidate) => candidate.key === key); return [`${issue?.type === "Project" ? "project" : "issue"} overview`, issue ? `${issue.type === "Project" ? "" : issue.label || issue.key} ${issue.summary}`.trim() : key.replace(/^linear:/, "")]; } },
   { param: "slack",
     chat: (link) => slackItem(link, slackThreadTitle(link)),
-    open: (value) => { if (isSlackLink(value) && config().slack.codex?.length) openSlackThread(value); },
+    open: (value) => { if (isSlackLink(value) && config().slack.codex.length) openSlackThread(value); },
     result: (value) => ({ icon: "slack", title: escapeHtml(slackThreadTitle(value)), detail: "Slack thread", side: "Slack" }),
     closed: (value) => ["Slack thread", slackThreadTitle(value)] },
   { param: "diagram",
@@ -5058,7 +5058,7 @@ async function boot() {
     // for the browser to go idle so parsing them never lands on a first click or scroll.
     whenIdle(() => {
       if (issuesOn()) loadIssues().then(() => { renderFavorites(); updateNavCounts(); }).catch(() => {}); // ⌘K finds issues by key and title
-      if (config().slack.codex?.length) fetch("/api/slack").then((response) => response.json()).then((data) => { slackThreads = data.threads || []; updateNavCounts(); }).catch(() => {});
+      if (config().slack.codex.length) fetch("/api/slack").then((response) => response.json()).then((data) => { slackThreads = data.threads || []; updateNavCounts(); }).catch(() => {});
     });
     recordVisit();
   } catch (error) {
@@ -5073,7 +5073,7 @@ try {
   setConfig(await fetch("/api/config").then((response) => response.json()));
   document.title = config().title;
   elements.issuesButton.hidden = !issuesOn();
-  elements.slackButton.hidden = !config().slack.codex?.length;
+  elements.slackButton.hidden = !config().slack.codex.length;
 } catch {}
 arrangeRail();
 // Before the first render, so every avatar starts with the reconciled picture; answers from the server's cache.

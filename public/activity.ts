@@ -350,7 +350,7 @@ function taskButton(m: Model) {
 
 function activityToolbar(m: Model, loading: ReturnType<typeof loadingSources>, holding: boolean) {
   const { counts } = m;
-  const on: Record<string, boolean> = { issues: issuesOn(), slack: Boolean(config().slack.codex?.length) };
+  const on: Record<string, boolean> = { issues: issuesOn(), slack: Boolean(config().slack.codex.length) };
   const tabs = segments("Activity type", "data-activity-type", ui.type, Object.fromEntries(Object.entries(SOURCES)
     .filter(([type]) => !(type in on) || on[type])
     .map(([type, label]) => [type, `${label} <span class="code-count">${holding ? "" : counts[type] || 0}</span>`])), "activity-types");
@@ -434,7 +434,7 @@ function paintToolbar(toolbar: string) {
 }
 
 function loadingSources() {
-  return [activity.history.waiting && "files", !ui.changes && "edits", !ui.diagrams && "diagrams", activity.chats.waiting && "chats", !ui.issues && issuesOn() && "issues", !ui.prs && "PRs", !ui.slack && config().slack.codex?.length && "Slack"].filter(Boolean);
+  return [activity.history.waiting && "files", !ui.changes && "edits", !ui.diagrams && "diagrams", activity.chats.waiting && "chats", !ui.issues && issuesOn() && "issues", !ui.prs && "PRs", !ui.slack && config().slack.codex.length && "Slack"].filter(Boolean);
 }
 
 function render() {
@@ -723,7 +723,7 @@ function refresh() {
   activity.loadChats().then(redrawIfCurrent);
   if (issuesOn()) fetch("/api/issues").then((response) => response.json()).then((data) => { ui.issues = data; redraw(); }).catch(() => {});
   loadPrIndex().then((data) => { ui.prs = data; redraw(); }).catch(() => {});
-  if (config().slack.codex?.length) fetch("/api/slack").then((response) => response.json()).then((data) => { ui.slack = data; redraw(); }).catch(() => {});
+  if (config().slack.codex.length) fetch("/api/slack").then((response) => response.json()).then((data) => { ui.slack = data; redraw(); }).catch(() => {});
 }
 
 // ---------- the hover card's body: what this row is and what happened, at a glance ----------

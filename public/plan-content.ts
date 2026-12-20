@@ -170,8 +170,8 @@ const MILESTONE_DONE = new Set(["done", "complete", "completed", "closed"]);
 function milestonesHtml(milestones: unknown[]) {
   return `<ol class="plan-milestones">${milestones.map((value) => {
     const milestone = isMapObject(value) ? value : {};
-    const state = String(milestone?.status || "").toLowerCase();
-    const { id, title, name, status, ...rest } = milestone || {};
+    const state = String(milestone.status || "").toLowerCase();
+    const { id, title, name, status, ...rest } = milestone;
     const mark = MILESTONE_DONE.has(state) ? "completed" : /progress|start|partial|active/.test(state) ? "active" : "planned";
     return `<li><header>${statusMark({ status: mark, inferred: false, evidence: "" })}${id ? `<code>${escapeHtml(String(id))}</code>` : ""}<b>${escapeHtml(String(title || name || ""))}</b><span class="code-muted">${escapeHtml(String(status || ""))}</span></header>${Object.keys(rest).length ? valueHtml(rest, 2) : ""}</li>`;
   }).join("")}</ol>`;
@@ -191,7 +191,7 @@ export function mapHtml(item: Initiative, map: Record<string, unknown>) {
   }
   const history = Array.isArray(map.history) ? [...map.history].reverse().map((value: unknown) => {
     const entry = isMapObject(value) ? value : {};
-    const event = entry?.event || entry?.action || entry?.change || "";
+    const event = entry.event || entry.action || entry.change || "";
     return { date: String(entry.date || ""), event: String(event), reason: String(entry.reason || [entry.summary, entry.notes].find((value) => value && value !== event) || "") };
   }) : [];
   return `<div class="plan-map">${sections.join("")}${historySection(item, history)}<section><h4>Initiative</h4>${valueHtml(map.initiative)}</section></div>`;

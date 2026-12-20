@@ -312,7 +312,7 @@ export function createIssueTracker(root: string, codeIndex: () => Promise<{ prs:
   let progress = "";
 
   const settings = () => config().issues;
-  const linearTeams = () => settings().linear.teams || [];
+  const linearTeams = () => settings().linear.teams;
   const linear = linearClient(root);
   const acli: Runner = (args) => sharedAcli.run(settings().command, args, { cwd: root });
   // Paginated search prints one JSON array per page; join them. Asking for `key` alone returns nulls, so ask for status.

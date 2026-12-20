@@ -62,7 +62,7 @@ const people = createPeople(ROOT, { repos: codeDashboard.readRepos, slug: codeDa
 const plans = createPlans(ROOT, { repos: codeDashboard.readRepos, slug: codeDashboard.githubSlug });
 const issueTracker = createIssueTracker(ROOT, async () => ({ prs: (await codeDashboard.prIndex()).prs, worktrees: await codeDashboard.worktreeIndex() }),
   async () => (await Promise.all((await codeDashboard.readRepos()).map(async (path) => ({ path, slug: await codeDashboard.githubSlug(path) })))).filter(({ slug }) => slug));
-const slackThreads = createSlackThreads(ROOT, () => config().slack?.codex || []);
+const slackThreads = createSlackThreads(ROOT, () => config().slack.codex);
 const PORT = Number(process.env.PLAN_VIEWER_PORT || process.env.PORT || config().port);
 const MAX_COMMENT_LENGTH = 12_000;
 const ASSET_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".dot", ".draft"]);
@@ -1869,11 +1869,12 @@ const routes: Record<string, Handler> = {
   }, 50_000_000),
   "GET /api/outbound": query(async () => ({ drafts: await listOutbound(ROOT), sendConfigured: Boolean(config().outbound.approve.length || config().outbound.send.length) })),
   "GET /api/waiting": query(async () => {
-    const tasks = (await listDocuments()).filter((doc) => doc.task?.watch?.length);
-    const keys = tasks.flatMap((doc) => doc.task!.watch!.map(({ key }) => key));
+    const tasks = (await listDocuments()).flatMap(({ path, task }) =>
+      task?.watch?.length ? [{ path, task, watch: task.watch }] : []);
+    const keys = tasks.flatMap(({ watch }) => watch.map(({ key }) => key));
     // Like link titles: a second on the network at most, then the page asks again while `pending` is true.
     const metadata = { ...await lookupLinkMetadata(keys, { waitMs: 1000 }), ...issueTracker.aliasMetadata(keys) };
-    return { waiting: Object.fromEntries(tasks.map((doc) => [doc.path, waitingSignals(doc.task!, metadata)])), pending: lookupLinkMetadata.pending(keys).length > 0 };
+    return { waiting: Object.fromEntries(tasks.map(({ path, task }) => [path, waitingSignals(task, metadata)])), pending: lookupLinkMetadata.pending(keys).length > 0 };
   }),
   "POST /api/dispatch": dispatch,
 };

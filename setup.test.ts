@@ -49,6 +49,11 @@ test("a scalar edit changes only its key in config/viewer.json, and Reset remove
   assert.deepEqual(await read(), { title: "Acme", github: { owner: "acme", defaultRepo: "atlas" }, issues: { github: true } });
   await assert.rejects(writeSetting(root, "github.repos", "x"), /is a array/);
   await assert.rejects(writeSetting(root, "nope", "x"), /not a setting/);
+  for (const source of ["", '{"outbound":{"approve":null}}']) {
+    await writeFile(join(root, "config/viewer.json"), source);
+    await assert.rejects(writeSetting(root, "title", "Edited"));
+    assert.equal(await readFile(join(root, "config/viewer.json"), "utf8"), source);
+  }
   await rm(root, { recursive: true });
 });
 

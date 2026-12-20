@@ -1,5 +1,7 @@
 // Per-workspace preferences, read from `<planning root>/config/viewer.json` and merged over these defaults.
 // Shared by the server (which loads the file) and the browser (which fetches /api/config before rendering).
+import { CONFIG_FILE } from "./layout.ts";
+
 type Skill = { id: string; label: string; icon?: string };
 type RepoCommand = { requires: string[]; command: string[] };
 type Config = {
@@ -185,7 +187,36 @@ const merge = (overrides: Overrides = {}): Config => ({
 let current = merge();
 let references: ReturnType<typeof buildReferences> | null = null;
 
+// Check the raw sections before object spread can turn a broken command group into defaults.
+// The server, browser and Setup edits must all reject the same invalid settings.
+export function validateConfig(value: unknown) {
+  function checkObject(input: unknown, path: string): asserts input is Record<string, unknown> {
+    if (!input || typeof input !== "object" || Array.isArray(input)) throw new Error(`${path} must be an object`);
+  }
+  function checkLists(group: unknown, path: string, keys: string[], commands: boolean) {
+    if (group === undefined) return;
+    checkObject(group, path);
+    for (const key of keys) {
+      if (!Object.hasOwn(group, key)) continue;
+      const list = group[key];
+      if (!Array.isArray(list) || list.some(part => typeof part !== "string" || part.includes("\0"))) {
+        throw new Error(`${path}.${key} must be an array of strings`);
+      }
+      if (commands && list.length && !list[0].trim()) throw new Error(`${path}.${key} needs an executable or an empty array`);
+    }
+  }
+  checkObject(value, CONFIG_FILE);
+  checkLists(value.outbound, `${CONFIG_FILE} outbound`, Object.keys(DEFAULT_CONFIG.outbound), true);
+  checkLists(value.steps, `${CONFIG_FILE} steps`, ["start", "run"], true);
+  checkLists(value.slack, `${CONFIG_FILE} slack`, ["codex"], true);
+  if (value.issues !== undefined) {
+    checkObject(value.issues, `${CONFIG_FILE} issues`);
+    checkLists(value.issues.linear, `${CONFIG_FILE} issues.linear`, ["teams"], false);
+  }
+}
+
 export function setConfig(overrides: Overrides) {
+  validateConfig(overrides);
   current = merge(overrides);
   references = null;
   return current;
@@ -194,7 +225,7 @@ export function setConfig(overrides: Overrides) {
 export const config = () => current;
 
 // The Issues page shows when any source is configured: a Jira scope, Linear teams, or GitHub issues.
-export const issuesOn = () => Boolean(current.issues.jql || current.issues.linear?.teams?.length || current.issues.github);
+export const issuesOn = () => Boolean(current.issues.jql || current.issues.linear.teams.length || current.issues.github);
 
 // A comment typed into a launch button's note popover rides on top of the prompt it goes with, the same way whether the
 // prompt is saved as an Up next note, copied, or opened in the agent app.

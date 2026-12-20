@@ -314,7 +314,7 @@ function threadControls(thread: SessionRow | false | undefined, showComment: boo
     '<button class="nv-btn is-quiet" disabled data-tip="Opens in Claude Desktop after the terminal session exits">Open thread<kbd>O</kbd></button>';
   // The session analysis (token use, tool calls, findings) is one click or U from any agent session's header.
   const tokens = typeof thread.tokens === "number" && Number.isSafeInteger(thread.tokens) && thread.tokens > 0 ? compactTokens.format(thread.tokens) : "";
-  const usage = thread?.session ? `<button type="button" class="nv-btn is-quiet nv-usage" data-session-key="${esc(thread.session)}" data-tip="${tokens ? esc(thread.tokens?.toLocaleString("en-US")) + " tokens. " : ""}Open token use and tool calls">${g("chart-column")}${tokens ? tokens + " tokens" : "Usage"}<kbd>U</kbd></button>` : "";
+  const usage = thread.session ? `<button type="button" class="nv-btn is-quiet nv-usage" data-session-key="${esc(thread.session)}" data-tip="${tokens ? esc(thread.tokens?.toLocaleString("en-US")) + " tokens. " : ""}Open token use and tool calls">${g("chart-column")}${tokens ? tokens + " tokens" : "Usage"}<kbd>U</kbd></button>` : "";
   return comment + usage + open;
 }
 

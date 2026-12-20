@@ -13,7 +13,7 @@ import { configValue } from "./link-metadata.ts";
 import { checked, fields, isRecord, str } from "./json-guards.ts";
 import { linearClient } from "./linear.ts";
 import { fillPrompt, listPrompts } from "./prompts.ts";
-import { DEFAULT_CONFIG } from "./public/config.ts";
+import { DEFAULT_CONFIG, validateConfig } from "./public/config.ts";
 import { CONFIG_DIR, CONFIG_FILE, configPath, taskFile } from "./public/layout.ts";
 
 const VIEWER = fileURLToPath(new URL(".", import.meta.url));
@@ -148,8 +148,13 @@ export function listSettings(raw: unknown, cfg: typeof DEFAULT_CONFIG, meanings:
   });
 }
 
-export const readRawConfig = async (root: string) =>
-  checked(JSON.parse(await readFile(join(root, CONFIG_FILE), "utf8").catch(() => "{}") || "{}"), isRecord, CONFIG_FILE);
+export async function readRawConfig(root: string) {
+  const source = await readFile(join(root, CONFIG_FILE), "utf8").catch(error => {
+    if (error.code === "ENOENT") return "{}";
+    throw error;
+  });
+  return checked(JSON.parse(source), isRecord, CONFIG_FILE);
+}
 
 function scalar(key: string, kind: string, value: unknown) {
   if (kind === "boolean") return value === true || value === "true";
@@ -166,6 +171,7 @@ export async function writeSetting(root: string, key: string, value: unknown, re
   const kind = kindOf(setting(DEFAULT_CONFIG, key).value);
   if (!SCALAR.has(kind)) throw new Error(`${key} is a ${kind}; edit it in ${CONFIG_FILE} or with its helper.`);
   const raw = await readRawConfig(root);
+  validateConfig(raw);
   const { parent, group, name } = setting(raw, key);
   if (reset) {
     if (isRecord(parent)) {
