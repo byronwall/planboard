@@ -4,9 +4,9 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { draftFromText } from "./outbound.ts";
-import { activeRuns, applyRule, closeNote, deriveSteps, downstreamCount, followUpNote, planMentions, scoreParts, scoreStep, totalOf, withTaskPriority, listNotes, loadSteps, pickChoice, runStatement, saveLaunchNote, saveNote, startStep, withStepFlag, withStepStatus, withUpdate } from "./steps.ts";
+import { activeRuns, applyRule, closeNote, deriveSteps, downstreamCount, downstreamSteps, followUpNote, planMentions, scoreParts, scoreStep, totalOf, withTaskPriority, listNotes, loadSteps, pickChoice, runStatement, saveLaunchNote, saveNote, startStep, withStepFlag, withStepStatus, withUpdate } from "./steps.ts";
 import { setConfig } from "./public/config.ts";
-import { stepKey, stepListHtml, stepsTableHtml } from "./public/steps-page.ts";
+import { stepActionsHtml, stepBodyHtml, stepKey, stepListHtml, stepsTableHtml } from "./public/steps-page.ts";
 
 const TASK = `---
 id: TASK-0001
@@ -195,11 +195,15 @@ test("Approve and run runs only a single read-only statement, records the output
   const machinery = (run: string) => `---\nkind: byron\nstep: TASK-0001 W4\ntarget: dev\nrun: ${run}\n---\n\n# Check\n`;
   setConfig({ user: "Pat", steps: { run: [process.execPath, "-e", "console.log(JSON.stringify(process.argv.slice(1)))", "{target}", "{statement}"] } });
   t.after(() => setConfig({}));
-  await writeFile(join(root, "tasks/TASK-0001/write.md"), machinery("drop schema X.Y"));
-  await assert.rejects(runStatement(root, "tasks/TASK-0001/write.md", "Pat", "2026-11-12"), /Only a single read-only statement/);
-  await writeFile(join(root, "tasks/TASK-0001/two.md"), machinery("select 1; drop schema X.Y"));
-  await assert.rejects(runStatement(root, "tasks/TASK-0001/two.md", "Pat", "2026-11-12"), /Only a single read-only statement/);
-  await writeFile(join(root, "tasks/TASK-0001/read.md"), machinery("select current_user()"));
+  const task = { path: "tasks/TASK-0001/TASK-0001.md", id: "TASK-0001", title: "Ship invites", status: "active", updated: "2026-11-10", markdown: TASK };
+  for (const [name, run, allowed] of [["write", "drop schema X.Y", false], ["two", "select 1; drop schema X.Y", false], ["read", "select current_user()", true]] as const) {
+    const path = `tasks/TASK-0001/${name}.md`;
+    await writeFile(join(root, path), machinery(run));
+    const step = deriveSteps([task], [{ path, fields: { run, step: "TASK-0001 W4" }, modified: 0 }]).find(s => s.id === "W4")!;
+    assert.equal(stepActionsHtml(step, { runConfigured: true }).includes('data-step-action="run"'), allowed);
+    assert.equal(stepBodyHtml(step).includes("Statement · read-only"), allowed);
+    if (!allowed) await assert.rejects(runStatement(root, path, "Pat", "2026-11-12"), /Only a single read-only statement/);
+  }
   const result = await runStatement(root, "tasks/TASK-0001/read.md", "Pat", "2026-11-12");
   assert.equal(result.ok, true);
   assert.equal(result.output, '["dev","select current_user()"]');
@@ -311,6 +315,10 @@ test("priority ranks a planned step that unblocks others above a P2 leaf, and P1
   assert.equal(downstreamCount(nodes, "W1"), 3);
   assert.equal(downstreamCount(nodes, "W2.1"), 1);
   assert.equal(downstreamCount(nodes, "W3"), 0);
+  // An edge back to the source must terminate. An overlapping prerequisite must not reorder the detail list.
+  const overlap = [...nodes, { id: "W5", parent: "", deps: ["W1", "W2"], status: "open" }];
+  overlap[0] = { ...overlap[0], deps: ["W3"] };
+  assert.deepEqual(downstreamSteps(overlap, "W1"), ["W2.1", "W2.2", "W5", "W3"]);
   const base = { priority: "p2" as const, unblocks: 0, size: "S", age: 0, move: "agent" as const };
   const planned = scoreStep({ ...base, unblocks: 3, move: "you-decide" }, "step");
   assert.ok(planned > scoreStep(base), "a planned decision that unblocks three beats a plain agent step");

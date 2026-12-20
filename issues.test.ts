@@ -6,11 +6,11 @@ import { join, resolve } from "node:path";
 import { adfToMarkdown, aliasesOf, createIssueTracker, diffIssue, keysIn, slimIssue } from "./issues.ts";
 import { config, setConfig } from "./public/config.ts";
 
-const raw = JSON.parse(await readFile(new URL("./fixtures/jira/issues.json", import.meta.url), "utf8"));
-const fixture = (key: string) => raw.find((issue: any) => issue.key === key);
+const raw: { key: string; inScope: boolean }[] = JSON.parse(await readFile(new URL("./fixtures/jira/issues.json", import.meta.url), "utf8"));
+const fixture = (key: string) => raw.find((issue) => issue.key === key);
 
 test("Jira's document format becomes Markdown the viewer renders", () => {
-  const text = (value: string, marks: any[] = []) => ({ type: "text", text: value, marks });
+  const text = (value: string, marks: { type: string; attrs?: { href: string } }[] = []) => ({ type: "text", text: value, marks });
   const markdown = adfToMarkdown({ type: "doc", content: [
     { type: "heading", attrs: { level: 1 }, content: [text("Plan")] },
     { type: "paragraph", content: [text("Run "), text("npm test", [{ type: "code" }]), text(" then "), text("ship", [{ type: "strong" }, { type: "link", attrs: { href: "https://example.test" } }])] },
@@ -35,6 +35,8 @@ test("an issue keeps its fields, PR links, and comments; a later copy diffs into
 test("old tracker keys resolve to the issue they were imported into", () => {
   const issue = slimIssue(fixture("OPS-113"));
   assert.deepEqual(aliasesOf(issue, ["ATL"]), ["ATL-2845"]);
+  const partial = slimIssue({ key: "OPS-1", fields: { labels: [null, "atl-2", 5] } });
+  assert.deepEqual(aliasesOf(partial, ["ATL"]), ["ATL-2"], "a malformed label cannot break the alias index");
   const issues = new Map([["OPS-113", issue], ["OPS-112", slimIssue(fixture("OPS-112"))]]);
   const aliases = new Map([["ATL-2845", "OPS-113"]]);
   assert.deepEqual(keysIn("alex/atl-2845-checklist and OPS-112, not OPS-1120", issues, aliases), ["OPS-113", "OPS-112"]);
@@ -45,26 +47,33 @@ test("a sync reads the scope, its parents and epic children, and joins issues to
   t.after(() => setConfig(saved));
   setConfig({ ...saved, trackers: [{ prefix: "ATL", service: "linear", url: "https://linear.app/acme/issue/{id}" }], issues: { ...saved.issues, jql: "component = Atlas", hideLabels: ["security"], command: [process.execPath, "--experimental-strip-types", resolve("fixtures/jira/fake-acli.ts")] } });
   const root = await mkdtemp(join(tmpdir(), "issues-"));
-  const prs = [{ slug: "acme/atlas", number: 2001, title: "Keep the checklist on reload", branch: "alex/atl-2845-checklist", url: "https://github.com/acme/atlas/pull/2001" }];
+  const prs = [
+    { slug: "acme/atlas", number: 2001, title: "Keep the checklist on reload", branch: "alex/atl-2845-checklist", url: "https://github.com/acme/atlas/pull/2001" },
+    ...[42, 43].map((number) => ({ slug: "acme/atlas", number, title: "OPS-114 fixes", branch: "alex/ops-114" })),
+  ];
   const tracker = createIssueTracker(root, async () => ({ prs, worktrees: [{ repo: "/r", path: "/r/wt", branch: "alex/ops-114-name" }] }));
   await tracker.refresh();
-  const data: any = await tracker.load();
-  const keys = data.issues.map((issue: any) => issue.key);
-  assert.ok(keys.includes("OPS-100"), "the parent initiative outside the scope is fetched as context");
-  assert.ok(keys.includes("OPS-122"), "an epic's child outside the scope is fetched as context");
-  assert.equal(data.issues.find((issue: any) => issue.key === "OPS-122").inScope, false);
+  const data = await tracker.load();
+  assert.ok(data.issues, data.error);
+  // Include both the parent initiative and the child outside the search scope.
+  const scope = new Map(data.issues.map((issue) => [issue.key, issue.inScope]));
+  assert.deepEqual(scope, new Map(raw.map((issue) => [issue.key, issue.inScope])));
   tracker.detail("OPS-122").summary = "stale";
   await tracker.fetchIssue("OPS-122");
   assert.equal(tracker.detail("OPS-122").summary, "stale", "a cached issue answers from the cache");
   await tracker.fetchIssue("OPS-122", true);
   assert.notEqual(tracker.detail("OPS-122").summary, "stale", "refresh reads it again");
-  assert.equal(data.issues.find((issue: any) => issue.key === "OPS-130").bot, true);
+  assert.equal(data.issues.find((issue) => issue.key === "OPS-130")?.bot, true);
   assert.equal(data.me, "alex@acme.test");
   assert.equal(data.aliases["ATL-2845"], "OPS-113");
-  assert.deepEqual(data.code["OPS-113"].prs.map((pr: any) => pr.number), [2001]);
-  assert.deepEqual(data.code["OPS-112"].prs.map((pr: any) => pr.number), [1938], "a PR linked from the description");
+  assert.deepEqual(data.code["OPS-113"].prs.map((pr) => pr.number), [2001]);
+  assert.deepEqual(data.code["OPS-112"].prs.map((pr) => pr.number), [1938], "a PR linked from the description");
   assert.equal(data.code["OPS-114"].worktrees[0].path, "/r/wt");
-  assert.ok(data.activity.some((row: any) => row.kind === "comment" && row.key === "OPS-112"));
+  const urls = ["https://github.com/acme/atlas/pull/42", "https://github.com/acme/atlas/pull/43"];
+  assert.deepEqual(data.code["OPS-114"].prs.map((pr) => pr.url), urls, "cached PRs without URLs stay distinct");
+  const draft = await tracker.launchAgent("codex", "discuss", ["OPS-114"], true);
+  assert.ok(draft && draft.prompt.includes(urls.join(", ")));
+  assert.ok(data.activity.some((row) => row.kind === "comment" && row.key === "OPS-112"));
   assert.equal(tracker.aliasMetadata(["linear:ATL-2845"])["linear:ATL-2845"].state, "Backlog · now OPS-113");
   assert.ok(!("description" in data.issues[0]), "long text stays in the detail call");
   assert.match(tracker.detail("OPS-112").description, /Show three templates/);
@@ -76,8 +85,9 @@ test("a Jira key outside the scope is read on demand as context", async (t) => {
   setConfig({ ...saved, issues: { ...saved.issues, jql: "component = Atlas", command: [process.execPath, "--experimental-strip-types", resolve("fixtures/jira/fake-acli.ts")] } });
   const tracker = createIssueTracker(await mkdtemp(join(tmpdir(), "issues-")), async () => ({ prs: [], worktrees: [] }));
   await tracker.fetchIssue("OPS-122");
-  const data: any = await tracker.load();
-  assert.equal(data.issues.find((issue: any) => issue.key === "OPS-122").inScope, false);
+  const data = await tracker.load();
+  assert.ok(data.issues, data.error);
+  assert.equal(data.issues.find((issue) => issue.key === "OPS-122")?.inScope, false);
   tracker.detail("OPS-122").summary = "stale";
   await tracker.fetchIssue("OPS-122");
   assert.equal(tracker.detail("OPS-122").summary, "stale", "a cached issue answers from the cache");
@@ -106,10 +116,10 @@ test("Linear projects carry their body, custom status, priority, milestones and 
   assert.equal(project.description, "One line.\n\n# Atlas onboarding\n\nThe body.");
   assert.deepEqual(project.labels, ["q4"]);
   assert.deepEqual(project.resources, [{ name: "Spec", url: "https://example.com/spec" }]);
-  assert.deepEqual(project.milestones!.map((item) => [item.name, item.target, item.status]), [["First", "2026-11-01", "done"], ["Second", "", "unstarted"]]);
+  assert.deepEqual(project.milestones?.map((item) => [item.name, item.target, item.status]), [["First", "2026-11-01", "done"], ["Second", "", "unstarted"]]);
 });
 
-test("Linear issues and projects join Jira ones: sync copies, imports, and matching titles group together", async (t) => {
+test("Linear issues and projects join Jira ones: sync copies, imports, and matching titles group together", async () => {
   const { fetchLinear, slimLinearIssue } = await import("./linear.ts");
   const { clustersOf, pairIssues } = await import("./issues.ts");
   const original = slimLinearIssue(linearRaw("ATL-2845", "Onboarding checklist survives a reload", ["Backlog", "backlog"], { project: { slugId: "p1" }, attachments: { nodes: [{ url: "https://github.com/acme/atlas/pull/7" }] } }));
@@ -125,16 +135,14 @@ test("Linear issues and projects join Jira ones: sync copies, imports, and match
   assert.deepEqual(pairs.map((pair) => [pair.a, pair.b, pair.kind]), [["linear:ATL-2990", "OPS-113", "mirror"], ["OPS-113", "linear:ATL-2845", "import"], ["linear:ATL-3000", "OPS-115", "title"]]);
   assert.deepEqual(clustersOf(pairs).map((keys) => keys.sort()), [["OPS-113", "linear:ATL-2845", "linear:ATL-2990"], ["OPS-115", "linear:ATL-3000"]]);
 
-  const pages: any[] = [];
-  t.mock.method(globalThis, "fetch", async (_url: string, init: any) => {
-    const { query, variables } = JSON.parse(init.body);
+  const pages: Record<string, unknown>[] = [];
+  const result = await fetchLinear(async (query, variables) => {
     pages.push(variables);
     const nodes = query.includes("projects(") ? [{ slugId: "p1", name: "Workspace onboarding", state: "started", health: "atRisk", createdAt: "2026-10-01T00:00:00Z", updatedAt: "2026-10-12T00:00:00Z", projectUpdates: { nodes: [{ body: "Slipping a week." }] } }]
       : variables.after ? [linearRaw("ATL-3000", "Shared links open the wrong workspace", ["Triage", "triage"])] : [linearRaw("ATL-2845", "Onboarding checklist survives a reload", ["Backlog", "backlog"])];
     const connection = query.includes("projects(") ? "projects" : "issues";
-    return Response.json({ data: { team: { [connection]: { nodes, pageInfo: { hasNextPage: connection === "issues" && !variables.after, endCursor: "c1" } } } } });
-  });
-  const result = await fetchLinear(async (query, variables) => (await (await fetch("x", { method: "POST", body: JSON.stringify({ query, variables }) })).json()).data, ["ATL"], "2026-10-09T00:00:00Z");
+    return { team: { [connection]: { nodes, pageInfo: { hasNextPage: connection === "issues" && !variables.after, endCursor: "c1" } } } };
+  }, ["ATL"], "2026-10-09T00:00:00Z");
   assert.deepEqual(result.issues.map((issue) => issue.label), ["ATL-2845", "ATL-3000"], "issues page through endCursor");
   assert.deepEqual(pages[0].filter, { updatedAt: { gt: "2026-10-09T00:00:00Z" } }, "an incremental read filters by updatedAt");
   assert.equal(result.projects[0].confidence, "🟡 At Risk");

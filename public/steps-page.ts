@@ -2,7 +2,7 @@
 // inspector for the selected step. The Outbox is the same page filtered to outbound kinds (`&kind=outbound`).
 import type { Move, Step } from "../steps.ts";
 import type { Action, WorkBreakdown, WorkNode } from "./actions.ts";
-import { isSettled, renderWorkGraph, settledWork, showDoneToggle, workStatusIcon } from "./actions.ts";
+import { CHOICE_KINDS, EDITABLE_KINDS, EDITABLE_STATUSES, OUTBOUND_KINDS, STEP_SIZES, isReadOnlyStatement, isSettled, renderWorkGraph, settledWork, showDoneToggle, workStatusIcon } from "./actions.ts";
 import { glyph } from "./icons.js";
 import { escapeHtml, inlineMarkdown, plainInline, renderMarkdown } from "./markdown.ts";
 
@@ -39,20 +39,19 @@ export const MOVES = {
 };
 const ORDER: Move[] = ["you-decide", "you-act", "agent", "others", "blocked", "unclassified"];
 const HIDDEN = new Set(["blocked", "unclassified"]);
-const OUTBOUND = new Set(["jira-issue", "jira-comment", "jira-edit", "jira-transition", "it-ticket", "github-issue", "slack", "pr", "pr-comment", "review-request", "email"]);
 // Agent friction flags (scripts/flag) have their own segment and stay out of All and Up next: the daily retro works them.
 export const MOVE_FILTERS: Record<"you" | "agent" | "others" | "flags" | "all", Move[]> = { you: ["you-decide", "you-act"], agent: ["agent"], others: ["others"], flags: ["flags"], all: ORDER };
 export const KIND_FILTERS: Record<string, [string, (step: Step) => boolean]> = {
   any: ["Any kind", () => true],
-  outbound: ["Outbound", (s) => OUTBOUND.has(s.kind)],
-  decision: ["Decisions and choices", (s) => ["decision", "pick-one", "pick-any"].includes(s.kind)],
-  agent: ["Agent work", (s) => ["agent", "check-in"].includes(s.kind)],
+  outbound: ["Outbound", (s) => OUTBOUND_KINDS.has(s.kind)],
+  decision: ["Decisions and choices", (s) => presetKinds.decision.includes(s.kind)],
+  agent: ["Agent work", (s) => presetKinds.agent.includes(s.kind)],
   byron: ["Only you", (s) => s.kind === "byron"],
   none: ["No kind yet", (s) => !s.kind],
 };
 const KIND_LABELS: Record<string, string> = { agent: "Agent", "check-in": "Check-in", decision: "Decision", "pick-one": "Choice", "pick-any": "Choice", "do-all": "Group", byron: "Only you", note: "Note", flag: "Agent flag" };
 export const noteLike = (step: Pick<Step, "kind">) => step.kind === "note" || step.kind === "flag";
-export const kindLabel = (kind: string) => KIND_LABELS[kind] || (OUTBOUND.has(kind) ? outboundKindLabel(kind) : kind || "—");
+export const kindLabel = (kind: string) => KIND_LABELS[kind] || (OUTBOUND_KINDS.has(kind) ? outboundKindLabel(kind) : kind || "—");
 // Work links use TASK:W. Notes and flags can share that display ID, so keep their file-specific server keys.
 export const workItemKey = (task: string, id: string) => `${task}:${id}`;
 export const stepKey = (step: Pick<Step, "kind" | "key" | "task" | "id">) => noteLike(step) ? step.key : workItemKey(step.task, step.id);
@@ -127,7 +126,6 @@ export const SORTS = {
   small: ["Smallest first", (a: Step, b: Step) => ("SML".indexOf(a.size || "M") - "SML".indexOf(b.size || "M"))],
   oldest: ["Oldest first", (a: Step, b: Step) => b.age - a.age],
 } as const;
-const STATUS_ORDER = ["active", "open", "waiting", "deferred"];
 export const sortSteps = (steps: Step[], sort = "priority") => [...steps].sort((a, b) => pinNext(a, b) || (hasKey(SORTS, sort) ? SORTS[sort] : SORTS.priority)[1](a, b) || (b.score || 0) - (a.score || 0));
 
 // Facets: each narrows the table to the values ticked in its menu (`&task=TASK-0101,TASK-0102`; `none` is the empty value).
@@ -144,7 +142,7 @@ export const FACETS: Record<FacetName, Facet> = {
   task: { label: "Task", value: (s) => s.task || "", text: (v, s) => v ? `${v} ${s?.taskTitle || ""}` : "Saved notes", short: (v) => v || "Notes", search: true },
   kinds: { label: "Kind", value: (s) => s.kind || "", text: (v) => v ? kindLabel(v) : "No kind yet" },
   size: { label: "Size", value: (s) => s.size || "", text: (v) => v || "No size", order: ["S", "M", "L", ""] },
-  status: { label: "Status", value: (s) => s.status || "", text: capital, order: STATUS_ORDER },
+  status: { label: "Status", value: (s) => s.status || "", text: capital, order: EDITABLE_STATUSES },
   age: { label: "Age", value: (s) => !s.age ? "new" : s.age <= 7 ? "week" : s.age <= 14 ? "fortnight" : "older", text: (v) => AGE_BUCKETS[v] || v, order: Object.keys(AGE_BUCKETS) },
   draft: { label: "Draft", value: (s) => s.draft?.fields?.status || "", text: (v) => v ? DRAFT_STATUS[v] || capital(v) : "No draft", order: Object.keys(DRAFT_STATUS), outbox: true },
 };
@@ -157,7 +155,7 @@ export const GROUPS = {
   status: ["Status", FACETS.status.value],
 } as const;
 // The Kind menu's shortcuts, which tick a set of kinds at once (and what an old `&kind=decision` link opens).
-export const presetKinds = { decision: ["decision", "pick-one", "pick-any"], agent: ["agent", "check-in"], byron: ["byron"], none: [""] };
+export const presetKinds = { decision: ["decision", ...CHOICE_KINDS], agent: ["agent", "check-in"], byron: ["byron"], none: [""] };
 export const isFacet = (name: string): name is FacetName => hasKey(FACETS, name);
 export const facetNames = (filters: StepFilters) => Object.keys(FACETS).filter(isFacet).filter((name) => !FACETS[name].outbox || filters.kind === "outbound");
 export const activeFilterCount = (filters: StepFilters) => facetNames(filters).filter((name) => filters[name]?.length).length + (queryTerms(filters.q).length ? 1 : 0);
@@ -243,13 +241,13 @@ const pill = (step: Step) => {
 // One table row, editable in place: Done, Up next, the title (double-click), kind, size and status write the step's line
 // in its task file through /api/steps/edit, without selecting the row. A note or an outbound draft's step keeps what its
 // file owns read-only. The rest of the row selects the step for the inspector.
-const EDIT_KINDS = ["agent", "check-in", "decision", "byron", "pick-one", "pick-any", "do-all", ...OUTBOUND];
+const sizeOptions: [string, string][] = [["", "—"], ...Array.from(STEP_SIZES, (size): [string, string] => [size, size])];
 const select = (field: string, value: string, options: [string, string][], label: string) => `<select class="step-cell-edit" data-step-edit="${field}" aria-label="${label}">${options.map(([v, text]) => `<option value="${escapeHtml(v)}"${v === value ? " selected" : ""}>${escapeHtml(text)}</option>`).join("")}</select>`;
 export function stepRowCells(step: Step, { withTask = true, query = "" } = {}) {
   const note = noteLike(step);
-  const kindCell = note ? kindLabel(step.kind) : select("kind", step.kind, [["", "—"], ...EDIT_KINDS.map<[string, string]>((k) => [k, kindLabel(k)])], "Kind");
-  const sizeCell = note ? "" : select("size", step.size, [["", "—"], ["S", "S"], ["M", "M"], ["L", "L"]], "Size");
-  const statusCell = note ? "" : select("status", step.status, STATUS_ORDER.map((st) => [st, st[0].toUpperCase() + st.slice(1)]), "Status");
+  const kindCell = note ? kindLabel(step.kind) : select("kind", step.kind, [["", "—"], ...EDITABLE_KINDS.map<[string, string]>((k) => [k, kindLabel(k)])], "Kind");
+  const sizeCell = note ? "" : select("size", step.size, sizeOptions, "Size");
+  const statusCell = note ? "" : select("status", step.status, EDITABLE_STATUSES.map((st) => [st, st[0].toUpperCase() + st.slice(1)]), "Status");
   const done = `<input type="checkbox" class="step-done-box" data-step-done aria-label="Mark ${escapeHtml(note ? step.title : step.id)} done" title="Mark done">`;
   const next = `<button type="button" class="step-next-cell" data-step-next aria-pressed="${Boolean(step.next)}" title="${step.next ? "On Up next: click to take it off" : "Queue it as Up next"}" aria-label="Up next">●</button>`;
   return `<td class="step-col-done">${done}</td>
@@ -296,7 +294,7 @@ export function stepsTableHtml(steps: Step[], filters: StepFilters, selected: st
   const sorted = sortSteps(shown, filters.sort);
   const group = hasKey(GROUPS, filters.group) ? filters.group : "none";
   const keyOf = GROUPS[group][1];
-  const keys = !keyOf ? [""] : group === "move" ? [...ORDER, "flags"] : group === "status" ? STATUS_ORDER : [...new Set<string>(sorted.map(keyOf))];
+  const keys = !keyOf ? [""] : group === "move" ? [...ORDER, "flags"] : group === "status" ? EDITABLE_STATUSES : [...new Set<string>(sorted.map(keyOf))];
   const groups = keys.map((key) => [key, keyOf ? sorted.filter((step) => keyOf(step) === key) : sorted] as const).filter(([, list]) => list.length);
   const withTask = group !== "task";
   const columns = withTask ? 10 : 9;
@@ -394,7 +392,6 @@ export function scheduledTasks(markdown: string) {
 // light header line per workstream (top-level item), each row with its ID, status icon, a pill only when it waits on you,
 // the full title, and gray meta (`ready`, `after W1.2`, `running`, its note count). Completed and deferred steps sit behind
 // one quiet toggle at the bottom. `tools` (the page, not the dock) adds Graph, a popover with the dependency graph.
-const CHOICE_KINDS = new Set(["pick-one", "pick-any"]);
 export function taskStepsHtml({ taskId = "", work, steps = [], actions = [], noteCount = (_id: string) => 0, showDone = false, move = "all", tools = true }: {
   taskId?: string; work: Pick<WorkBreakdown, "nodes">; steps?: Step[]; actions?: Pick<Action, "workItem">[];
   noteCount?: (id: string) => number; showDone?: boolean; move?: string; tools?: boolean;
@@ -476,8 +473,6 @@ export const promptHtml = (prompt: string, path = "") => `<div class="step-promp
 // A statement or rule is code: a highlighted code block, not raw text in a box.
 const codeHtml = (code: string, language = "") => `<div class="markdown">${renderMarkdown(`\`\`\`${language}\n${code}\n\`\`\``)}</div>`;
 
-const READ_ONLY = /^\s*\(*\s*(select|with|show|describe|desc)\b/i;
-const readOnly = (sql: string) => READ_ONLY.test(sql) && !sql.trim().replace(/;\s*$/, "").includes(";");
 const button = (action: string, label: string, primary = false, disabled = "") => `<button type="button" class="${primary ? "outbound-primary" : "outbound-secondary"}" data-step-action="${action}"${disabled ? ` disabled title="${escapeHtml(disabled)}"` : ""}>${label}</button>`;
 
 // What the inspector lets you do now: start an agent, run or copy a statement, apply a rule, or mark it done.
@@ -497,14 +492,14 @@ function ownActionsHtml(step: Step, { startConfigured = false, runConfigured = f
   const f = step.machinery?.fields || {};
   const note = (text: string) => compact ? "" : `<span class="step-choice-note">${text}</span>`;
   if (step.draft) return ""; // an outbound step's panel has its own Approve, Mark sent and Drop
-  if (step.move === "agent" && !step.draft && !step.running) {
+  if (step.move === "agent" && !step.running) {
     const why = !startConfigured ? "Set steps.start in config/viewer.json" : freeSlots < 1 ? "All agent slots are in use" : "";
     return `<div class="outbound-actions step-actions">${button("start", "Start", true, why)}${note(step.prompt ? "Runs its prompt as a local agent session." : "No prompt: the agent gets the step title and the task.")}</div>`;
   }
   if (step.running) return `<p class="outbound-note">An agent is running this step.</p>`;
   if (f.apply) return `<div class="outbound-actions step-actions">${button("apply", "Apply", true)}${note("Adds it to the workspace's Claude settings.")}</div>`;
   if (step.move === "you-act") {
-    if (f.run && readOnly(f.run)) return `<div class="outbound-actions step-actions">${button("run", "Approve and run", true, runConfigured ? "" : "Set steps.run in config/viewer.json")}${button("done", "Mark done")}</div>`;
+    if (f.run && isReadOnlyStatement(f.run)) return `<div class="outbound-actions step-actions">${button("run", "Approve and run", true, runConfigured ? "" : "Set steps.run in config/viewer.json")}${button("done", "Mark done")}</div>`;
     return `<div class="outbound-actions step-actions">${f.run ? button("copy-statement", "Copy statement", true) : ""}${button("done", "Mark done", !f.run)}</div>`;
   }
   if (step.move === "you-decide" && step.kind === "decision") return `<div class="outbound-actions step-actions">${button("note", "Decide…", true)}${button("done", "Mark decided")}${note("Say what you decided; an agent records it and carries it out.")}</div>`;
@@ -513,7 +508,7 @@ function ownActionsHtml(step: Step, { startConfigured = false, runConfigured = f
 
 function machineryHtml(step: Step) {
   const f = step.machinery?.fields || {};
-  return `${f.apply ? `<div class="step-run"><h5>Allow rule</h5>${codeHtml(f.apply)}</div>` : ""}${f.run ? `<div class="step-run"><h5>Statement${readOnly(f.run) ? " · read-only" : " · changes data"}</h5>${codeHtml(f.run, "sql")}${f.target ? `<p class="outbound-note">Runs as ${escapeHtml(f.target)}${f.undo ? ` · undo: <code>${escapeHtml(f.undo)}</code>` : ""}</p>` : ""}</div>` : ""}
+  return `${f.apply ? `<div class="step-run"><h5>Allow rule</h5>${codeHtml(f.apply)}</div>` : ""}${f.run ? `<div class="step-run"><h5>Statement${isReadOnlyStatement(f.run) ? " · read-only" : " · changes data"}</h5>${codeHtml(f.run, "sql")}${f.target ? `<p class="outbound-note">Runs as ${escapeHtml(f.target)}${f.undo ? ` · undo: <code>${escapeHtml(f.undo)}</code>` : ""}</p>` : ""}</div>` : ""}
     ${step.machinery ? `<p class="outbound-note"><a class="markdown-document-link" href="?path=${encodeURIComponent(step.machinery.path)}" data-document-path="${escapeHtml(step.machinery.path)}" data-document-anchor="">Open ${escapeHtml(step.machinery.path.split("/").pop())}</a></p>` : ""}`;
 }
 

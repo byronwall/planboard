@@ -185,7 +185,9 @@ test("routine recommendations keep feedback separate and verify the first use of
   await publishRun(root,"delivery",report());
   const list = await catalog();
   await decideRoutine(root,list,{...list[0].runs[0].items[0],action:"feedback",text:"Include timings"});
-  assert.equal(totals(await catalog()).pending,2);
+  const withFeedback = await catalog();
+  assert.equal(totals(withFeedback).pending,2);
+  assert.deepEqual(withFeedback[0].runs[0].items.map(item => item.feedback), [["Include timings"], []]);
   assert.equal((await listNotes(root)).length,0);
   await register("delivery","prompt: daily-plan\n");
   const target="config/prompts/daily-plan.md";

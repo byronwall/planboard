@@ -42,8 +42,23 @@ export function parseActions(markdown: string, sourcePath: string) {
 // A work item's optional `{kind, size}` suffix: one kind (`agent`, `decision`, `byron`, `check-in`, an outbound kind, or a
 // choice mode: `pick-one`, `pick-any`, `do-all`), a size, the flags an option of a choice carries, and `next` (Up next:
 // the steps an orchestrating agent thread picks up first).
+export const CHOICE_KINDS = new Set(['pick-one', 'pick-any']);
+export const OUTBOUND_KINDS = new Set(['jira-issue', 'jira-comment', 'jira-edit', 'jira-transition', 'it-ticket', 'github-issue', 'slack', 'pr', 'pr-comment', 'review-request', 'email']);
+export const EDITABLE_KINDS = ['agent', 'check-in', 'decision', 'byron', ...CHOICE_KINDS, 'do-all', ...OUTBOUND_KINDS];
+export const EDITABLE_STATUSES = ['active', 'open', 'waiting', 'deferred'];
 export const STEP_SIZES = new Set(['S', 'M', 'L']);
 export const STEP_FLAGS = new Set(['option', 'recommended', 'not picked', 'next']);
+
+export function parseStepSuffix(suffix: string) {
+  const parts = suffix.split(',').map(s => s.trim()).filter(Boolean);
+  const kind = parts.find(part => !STEP_SIZES.has(part) && !STEP_FLAGS.has(part)) || '';
+  const size = parts.find(part => STEP_SIZES.has(part)) || '';
+  return { kind, size, flags: parts.filter(part => STEP_FLAGS.has(part)) };
+}
+
+// The Steps inspector and the runner use the same single-statement check.
+const READ_ONLY = /^\s*\(*\s*(select|with|show|describe|desc)\b/i;
+export const isReadOnlyStatement = (sql: string) => READ_ONLY.test(sql) && !sql.trim().replace(/;\s*$/, '').includes(';');
 
 // A task's canonical references: front-matter lists naming THE issues and PRs the task is about, as opposed to the
 // ones its text merely mentions. Each role is one `key: [ref, ref]` line; a new role is one entry here plus its line
@@ -78,12 +93,11 @@ export function parseWorkBreakdown(markdown: string): WorkBreakdown {
     }
     const [, space, id, title, afterFirst = '', status, afterLast = '', step = ''] = match;
     const after = afterLast || afterFirst;
-    const parts = step.split(',').map(s => s.trim()).filter(Boolean);
     if (nodes.some(node => node.id === id)) { warnings.push(`Duplicate work item ${id}. Give each item a unique ID and update any references to the renamed item.`); continue; }
     const indent = space.length;
     while (stack.length && stack[stack.length - 1].indent >= indent) stack.pop();
     const node = { id, title, status, deps: after.split(',').map(s => s.trim()).filter(Boolean), parent: stack.at(-1)?.id || '', indent,
-      kind: parts.find(part => !STEP_SIZES.has(part) && !STEP_FLAGS.has(part)) || '', size: parts.find(part => STEP_SIZES.has(part)) || '', flags: parts.filter(part => STEP_FLAGS.has(part)), prs, level: 0, ready: false };
+      ...parseStepSuffix(step), prs, level: 0, ready: false };
     nodes.push(node); stack.push(node);
   }
   const byId = new Map(nodes.map(node => [node.id, node]));

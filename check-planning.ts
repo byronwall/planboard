@@ -1,24 +1,24 @@
+import { DRAFT_MOVES, stepFamilies, stepReference, unknownStepKind } from "./steps.ts";
 import { routineErrors } from "./routines.ts";
 import { execFile } from "node:child_process";
 import { access, readFile } from "node:fs/promises";
 import { relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { parseActions, parseWorkBreakdown, stalledTaskReason } from "./public/actions.ts";
+import { CHOICE_KINDS, EDITABLE_KINDS, OUTBOUND_KINDS, isSettled, parseActions, parseWorkBreakdown, stalledTaskReason, type WorkNode } from "./public/actions.ts";
 import { markdownFenceWarnings, parseUpdates } from "./public/markdown.ts";
 import { isViewableDocumentPath, parseChunks, parseTaskDocument, ROOT } from "./server.ts";
 import { config } from "./public/config.ts";
 import { isTaskFile, taskDir, taskFile, taskOfPath } from "./public/layout.ts";
 import { outboundBody, outboundFields } from "./outbound.ts";
 
-const STEP_KINDS = new Set(["agent", "check-in", "decision", "byron", "pick-one", "pick-any", "do-all", "jira-issue", "jira-comment", "jira-edit", "jira-transition", "it-ticket", "github-issue", "slack", "pr", "pr-comment", "review-request", "email"]);
-const YOURS = new Set(["decision", "byron", "pick-one", "pick-any"]);
-const DRAFT_STATUSES = new Set(["draft", "ready", "revise", "approved", "sent", "failed", "dropped"]);
-// The PR targets the workspace's outbound.py sender can parse (repo_pr): #2233, PyRel#3929, Owner/repo#1, or a PR URL.
+const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
+const YOURS = new Set(["decision", "byron", ...CHOICE_KINDS]);
 // Things that only mean something inside this workspace, which a reader in Jira, Slack or GitHub can't follow: task
 // and step IDs, workspace paths (the layout's roots plus `tmp/`), and home-directory paths.
 const LOCAL_REFERENCE = /\bTASK-\d{4}\b|\bW\d+\.\d+\b|(?<![\w/.])(?:tasks|daily|reference|config|tmp)\/[\w.-]|\/Users\/|(?<![\w])~\//g;
 export const localReferences = (body: string) => [...new Set(body.match(LOCAL_REFERENCE) || [])];
+// The PR targets the workspace's outbound.py sender can parse.
 const PR_TARGET = /^(?:(?:[\w.-]+\/)?[\w.-]+)?#\d+$|^https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+(?:[/?#].*)?$/;
 
 // References a reader has to look up: issue and task keys (ABC-123), PRs (#12, repo#12), steps (W1.2), commits (repo@sha).
@@ -35,6 +35,11 @@ export function ungroundedReferences(text: string): string[] {
 }
 
 const GROUNDING_HINT = "give each reference two or three words saying what it is (“#2282 lost Settings save reply”, “RAI-55557 · role can't read data”)";
+
+function groundingProblem(label: string) {
+  const bare = ungroundedReferences(label);
+  return bare.length ? `“${label}” names ${bare.join(", ")} without saying what ${bare.length > 1 ? "they are" : "it is"}; ${GROUNDING_HINT}` : "";
+}
 
 // Generated-sounding copy in a diagram's headings: the drawing describing itself or its own layout, notes from the
 // brief that leaked into the text, filler and hedges. Each pattern is narrow on purpose (a data "row", an "API key",
@@ -66,8 +71,8 @@ export function diagramErrors(source: string): string[] {
     if (!match) return;
     let label: string;
     try { label = JSON.parse(match[2]).replaceAll("\n", " "); } catch { return; }
-    const bare = match[1] === "legend" ? [] : ungroundedReferences(label);
-    if (bare.length) errors.push(`line ${index + 1}: “${label}” names ${bare.join(", ")} without saying what ${bare.length > 1 ? "they are" : "it is"}; ${GROUNDING_HINT}.`);
+    const problem = match[1] !== "legend" && groundingProblem(label);
+    if (problem) errors.push(`line ${index + 1}: ${problem}.`);
     const voice = ["diagram", "subtitle", "group", "legend"].includes(match[1]) ? voiceProblems(label) : [];
     if (voice.length) errors.push(`line ${index + 1}: ${match[1]} “${label}” ${voice.join(" and ")}; ${VOICE_HINT}.`);
   });
@@ -77,21 +82,21 @@ export function diagramErrors(source: string): string[] {
 // Steps (work-breakdown lines with an optional {kind, size}): known kinds, waiting only on others, choices made of
 // options with one default, sizes on tasks created since steps.requireSizeFrom, references that say what they are on
 // tasks created since steps.groundReferencesFrom, no banned words in prompts.
-export function stepErrors(task: { created: string } | undefined, nodes: { id: string; title: string; status: string; kind: string; size: string; flags: string[]; parent: string }[], prompts: { title: string; prompt: string }[]): string[] {
+export function stepErrors(task: { created: string } | undefined, nodes: Pick<WorkNode, "id" | "title" | "status" | "kind" | "size" | "flags" | "parent">[], prompts: { title: string; prompt: string }[]): string[] {
   const errors: string[] = [];
   const { requireSizeFrom = "", groundReferencesFrom = "", forbiddenInPrompts = [] } = config().steps;
-  for (const node of nodes) {
-    const bare = groundReferencesFrom && task && task.created >= groundReferencesFrom ? ungroundedReferences(node.title) : [];
-    if (bare.length) errors.push(`${node.id}: “${node.title}” names ${bare.join(", ")} without saying what ${bare.length > 1 ? "they are" : "it is"}; ${GROUNDING_HINT}, so the step reads on its own.`);
-    if (node.kind && !STEP_KINDS.has(node.kind)) errors.push(`${node.id}: unknown step kind “${node.kind}”. Use one of: ${[...STEP_KINDS].join(", ")}.`);
+  const enforce = (from: string) => from && task && task.created >= from;
+  const ground = enforce(groundReferencesFrom), requireSize = enforce(requireSizeFrom);
+  for (const { node, children, choice, standalone } of stepFamilies(nodes)) {
+    const problem = ground && groundingProblem(node.title);
+    if (problem) errors.push(`${node.id}: ${problem}, so the step reads on its own.`);
+    if (unknownStepKind(node.kind)) errors.push(`${node.id}: unknown step kind “${node.kind}”. Use one of: ${EDITABLE_KINDS.join(", ")}.`);
     if (node.status === "waiting" && YOURS.has(node.kind)) errors.push(`${node.id}: [waiting] means waiting on someone else; a ${node.kind} step waits on you, so write it [open].`);
-    const children = nodes.filter((child) => child.parent === node.id);
-    if (node.kind === "pick-one" || node.kind === "pick-any") {
+    if (choice) {
       if (children.length < 2 || children.some((child) => !child.flags.includes("option"))) errors.push(`${node.id}: a choice needs two or more children marked {option}.`);
       if (node.status !== "completed" && children.filter((child) => child.flags.includes("recommended")).length !== 1) errors.push(`${node.id}: mark exactly one option {option, recommended}.`);
     }
-    const isOption = ["pick-one", "pick-any"].includes(nodes.find((n) => n.id === node.parent)?.kind || "");
-    if (requireSizeFrom && task && task.created >= requireSizeFrom && !["completed", "deferred"].includes(node.status) && !node.size && !children.length && !isOption) errors.push(`${node.id}: open steps in tasks created since ${requireSizeFrom} need a size: {kind, S|M|L}.`);
+    if (requireSize && standalone && !node.size && !children.length) errors.push(`${node.id}: open steps in tasks created since ${requireSizeFrom} need a size: {kind, S|M|L}.`);
   }
   for (const word of forbiddenInPrompts) for (const action of prompts) if (action.prompt.includes(word)) errors.push(`Action “${action.title}” names ${word}; use the workspace's helper instead.`);
   return errors;
@@ -99,24 +104,34 @@ export function stepErrors(task: { created: string } | undefined, nodes: { id: s
 
 // An outbound draft's front matter, and whether its step agrees: a sent draft's step is completed, and a completed
 // step's draft is sent or dropped.
-export function draftErrors(path: string, text: string, taskMarkdown: string | null): string[] {
-  const fields = outboundFields(text);
-  if (!fields.outbound) return [];
+export function draftErrors(path: string, text: string, taskMarkdown: string | null, fields = outboundFields(text)): string[] {
+  const { outbound, status, target = "", step = "" } = fields;
+  if (!outbound) return [];
   const errors: string[] = [];
-  if (!STEP_KINDS.has(fields.outbound) || YOURS.has(fields.outbound) || fields.outbound === "agent" || fields.outbound === "check-in") errors.push(`unknown outbound kind “${fields.outbound}”.`);
-  if (!DRAFT_STATUSES.has(fields.status)) errors.push(`outbound status must be one of ${[...DRAFT_STATUSES].join(", ")}.`);
-  const local = ["sent", "dropped"].includes(fields.status) ? [] : localReferences(outboundBody(text));
+  // Lint has always accepted do-all here, though Steps treats it as a group.
+  if (outbound !== "do-all" && !OUTBOUND_KINDS.has(outbound)) errors.push(`unknown outbound kind “${outbound}”.`);
+  const move = DRAFT_MOVES.get(status);
+  if (!move) errors.push(`outbound status must be one of ${[...DRAFT_MOVES.keys()].join(", ")}.`);
+  const closed = move?.[0] === null;
+  const local = closed ? [] : localReferences(outboundBody(text));
   if (local.length) errors.push(`the text that goes out names workspace-only things a reader can't follow (${local.map((r) => `“${r}”`).join(", ")}); say what each one is in words, or drop it.`);
-  if (["pr-comment", "review-request"].includes(fields.outbound) && !PR_TARGET.test((fields.target || "").trim())) errors.push(`target “${fields.target || ""}” isn't a PR the sender can parse: #2233, PyRel#3929 or https://github.com/RelationalAI/modeler/pull/2233.`);
-  const [, task, id] = (fields.step || "").match(/^(TASK-\d{4})\s+(\S+)$/) || [];
+  if (["pr-comment", "review-request"].includes(outbound) && !PR_TARGET.test(target.trim())) errors.push(`target “${target}” isn't a PR the sender can parse: #2233, PyRel#3929 or https://github.com/RelationalAI/modeler/pull/2233.`);
+  const [, task, id] = stepReference(step);
   if (!task) { errors.push("outbound drafts name their step: `step: TASK-0000 W1.2`."); return errors; }
   if (!path.startsWith(`${taskDir(task)}/`) || isTaskFile(path)) errors.push(`its step ${task} ${id} belongs to another task's folder.`);
   if (taskMarkdown === null) return errors;
-  const node = parseWorkBreakdown(taskMarkdown.match(/^## Work breakdown\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m)?.[1] || "").nodes.find((n: { id: string }) => n.id === id);
+  const node = parseWorkBreakdown(taskMarkdown.match(/^## Work breakdown\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m)?.[1] || "").nodes.find(n => n.id === id);
   if (!node) errors.push(`its step ${task} ${id} isn't in that task's work breakdown.`);
-  else if (fields.status === "sent" && node.status !== "completed") errors.push(`the draft is sent but ${task} ${id} is ${node.status}; mark the step completed.`);
-  else if (node.status === "completed" && !["sent", "dropped"].includes(fields.status)) errors.push(`${task} ${id} is completed but its draft is ${fields.status}; mark the draft sent or dropped.`);
+  else if (status === "sent" && node.status !== "completed") errors.push(`the draft is sent but ${task} ${id} is ${node.status}; mark the step completed.`);
+  else if (node.status === "completed" && !closed) errors.push(`${task} ${id} is completed but its draft is ${status}; mark the draft sent or dropped.`);
   return errors;
+}
+
+function taskSections(body: string) {
+  const chunks = parseChunks(body);
+  const work = parseWorkBreakdown(chunks.find(chunk => /^work breakdown$/i.test(chunk.title))?.markdown || "");
+  const updates = chunks.find(chunk => /^updates$/i.test(chunk.title));
+  return { chunks, work, updates };
 }
 
 // A completed task is a closed record; new work belongs in a live task. Given a task at HEAD and in the commit, plus the
@@ -128,9 +143,9 @@ export function completedTaskWarnings(path: string, before: string | null, after
   if (!before || !after) return [];
   const read = (markdown: string) => {
     const { task, body } = parseTaskDocument(path, markdown);
-    const chunks = parseChunks(body);
-    const updates = parseUpdates(chunks.find((chunk) => /^updates$/i.test(chunk.title))?.markdown || "").entries.map((entry) => `${entry.date} ${entry.title}`.trim());
-    const open = parseWorkBreakdown(chunks.find((chunk) => /^work breakdown$/i.test(chunk.title))?.markdown || "").nodes.filter((node) => !["completed", "deferred"].includes(node.status)).map((node) => node.id);
+    const { work, updates: section } = taskSections(body);
+    const updates = parseUpdates(section?.markdown || "").entries.map((entry) => `${entry.date} ${entry.title}`.trim());
+    const open = work.nodes.filter((node) => !isSettled(node.status)).map((node) => node.id);
     return { task, updates, open };
   };
   let old, now;
@@ -153,9 +168,7 @@ export function completedTaskWarnings(path: string, before: string | null, after
 export function planningErrors(path: string, markdown: string): string[] {
   try {
     const parsed = isTaskFile(path) ? parseTaskDocument(path, markdown) : undefined;
-    const body = parsed ? parsed.body : markdown;
-    const chunks = parseChunks(body);
-    const work = parseWorkBreakdown(chunks.find(chunk => /^work breakdown$/i.test(chunk.title))?.markdown || "");
+    const { chunks, work, updates } = taskSections(parsed?.body ?? markdown);
     const errors = [...routineErrors(path, markdown), ...work.warnings, ...markdownFenceWarnings(markdown)];
     const actions = chunks.filter(chunk => /^(next actions|next steps)$/i.test(chunk.title)).flatMap(chunk => parseActions(chunk.markdown, path));
     for (const action of actions) {
@@ -163,48 +176,92 @@ export function planningErrors(path: string, markdown: string): string[] {
         errors.push(`Action “${action.title}” references missing or invalid work item ${action.workItem}.`);
       }
     }
-    const stalled = parsed ? stalledTaskReason(parsed.task.status, actions, work) : "";
-    if (stalled) errors.push(stalled);
     if (parsed) {
+      const stalled = stalledTaskReason(parsed.task.status, actions, work);
+      if (stalled) errors.push(stalled);
       for (const ref of (parsed.task.refs || []).filter((entry) => !entry.href)) errors.push(`${ref.role} names “${ref.ref}”${ref.steps.length ? ` (step ${ref.steps.join(", ")})` : ""}, which isn't a reference the viewer can link; write #123, repo#123, a tracker key from config/viewer.json trackers, or a full URL.`);
       errors.push(...stepErrors(parsed.task, work.nodes, actions));
-      const updates = chunks.find((chunk) => /^updates$/i.test(chunk.title));
       if (updates) errors.push(...parseUpdates(updates.markdown).warnings);
     }
     return errors;
   } catch (error) {
-    return [error instanceof Error ? error.message : String(error)];
+    return [messageOf(error)];
   }
 }
 
-// Read the index for commits; reading the working tree would miss partially staged errors.
-export async function checkPlanning(args: string[], root = ROOT) {
-  const staged = args.includes("--staged");
-  if (args.some(arg => arg.startsWith("--") && arg !== "--staged") || (staged && args.length !== 1)) {
+// Select the file list and the reader together. A staged draft must use its task's staged text too.
+async function planningInput(args: string[], root: string) {
+  const staged = args.length === 1 && args[0] === "--staged";
+  if (!staged && args.some(arg => arg.startsWith("--"))) {
     throw new Error("Usage: npm run lint -- [planning Markdown paths | --staged]");
   }
   const git = async (argv: string[]) => (await promisify(execFile)("git", argv, { cwd: root, maxBuffer: 16 * 1024 * 1024 }).catch(error => {
     throw /not a git repository/.test(error.stderr) ? new Error("not a git repository; run planboard init") : error;
   })).stdout;
-  // A staged rename is checked only for errors its old version didn't have, so a reorganization (planboard migrate, a
-  // move) commits even when older files predate a rule.
+  const paths = async (...argv: string[]) => (await git(argv)).split("\0").filter(Boolean);
+  const read = (path: string) => staged ? git(["show", `:${path}`]) : readFile(resolve(root, path), "utf8");
+  const head = (path: string) => git(["show", `HEAD:${path}`]).catch(() => null);
   const renamedFrom = new Map<string, string>();
+  const named = args.length > 0 && !staged;
   let listed: string[];
-  if (args.length && !staged) listed = args.map(path => relative(root, resolve(root, path)).replaceAll("\\", "/"));
-  else if (staged) {
-    const fields = (await git(["diff", "--cached", "--name-status", "-M", "--diff-filter=ACMR", "-z"])).split("\0").filter(Boolean);
+  if (named) listed = args.map(path => relative(root, resolve(root, path)).replaceAll("\\", "/"));
+  else if (!staged) listed = await paths("ls-files", "--cached", "--others", "--exclude-standard", "-z");
+  else {
+    const fields = await paths("diff", "--cached", "--name-status", "-M", "--diff-filter=ACMR", "-z");
     listed = [];
-    for (let i = 0; i < fields.length; i++) {
-      if (fields[i].startsWith("R")) renamedFrom.set(fields[i + 2], fields[i + 1]), listed.push(fields[(i += 2)]);
-      else listed.push(fields[++i]);
+    // A rename has two paths. Keep the old path so a move can carry existing errors.
+    for (let i = 0; i < fields.length;) {
+      const status = fields[i++];
+      if (status.startsWith("R")) {
+        const from = fields[i++];
+        renamedFrom.set(fields[i], from);
+      }
+      listed.push(fields[i++]);
     }
-  } else listed = (await git(["ls-files", "--cached", "--others", "--exclude-standard", "-z"])).split("\0").filter(Boolean);
-  const newErrors = async (path: string, found: string[], check: (source: string) => string[]) => {
-    const from = renamedFrom.get(path);
-    if (!from || !found.length) return found;
-    const before = new Set(check(await git(["show", `HEAD:${from}`]).catch(() => "")));
-    return found.filter(error => !before.has(error));
-  };
+  }
+  return { staged, named, listed, read, head, paths, renamedFrom };
+}
+
+type PlanningInput = Awaited<ReturnType<typeof planningInput>>;
+
+async function stagedWarnings({ listed, paths, read, head }: PlanningInput) {
+  const added = await paths("diff", "--cached", "--name-only", "--diff-filter=A", "-z");
+  const assetsOf = Map.groupBy(added.filter(path => !isTaskFile(path)), taskOfPath);
+  assetsOf.delete(""); // Outside a task folder.
+  const ids = new Set([...listed.filter(isTaskFile).map(taskOfPath), ...assetsOf.keys()]);
+  const warnings: string[] = [];
+  for (const id of ids) {
+    const path = taskFile(id);
+    const [before, after] = await Promise.all([head(path), read(path).catch(() => null)]);
+    for (const warning of completedTaskWarnings(path, before, after, assetsOf.get(id))) warnings.push(`${path}: ${warning}`);
+  }
+  return warnings;
+}
+
+// On a rename only local errors can carry over. Check the draft against the task in its new folder.
+async function checkFile(path: string, { read, head, renamedFrom }: PlanningInput) {
+  const source = await read(path);
+  const diagram = path.endsWith(".draft");
+  const check = diagram ? diagramErrors : (text: string) => planningErrors(path, text);
+  let errors = check(source);
+  const from = renamedFrom.get(path);
+  if (from && errors.length) {
+    const previous = new Set(check(await head(from) ?? ""));
+    errors = errors.filter(error => !previous.has(error));
+  }
+  if (diagram) return errors;
+  const fields = outboundFields(source);
+  const task = fields.step?.match(/^(TASK-\d{4})\s/)?.[1];
+  if (task) {
+    const markdown = await read(taskFile(task)).catch(() => null);
+    errors.push(...draftErrors(path, source, markdown, fields));
+  }
+  return errors;
+}
+
+export async function checkPlanning(args: string[], root = ROOT) {
+  const input = await planningInput(args, root);
+  const { staged, named, listed } = input;
   // The older layout (tasks/TASK-NNNN.md, -assets folders, daily/YYYY/MM/DD/, plans/, viewer.config.json) is not read at all.
   const old = listed.find((path) => /^tasks\/TASK-\d{4}(\.md|-assets\/)|^daily\/\d{4}\/|^plans\/|^viewer\.config\.json$/.test(path))
     || (await access(resolve(root, "viewer.config.json")).then(() => "viewer.config.json", () => ""));
@@ -217,53 +274,27 @@ export async function checkPlanning(args: string[], root = ROOT) {
   // A folder under tasks/ that holds its own .git is a working tree, not task content: git lists it untracked as `dir/`
   // and stages a clone as a gitlink to a commit nobody else has. The full run and the commit hook both catch it.
   const checkouts = staged
-    ? (await git(["ls-files", "-s", "-z", "--", "tasks"])).split("\0").filter(line => line.startsWith("160000 ")).map(line => line.split("\t")[1])
-    : args.length ? [] : listed.filter(path => path.startsWith("tasks/") && path.endsWith("/")).map(path => path.slice(0, -1));
+    ? (await input.paths("ls-files", "-s", "-z", "--", "tasks")).filter(line => line.startsWith("160000 ")).map(line => line.split("\t")[1])
+    : named ? [] : listed.filter(path => path.startsWith("tasks/") && path.endsWith("/")).map(path => path.slice(0, -1));
   for (const path of checkouts) errors.push(`${path}: is a checkout (it holds .git), not task content. Move it to tmp/${path}/, which git ignores and the viewer never reads, and say in the run folder how you made it.`);
-  const paths = [...new Set(listed)].filter(path => path.endsWith(".md") && isViewableDocumentPath(path));
+  const unique = [...new Set(listed)];
+  const paths = unique.filter(path => path.endsWith(".md") && isViewableDocumentPath(path));
   // Diagrams are checked when they are staged or named, so a diagram you touch gets grounded and old ones don't fail
   // the full-corpus run.
-  const diagrams = (staged || args.length) && config().steps.groundReferencesFrom ? [...new Set(listed)].filter(path => path.endsWith(".draft")) : [];
-  if (args.length && !staged && paths.length + diagrams.length !== new Set(listed).size) throw new Error("Pass authored Markdown paths under daily/, tasks/ or reference/ (outside the folders config/viewer.json excludes).");
-  for (const path of diagrams) {
+  const diagrams = args.length && config().steps.groundReferencesFrom ? unique.filter(path => path.endsWith(".draft")) : [];
+  const files = [...diagrams, ...paths];
+  if (named && files.length !== unique.length) throw new Error("Pass authored Markdown paths under daily/, tasks/ or reference/ (outside the folders config/viewer.json excludes).");
+  for (const path of files) {
     try {
-      const source = staged ? await git(["show", `:${path}`]) : await readFile(resolve(root, path), "utf8");
-      errors.push(...(await newErrors(path, diagramErrors(source), diagramErrors)).map(error => `${path}: ${error}`));
-    } catch (error) {
-      errors.push(`${path}: ${(error as NodeJS.ErrnoException).code === "ENOENT" ? "file not found" : error instanceof Error ? error.message : String(error)}`);
-    }
-  }
-  for (const path of paths) {
-    try {
-      const markdown = staged ? await git(["show", `:${path}`]) : await readFile(resolve(root, path), "utf8");
-      errors.push(...(await newErrors(path, planningErrors(path, markdown), (source) => planningErrors(path, source))).map(error => `${path}: ${error}`));
-      const step = outboundFields(markdown).step?.match(/^(TASK-\d{4})\s/)?.[1];
-      if (step) {
-        const taskMarkdown = await (staged ? git(["show", `:${taskFile(step)}`]) : readFile(resolve(root, taskFile(step)), "utf8")).catch(() => null);
-        errors.push(...draftErrors(path, markdown, taskMarkdown).map(error => `${path}: ${error}`));
-      }
+      for (const error of await checkFile(path, input)) errors.push(`${path}: ${error}`);
     } catch (error) {
       // A tracked file moved or deleted without staging is no longer authored content.
-      if (!args.length && (error as NodeJS.ErrnoException).code === "ENOENT") continue;
-      errors.push(`${path}: ${(error as NodeJS.ErrnoException).code === "ENOENT" ? "file not found" : error instanceof Error ? error.message : String(error)}`);
+      const missing = error instanceof Error && "code" in error && error.code === "ENOENT";
+      if (missing && !args.length) continue;
+      errors.push(`${path}: ${missing ? "file not found" : messageOf(error)}`);
     }
   }
-  const warnings: string[] = [];
-  if (staged) {
-    const added = (await git(["diff", "--cached", "--name-only", "--diff-filter=A", "-z"])).split("\0").filter(Boolean);
-    const assetsOf = new Map<string, string[]>();
-    for (const path of added) {
-      const id = taskOfPath(path);
-      if (id && !isTaskFile(path)) assetsOf.set(id, [...(assetsOf.get(id) || []), path]);
-    }
-    const ids = new Set([...listed.filter(isTaskFile).map(taskOfPath), ...assetsOf.keys()]);
-    for (const id of ids) {
-      const path = taskFile(id);
-      const [before, after] = await Promise.all([git(["show", `HEAD:${path}`]).catch(() => null), git(["show", `:${path}`]).catch(() => null)]);
-      warnings.push(...completedTaskWarnings(path, before, after, assetsOf.get(id)).map((warning) => `${path}: ${warning}`));
-    }
-  }
-  return { files: paths.length + diagrams.length, errors, warnings };
+  return { files: files.length, errors, warnings: staged ? await stagedWarnings(input) : [] };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
@@ -274,7 +305,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     if (!result.errors.length) console.log(`ok     ${result.files} planning files, no task, work-breakdown, action-reference or bare-reference errors`);
     process.exitCode = result.errors.length ? 1 : 0;
   } catch (error) {
-    console.error(`error  ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`error  ${messageOf(error)}`);
     process.exitCode = 1;
   }
 }
