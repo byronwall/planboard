@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import test from "node:test";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { createSessionReader } from "./agent-session.ts";
 import { createSessionNotes } from "./session-notes.ts";
@@ -50,6 +50,34 @@ test("a Codex rollout ties each tool call to the request that made it", async ()
   const windows = findings({ ...session, requests }).filter(finding => finding.kind === "window");
   assert.deepEqual(windows.map(finding => finding.requests), [[1]]);
   assert.equal(await read("codex:00000000-0000-4000-8000-000000000000"), null);
+});
+
+test("a repeated Codex total keeps exec, its nested command and narration pending", async t => {
+  const home = await mkdtemp(join(tmpdir(), "acme-rollout-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const id = "00000000-0000-4000-8000-000000000001";
+  const dir = join(home, "sessions/2026/10/21");
+  await mkdir(dir, { recursive: true });
+  const count = (total_tokens: number) => ({ type: "event_msg", payload: { type: "token_count",
+    info: { total_token_usage: { total_tokens }, last_token_usage: { output_tokens: 5 } } } });
+  const rows = [
+    count(5),
+    { type: "response_item", payload: { type: "message", role: "assistant", content: "Checking" } },
+    { type: "response_item", payload: { type: "function_call", call_id: "call", name: "exec" } },
+    count(5),
+    // A damaged record cannot discard the pending call or hide the next count.
+    null,
+    { type: "event_msg", payload: { type: "item_completed", item: { type: "UserMessage", content: [null] } } },
+    { type: "event_msg", payload: { type: "item_completed", item: { type: "CommandExecution", command: ["sh", "-c", "false"], exit_code: 1 } } },
+    { type: "response_item", payload: { type: "function_call_output", call_id: "call", output: "Done" } },
+    count(10),
+    { type: "response_item", payload: { type: "message", role: "assistant", content: "Finished" } },
+  ];
+  await writeFile(join(dir, `rollout-acme-${id}.jsonl`), rows.map(row => JSON.stringify(row)).join("\n"));
+  const session = await createSessionReader({ home, codexHome: home })("codex:" + id);
+  assert.ok(session);
+  assert.deepEqual(session.requests.map(row => row.text), [undefined, "Checking\n\nFinished"]);
+  assert.deepEqual(session.tools.map(tool => [tool.name, tool.request, tool.error]), [["exec", 1, false], ["shell", 1, true]]);
 });
 
 test("findings flag blind retries and polling, but not a test run again after an edit", async () => {
