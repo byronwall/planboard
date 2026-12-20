@@ -76,6 +76,8 @@ The server is TypeScript run by `node --experimental-strip-types`. The server an
 
 ## Commands
 
+Use the [review hazards](docs/review-hazards.md) for changes to shared data, async reads, HTTP actions or fixture commands.
+
 - `pnpm test` runs every `*.test.*` file against `fixtures/planning/` (set by `PLANNING_ROOT`), never live planning files. It should always be green; a failure is yours.
 - `pnpm run dev:demo` serves `examples/workspace/` on 4173 (`PLAN_VIEWER_PORT` to change). `fixtures/` is for tests only; keep demo content in `examples/`. Against a real workspace, run `node /path/to/planboard/cli.ts <serve|init|lint|links|move|task>` from that workspace.
 - `PLAN_VIEWER_DRY_RUN=1` makes agent handoffs validate and log without opening Codex or Claude (the response carries the `prompt`), for testing the draft flow.
