@@ -1,3 +1,4 @@
+import { readInventory } from "./activity-data.ts";
 import { groupThreads, STATES, live, folder } from "./thread-groups.ts";
 import { hueOf, modelCell, modelInfo } from "./model-cell.ts";
 import type { Inventory, Thread } from "../chat-threads.ts";
@@ -296,9 +297,7 @@ export function renderChatThreads(root: HTMLElement) {
     if (!page.isConnected) return;
     if (!document.hidden) {
       try {
-        const response = await fetch("/api/chat-threads");
-        if (!response.ok) throw new Error();
-        inventory = await response.json();
+        inventory = await readInventory();
         page.dataset.chatThreadsState = "ready";
         whenNotSelecting("chat-threads", render);
       } catch {

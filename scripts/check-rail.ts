@@ -91,6 +91,30 @@ try {
   await page.click(`.favorite-link[href="${task}"]`);
   await settle();
   await expect("open the task from its favorite", `link:${task}`);
+
+  // An open Tasks tab crosses midnight with identical poll results. Today must drop yesterday's file.
+  const now = new Date(2026, 11, 21, 23, 59, 35);
+  await page.clock.install({ time: now });
+  await page.route("**/api/chat-threads", (route) => route.fulfill({ json: { active: [], completed: [], issues: [] } }));
+  await page.route("**/api/activity?*", (route) => route.fulfill({ json: {
+    files: [{ path: "tasks/TASK-0101/logs/file.txt", modified: now.getTime() - 10_000 }], saves: {}, updates: {},
+  } }));
+  await page.goto(new URL("/?view=tasks&range=day&q=TASK-0101", base).href);
+  const row = page.locator('.task-list-id[data-task-path*="TASK-0101"]');
+  await row.waitFor();
+  await settle();
+  await page.clock.fastForward(60_000);
+  await row.waitFor({ state: "hidden" });
+  await expect("Tasks after midnight", "page:tasks");
+
+  // Within the same window the unchanged list must keep keyboard focus.
+  const groupButton = page.locator("[data-task-group=none]");
+  await groupButton.focus();
+  const poll = page.waitForResponse((response) => response.url().includes("/api/activity?"));
+  await page.clock.fastForward(60_000);
+  await (await poll).finished();
+  await settle();
+  if (!await groupButton.evaluate((button) => document.activeElement === button)) failures.push("Tasks poll dropped keyboard focus");
 } finally {
   await browser.close();
   server.kill();

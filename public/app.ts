@@ -48,12 +48,11 @@ import { agentApp, agentName, config, issuesOn, referenceConfig, setConfig, star
 import { addDays, dateKey, localTodayKey, parseDateKey, startOfWeek, formatDateTime, relativeTime, ago } from "./dates.ts";
 import { dailyFile, dateOfPath, isTaskAsset, isTaskFile, taskFile, taskOfPath, taskRelative } from "./layout.ts";
 
-import type { Thread } from "../chat-threads.ts";
+import { ActivityData } from "./activity-data.ts";
 import type { ChatItem } from "./chat-item.ts";
 import type { LinkMetadata, PrFacts } from "../link-metadata.ts";
 import type { OutlineNode } from "./markdown.ts";
 import type { DocumentChange, TaskSummary, DocumentSummary, slackIndex, waitingSignals as getWaitingSignals, listDiagrams, listDocuments, listTaskFiles, loadDocument, stepsIndex } from "../server.ts";
-import type { ActivityExtras } from "../activity.ts";
 
 // Delegated clicks can start on SVG children. Resolve the enclosing control from the actual target.
 function closest<T extends Element = HTMLElement>(event: Event, selector: string) {
@@ -481,7 +480,7 @@ async function loadContentCounts() {
     taskFiles = files;
     contentCounts = taskFileCounts(taskFiles);
     taskTouches = null; // file times move Updated too, even when no count changed
-    if (state.view === "tasks") whenNotSelecting("tasks-render", renderTasksPage);
+    scheduleTasksRender();
   } catch {}
 }
 
@@ -493,18 +492,15 @@ let taskRange: keyof typeof TASK_RANGES = DEFAULT_RANGE;
 // draws each strip as one block per touch instead of on a time axis.
 let taskTouchedOnly = true;
 let taskStripView = "time";
-let taskExtras: ActivityExtras | null = null;
-let taskExtrasSince = Infinity;
-let taskThreads: Thread[] | null = null;
+const taskActivity = new ActivityData();
 let taskTouches: {
   range: string; documents: DocumentSummary[]; at: number;
   span: ReturnType<typeof rangeWindow>; events: ReturnType<typeof taskEvents>; last: Map<string, number>;
 } | null = null;
-let taskActivityKey = "";
 function touches() {
   if (taskTouches && taskTouches.range === taskRange && taskTouches.documents === state.documents && Date.now() - taskTouches.at < 30_000) return taskTouches;
   const span = rangeWindow(taskRange);
-  const events = taskEvents({ extras: taskExtras, threads: taskThreads || [] }, span);
+  const events = taskEvents({ extras: taskActivity.extras, threads: taskActivity.threads }, span);
   const last = new Map<string, number>();
   const bump = (id: string, at: number) => { if (id && at > (last.get(id) || 0)) last.set(id, at); };
   for (const doc of state.documents) if (doc.modified && doc.path.startsWith("tasks/")) bump(taskOfPath(doc.path), doc.modified);
@@ -515,20 +511,25 @@ function touches() {
 // A task with no file times yet (before /api/task-files answers) falls back to its front matter's day.
 const lastTouch = (doc: TaskDoc) => touches().last.get(doc.task.id) || new Date(`${doc.task.updated}T12:00:00`).getTime() || 0;
 const touchCount = (doc: TaskDoc) => touches().events.get(doc.task.id)?.length || 0;
+function scheduleTasksRender() {
+  if (state.view !== "tasks") return;
+  whenNotSelecting("tasks-render", () => {
+    if (state.view === "tasks") renderTasksPage();
+  });
+}
+
+let lastTaskActivity = "";
 async function loadTaskActivity() {
   const [start] = rangeWindow("month");
   const since = Math.floor(start / 3_600_000) * 3_600_000; // one request covers every range, reused for the hour
-  const [extras, threads] = await Promise.all([
-    fetch(`/api/activity?since=${since}`).then((response) => response.ok ? response.json() : null).catch(() => null),
-    fetch("/api/chat-threads").then((response) => response.ok ? response.json() : null).then((body) => body && [...(body.active || []), ...(body.completed || [])]).catch(() => null),
-  ]);
-  if (extras) { taskExtras = extras; taskExtrasSince = since; }
-  if (threads) taskThreads = threads;
-  const key = `${taskExtrasSince}|${taskExtras?.files.length}|${Object.values(taskExtras?.saves || {}).reduce((sum, list) => sum + list.length, 0)}|${(taskThreads || []).map((thread) => thread.updatedAt).join(",")}`;
-  if (key === taskActivityKey) return;
-  taskActivityKey = key;
+  const [files, chats] = await Promise.all([taskActivity.loadHistory(since, true), taskActivity.loadChats()]);
+  if (!files && !chats) return;
+  // Skip unchanged polls to keep keyboard focus. Equal counts can hide a revised update.
+  const snapshot = JSON.stringify([since, taskActivity.extras, taskActivity.threads]);
+  if (snapshot === lastTaskActivity) return;
+  lastTaskActivity = snapshot;
   taskTouches = null;
-  if (state.view === "tasks") whenNotSelecting("tasks-render", renderTasksPage);
+  scheduleTasksRender();
 }
 // Relative times tick, and new touches (a chat reply, a save) land, while the page is open.
 setInterval(() => {
@@ -586,7 +587,7 @@ function taskDocuments() {
     .sort((a, b) => taskSort.dir * TASK_SORTS[taskSort.key](a, b) || a.task.id.localeCompare(b.task.id));
   const unsettled = tasks.filter((doc) => !isSettled(doc.task.status));
   // Until the activity has loaded, nothing counts as quiet, so the list never opens empty.
-  const touched = (doc: TaskDoc) => !taskTouchedOnly || !taskExtras || touchCount(doc) > 0 || Boolean(checkInReason(doc.task, doc.path));
+  const touched = (doc: TaskDoc) => !taskTouchedOnly || !taskActivity.extras || touchCount(doc) > 0 || Boolean(checkInReason(doc.task, doc.path));
   const live = unsettled.filter(touched);
   return { tasks: showDoneTasks ? [...live, ...tasks.filter((doc) => isSettled(doc.task.status))] : live, settled: tasks.length - unsettled.length, quiet: unsettled.length - live.length, total: all.filter((doc) => showDoneTasks || !isSettled(doc.task.status)).length };
 }
@@ -722,7 +723,7 @@ function renderTasksPage() {
   if (caret !== undefined) { const input = required<HTMLInputElement>("[data-task-filter]", elements.chunks); input.focus(); input.setSelectionRange(caret, caret); }
   renderTaskDetail();
   if (!contentCountsAsked) loadContentCounts();
-  if (!taskActivityKey) { taskActivityKey = "loading"; loadTaskActivity(); }
+  if (taskActivity.history.state === "idle") loadTaskActivity();
   if (!stepsData) loadSteps().then((data) => data && state.view === "tasks" && renderTasksPage());
 }
 
@@ -759,14 +760,14 @@ function taskActivitySection(task: TaskSummary) {
   const strip = `${stripMarkup(task.id, list, span, " is-large", 240)}<span class="task-detail-axis">${taskStripView === "events" ? "<span>earlier</span><span>latest</span>" : `<span>${escapeHtml(from)}</span><span>${escapeHtml(to)}</span>`}</span>`;
   // Chats that name the task, newest first. A Desktop chat is one you asked in and gets a row; subagents, headless runs
   // and automations are agent runs, counted on one line, as the Activity page folds them.
-  const named = (taskThreads || []).filter((thread) => (thread.title || "").includes(task.id)).sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
+  const named = taskActivity.threads.filter((thread) => (thread.title || "").includes(task.id)).sort((a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime());
   const chats = named.filter(isChatRequest);
   const runs = named.length - chats.length;
   const chatRows = cappedRows(`${task.id}:chats`, chats, 4, (thread) => {
     const key = thread.session || sessionKey(thread.url || "");
     return detailRow(key ? `data-task-session="${escapeHtml(key)}"` : `data-task-href="${escapeHtml(thread.url || "")}"`, "message-square", cleanChatTitle(thread.title), agoFact(new Date(thread.updatedAt).getTime()), `${thread.provider || "Chat"}${key ? " · opens its token use and tool calls" : ""}`);
   }) + (runs ? `<p class="task-detail-note">+ ${runs} agent run${runs === 1 ? "" : "s"} (subagents, headless and scheduled)</p>` : "");
-  const updates = taskExtras?.updates?.[task.id] || [];
+  const updates = taskActivity.extras?.updates?.[task.id] || [];
   const updateRows = cappedRows(`${task.id}:updates`, updates, 6, (update) => `<div class="task-detail-update"><time>${escapeHtml(shortDate(update.date))}</time><p data-tip="${escapeHtml([update.title, update.body].filter(Boolean).join(": "))}"><b>${escapeHtml(update.title || "Update")}</b>${update.body ? ` ${escapeHtml(update.body)}` : ""}</p></div>`);
   const body = `${strip}${chats.length ? `<h5>You asked <span>${chats.length}</span></h5>${chatRows}` : runs ? chatRows : ""}${updates.length ? `<h5>Updates <span>${updates.length}</span></h5>${updateRows}` : ""}`;
   const short = { day: "today", work: "3 working days", week: "7d", month: "30d" }[taskRange];

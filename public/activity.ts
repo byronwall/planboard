@@ -23,7 +23,7 @@ import { whenNotSelecting } from "./selection-hold.ts";
 import { DEFAULT_RANGE, RANGES, dayStart, isChatRequest, localDay, rangeWindow, stripHtml, taskEvents, windowLabels } from "./task-activity.ts";
 
 import type { DocumentSummary, DocumentChange, listDiagrams, slackIndex, TaskSummary } from "../server.ts";
-import type { ActivityExtras } from "../activity.ts";
+import { ActivityData } from "./activity-data.ts";
 import type { Thread } from "../chat-threads.ts";
 import type { Message } from "../agent-session.ts";
 import type { IssueResponse, IssueRow, IssueIndex } from "./issue-model.ts";
@@ -52,12 +52,12 @@ type Model = ReturnType<typeof activityModel<Row>>;
 type Span = [number, { id: string; color: string; first: number; last: number }];
 type ActivityState = {
   host: HTMLElement | null; documents: DocumentSummary[]; changes: DocumentChange[]; diagrams: Diagrams | null;
-  extras: ActivityExtras | null; threads: Thread[] | null; issues: IssueResponse | null;
+  issues: IssueResponse | null;
   prs: PrIndex | null; slack: SlackIndex | null; model: Model | null;
   done: boolean; type: keyof typeof SOURCES; range: keyof typeof RANGES; day: string; task: string; query: string;
   sel: string; visible: Row[]; limit: number; picker: boolean; pickerQuery: string; pickerAt: number;
   pickerList: string[]; pickerFresh: boolean; holdUntil: number; inspected: string | null; taskPanelOpen: string;
-  extrasLoaded: number; extrasSince: number; timer: number;
+  timer: number;
   docCache: Map<string, { markdown: string }>; prCache: Map<string, PrDetail>;
   openDocument: (path: string, anchor: string) => void; openDiagram: (path: string) => void;
 };
@@ -78,9 +78,10 @@ const THREAD_STAGES = { active: ["working", "progress"], background: ["backgroun
 const UPDATE_KINDS: [string, RegExp][] = [["merged", /^Merged|\bmerged\b/i], ["draft ready", /drafts? (is |are )?ready|drafted|review draft/i], ["decision", /approved|chose|said yes|picked|belongs in/i], ["posted", /^(posted|sent|commented)/i], ["review gate", /\bgate\b|shaken down|break-it/i], ["finding", /found|ruled out|reconciled|checked|\bRCA\b/i], ["created", /^(task )?created/i]];
 const updateKind = (text: string) => UPDATE_KINDS.find(([, re]) => re.test(text))?.[0] || "note";
 const PAGE = 150;
+const activity = new ActivityData();
 const ui: ActivityState = {
-  pickerList: [], holdUntil: 0, inspected: "", pickerFresh: false, taskPanelOpen: "", extrasLoaded: 0,
-  host: null, done: false, documents: [], changes: [], diagrams: null, extras: null, threads: null, openDiagram: (_path: string) => {}, issues: null, prs: null, slack: null, type: "all", task: "", range: DEFAULT_RANGE, day: "", query: "", sel: "", visible: [], limit: 0, picker: false, pickerQuery: "", pickerAt: 0, model: null, docCache: new Map(), prCache: new Map(), openDocument: (_path: string, _anchor: string) => {}, timer: 0, extrasSince: 0 };
+  pickerList: [], holdUntil: 0, inspected: "", pickerFresh: false, taskPanelOpen: "",
+  host: null, done: false, documents: [], changes: [], diagrams: null, openDiagram: (_path: string) => {}, issues: null, prs: null, slack: null, type: "all", task: "", range: DEFAULT_RANGE, day: "", query: "", sel: "", visible: [], limit: 0, picker: false, pickerQuery: "", pickerAt: 0, model: null, docCache: new Map(), prCache: new Map(), openDocument: (_path: string, _anchor: string) => {}, timer: 0 };
 
 const dayLabel = (time: number) => {
   const diff = Math.round((dayStart(localDay(Date.now())) - dayStart(localDay(time))) / DAY);
@@ -109,14 +110,14 @@ const docLabel = (path: string) => path.startsWith("daily/") ? "Daily" : isNote(
 const relativePath = (path: string, id: string) => id ? path.slice(taskDir(id).length + 1) : path;
 
 function savesText(path: string, modified: number, created: number, [start, end]: [number, number]) {
-  const times = (ui.extras?.saves?.[path] || []).filter((time) => time >= start && time < end);
+  const times = (activity.extras?.saves?.[path] || []).filter((time) => time >= start && time < end);
   if (modified >= start && modified < end && !(times.length && modified - times[times.length - 1] < 60_000)) times.push(modified);
   if (times.length > 1) return `edited ${times.length}× · ${clock(times[0])}–${clock(times[times.length - 1])}`;
   return created >= start && Math.abs(modified - created) < 5 * 60_000 ? "created" : "saved";
 }
 
 function taskUpdate(id: string) {
-  const entry = ui.extras?.updates?.[id]?.[0];
+  const entry = activity.extras?.updates?.[id]?.[0];
   if (!entry) return "";
   const update = [entry.title, entry.body].filter(Boolean).join(": ");
   if (!update) return "";
@@ -164,7 +165,7 @@ function appendDiagrams(out: Row[]) {
 
 function appendChats(out: Row[], taskOfText: Links["taskOfText"]) {
   const runs = [];
-  for (const thread of ui.threads || []) {
+  for (const thread of activity.threads) {
     if (!thread.updatedAt) continue;
     const id = taskOfText(thread.title);
     if (!isChatRequest(thread)) {
@@ -257,7 +258,7 @@ function buildRows() {
   appendPullRequests(out, taskOfText);
   appendIssues(out, pick);
   appendSlack(out);
-  for (const burst of workBursts(ui.extras?.files || [], runs)) {
+  for (const burst of workBursts(activity.extras?.files || [], runs)) {
     const { task, at } = burst;
     out.push({
       id: `fold:${task}:${Math.round(at)}`, type: "fold", label: "", ...burst,
@@ -329,7 +330,7 @@ function pickerHtml(m: Model) {
   ui.pickerList = list.map((entry) => entry.id);
   ui.pickerAt = Math.min(ui.pickerAt, Math.max(0, list.length - 1));
   const span = rangeWindow(ui.range, ui.day);
-  const events = taskEvents({ extras: ui.extras, threads: ui.threads || [], taskOf: taskLinks(ui.documents).taskOfText }, span);
+  const events = taskEvents({ extras: activity.extras, threads: activity.threads, taskOf: taskLinks(ui.documents).taskOfText }, span);
   const [from, to] = windowLabels(span);
   const rows = list.map((entry, index) => {
     const ticks = stripHtml([...(events.get(entry.id) || []), ...entry.rows.filter((row) => OUTSIDE.has(row.type)).map((row): { at: number; kind: "doc" } => ({ at: row.at, kind: "doc" }))], span);
@@ -353,8 +354,10 @@ function activityToolbar(m: Model, loading: ReturnType<typeof loadingSources>, h
   const tabs = segments("Activity type", "data-activity-type", ui.type, Object.fromEntries(Object.entries(SOURCES)
     .filter(([type]) => !(type in on) || on[type])
     .map(([type, label]) => [type, `${label} <span class="code-count">${holding ? "" : counts[type] || 0}</span>`])), "activity-types");
+  const failed = activity.unavailable;
+  const warning = failed ? `<span role="status">${failed} unavailable. Retrying soon.</span> ` : "";
   const ranges = segments("Activity range", "data-activity-range", ui.day ? "" : ui.range, RANGES);
-  return `<div class="activity-toolbar" data-region="toolbar">${tabs}${taskButton(m)}<div class="code-segment activity-done" role="group" aria-label="Completed tasks"><button type="button" data-activity-done aria-pressed="${ui.done}" data-tip="${ui.done ? "Hide" : "Show"} completed tasks (${keyFor("activity", "toggle-done")})">Done <span class="code-count">${holding ? "" : m.doneCount}</span></button></div>${filterField("data-activity-filter", "Filter activity", ui.query)}${ranges}<span class="code-muted activity-status">${loading.length ? `Loading ${loading.join(", ")}…` : ui.day ? `${new Date(`${ui.day}T12:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })} · <button type="button" class="activity-clear-day" data-activity-day-clear>clear day</button>` : ""}</span></div>`;
+  return `<div class="activity-toolbar" data-region="toolbar">${tabs}${taskButton(m)}<div class="code-segment activity-done" role="group" aria-label="Completed tasks"><button type="button" data-activity-done aria-pressed="${ui.done}" data-tip="${ui.done ? "Hide" : "Show"} completed tasks (${keyFor("activity", "toggle-done")})">Done <span class="code-count">${holding ? "" : m.doneCount}</span></button></div>${filterField("data-activity-filter", "Filter activity", ui.query)}${ranges}<span class="code-muted activity-status">${warning}${loading.length ? `Loading ${loading.join(", ")}…` : ui.day ? `${new Date(`${ui.day}T12:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })} · <button type="button" class="activity-clear-day" data-activity-day-clear>clear day</button>` : ""}</span></div>`;
 }
 
 function dayRows(lanes: Model["lanes"]) {
@@ -388,7 +391,7 @@ function emptyMessage(m: Model) {
   return `No ${type}${task ? ` on ${escapeHtml(task)}` : ""} ${range}. ${actions.join(" · ")}`;
 }
 
-function activityTable(m: Model, loading: ReturnType<typeof loadingSources>, holding: boolean) {
+function activityTable(m: Model, holding: boolean) {
   const { shown, lanes } = m;
   // The newest PAGE rows first, more on request. A selected row further down (from the URL, or arrowing past the end)
   // widens the window to reach it.
@@ -400,7 +403,8 @@ function activityTable(m: Model, loading: ReturnType<typeof loadingSources>, hol
   if (ui.visible.length && !holding) {
     rows = dayRows(lanes);
   } else {
-    const empty = holding || (loading.length && !ui.extras) ? "Loading…" : emptyMessage(m);
+    const message = activity.unavailable ? "Some activity is unavailable. Retrying soon." : emptyMessage(m);
+    const empty = holding || activity.history.waiting ? "Loading…" : message;
     const label = ui.day ? escapeHtml(dayLabel(dayStart(ui.day) + DAY / 2)) : RANGES[ui.range];
     rows = `<tbody><tr class="code-group-row activity-day-row"><th colspan="6">${label} <span>${holding ? "" : 0}</span></th></tr><tr><td colspan="6" class="activity-empty">${empty}</td></tr></tbody>`;
   }
@@ -429,7 +433,7 @@ function paintToolbar(toolbar: string) {
 }
 
 function loadingSources() {
-  return [!ui.extras && "files", !ui.changes && "edits", !ui.diagrams && "diagrams", !ui.threads && "chats", !ui.issues && issuesOn() && "issues", !ui.prs && "PRs", !ui.slack && config().slack.codex?.length && "Slack"].filter(Boolean);
+  return [activity.history.waiting && "files", !ui.changes && "edits", !ui.diagrams && "diagrams", activity.chats.waiting && "chats", !ui.issues && issuesOn() && "issues", !ui.prs && "PRs", !ui.slack && config().slack.codex?.length && "Slack"].filter(Boolean);
 }
 
 function render() {
@@ -439,7 +443,7 @@ function render() {
   const loading = loadingSources();
   // The first paint waits for every source (3 s at most), so rows don't land in the middle of a list you are reading.
   const holding = loading.length > 0 && Date.now() < ui.holdUntil;
-  const table = activityTable(m, loading, holding);
+  const table = activityTable(m, holding);
   const scroll = ui.host.querySelector(".activity-inspector")?.scrollTop || 0;
   const hadInspector = ui.host.querySelector(".activity-inspector");
   if (!hadInspector) ui.host.innerHTML = `<section class="activity-surface"><div data-region="toolbar"></div><div class="activity-split"><div class="activity-list code-list" data-region="list"></div><aside class="activity-inspector code-detail" aria-live="polite"></aside></div></section>`;
@@ -448,7 +452,7 @@ function render() {
   const pane = ui.host.querySelector(".activity-inspector");
   if (!list || !pane) return;
   list.innerHTML = table;
-  ui.host.dataset.activityState = loading.length ? "loading" : "ready";
+  ui.host.dataset.activityState = loading.length ? "loading" : activity.unavailable ? "error" : "ready";
   if (holding) { ui.inspected = null; pane.innerHTML = ""; return; }
   if (ui.picker && ui.pickerFresh) { ui.pickerFresh = false; ui.host.querySelector<HTMLInputElement>("[data-activity-pick-filter]")?.focus(); }
   const inspected = ui.sel ? `${ui.sel}|` : ui.type === "diagrams" && ui.visible[0] ? `|diagram:${ui.visible[0].id}` : `|${focusTask(m)}`;
@@ -513,7 +517,7 @@ function loadPanel(row: Row, again: () => void) {
 function updatesInRange(id: string) {
   const [start] = window_();
   const firstDay = dayStart(localDay(start));
-  return (ui.extras?.updates?.[id] || []).filter(update => dayStart(update.date) >= firstDay);
+  return (activity.extras?.updates?.[id] || []).filter(update => dayStart(update.date) >= firstDay);
 }
 
 function taskPanel(id: string, m: Model | null, from?: Row) {
@@ -697,21 +701,23 @@ export function renderActivityPage(container: HTMLElement, documents: DocumentSu
 }
 
 // Working files, save counts and updates reach back to the start of the range: 30 days at most.
-function loadExtras() {
+function loadExtras(refresh = false) {
   const [since] = window_();
-  const need = Math.floor(since / 60_000) * 60_000;
-  if (ui.extras && ui.extrasSince <= need && ui.extrasLoaded > Date.now() - 50_000) return;
-  fetch(`/api/activity?since=${need}`).then((response) => response.json()).then((body) => { ui.extras = body; ui.extrasSince = need; ui.extrasLoaded = Date.now(); render(); }).catch(() => {});
+  const minute = Math.floor(since / 60_000) * 60_000;
+  activity.loadHistory(minute, refresh).then(redrawIfCurrent);
+}
+
+function redrawIfCurrent(current: boolean) {
+  if (current) redraw();
 }
 
 // Data that arrives while text is selected redraws once the selection clears.
 const redraw = () => whenNotSelecting("activity-render", render);
 function refresh() {
-  ui.extrasLoaded = 0;
-  loadExtras();
+  loadExtras(true);
   fetch("/api/diagrams").then((response) => response.json()).then((body) => { ui.diagrams = body.diagrams || []; redraw(); }).catch(() => { ui.diagrams ||= []; redraw(); });
   fetch("/api/changes").then((response) => response.json()).then((body) => { ui.changes = body.changes || []; redraw(); }).catch(() => { ui.changes ||= []; redraw(); });
-  fetch("/api/chat-threads").then((response) => response.ok ? response.json() : { active: [], completed: [] }).then((body) => { ui.threads = [...(body.active || []), ...(body.completed || [])]; redraw(); }).catch(() => { ui.threads = []; redraw(); });
+  activity.loadChats().then(redrawIfCurrent);
   if (issuesOn()) fetch("/api/issues").then((response) => response.json()).then((data) => { ui.issues = data; redraw(); }).catch(() => {});
   loadPrIndex().then((data) => { ui.prs = data; redraw(); }).catch(() => {});
   if (config().slack.codex?.length) fetch("/api/slack").then((response) => response.json()).then((data) => { ui.slack = data; redraw(); }).catch(() => {});
@@ -782,6 +788,14 @@ function prPeek(row: PrRow) {
   return `${head}<div class="peek-title">${escapeHtml(pr.title)}</div>${facts}${people}${description}${files}`;
 }
 
+function workSummary(row: WorkRow) {
+  const runs = row.runs ? `across ${plural(row.runs, "agent run")} ` : "";
+  const dirs = [...row.dirs].slice(0, 2).map(dir => `<code>${escapeHtml(dir)}</code>`).join(", ");
+  const more = row.dirs.size > 2 ? ` and ${row.dirs.size - 2} more` : "";
+  const where = dirs ? `, in ${dirs}${more}` : "";
+  return `<div class="peek-event">${plural(row.files, "working file")} written ${runs}between ${clock(row.from)} and ${clock(row.at)}${where}</div>`;
+}
+
 function taskPeek(row: WorkRow | DocRow) {
   const entry = ui.model?.byTask.get(row.task);
   const doc = row.taskDoc || ui.model?.all.find((candidate) => candidate.task === row.task)?.taskDoc;
@@ -791,10 +805,9 @@ function taskPeek(row: WorkRow | DocRow) {
   const asked = rows.filter((candidate) => candidate.type === "asked");
   const reading = rows.filter((candidate) => candidate.type === "docs" || candidate.type === "diagrams");
   const head = peekMeta(row, [peekTask(row), row.type === "fold" ? "Agent working files" : "Task", entry ? `touched ${since(entry.last)}` : ""], task?.status ? stateHtml(task.status, TASK_TONES[task.status] || "quiet") : "");
-  const fold = row.type === "fold" ? `<div class="peek-event">${plural(row.files, "working file")} written ${row.runs ? `across ${plural(row.runs, "agent run")} ` : ""}between ${clock(row.from)} and ${clock(row.at)}${row.dirs?.size ? `, in ${[...row.dirs].slice(0, 2).map((dir) => `<code>${escapeHtml(dir)}</code>`).join(", ")}${row.dirs.size > 2 ? ` and ${row.dirs.size - 2} more` : ""}` : ""}</div>` : "";
   const latest = updates.slice(0, 3).map((update) => { const text = [update.title, update.body].filter(Boolean).join(": "); const kind = updateKind(text); return `<li><span class="activity-kind is-${kind.replace(" ", "-")}">${kind}</span><span>${escapeHtml(text)}</span></li>`; }).join("");
   const chats = asked.slice(0, 3).map((chat) => `<li>${TYPE_ICONS.asked}<span>${escapeHtml(chat.title)}</span>${chat.state}</li>`).join("");
-  return `${head}<div class="peek-title">${escapeHtml(task?.title || ("title" in row ? row.title : ""))}</div>${fold}${task?.summary ? `<p class="peek-summary">${escapeHtml(task.summary)}</p>` : ""}${latest ? `${peekLabel("Latest updates", updates.length > 3 ? `${updates.length}` : "")}<ul class="peek-updates">${latest}</ul>` : ""}${chats ? `${peekLabel("You asked", asked.length > 3 ? `${asked.length}` : "")}<ul class="peek-chats">${chats}</ul>` : ""}${reading.length ? `<div class="peek-foot">${plural(reading.length, "document")} worth reading ${RANGES[ui.range] === "Today" && !ui.day ? "today" : "in range"}</div>` : ""}`;
+  return `${head}<div class="peek-title">${escapeHtml(task?.title || ("title" in row ? row.title : ""))}</div>${row.type === "fold" ? workSummary(row) : ""}${task?.summary ? `<p class="peek-summary">${escapeHtml(task.summary)}</p>` : ""}${latest ? `${peekLabel("Latest updates", updates.length > 3 ? `${updates.length}` : "")}<ul class="peek-updates">${latest}</ul>` : ""}${chats ? `${peekLabel("You asked", asked.length > 3 ? `${asked.length}` : "")}<ul class="peek-chats">${chats}</ul>` : ""}${reading.length ? `<div class="peek-foot">${plural(reading.length, "document")} worth reading ${RANGES[ui.range] === "Today" && !ui.day ? "today" : "in range"}</div>` : ""}`;
 }
 
 function chatPeek(row: ChatRow) {
