@@ -563,7 +563,7 @@ export function createImageViewer(dialog: HTMLDialogElement, chunks: HTMLElement
     const result = ready || await request.promise;
     request.discard();
     const wasDiff = isDiffDiagram(item.source);
-    item.drawnAs = page;
+    item.drawnAs = result.drawn ? page : undefined;
     applyDiagram(item, result);
     if (ready || !showing(item)) return;
     if (hasPages(item)) {
@@ -685,7 +685,8 @@ export function createImageViewer(dialog: HTMLDialogElement, chunks: HTMLElement
       if (!item.diagram) continue;
       // A deck lays out again: its page list and every page's drawing are read anew, and it stays on the page it shows.
       if (item.frames) item.target = item.frames[item.frame ?? 0]?.target || item.target;
-      Object.assign(item, { pages: undefined, frames: undefined, drawings: undefined, pagesLoading: undefined });
+      // Keep the old SVG on screen, but never seed the new deck from that placeholder.
+      Object.assign(item, { pages: undefined, frames: undefined, drawings: undefined, pagesLoading: undefined, drawnAs: undefined });
       if (showing(item)) loadDiagram(item);
       else item.loaded = false;
     }
