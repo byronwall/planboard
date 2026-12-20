@@ -177,12 +177,13 @@ test("Needs you keeps final Codex decisions actionable with a background termina
   await write(rollout(codexHome, 12), decision);
   assert.deepEqual((await scan()).completed.map(t => t.id), [id(5), id(7), id(12)]);
 
-  const fresh = () => createStreamThreads({ home, codexHome, readLiveFiles: async () => openAgentFiles("") });
+  const fresh = () => createStreamThreads({ home, codexHome, claudeConfig: join(home, ".claude"), readLiveFiles: async () => openAgentFiles("") });
   const open = fs.open;
   let busy = false, limited = true, refused = 0;
   const blocked = Promise.withResolvers<void>();
   const resumed = Promise.withResolvers<void>();
   const mock = t.mock.method(fs, "open", async (...args: Parameters<typeof open>) => {
+    if (!String(args[0]).startsWith(join(codexHome, "sessions") + "/")) return open(...args);
     if (limited && busy) {
       refused++;
       blocked.resolve();
