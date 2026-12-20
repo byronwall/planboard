@@ -4,7 +4,8 @@ import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { claudeNewSessionUrl as claudeUrl, codexNewTaskUrl } from "./codex-desktop.ts";
-import { arrayOf, bool, cacheEntries, checked, fields, githubAuthor, isRecord, maybe, nullable, num, optional, pullRequests, str, type Checked } from "./github.ts";
+import { githubAuthor, pullRequests } from "./github.ts";
+import { arrayOf, bool, cacheEntries, checked, fields, isRecord, maybe, nullable, num, optional, recordOrEmpty, str, type Checked } from "./json-guards.ts";
 import { fillPrompt } from "./prompts.ts";
 import { config } from "./public/config.ts";
 import { draftMeta, parseGitFileKey } from "./public/diagram.ts";
@@ -45,7 +46,6 @@ export type Initiative = {
 
 const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
 const list = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
-const record = (value: unknown): Record<string, unknown> => isRecord(value) ? value : {};
 const hidden = (path: string) => path.split("/").some((part) => part.startsWith(".") || SKIPPED.has(part));
 export const folderOf = (mapPath: string) => (mapPath === MAP_FILE ? "" : mapPath.slice(0, -MAP_FILE.length - 1));
 const inFolder = (folder: string, path: string) => !folder || path.startsWith(`${folder}/`);
@@ -63,11 +63,11 @@ function ownFiles(folder: string, files: string[], folders: string[], kind: (pat
 export function folderDocs(folder: string, files: string[], folders: string[], artifacts: unknown): Doc[] {
   const found = ownFiles(folder, files, folders, (path) => path.toLowerCase().endsWith(".md"));
   const roles = new Map<string, [string, string]>();
-  for (const [key, value] of Object.entries(record(artifacts))) {
-    const target = text(record(value).path);
+  for (const [key, value] of Object.entries(recordOrEmpty(artifacts))) {
+    const target = text(recordOrEmpty(value).path);
     if (!target.toLowerCase().endsWith(".md")) continue;
     const path = [folder ? `${folder}/${target}` : target, target].find((candidate) => files.includes(candidate));
-    if (path && !roles.has(path)) roles.set(path, [key, text(record(value).status)]);
+    if (path && !roles.has(path)) roles.set(path, [key, text(recordOrEmpty(value).status)]);
   }
   for (const path of roles.keys()) if (!found.includes(path)) found.push(path);
   const order = [...Object.keys(ARTIFACT_LABELS), ...[...roles.values()].map(([key]) => key)];
@@ -116,11 +116,11 @@ export async function titleFigures(figures: Figure[], read: (paths: string[]) =>
 
 // Lifecycle status from the map, else inferred from recorded milestone and execution states (no tickets here).
 export function statusOf(value: unknown): { status: string; inferred: boolean; evidence: string } {
-  const map = record(value);
-  const recorded = text(record(map.initiative).status).toLowerCase();
+  const map = recordOrEmpty(value);
+  const recorded = text(recordOrEmpty(map.initiative).status).toLowerCase();
   if (LIFECYCLE.includes(recorded)) return { status: recorded, inferred: false, evidence: "" };
-  const implementation = record(map.implementation);
-  const milestones = list(implementation.milestones).map((item) => text(record(item).status).toLowerCase());
+  const implementation = recordOrEmpty(map.implementation);
+  const milestones = list(implementation.milestones).map((item) => text(recordOrEmpty(item).status).toLowerCase());
   const states = [text(implementation.execution_status), text(implementation.status)].map((state) => state.toLowerCase());
   if (states.some((state) => DONE.has(state)) || (milestones.length && milestones.every((state) => DONE.has(state)))) return { status: "completed", inferred: true, evidence: "Completion recorded in the map." };
   if (states.some((state) => STARTED.has(state)) || milestones.some((state) => DONE.has(state) || STARTED.has(state))) return { status: "active", inferred: true, evidence: "Work recorded in the map." };
@@ -129,7 +129,7 @@ export function statusOf(value: unknown): { status: string; inferred: boolean; e
 
 // Maps name a history entry's headline "event", "action" or "change", and its detail "reason", "summary" or "notes".
 export const historyEntry = (value: unknown) => {
-  const entry = record(value);
+  const entry = recordOrEmpty(value);
   const event = text(entry?.event) || text(entry?.action) || text(entry?.change);
   return { date: text(entry?.date), event, reason: text(entry?.reason) || [entry?.summary, entry?.notes].map(text).find((value) => value && value !== event) || "" };
 };
@@ -137,7 +137,7 @@ export const historyEntry = (value: unknown) => {
 // The lifecycle briefs' recorded states ("current", "not-created", "stale", …), keyed by artifact role.
 export function briefStates(artifacts: unknown) {
   const states: Record<string, string> = {};
-  for (const [role, value] of Object.entries(record(artifacts))) if (role in ARTIFACT_LABELS) states[role] = text(record(value).status).toLowerCase() || "current";
+  for (const [role, value] of Object.entries(recordOrEmpty(artifacts))) if (role in ARTIFACT_LABELS) states[role] = text(recordOrEmpty(value).status).toLowerCase() || "current";
   return states;
 }
 
@@ -148,15 +148,15 @@ export function initiativeFrom(repo: string, mapPath: string, source: string | n
   let map: Record<string, unknown>;
   let info: Record<string, unknown>;
   try {
-    map = record(JSON.parse(source ?? ""));
-    info = record(map.initiative);
+    map = recordOrEmpty(JSON.parse(source ?? ""));
+    info = recordOrEmpty(map.initiative);
     if (!text(info.title)) throw new Error("Expected initiative.title");
   } catch (error: unknown) {
     return { ...base, title: base.slug, status: "invalid", docs: folderDocs(folder, files, folders, null), error: `${mapPath}: ${error instanceof Error ? error.message : String(error)}` };
   }
   const history = list(map.history).filter(isRecord);
   const relatedValue = map.related_initiatives;
-  const related = list(relatedValue).map((item) => text(typeof item === "string" ? item : record(item).slug)).filter(Boolean);
+  const related = list(relatedValue).map((item) => text(typeof item === "string" ? item : recordOrEmpty(item).slug)).filter(Boolean);
   return {
     ...base, ...statusOf(map),
     slug: text(info.slug) || base.slug, title: text(info.title), summary: text(info.summary), phase: text(info.current_phase), scale: text(info.scale),
@@ -165,7 +165,7 @@ export function initiativeFrom(repo: string, mapPath: string, source: string | n
     history: history.slice(-3).reverse().map(historyEntry), historyCount: history.length,
     docs: folderDocs(folder, files, folders, map.artifacts),
     briefs: briefStates(map.artifacts),
-    milestones: list(record(map.implementation).milestones).filter(isRecord).map((item, index) => ({ id: text(item.id) || `M${index + 1}`, title: text(item.title) || text(item.name) || text(item.goal) || text(item.outcome), status: text(item.status).toLowerCase() })),
+    milestones: list(recordOrEmpty(map.implementation).milestones).filter(isRecord).map((item, index) => ({ id: text(item.id) || `M${index + 1}`, title: text(item.title) || text(item.name) || text(item.goal) || text(item.outcome), status: text(item.status).toLowerCase() })),
   };
 }
 
@@ -239,7 +239,7 @@ export function createPlans(root: string, deps: { repos: () => Promise<string[]>
     prs: Record<string, Checked<typeof cachedPrs>>; proposed: Record<string, string | null>;
   } = { version: CACHE_VERSION, repos: {}, prs: {}, proposed: {} };
   try {
-    const saved = record(JSON.parse(readFileSync(cachePath, "utf8")));
+    const saved = recordOrEmpty(JSON.parse(readFileSync(cachePath, "utf8")));
     if (saved.version === CACHE_VERSION) cache.repos = Object.fromEntries(cacheEntries(saved.repos, scanEntry));
     cache.prs = Object.fromEntries(cacheEntries(saved.prs, cachedPrs));
     cache.proposed = Object.fromEntries(cacheEntries(saved.proposed, nullable(str)));
@@ -547,7 +547,7 @@ export function createPlans(root: string, deps: { repos: () => Promise<string[]>
     if (!item) throw new Error("Unknown initiative.");
     const { body } = await doc(item.repo, item.ref, item.folder ? `${item.folder}/${MAP_FILE}` : MAP_FILE);
     const map = checked(JSON.parse(body), isRecord, "initiative map");
-    return { id, map: { ...map, initiative: record(map.initiative) } };
+    return { id, map: { ...map, initiative: recordOrEmpty(map.initiative) } };
   }
 
   // A diagram or picture of an initiative, named by its `git:<ref>:<path>` key, as a file the diagram routes can read:

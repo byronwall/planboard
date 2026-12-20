@@ -1,6 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { normalName, reconcile } from "./people.ts";
+import { mkdtemp, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createPeople, normalName, reconcile } from "./people.ts";
+import { config, setConfig } from "./public/config.ts";
 
 test("one person across GitHub, Linear and Jira gets one picture", () => {
   const people = reconcile([
@@ -21,4 +25,25 @@ test("a Slack photo wins over GitHub", () => {
     { ids: ["e:cy@acme.test"], slack: "https://slack.test/cy.png" },
   ]);
   assert.equal(person.avatar, "https://slack.test/cy.png");
+});
+
+test("a missing Linear display name keeps the GitHub and Slack identities joined", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "people-"));
+  const before = config();
+  const env = process.env;
+  t.after(async () => {
+    setConfig(before);
+    process.env = env;
+    await rm(root, { recursive: true, force: true });
+  });
+  process.env = { ...env, SLACK_TOKEN: "fixture", LINEAR_API_KEY: "fixture" };
+  setConfig({ people: [{ names: ["Ada Example"], github: "ada" }] });
+  t.mock.method(globalThis, "fetch", async (url: string) => Response.json(url.includes("linear.app")
+    ? { data: { users: { nodes: [{ name: "Ada Example", displayName: null, email: "ada@acme.test" }] } } }
+    : { ok: true, members: [{ real_name: "Ada", profile: { email: "ADA@acme.test", image_72: "https://acme.test/ada.png" } }] }));
+  const load = createPeople(root, { repos: async () => [], slug: async () => "" });
+  const { people } = await load();
+  assert.equal(people.length, 1);
+  assert.equal(people[0].login, "ada");
+  assert.equal(people[0].avatar, "https://acme.test/ada.png");
 });

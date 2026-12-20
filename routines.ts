@@ -1,3 +1,4 @@
+import { isRecord } from "./json-guards.ts";
 import { createHash, randomUUID } from "node:crypto";
 import { readdir, rename, unlink, writeFile } from "node:fs/promises";
 import { configPath, notesFolder, routineDir, routineId, routineIndex, routineRecords, routineReport, taskFile } from "./public/layout.ts";
@@ -133,10 +134,6 @@ function missingDirectory(error: NodeJS.ErrnoException): never[] {
 async function names(root: string, id: string): Promise<string[]> {
   const dir = await localPath(root, routineRecords(id), false, true);
   return readdir(dir).catch(missingDirectory);
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
 }
 
 function parsePublished(id: string, run: string, manifest: unknown, sources: Map<string, string>): Run {

@@ -10,7 +10,7 @@ import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { configValue } from "./link-metadata.ts";
-import { checked, fields, isRecord, str } from "./github.ts";
+import { checked, fields, isRecord, str } from "./json-guards.ts";
 import { linearClient } from "./linear.ts";
 import { fillPrompt, listPrompts } from "./prompts.ts";
 import { DEFAULT_CONFIG } from "./public/config.ts";
