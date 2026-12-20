@@ -10,6 +10,7 @@ import { mkdir, readFile, readdir, stat, writeFile } from "node:fs/promises";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { configValue } from "./link-metadata.ts";
+import { checked, fields, isRecord, str } from "./github.ts";
 import { linearClient } from "./linear.ts";
 import { fillPrompt, listPrompts } from "./prompts.ts";
 import { DEFAULT_CONFIG } from "./public/config.ts";
@@ -25,7 +26,7 @@ export type Deps = { run: Run; env: Record<string, string | undefined>; linear: 
 
 // Runs a probe with a short timeout; a missing command is code 127, like a shell.
 const run: Run = (command, args) => new Promise((done) => {
-  execFile(command, args, { timeout: 6000 }, (error: any, stdout, stderr) => {
+  execFile(command, args, { timeout: 6000 }, (error, stdout, stderr) => {
     done({ code: error ? (error.code === "ENOENT" ? 127 : typeof error.code === "number" ? error.code : 1) : 0, out: `${stdout}${stderr}`.trim() });
   });
 });
@@ -33,7 +34,7 @@ const run: Run = (command, args) => new Promise((done) => {
 const DEPS: Deps = {
   run,
   env: process.env,
-  linear: async (root) => (await linearClient(root)("query { viewer { name } }", {})).viewer.name,
+  linear: async (root) => checked(await linearClient(root)("query { viewer { name } }", {}), fields({ viewer: fields({ name: str }) }), "Linear viewer").viewer.name,
   exists: existsSync,
 };
 
@@ -43,8 +44,8 @@ export type Integration = { id: string; label: string; state: State; detail: str
 
 const firstLine = (text: string) => text.split("\n").map((line) => line.trim()).find(Boolean) || "";
 
-export async function probeIntegrations(root: string, cfg: any, deps: Deps = DEPS): Promise<Integration[]> {
-  const trackers = (service: string) => cfg.trackers.some((tracker: any) => tracker.service === service);
+export async function probeIntegrations(root: string, cfg: typeof DEFAULT_CONFIG, deps: Deps = DEPS): Promise<Integration[]> {
+  const trackers = (service: string) => cfg.trackers.some((tracker) => tracker.service === service);
   const secret = async (env: string, section: string, key: string) => deps.env[env] ? `${env}` : (await configValue(root, section, key)) ? `config.toml [${section}] ${key}` : "";
   const probes: Record<string, () => Promise<Omit<Integration, "id" | "label" | "enables" | "docs" | "how" | "check">>> = {
     github: async () => {
@@ -59,7 +60,7 @@ export async function probeIntegrations(root: string, cfg: any, deps: Deps = DEP
       const result = await deps.run(command, [...args, "jira", "auth", "status"]);
       if (result.code === 0) return { state: "ok", detail: firstLine(result.out) || "Signed in" };
       // Named by the tool, not its runner: `["node", "fake-acli.js"]` is still acli.
-      const name = (args.at(-1) || command).split("/").pop().replace(/^fake-|\.js$/g, "");
+      const name = ((args.at(-1) || command).split("/").pop() ?? "").replace(/^fake-|\.js$/g, "");
       const why = result.code === 127 ? `${name} is not installed` : `${name} is not signed in to Jira`;
       return used ? { state: "missing", detail: why } : { state: "unused", detail: `No Jira tracker or issues.jql · ${why}` };
     },
@@ -68,7 +69,7 @@ export async function probeIntegrations(root: string, cfg: any, deps: Deps = DEP
       const where = await secret("LINEAR_API_KEY", "linear", "API_KEY");
       if (!where) return used ? { state: "missing", detail: "No Linear API key" } : { state: "unused", detail: "No Linear tracker or team" };
       try { return { state: "ok", detail: `Key in ${where} · signed in as ${await deps.linear(root)}` }; }
-      catch (error) { return { state: "missing", detail: `Key in ${where} failed: ${(error as Error).message}` }; }
+      catch (error: unknown) { return { state: "missing", detail: `Key in ${where} failed: ${error instanceof Error ? error.message : String(error)}` }; }
     },
     slack: async () => {
       const where = await secret("SLACK_TOKEN", "slack", "TOKEN");
@@ -116,11 +117,18 @@ const GROUPS = new Set(["github", "code", "issues", "diagrams", "outbound", "ste
 const RESTART = new Set(["port", "code.reposFile", "code.prNotesDir"]);
 const kindOf = (value: unknown) => value === null ? "null" : Array.isArray(value) ? "array" : typeof value;
 export const SCALAR = new Set(["string", "number", "boolean"]);
-const get = (object: any, key: string) => key.split(".").reduce((value, part) => value?.[part], object);
-const has = (object: any, key: string) => { const parts = key.split("."); const last = parts.pop()!; const parent = parts.reduce((value, part) => value?.[part], object); return parent !== null && typeof parent === "object" && last in parent; };
+// settingKeys exposes top-level settings and one level of grouped keys.
+function setting(object: unknown, key: string) {
+  const [outer, inner] = key.split(".");
+  const group = inner ? outer : "";
+  const parent = group && isRecord(object) ? object[group] : object;
+  const name = inner || outer;
+  const values = isRecord(parent) ? parent : undefined;
+  return { group, name, parent, value: values?.[name], set: values ? name in values : false };
+}
 
 export function settingKeys() {
-  return Object.entries(DEFAULT_CONFIG).flatMap(([key, value]) => GROUPS.has(key) ? Object.keys(value as object).map((inner) => `${key}.${inner}`) : [key]);
+  return Object.entries(DEFAULT_CONFIG).flatMap(([key, value]) => GROUPS.has(key) && isRecord(value) ? Object.keys(value).map((inner) => `${key}.${inner}`) : [key]);
 }
 
 // The Meaning column of docs/configuration.md, by key. A row naming several keys gives each the same text.
@@ -132,34 +140,41 @@ export function settingMeanings(doc: string) {
   return out;
 }
 
-export function listSettings(raw: any, cfg: any, meanings: Record<string, string>): Setting[] {
+export function listSettings(raw: unknown, cfg: typeof DEFAULT_CONFIG, meanings: Record<string, string>): Setting[] {
   return settingKeys().map((key) => {
-    const fallback = get(DEFAULT_CONFIG, key);
+    const fallback = setting(DEFAULT_CONFIG, key).value;
     const meaning = meanings[key] || Object.entries(meanings).find(([name]) => name.startsWith(`${key}.`))?.[1] || "";
-    return { key, kind: kindOf(fallback), value: get(cfg, key), fallback, set: has(raw, key), meaning, restart: RESTART.has(key) };
+    return { key, kind: kindOf(fallback), value: setting(cfg, key).value, fallback, set: setting(raw, key).set, meaning, restart: RESTART.has(key) };
   });
 }
 
-export const readRawConfig = async (root: string) => JSON.parse(await readFile(join(root, CONFIG_FILE), "utf8").catch(() => "{}") || "{}");
+export const readRawConfig = async (root: string) =>
+  checked(JSON.parse(await readFile(join(root, CONFIG_FILE), "utf8").catch(() => "{}") || "{}"), isRecord, CONFIG_FILE);
+
+function scalar(key: string, kind: string, value: unknown) {
+  if (kind === "boolean") return value === true || value === "true";
+  if (kind === "string") return String(value ?? "");
+  const number = Number(value);
+  if (!Number.isFinite(number)) throw new Error(`${key} needs a number.`);
+  return number;
+}
 
 // Writes one scalar key into config/viewer.json, or removes it (`reset`) so the default applies again. Other keys and
 // their order are kept; the file is rewritten as two-space JSON.
 export async function writeSetting(root: string, key: string, value: unknown, reset = false) {
   if (!settingKeys().includes(key)) throw new Error(`${key} is not a setting.`);
-  const kind = kindOf(get(DEFAULT_CONFIG, key));
+  const kind = kindOf(setting(DEFAULT_CONFIG, key).value);
   if (!SCALAR.has(kind)) throw new Error(`${key} is a ${kind}; edit it in ${CONFIG_FILE} or with its helper.`);
   const raw = await readRawConfig(root);
-  const parts = key.split(".");
-  const last = parts.pop()!;
+  const { parent, group, name } = setting(raw, key);
   if (reset) {
-    const parent = parts.reduce((object, part) => object?.[part], raw);
-    if (parent && typeof parent === "object") delete parent[last];
-    if (parts.length && parent && !Object.keys(parent).length) delete raw[parts[0]];
+    if (isRecord(parent)) {
+      delete parent[name];
+      if (group && !Object.keys(parent).length) delete raw[group];
+    }
   } else {
-    const typed = kind === "number" ? Number(value) : kind === "boolean" ? value === true || value === "true" : String(value ?? "");
-    if (kind === "number" && !Number.isFinite(typed)) throw new Error(`${key} needs a number.`);
-    const parent = parts.reduce((object, part) => (object[part] ??= {}), raw);
-    parent[last] = typed;
+    const values = checked(parent ?? (raw[group] = {}), isRecord, group);
+    values[name] = scalar(key, kind, value);
   }
   await mkdir(dirname(join(root, CONFIG_FILE)), { recursive: true });
   await writeFile(join(root, CONFIG_FILE), `${JSON.stringify(raw, null, 2)}\n`);
@@ -200,7 +215,7 @@ const KNOWN: Record<string, { purpose: string; key?: string }> = {
   "config.toml": { purpose: "Linear and Slack tokens (`[linear] API_KEY`, `[slack] TOKEN`). Ignored by git; the viewer never shows it." },
 };
 
-export async function listConfigFiles(root: string, cfg: any): Promise<ConfigFile[]> {
+export async function listConfigFiles(root: string, cfg: typeof DEFAULT_CONFIG): Promise<ConfigFile[]> {
   const { [CONFIG_FILE]: settings, ...rest } = KNOWN;
   const known: Record<string, { purpose: string; key?: string }> = {
     [CONFIG_FILE]: settings,
@@ -226,7 +241,7 @@ export async function listConfigFiles(root: string, cfg: any): Promise<ConfigFil
 }
 
 // A config file's text for the page's read-only view; only listed files, and never config.toml.
-export async function readConfigFile(root: string, cfg: any, path: string) {
+export async function readConfigFile(root: string, cfg: typeof DEFAULT_CONFIG, path: string) {
   const file = (await listConfigFiles(root, cfg)).find((row) => row.path === path);
   if (!file || file.secret) throw new Error(`${path} is not a config file the page shows.`);
   const absolute = resolve(root, path);
@@ -245,7 +260,7 @@ Ask the user what should change before you edit it. The viewer reads the file on
 }
 
 // A routine (daily plan, daily review, Up next sweep) filled for a given day: the commands and paths it names.
-export function routinePrompt(root: string, cfg: any, id: string, today: string, url: string) {
+export function routinePrompt(root: string, cfg: typeof DEFAULT_CONFIG, id: string, today: string, url: string) {
   const day = new Date(`${today}T12:00:00`);
   const tomorrow = new Date(day.getTime() + 86_400_000);
   const iso = (date: Date) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -263,14 +278,14 @@ What it is for: ${file.purpose}${file.key ? `\nThe \`${file.key}\` setting names
 ${docLine} Ask the user what should change before you edit it, and keep the format the viewer reads.`;
 }
 
-export async function setupData(root: string, cfg: any, deps: Deps = DEPS) {
+export async function setupData(root: string, cfg: typeof DEFAULT_CONFIG, deps: Deps = DEPS) {
   const [integrations, raw, doc, files, start] = await Promise.all([probeIntegrations(root, cfg, deps), readRawConfig(root).catch(() => ({})), readFile(CONFIG_DOC, "utf8").catch(() => ""), listConfigFiles(root, cfg), gettingStarted(root)]);
   return { file: CONFIG_FILE, integrations, settings: listSettings(raw, cfg, settingMeanings(doc)), files, prompts: listPrompts(root), configured: configuredPrompts(cfg), start };
 }
 
 // Getting started on the Setup page: whether the workspace has any daily plan and any task yet.
 export async function gettingStarted(root: string) {
-  const names = (dir: string) => readdir(join(root, dir)).catch(() => [] as string[]);
+  const names = (dir: string) => readdir(join(root, dir)).catch<string[]>(() => []);
   const [days, tasks] = await Promise.all([names("daily"), names("tasks")]);
   return {
     plan: days.some((name) => /^\d{4}-\d{2}-\d{2}\.md$/.test(name)),
@@ -289,9 +304,9 @@ Then run \`${cli} lint\` and \`${cli} links\` from the workspace, fix what they 
 }
 
 // Prompts that live in settings rather than in prompts/: issue skills carry their own text, PR skills name a skill.
-export function configuredPrompts(cfg: any) {
+export function configuredPrompts(cfg: typeof DEFAULT_CONFIG) {
   return [
-    ...cfg.issues.skills.map((skill: any) => ({ id: `issues.skills.${skill.id}`, title: `Issue skill: ${skill.label || skill.id}`, sent: "The skill menu on selected issues (Issues page); the issues follow as bullets", body: skill.prompt || "", key: "issues.skills" })),
-    ...cfg.code.prSkills.map((skill: any) => ({ id: `code.prSkills.${skill.id}`, title: `PR skill: ${skill.label || skill.id}`, sent: "A PR's skill buttons (Code page)", body: `Runs the \`${skill.id}\` skill (the repository's .claude/skills/${skill.id}/ or ~/.agents/skills/${skill.id}/) on the PR.`, key: "code.prSkills" })),
+    ...cfg.issues.skills.map((skill) => ({ id: `issues.skills.${skill.id}`, title: `Issue skill: ${skill.label || skill.id}`, sent: "The skill menu on selected issues (Issues page); the issues follow as bullets", body: skill.prompt || "", key: "issues.skills" })),
+    ...cfg.code.prSkills.map((skill) => ({ id: `code.prSkills.${skill.id}`, title: `PR skill: ${skill.label || skill.id}`, sent: "A PR's skill buttons (Code page)", body: `Runs the \`${skill.id}\` skill (the repository's .claude/skills/${skill.id}/ or ~/.agents/skills/${skill.id}/) on the PR.`, key: "code.prSkills" })),
   ];
 }

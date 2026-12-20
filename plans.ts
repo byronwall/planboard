@@ -1,9 +1,10 @@
-import { execFile, spawn } from "node:child_process";
+import { execFile, spawn, type ExecFileOptionsWithBufferEncoding } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { claudeNewSessionUrl as claudeUrl, codexNewTaskUrl } from "./codex-desktop.ts";
+import { arrayOf, bool, cacheEntries, checked, fields, githubAuthor, isRecord, maybe, nullable, num, optional, pullRequests, str, type Checked } from "./github.ts";
 import { fillPrompt } from "./prompts.ts";
 import { config } from "./public/config.ts";
 import { draftMeta, parseGitFileKey } from "./public/diagram.ts";
@@ -43,7 +44,8 @@ export type Initiative = {
 };
 
 const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
-const list = (value: unknown) => (Array.isArray(value) ? value : []);
+const list = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
+const record = (value: unknown): Record<string, unknown> => isRecord(value) ? value : {};
 const hidden = (path: string) => path.split("/").some((part) => part.startsWith(".") || SKIPPED.has(part));
 export const folderOf = (mapPath: string) => (mapPath === MAP_FILE ? "" : mapPath.slice(0, -MAP_FILE.length - 1));
 const inFolder = (folder: string, path: string) => !folder || path.startsWith(`${folder}/`);
@@ -60,22 +62,25 @@ function ownFiles(folder: string, files: string[], folders: string[], kind: (pat
 // The Markdown files that belong to one initiative.
 export function folderDocs(folder: string, files: string[], folders: string[], artifacts: unknown): Doc[] {
   const found = ownFiles(folder, files, folders, (path) => path.toLowerCase().endsWith(".md"));
-  const roles = new Map<string, [string, any]>();
-  for (const [key, value] of Object.entries(artifacts && typeof artifacts === "object" ? artifacts : {})) {
-    const target = text((value as any)?.path);
+  const roles = new Map<string, [string, string]>();
+  for (const [key, value] of Object.entries(record(artifacts))) {
+    const target = text(record(value).path);
     if (!target.toLowerCase().endsWith(".md")) continue;
     const path = [folder ? `${folder}/${target}` : target, target].find((candidate) => files.includes(candidate));
-    if (path && !roles.has(path)) roles.set(path, [key, value]);
+    if (path && !roles.has(path)) roles.set(path, [key, text(record(value).status)]);
   }
   for (const path of roles.keys()) if (!found.includes(path)) found.push(path);
   const order = [...Object.keys(ARTIFACT_LABELS), ...[...roles.values()].map(([key]) => key)];
-  const rank = (path: string) => (roles.has(path) ? order.indexOf(roles.get(path)![0]) : order.length);
+  const rank = (path: string) => {
+    const entry = roles.get(path);
+    return entry ? order.indexOf(entry[0]) : order.length;
+  };
   found.sort((a, b) => rank(a) - rank(b) || a.localeCompare(b));
   return found.map((path) => {
-    const [role, artifact] = roles.get(path) || ["", {}];
+    const [role, status] = roles.get(path) || ["", ""];
     const name = inFolder(folder, path) ? path.slice(folder ? folder.length + 1 : 0) : path;
     const label = ARTIFACT_LABELS[role] || (role || name.replace(/\.md$/i, "")).replace(/[_-]/g, " ").replace(/\//g, " / ");
-    return { path, name, label: label[0].toUpperCase() + label.slice(1), role, status: text(artifact?.status) };
+    return { path, name, label: label[0].toUpperCase() + label.slice(1), role, status };
   });
 }
 
@@ -91,7 +96,7 @@ export function folderFigures(folder: string, files: string[], folders: string[]
     .map((path): Figure => {
       const name = folder ? path.slice(folder.length + 1) : path;
       const diagram = path.toLowerCase().endsWith(".draft");
-      return { path, name, kind: diagram ? "diagram" : "image", title: stem(name.split("/").pop()!), subtitle: "", ...(diagram && rendered.has(stem(path)) ? { image: rendered.get(stem(path)) } : {}) };
+      return { path, name, kind: diagram ? "diagram" : "image", title: stem(name.slice(name.lastIndexOf("/") + 1)), subtitle: "", ...(diagram && rendered.has(stem(path)) ? { image: rendered.get(stem(path)) } : {}) };
     })
     .sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
 }
@@ -110,11 +115,12 @@ export async function titleFigures(figures: Figure[], read: (paths: string[]) =>
 }
 
 // Lifecycle status from the map, else inferred from recorded milestone and execution states (no tickets here).
-export function statusOf(map: any): { status: string; inferred: boolean; evidence: string } {
-  const recorded = text(map?.initiative?.status).toLowerCase();
+export function statusOf(value: unknown): { status: string; inferred: boolean; evidence: string } {
+  const map = record(value);
+  const recorded = text(record(map.initiative).status).toLowerCase();
   if (LIFECYCLE.includes(recorded)) return { status: recorded, inferred: false, evidence: "" };
-  const implementation = map?.implementation && typeof map.implementation === "object" ? map.implementation : {};
-  const milestones = list(implementation.milestones).map((item: any) => text(item?.status).toLowerCase());
+  const implementation = record(map.implementation);
+  const milestones = list(implementation.milestones).map((item) => text(record(item).status).toLowerCase());
   const states = [text(implementation.execution_status), text(implementation.status)].map((state) => state.toLowerCase());
   if (states.some((state) => DONE.has(state)) || (milestones.length && milestones.every((state) => DONE.has(state)))) return { status: "completed", inferred: true, evidence: "Completion recorded in the map." };
   if (states.some((state) => STARTED.has(state)) || milestones.some((state) => DONE.has(state) || STARTED.has(state))) return { status: "active", inferred: true, evidence: "Work recorded in the map." };
@@ -122,7 +128,8 @@ export function statusOf(map: any): { status: string; inferred: boolean; evidenc
 }
 
 // Maps name a history entry's headline "event", "action" or "change", and its detail "reason", "summary" or "notes".
-export const historyEntry = (entry: any) => {
+export const historyEntry = (value: unknown) => {
+  const entry = record(value);
   const event = text(entry?.event) || text(entry?.action) || text(entry?.change);
   return { date: text(entry?.date), event, reason: text(entry?.reason) || [entry?.summary, entry?.notes].map(text).find((value) => value && value !== event) || "" };
 };
@@ -130,25 +137,26 @@ export const historyEntry = (entry: any) => {
 // The lifecycle briefs' recorded states ("current", "not-created", "stale", …), keyed by artifact role.
 export function briefStates(artifacts: unknown) {
   const states: Record<string, string> = {};
-  for (const [role, value] of Object.entries(artifacts && typeof artifacts === "object" ? artifacts : {})) if (role in ARTIFACT_LABELS) states[role] = text((value as any)?.status).toLowerCase() || "current";
+  for (const [role, value] of Object.entries(record(artifacts))) if (role in ARTIFACT_LABELS) states[role] = text(record(value).status).toLowerCase() || "current";
   return states;
 }
 
 // One initiative from its map's JSON text; a map that doesn't parse becomes an error row, not a missing one.
 export function initiativeFrom(repo: string, mapPath: string, source: string | null, ref: string, files: string[], folders: string[]): Initiative {
   const folder = folderOf(mapPath);
-  const base = { id: `${repo}:${folder || "."}`, repo, folder, ref, source: "main" as const, slug: folder.split("/").pop() || repo.split("/").pop() || "", summary: "", phase: "", scale: "", nextAction: "", lastUpdated: "", dependsOn: [], related: [], history: [], historyCount: 0, edited: 0, prs: [], evidence: "", inferred: false, briefs: {}, milestones: [], figures: folderFigures(folder, files, folders) };
-  let map: any;
+  const base: Omit<Initiative, "title" | "status" | "docs"> = { id: `${repo}:${folder || "."}`, repo, folder, ref, source: "main", slug: folder.split("/").pop() || repo.split("/").pop() || "", summary: "", phase: "", scale: "", nextAction: "", lastUpdated: "", dependsOn: [], related: [], history: [], historyCount: 0, edited: 0, prs: [], evidence: "", inferred: false, briefs: {}, milestones: [], figures: folderFigures(folder, files, folders) };
+  let map: Record<string, unknown>;
+  let info: Record<string, unknown>;
   try {
-    map = JSON.parse(source ?? "");
-    if (!map?.initiative || !text(map.initiative.title)) throw new Error("Expected initiative.title");
-  } catch (error) {
-    return { ...base, title: base.slug, status: "invalid", docs: folderDocs(folder, files, folders, null), error: `${mapPath}: ${(error as Error).message}` };
+    map = record(JSON.parse(source ?? ""));
+    info = record(map.initiative);
+    if (!text(info.title)) throw new Error("Expected initiative.title");
+  } catch (error: unknown) {
+    return { ...base, title: base.slug, status: "invalid", docs: folderDocs(folder, files, folders, null), error: `${mapPath}: ${error instanceof Error ? error.message : String(error)}` };
   }
-  const info = map.initiative;
-  const history = list(map.history).filter((entry: any) => entry && typeof entry === "object");
+  const history = list(map.history).filter(isRecord);
   const relatedValue = map.related_initiatives;
-  const related = list(relatedValue).map((item: any) => text(typeof item === "string" ? item : item?.slug)).filter(Boolean);
+  const related = list(relatedValue).map((item) => text(typeof item === "string" ? item : record(item).slug)).filter(Boolean);
   return {
     ...base, ...statusOf(map),
     slug: text(info.slug) || base.slug, title: text(info.title), summary: text(info.summary), phase: text(info.current_phase), scale: text(info.scale),
@@ -157,7 +165,7 @@ export function initiativeFrom(repo: string, mapPath: string, source: string | n
     history: history.slice(-3).reverse().map(historyEntry), historyCount: history.length,
     docs: folderDocs(folder, files, folders, map.artifacts),
     briefs: briefStates(map.artifacts),
-    milestones: list(map.implementation?.milestones).filter((item: any) => item && typeof item === "object").map((item: any, index: number) => ({ id: text(item.id) || `M${index + 1}`, title: text(item.title) || text(item.name) || text(item.goal) || text(item.outcome), status: text(item.status).toLowerCase() })),
+    milestones: list(record(map.implementation).milestones).filter(isRecord).map((item, index) => ({ id: text(item.id) || `M${index + 1}`, title: text(item.title) || text(item.name) || text(item.goal) || text(item.outcome), status: text(item.status).toLowerCase() })),
   };
 }
 
@@ -173,14 +181,24 @@ export function newestTimes(log: string) {
 }
 
 // Which initiatives an open PR's changed files touch, and the maps it adds.
-export function prTouches(pr: { files: { path: string; changeType: string }[] }, folders: string[]) {
+const changedFiles = arrayOf(fields({ path: str, changeType: str }));
+const prIdentity = { number: num, title: str, url: str, updatedAt: str };
+const githubPr = fields({
+  ...prIdentity, isDraft: bool, headRefName: str, headRefOid: str,
+  author: githubAuthor, files: maybe(fields({ nodes: maybe(changedFiles) })),
+});
+export function prTouches(pr: { files: Checked<typeof changedFiles> }, folders: string[]) {
   const touched = new Map<string, { change: "edits" | "retires"; files: string[] }>();
   const added: string[] = [];
   for (const file of pr.files) {
     if (hidden(file.path)) continue;
     const owner = folders.filter((folder) => inFolder(folder, file.path)).sort((a, b) => b.length - a.length)[0];
     if (owner !== undefined) {
-      const entry = touched.get(owner) || touched.set(owner, { change: "edits", files: [] }).get(owner)!;
+      let entry = touched.get(owner);
+      if (!entry) {
+        entry = { change: "edits", files: [] };
+        touched.set(owner, entry);
+      }
       entry.files.push(file.path);
       if (file.changeType === "DELETED" && file.path === (owner ? `${owner}/${MAP_FILE}` : MAP_FILE)) entry.change = "retires";
     } else if (file.changeType === "ADDED" && mapPaths([file.path]).length) added.push(file.path);
@@ -193,15 +211,39 @@ const cleanPath = (path: string) => {
   return path;
 };
 
+const strings = arrayOf(str);
+const cachedPr = fields({ ...prIdentity, draft: bool, author: str, branch: str, head: str, files: changedFiles });
+const cachedPrs = fields({ at: num, prs: arrayOf(cachedPr) });
+// The scan persists main only. Checkout data and PR touches join when the page loads.
+const mainInitiative = fields<Initiative>({
+  id: str, repo: str, folder: str, ref: str, source: (value) => value === "main", checkout: (value) => value === undefined,
+  slug: str, title: str, summary: str, status: str, inferred: bool, evidence: str, phase: str, scale: str,
+  nextAction: str, lastUpdated: str, dependsOn: strings, related: strings, historyCount: num,
+  history: arrayOf(fields({ date: str, event: str, reason: str })),
+  docs: arrayOf(fields({ path: str, name: str, label: str, role: str, status: str })),
+  figures: arrayOf(fields<Figure>({
+    path: str, name: str, kind: (value) => value === "diagram" || value === "image",
+    title: str, subtitle: str, deck: optional(str), slides: optional(num), image: optional(str),
+  })),
+  edited: num, error: optional(str), prs: (value): value is [] => Array.isArray(value) && !value.length,
+  briefs: (value): value is Record<string, string> => isRecord(value) && Object.values(value).every(str),
+  milestones: arrayOf(fields({ id: str, title: str, status: str })),
+});
+const scanEntry = fields({ sha: str, base: str, files: strings, initiatives: arrayOf(mainInitiative) });
+
 export function createPlans(root: string, deps: { repos: () => Promise<string[]>; slug: (repo: string) => Promise<string> }) {
   const cachePath = join(root, "tmp", "plans-cache.json");
   // Per repo: the scanned commit and what it held. Per GitHub slug: open PRs with their files. Per "<oid>:<path>": a proposed map.
-  let cache: { version?: number; repos: Record<string, { sha: string; base: string; files: string[]; initiatives: Initiative[] }>; prs: Record<string, { at: number; prs: any[] }>; proposed: Record<string, string | null> } = { repos: {}, prs: {}, proposed: {} };
+  const cache: {
+    version: number; repos: Record<string, Checked<typeof scanEntry>>;
+    prs: Record<string, Checked<typeof cachedPrs>>; proposed: Record<string, string | null>;
+  } = { version: CACHE_VERSION, repos: {}, prs: {}, proposed: {} };
   try {
-    const saved = JSON.parse(readFileSync(cachePath, "utf8"));
-    cache = { ...cache, ...saved, repos: saved.version === CACHE_VERSION ? saved.repos || {} : {} };
+    const saved = record(JSON.parse(readFileSync(cachePath, "utf8")));
+    if (saved.version === CACHE_VERSION) cache.repos = Object.fromEntries(cacheEntries(saved.repos, scanEntry));
+    cache.prs = Object.fromEntries(cacheEntries(saved.prs, cachedPrs));
+    cache.proposed = Object.fromEntries(cacheEntries(saved.proposed, nullable(str)));
   } catch {}
-  cache.version = CACHE_VERSION;
   const loading = new Map<string, Promise<void>>();
   let persistTimer: ReturnType<typeof setTimeout> | undefined;
   const persist = () => {
@@ -220,7 +262,7 @@ export function createPlans(root: string, deps: { repos: () => Promise<string[]>
       if (!specs.length) return resolve(out);
       const child = spawn("git", ["-C", repo, "cat-file", "--batch"]);
       const chunks: Buffer[] = [];
-      child.stdout.on("data", (chunk) => chunks.push(chunk));
+      child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
       child.on("error", reject);
       child.on("close", () => {
         const buffer = Buffer.concat(chunks);
@@ -269,7 +311,8 @@ export function createPlans(root: string, deps: { repos: () => Promise<string[]>
   // The initiatives one checkout changed since it split from main: commits on its branch, uncommitted edits, and
   // new files. GIT_OPTIONAL_LOCKS=0 and no fsmonitor, as the Code view's status scan does, so nothing is rewritten.
   const checkouts = new Map<string, Checkout>();
-  const localScans = new Map<string, Initiative[]>();
+  type LocalInitiative = Initiative & { checkout: Local };
+  const localScans = new Map<string, LocalInitiative[]>();
   async function scanCheckout(tree: Checkout, main: { sha: string; files: string[]; initiatives: Initiative[] }) {
     checkouts.set(tree.path, tree);
     const run = async (args: string[]) => (await exec("git", ["-C", tree.path, "-c", "core.fsmonitor=false", ...args], { maxBuffer: 64 << 20, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" } })).stdout;
@@ -303,17 +346,21 @@ export function createPlans(root: string, deps: { repos: () => Promise<string[]>
     const touched = new Map<string, string[]>();
     for (const path of changed) {
       const folder = owner(path);
-      if (folder !== undefined) (touched.get(folder) || touched.set(folder, []).get(folder)!).push(path);
+      if (folder !== undefined) {
+        const paths = touched.get(folder) || [];
+        paths.push(path);
+        touched.set(folder, paths);
+      }
     }
     const onMain = new Set(main.initiatives.map((item) => item.folder));
-    const items: Initiative[] = [];
+    const items: LocalInitiative[] = [];
     for (const [folder, paths] of touched) {
       const mapPath = folder ? `${folder}/${MAP_FILE}` : MAP_FILE;
       const source = await readFile(join(tree.path, mapPath), "utf8").catch(() => null);
       if (source === null) continue; // the checkout removes this initiative
       const inside = listed.filter((path) => inFolder(folder, path) && existsSync(join(tree.path, path)));
       const item = initiativeFrom(tree.repo, mapPath, source, tree.path, inside, folders);
-      await titleFigures(item.figures, async (paths) => new Map(await Promise.all(paths.map(async (path) => [path, await readFile(join(tree.path, path), "utf8").catch(() => null)] as const))));
+      await titleFigures(item.figures, async (paths) => new Map(await Promise.all(paths.map(async (path): Promise<[string, string | null]> => [path, await readFile(join(tree.path, path), "utf8").catch(() => null)]))));
       const edited = Math.max(0, ...await Promise.all(paths.map((path) => stat(join(tree.path, path)).then((info) => info.mtimeMs, () => 0))));
       items.push({ ...item, id: `${item.id}@${tree.root ? "root" : tree.path}`, source: tree.root ? "root" : "worktree", edited, checkout: { path: tree.path, branch: tree.branch, uncommitted: paths.some((path) => uncommitted.has(path)), files: paths, onMain: onMain.has(folder) } });
     }
@@ -360,11 +407,10 @@ export function createPlans(root: string, deps: { repos: () => Promise<string[]>
     const [owner, name] = slug.split("/");
     const query = `query($owner:String!,$name:String!,$endCursor:String){repository(owner:$owner,name:$name){pullRequests(states:OPEN,first:25,after:$endCursor,orderBy:{field:UPDATED_AT,direction:DESC}){pageInfo{hasNextPage endCursor} nodes{number title url isDraft headRefName headRefOid updatedAt author{login} files(first:100){nodes{path changeType}}}}}}`;
     const { stdout } = await exec("gh", ["api", "graphql", "--paginate", "-F", `owner=${owner}`, "-F", `name=${name}`, "-f", `query=${query}`], { maxBuffer: 64 << 20 });
-    const prs: any[] = [];
-    for (const page of stdout.replace(/}\s*{"data"/g, '}\n{"data"').split("\n").filter(Boolean)) {
-      for (const pr of JSON.parse(page).data.repository.pullRequests.nodes) {
-        prs.push({ number: pr.number, title: pr.title, url: pr.url, draft: pr.isDraft, branch: pr.headRefName, head: pr.headRefOid, updatedAt: pr.updatedAt, author: pr.author?.login || "", files: (pr.files?.nodes || []).map((file: any) => ({ path: file.path, changeType: file.changeType })) });
-      }
+    const prs: Checked<typeof cachedPr>[] = [];
+    for (const node of pullRequests(stdout)) {
+      const pr = checked(node, githubPr, "Plans PR");
+      prs.push({ number: pr.number, title: pr.title, url: pr.url, draft: pr.isDraft, branch: pr.headRefName, head: pr.headRefOid, updatedAt: pr.updatedAt, author: pr.author?.login || "", files: (pr.files?.nodes || []).map(({ path, changeType }) => ({ path, changeType })) });
     }
     cache.prs[slug] = { at: Date.now(), prs };
     persist();
@@ -377,7 +423,7 @@ export function createPlans(root: string, deps: { repos: () => Promise<string[]>
 
   // A proposed map's text at the PR head: from the local object store when the branch is here, else GitHub.
   async function readAt(repo: string, slug: string, oid: string, path: string) {
-    const local = (await catFiles(repo, [`${oid}:${path}`]).catch(() => new Map())).get(`${oid}:${path}`);
+    const local = (await catFiles(repo, [`${oid}:${path}`]).catch(() => new Map<string, string | null>())).get(`${oid}:${path}`);
     if (typeof local === "string") return local;
     const { stdout } = await exec("gh", ["api", `repos/${slug}/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${oid}`, "-H", "Accept: application/vnd.github.raw"], { maxBuffer: 16 << 20 });
     return stdout;
@@ -400,38 +446,39 @@ export function createPlans(root: string, deps: { repos: () => Promise<string[]>
         refreshPrs(slug, force);
         const root = trees.find((tree) => tree.root);
         const local = root ? await scanCheckout(root, scan).catch(() => []) : [];
-        return { repo, slug, scan, fetched, local, heads: new Map(trees.map((tree) => [tree.path, tree.head] as const)) };
-      } catch (error) {
-        errors.push(`${repo}: ${(error as Error).message.split("\n")[0]}`);
+        return { repo, slug, scan, fetched, local, heads: new Map(trees.map((tree): [string, string] => [tree.path, tree.head])) };
+      } catch (error: unknown) {
+        errors.push(`${repo}: ${(error instanceof Error ? error.message : String(error)).split("\n")[0]}`);
         return null;
       }
     }));
-    if (worktrees) refreshWorktrees(results.filter((result) => result !== null), force);
+    const scanned = results.filter((result) => result !== null);
+    if (worktrees) refreshWorktrees(scanned, force);
     const initiatives: Initiative[] = [];
     const repoInfo = [];
-    for (const result of results) {
-      if (!result) continue;
+    for (const result of scanned) {
       const { repo, slug, scan, fetched, local, heads } = result;
       repoInfo.push({ repo, slug, sha: scan.sha, base: scan.base, fetchedAt: fetched, count: scan.initiatives.length });
-      const own = scan.initiatives.map((item) => ({ ...item, prs: [] as PrTouch[] }));
+      const own = scan.initiatives.map<Initiative>((item) => ({ ...item, prs: [] }));
       const byFolder = new Map(own.map((item) => [item.folder, item]));
-      for (const pr of cache.prs[slug]?.prs || []) {
+      const prs = cache.prs[slug]?.prs || [];
+      for (const pr of prs) {
         const { touched, added } = prTouches(pr, [...byFolder.keys()]);
         const touch = (change: PrTouch["change"], files: string[]): PrTouch => ({ number: pr.number, title: pr.title, url: pr.url, draft: pr.draft, author: pr.author, branch: pr.branch, updatedAt: pr.updatedAt, change, files });
         for (const [folder, entry] of touched) byFolder.get(folder)?.prs.push(touch(entry.change, entry.files));
         for (const path of added) {
-          const files = pr.files.map((file: any) => file.path);
+          const files = pr.files.map((file) => file.path);
           const folders = mapPaths(files).map(folderOf);
           const item = initiativeFrom(repo, path, await proposedMap(repo, slug, pr.head, path), pr.head, files, folders);
-          own.push({ ...item, id: `${repo}:${item.folder || "."}#${pr.number}`, source: "pr", edited: Date.parse(pr.updatedAt) || 0, prs: [touch("proposes", files.filter((file: string) => inFolder(item.folder, file)))] });
+          own.push({ ...item, id: `${item.id}#${pr.number}`, source: "pr", edited: Date.parse(pr.updatedAt) || 0, prs: [touch("proposes", files.filter((file: string) => inFolder(item.folder, file)))] });
         }
       }
       // A checkout's copy carries main's PR chips. A worktree with nothing uncommitted at an open PR's head is that
       // PR, already shown, so it's left out.
-      const prHeads = new Set((cache.prs[slug]?.prs || []).map((pr) => pr.head));
+      const prHeads = new Set(prs.map((pr) => pr.head));
       const trees = worktrees ? [...heads.keys()].map((path) => localScans.get(path) || []).flat() : [];
       for (const item of [...local, ...trees]) {
-        if (item.source === "worktree" && !item.checkout!.uncommitted && prHeads.has(heads.get(item.checkout!.path))) continue;
+        if (item.source === "worktree" && !item.checkout.uncommitted && prHeads.has(heads.get(item.checkout.path) ?? "")) continue;
         own.push({ ...item, prs: item.source === "root" ? byFolder.get(item.folder)?.prs || [] : [] });
       }
       initiatives.push(...own);
@@ -499,7 +546,8 @@ export function createPlans(root: string, deps: { repos: () => Promise<string[]>
     const item = (await load(false, id.includes("@/"))).initiatives.find((candidate) => candidate.id === id);
     if (!item) throw new Error("Unknown initiative.");
     const { body } = await doc(item.repo, item.ref, item.folder ? `${item.folder}/${MAP_FILE}` : MAP_FILE);
-    return { id, map: JSON.parse(body) };
+    const map = checked(JSON.parse(body), isRecord, "initiative map");
+    return { id, map: { ...map, initiative: record(map.initiative) } };
   }
 
   // A diagram or picture of an initiative, named by its `git:<ref>:<path>` key, as a file the diagram routes can read:
@@ -513,12 +561,15 @@ export function createPlans(root: string, deps: { repos: () => Promise<string[]>
     cleanPath(path);
     if (!FIGURE.test(path)) throw new Error("Only diagrams and images can be read.");
     const find = async () => {
-      if (ref.startsWith("/")) return checkouts.has(ref) ? { repo: checkouts.get(ref)!.repo, slug: "" } : null;
+      if (ref.startsWith("/")) {
+        const tree = checkouts.get(ref);
+        return tree ? { repo: tree.repo, slug: "" } : null;
+      }
       const main = Object.entries(cache.repos).find(([, scan]) => scan.sha === ref && scan.files.includes(path));
       if (main) return { repo: main[0], slug: "" };
       for (const repo of await deps.repos()) {
         const slug = await deps.slug(repo).catch(() => "");
-        const pr = (cache.prs[slug]?.prs || []).find((candidate) => candidate.head === ref && candidate.files.some((each: any) => each.path === path));
+        const pr = (cache.prs[slug]?.prs || []).find((candidate) => candidate.head === ref && candidate.files.some((each) => each.path === path));
         if (pr) return { repo, slug };
       }
       return null;
@@ -534,8 +585,12 @@ export function createPlans(root: string, deps: { repos: () => Promise<string[]>
     if (!/^[0-9a-f]{40}$/.test(ref)) throw new Error("Unknown commit.");
     const absolute = join(root, "tmp", "plan-files", ref, path);
     if (!existsSync(absolute)) {
-      const bytes = await exec("git", ["-C", where.repo, "cat-file", "blob", `${ref}:${path}`], { encoding: "buffer", maxBuffer: 64 << 20 }).then(({ stdout }) => stdout as unknown as Buffer)
-        .catch(() => where!.slug ? exec("gh", ["api", `repos/${where!.slug}/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${ref}`, "-H", "Accept: application/vnd.github.raw"], { encoding: "buffer", maxBuffer: 64 << 20 }).then(({ stdout }) => stdout as unknown as Buffer) : Promise.reject(new Error(`${path} isn't in that commit.`)));
+      const { repo, slug } = where;
+      const options = { encoding: "buffer", maxBuffer: 64 << 20 } satisfies ExecFileOptionsWithBufferEncoding;
+      const { stdout: bytes } = await exec("git", ["-C", repo, "cat-file", "blob", `${ref}:${path}`], options).catch(() => {
+        if (!slug) throw new Error(`${path} isn't in that commit.`);
+        return exec("gh", ["api", `repos/${slug}/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${ref}`, "-H", "Accept: application/vnd.github.raw"], options);
+      });
       await mkdir(dirname(absolute), { recursive: true });
       const partial = `${absolute}.${process.pid}.partial`;
       await writeFile(partial, bytes);
@@ -553,14 +608,15 @@ export function createPlans(root: string, deps: { repos: () => Promise<string[]>
       if (!scan) continue;
       const slug = await deps.slug(repo);
       const folders = scan.initiatives.map(item => item.folder);
-      const own = scan.initiatives.map(({ id, title, folder }) => ({ id, title, folder, repo, pulls: [] as string[] }));
-      for (const pr of cache.prs[slug]?.prs || []) {
+      const own = scan.initiatives.map(({ id, title, folder }) => ({ id, title, folder, repo, pulls: new Array<string>() }));
+      const prs = cache.prs[slug]?.prs || [];
+      for (const pr of prs) {
         const { touched, added } = prTouches(pr, folders);
         const key = slug.toLowerCase() + "#" + pr.number;
         for (const item of own) if (touched.has(item.folder)) item.pulls.push(key);
         for (const path of added) {
           const folder = folderOf(path);
-          const item = initiativeFrom(repo, path, cache.proposed[pr.head + ":" + path], pr.head, pr.files.map((f: any) => f.path), [folder]);
+          const item = initiativeFrom(repo, path, cache.proposed[pr.head + ":" + path], pr.head, pr.files.map((f) => f.path), [folder]);
           items.push({ id: item.id + "#" + pr.number, title: item.title, folder, repo, pulls: [key] });
         }
       }
