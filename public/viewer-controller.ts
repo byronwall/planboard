@@ -54,6 +54,7 @@ export function createImageViewer(dialog: HTMLDialogElement, chunks: HTMLElement
   const knownDiagram = (path?: string) => state.diagrams?.find((diagram) => diagram.path === path);
 
   const currentItem = () => view.items[view.index];
+  const pageDocument = () => state.view === "document" ? state.selectedPath : "";
   const showing = (item: ViewerItem) => dialog.open && currentItem() === item;
   const viewport = viewerViewport(dialog, currentItem);
   const { stageElement } = viewport;
@@ -71,7 +72,9 @@ export function createImageViewer(dialog: HTMLDialogElement, chunks: HTMLElement
     if (!item) return;
     const count = view.items.length;
     if (item.diagram) {
-      setOverlayParams({ diagram: item.diagram, page: deckTarget(item) });
+      // A missing override means the page. A linked drawing can explicitly have no embedding document.
+      const source = item.documentPath || "";
+      setOverlayParams({ diagram: item.diagram, page: deckTarget(item), "diagram-doc": source === pageDocument() ? "" : source || "-" });
       if (!item.loaded) loadDiagram(item);
     }
     const deck = hasPages(item);
@@ -113,10 +116,13 @@ export function createImageViewer(dialog: HTMLDialogElement, chunks: HTMLElement
   }
 
   // A `.draft` named by a link or the URL opens among the document's images, at its embed when it has one.
-  function openDiagram(path: string, trigger: HTMLElement | null = null, page = "") {
+  function openDiagram(path: string, trigger: HTMLElement | null = null, params?: URLSearchParams) {
     const items = imageViewerItems(trigger?.closest("dialog") || chunks);
     const index = diagramIndex(items, path, knownDiagram(path)?.title, trigger ?? undefined);
+    const page = params?.get("page");
+    const source = params?.get("diagram-doc");
     if (page) items[index].target = page;
+    if (source) items[index].documentPath = source === "-" ? "" : source;
     openImageViewerAt(items, index, trigger);
   }
 
@@ -128,9 +134,8 @@ export function createImageViewer(dialog: HTMLDialogElement, chunks: HTMLElement
     view.index = index;
     view.trigger = trigger;
     // Only the opening gallery belongs to this document. A link in a drawing can add a different diagram later.
-    const documentPath = trigger?.closest<HTMLDialogElement>("dialog.doc-peek[open]")?.dataset.path
-      || (state.view === "document" ? state.selectedPath : "");
-    for (const item of items) item.documentPath = documentPath;
+    const documentPath = trigger?.closest<HTMLDialogElement>("dialog.doc-peek[open]")?.dataset.path || pageDocument();
+    for (const item of items) item.documentPath ??= documentPath;
     resetView();
     presentDialog(dialog);
     viewport.fit();
@@ -149,12 +154,20 @@ export function createImageViewer(dialog: HTMLDialogElement, chunks: HTMLElement
     renderImageViewer();
   }
 
+  function clearDiagramUrl() {
+    setOverlayParams({ diagram: "", page: "", "diagram-doc": "" });
+  }
+
   function closeImageViewer(returnFocus = true) {
-    const trigger = view.trigger;
     if (new URLSearchParams(location.search).get("diagram")) {
       announceClosed();
-      setOverlayParams({ diagram: "", page: "" });
+      clearDiagramUrl();
     }
+    dismissViewer(returnFocus);
+  }
+
+  function dismissViewer(returnFocus: boolean) {
+    const trigger = view.trigger;
     viewport.disconnect();
     if (dialog.open) dialog.close();
     view.items = [];
@@ -199,7 +212,7 @@ export function createImageViewer(dialog: HTMLDialogElement, chunks: HTMLElement
     const count = view.items.length;
     if (!count) return;
     view.index = ((index % count) + count) % count;
-    if (!currentItem().diagram) setOverlayParams({ diagram: "", page: "" });
+    if (!currentItem().diagram) clearDiagramUrl();
     resetView();
     viewport.fit();
     stageElement()?.focus();
@@ -758,5 +771,9 @@ export function createImageViewer(dialog: HTMLDialogElement, chunks: HTMLElement
     event.stopPropagation();
   }
 
-  return { openImageViewerAt, openDiagram, closeImageViewer, handleMediaClick, refreshDiagram };
+  function dismissDiagram() {
+    if (currentDiagram()) dismissViewer(false);
+  }
+
+  return { openImageViewerAt, openDiagram, closeImageViewer, dismissDiagram, handleMediaClick, refreshDiagram };
 }

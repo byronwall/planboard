@@ -1116,7 +1116,10 @@ async function loadDiagrams() {
   renderDiagramsPage();
   window.scrollTo({ top: y, behavior: "instant" });
   if (typing) elements.chunks.querySelector<HTMLInputElement>(".diagram-filter")?.focus();
-  if (pendingDiagram) { viewer.openDiagram(pendingDiagram[0], null, pendingDiagram[1]); pendingDiagram = null; }
+  // Navigation can change the requested drawing while the cards load.
+  const params = new URLSearchParams(location.search);
+  const diagram = params.get("diagram");
+  if (diagram) restoreDiagram(diagram, params);
 }
 
 function renderDiagramsPage() {
@@ -2715,11 +2718,13 @@ bindOutbound(elements.chunks, {
 // Bumped each time a document starts opening. Work that awaits (an open, a live refresh) draws only if no newer open
 // started and the reader is still on the page it began on, so a slow answer never redraws a page they have left.
 let documentOpens = 0;
+let listRestores = 0;
 const pageMoved = (opens: number, view: string, path: string) => opens !== documentOpens || state.view !== view || state.selectedPath !== path;
 
 async function selectDocument(path: string, { historyMode = "push", anchor = "", scrollY = null }: { historyMode?: string; anchor?: string; scrollY?: number | null } = {}) {
   if (composerVisible() && !requestComposerClose()) return;
   const opens = ++documentOpens;
+  const restores = listRestores;
   const view = state.view;
   const from = state.selectedPath;
   try {
@@ -2727,6 +2732,7 @@ async function selectDocument(path: string, { historyMode = "push", anchor = "",
     // Task pages and plans list steps, so they wait for them rather than gaining pills a moment after they paint.
     const [response] = await Promise.all([fetch(`/api/document?path=${encodeURIComponent(path)}`), !stepsData && /^(tasks|daily)\//.test(path) && loadSteps()]);
     const body = await response.json();
+    if (restores !== listRestores) return;
     if (pageMoved(opens, view, from)) return;
     if (!response.ok) throw new Error(body.error || "Could not open that document.");
     if (state.selectedPath !== path) changeMarks.delete(state.selectedPath); // you've seen what changed there
@@ -2745,6 +2751,7 @@ async function selectDocument(path: string, { historyMode = "push", anchor = "",
     const item = new URLSearchParams(location.search).get("item");
     if (item) openWorkItem(item);
     else if (workItemDialog.open) workItemDialog.close();
+    return true;
   } catch (error) {
     showNotice(error.message, true);
   } finally {
@@ -2945,7 +2952,6 @@ function announceChange(change: DocumentChange) {
 }
 
 let diagramListTimer = 0;
-let pendingDiagram: [path: string, page: string] | null = null;
 let routineTimer = 0;
 type LiveUpdate = { path: string; change?: DocumentChange };
 const LIVE_HANDLERS: Record<string, (update: LiveUpdate) => void> = {
@@ -4513,15 +4519,30 @@ function keepScroll(render: () => void) {
   window.scrollTo({ top, behavior: "instant" });
 }
 
-window.addEventListener("popstate", () => {
+window.addEventListener("popstate", async () => {
   const params = new URLSearchParams(location.search);
+  // The address already belongs to the destination. Dismiss the previous drawing without rewriting it.
+  if (peekDialog?.open && !params.get("peek") && (elements.imageViewer.open || params.get("diagram"))) {
+    peekDialog.dataset.path = "";
+    peekDialog.close();
+  }
+  viewer.dismissDiagram();
   // The Plans tab moved out of Code into its own page; old links land there.
   if (params.get("view") === "code" && params.get("tab") === "plans") return showPage("plans", { historyMode: "replace" });
   const page = VIEWS[params.get("view") || ""];
-  if (page) { page.back(params); return restoreSavedScroll(); }
-  const requested = params.get("path");
-  const path = state.documents.find((doc) => doc.path === requested)?.path || homePath();
-  if (path) selectDocument(path, { historyMode: "none", anchor: locationAnchor(), scrollY: savedScrollPosition() });
+  if (page) {
+    // Back can return to the same list before Forward finishes loading a document.
+    // Cancel that open without discarding a pending refresh of the list itself.
+    ++listRestores;
+    elements.chunks.removeAttribute("aria-busy");
+    page.back(params);
+    restoreSavedScroll();
+  } else {
+    const requested = params.get("path");
+    const path = state.documents.find((doc) => doc.path === requested)?.path || homePath();
+    if (!path || !await selectDocument(path, { historyMode: "none", anchor: locationAnchor(), scrollY: savedScrollPosition() })) return;
+  }
+  if (params.get("diagram")) openOverlays(params);
 });
 elements.handoffPopover.addEventListener("submit", (event) => { event.preventDefault(); if (event.target instanceof HTMLFormElement) dispatch(event.target); });
 elements.handoffPopover.addEventListener("input", (event) => {
@@ -4628,6 +4649,11 @@ type Overlay = {
   result: (value: string, params: URLSearchParams) => ResultRow;
   closed: (value: string, params: URLSearchParams) => [noun: string, description: string];
 };
+function restoreDiagram(path: string, params: URLSearchParams) {
+  // The Diagrams page opens the viewer once the cards arrive.
+  if (state.view === "diagrams" && !state.diagrams) return;
+  viewer.openDiagram(path, null, params);
+}
 const OVERLAYS: Overlay[] = [
   { param: "peek",
     chat: (path) => docItem(state.documents.find((doc) => doc.path === path)) || { kind: "document", title: path.split("/").pop() || path, path },
@@ -4660,9 +4686,8 @@ const OVERLAYS: Overlay[] = [
     result: (value) => ({ icon: "slack", title: escapeHtml(slackThreadTitle(value)), detail: "Slack thread", side: "Slack" }),
     closed: (value) => ["Slack thread", slackThreadTitle(value)] },
   { param: "diagram",
-    // On the Diagrams page the cards arrive with the list, so the viewer waits for them and opens with all of them.
-    extra: ["page"],
-    open: (value, params) => { if (state.view === "diagrams" && !state.diagrams) pendingDiagram = [value, params.get("page") || ""]; else viewer.openDiagram(value, null, params.get("page") || ""); },
+    extra: ["page", "diagram-doc"],
+    open: restoreDiagram,
     result: (value) => ({ icon: "diagram", title: escapeHtml(value.split("/").pop()), detail: escapeHtml(value), side: "Diagram" }),
     closed: (value) => ["diagram", value.split("/").pop() || value] },
   { param: "plan", extra: ["doc"],
@@ -4694,7 +4719,8 @@ const overlayOf = (params: URLSearchParams) => OVERLAYS.find((overlay) => params
 function openOverlays(params: URLSearchParams, open = new URLSearchParams()) {
   for (const overlay of [...OVERLAYS].reverse()) {
     const value = params.get(overlay.param);
-    if (value && value !== open.get(overlay.param)) overlay.open(value, params);
+    const changedSource = overlay.param === "diagram" && params.get("diagram-doc") !== open.get("diagram-doc");
+    if (value && (value !== open.get(overlay.param) || changedSource)) overlay.open(value, params);
   }
 }
 
@@ -4862,7 +4888,11 @@ function resumeVisit(href: string) {
   const samePage = pageKey(url) === pageKey(location);
   const open = samePage ? new URLSearchParams(location.search) : undefined;
   if (samePage) history.replaceState(null, "", url);
-  else { history.pushState(null, "", url); dispatchEvent(new PopStateEvent("popstate")); }
+  else {
+    history.pushState(null, "", url);
+    dispatchEvent(new PopStateEvent("popstate"));
+    if (url.searchParams.get("diagram")) return; // popstate opens it after the destination document renders
+  }
   if (overlayOf(url.searchParams)) openOverlays(url.searchParams, open);
   else closeOverview();
 }
