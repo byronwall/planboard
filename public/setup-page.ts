@@ -322,7 +322,7 @@ async function readFile(path: string) {
 function startHtml() {
   const data = setup();
   if (!data.start || (data.start.plan && data.start.task)) return "";
-  const named = data.settings.find((row) => row.key === "user")?.set;
+  const named = data.start.nameSet;
   const done = [data.start.plan, data.start.task, named].filter(Boolean).length;
   const lead = !data.start.task ? "task" : !data.start.plan ? "plan" : "name";
   const row = (ok: boolean | undefined, name: string, sub: string, act: string) => rowHtml({ id: "", rail: ok ? rail("circle-check", "ok", "Done") : rail("circle-dashed", "quiet", "To do"), name: `<b>${name}</b>`, sub, meta: ok ? '<span class="setup-quiet">Done</span>' : "", act: ok ? "" : act });

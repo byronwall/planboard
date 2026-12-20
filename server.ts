@@ -41,7 +41,14 @@ import { activityExtras } from "./activity.ts";
 // The planning workspace is the current directory (npm scripts run from the content repository); PLANNING_ROOT
 // overrides it, and points tests at fixtures/planning so they never read live planning files.
 export const ROOT = resolve(process.env.PLANNING_ROOT || process.cwd());
-setConfig(loadConfig(ROOT));
+// The merged config always has a user. Getting started needs to know whether the accepted file set it.
+let nameSet = false;
+function applySettings() {
+  const raw = loadConfig(ROOT);
+  setConfig(raw);
+  nameSet = Object.hasOwn(raw, "user");
+}
+applySettings();
 const WORKSPACE = basename(ROOT);
 
 // A missing config/viewer.json means defaults; a broken one stops the viewer rather than silently dropping preferences.
@@ -1747,7 +1754,7 @@ const routes: Record<string, Handler> = {
   "POST /api/version/update": async (_, response) => json(response, 200, await updateViewer()),
   "GET /api/config": query(() => config()),
   // The Setup page: live integration checks, every setting, and helper prompts (setup.ts).
-  "GET /api/setup": query(() => setupData(ROOT, config())),
+  "GET /api/setup": query(() => setupData(ROOT, config(), nameSet)),
   "GET /api/setup/file": query(q => readConfigFile(ROOT, config(), q.get("path") || "")),
   // Customize copies a default prompt into config/prompts/ to edit; Reset deletes the copy.
   "POST /api/setup/prompt": post(async body => {
@@ -1759,7 +1766,7 @@ const routes: Record<string, Handler> = {
   "POST /api/setup/config": post(async body => {
     viewerWrites.add(CONFIG_FILE);
     await writeSetting(ROOT, fieldText(body.key), body.value, body.reset === true);
-    setConfig(loadConfig(ROOT));
+    applySettings();
     return { saved: true, config: config() };
   }),
   // A helper's prompt: copied (`copy`), or drafted in the agent app from the note popover's quiet button. Enter in the
@@ -1939,7 +1946,7 @@ export function startServer(port = PORT) {
   const configPath = join(ROOT, CONFIG_FILE);
   watchFile(configPath, { interval: 1000 }, () => {
     try {
-      setConfig(loadConfig(ROOT));
+      applySettings();
       invalidateMemo();
       console.log(`Reloaded ${CONFIG_FILE}`);
     } catch (error) {

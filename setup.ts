@@ -285,9 +285,9 @@ What it is for: ${file.purpose}${file.key ? `\nThe \`${file.key}\` setting names
 ${docLine} Ask the user what should change before you edit it, and keep the format the viewer reads.`;
 }
 
-export async function setupData(root: string, cfg: typeof DEFAULT_CONFIG, deps: Deps = DEPS) {
+export async function setupData(root: string, cfg: typeof DEFAULT_CONFIG, nameSet: boolean, deps: Deps = DEPS) {
   const [integrations, raw, doc, files, start] = await Promise.all([probeIntegrations(root, cfg, deps), readRawConfig(root).catch(() => null), readFile(CONFIG_DOC, "utf8").catch(() => ""), listConfigFiles(root, cfg), gettingStarted(root)]);
-  return { file: CONFIG_FILE, integrations, settingsError: !raw, settings: raw ? listSettings(raw, cfg, settingMeanings(doc)) : [], files, prompts: listPrompts(root), configured: configuredPrompts(cfg), start };
+  return { file: CONFIG_FILE, integrations, settingsError: !raw, settings: raw ? listSettings(raw, cfg, settingMeanings(doc)) : [], files, prompts: listPrompts(root), configured: configuredPrompts(cfg), start: { ...start, nameSet } };
 }
 
 // Getting started on the Setup page: whether the workspace has any daily plan and any task yet.

@@ -51,7 +51,7 @@ test("a scalar edit changes only its key in config/viewer.json, and Reset remove
   await assert.rejects(writeSetting(root, "nope", "x"), /not a setting/);
   for (const source of ["", '{"outbound":{"approve":null}}']) {
     await writeFile(join(root, "config/viewer.json"), source);
-    const rejected = await setupData(root, DEFAULT_CONFIG, deps({}));
+    const rejected = await setupData(root, DEFAULT_CONFIG, false, deps({}));
     assert.equal(rejected.settingsError, true);
     assert.deepEqual(rejected.settings, []);
     await assert.rejects(writeSetting(root, "title", "Edited"));
