@@ -115,9 +115,9 @@ test("a saved note keeps its prompt and images, waits under Up next, and leaves 
   const now = new Date(2026, 10, 13, 14, 5, 9);
   const task = await saveNote(root, { commentary: "Tighten the retry section\nand cite OPS-77", prompt: "Source file: tasks/TASK-0001/TASK-0001.md\n\nTighten it", source: "tasks/TASK-0001/TASK-0001.md", task: "TASK-0001", images: [join(root, "tmp", "shot.png")] }, now);
   const loose = await saveNote(root, { commentary: "Idea for the plan", prompt: "Idea", source: "daily/2026-11-13.md" }, now);
-  assert.equal(task.path, "tasks/TASK-0001/notes/2026-11-13-140509-tighten-the-retry-section.md");
-  assert.equal(loose.path, "reference/notes/2026-11-13-140509-idea-for-the-plan.md");
-  assert.equal(await readFile(join(root, "tasks/TASK-0001/notes/2026-11-13-140509-tighten-the-retry-section-1.png"), "utf8"), "png");
+  assert.match(task.path, /^tasks\/TASK-0001\/notes\/2026-11-13-140509-tighten-the-retry-section-.+\.md$/);
+  assert.match(loose.path, /^reference\/notes\/2026-11-13-140509-idea-for-the-plan-.+\.md$/);
+  assert.equal(await readFile(join(root, task.path.slice(0, -3) + "-1.png"), "utf8"), "png");
   await writeFile(join(root, "reference/notes/2026-11-13-140600-flag-x.md"), "---\nflag: open\nkind: agent-flag\n---\n\n# 🚩 x\n");
   await writeFile(join(root, "reference/notes/2026-11-13-140601-flag-y.md"), "---\nnote: open\nkind: agent-flag\n---\n\n# 🚩 y\n");
   const notes = await listNotes(root);
@@ -130,8 +130,11 @@ test("a saved note keeps its prompt and images, waits under Up next, and leaves 
   const w3 = listed.filter((s) => s.key === "TASK-0001 W3" || s.path === decided.path);
   assert.deepEqual(w3.map((s) => [s.key, s.kind, s.status, s.move, s.reason, s.next, s.notes]), [["TASK-0001 W3", "pick-one", "open", "agent", "notes to process", true, [{ path: decided.path, title: "Go with the fast path" }]]]);
   // Two notes on the same completed step must open and close independently.
-  const first = await saveNote(root, { commentary: "Check domains", prompt: "Domains", task: "TASK-0001", step: "TASK-0001 W1" }, now);
-  const second = await saveNote(root, { commentary: "Check duplicates", prompt: "Duplicates", task: "TASK-0001", step: "TASK-0001 W1" }, now);
+  const [first, second] = await Promise.all(["Domains", "Duplicates"].map((prompt) =>
+    saveNote(root, { commentary: "Check invites", prompt, task: "TASK-0001", step: "TASK-0001 W1" }, now)));
+  assert.notEqual(first.path, second.path);
+  assert.match(await readFile(join(root, first.path), "utf8"), /Domains/);
+  assert.match(await readFile(join(root, second.path), "utf8"), /Duplicates/);
   const rows = (await loadSteps(root, tasks, [])).steps;
   const target = rows.find((s) => s.path === second.path)!;
   const table = stepsTableHtml(rows, { move: "next", group: "task" }, stepKey(target));
@@ -160,7 +163,7 @@ test("a launch button saves its prompt as an Up next note, with the popover's co
   t.after(() => rm(root, { recursive: true, force: true }));
   const now = new Date(2026, 10, 16, 9, 30, 0);
   const pr = await saveLaunchNote(root, { title: "Shakedown #42 Retry invites", prompt: "Run /shakedown on https://github.com/acme/app/pull/42.", comment: "  Focus on the retry path " }, "Pat", now);
-  assert.equal(pr.path, "reference/notes/2026-11-16-093000-shakedown-42-retry-invites.md");
+  assert.match(pr.path, /^reference\/notes\/2026-11-16-093000-shakedown-42-retry-invites-.+\.md$/);
   const text = await readFile(join(root, pr.path), "utf8");
   assert.match(text, /^note: open$/m);
   assert.doesNotMatch(text, /^(source|task|step):/m);

@@ -4,7 +4,7 @@
 import { createOnce } from "./routine-files.ts";
 import { randomUUID } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
-import { mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
+import { link, mkdir, readFile, readdir, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, posix, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { CHOICE_KINDS, EDITABLE_KINDS, EDITABLE_STATUSES, OUTBOUND_KINDS, isReadOnlyStatement, isSettled, parseActions, parseStepSuffix, parseWorkBreakdown, STEP_PRS, STEP_SIZES, type WorkNode } from "./public/actions.ts";
@@ -551,13 +551,15 @@ export async function saveNote(root: string, { commentary, prompt: text, source 
   const title = commentary.trim().split("\n")[0].replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\s+/g, " ").slice(0, 90) || "Note";
   const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "note";
   const folder = notesFolder(task);
-  const stem = routine?.stem || `${stamp(now)}-${slug}` + (delivery || newWork ? "-" + randomUUID().slice(0, 8) : "");
+  const stem = routine?.stem || `${stamp(now)}-${slug}-${randomUUID().slice(0, 8)}`;
   if (!delivery?.dryRun && !routine) await mkdir(join(root, folder), { recursive: true });
   // Pasted images move beside the note, so they last as long as it does (they arrive in the ignored tmp/).
   const kept: string[] = [];
   for (const [index, image] of images.entries()) {
     const to = join(root, folder, `${stem}-${index + 1}${extname(image)}`);
-    await rename(image, to);
+    // A rename would replace an existing attachment if the stem collided.
+    await link(image, to);
+    await unlink(image);
     kept.push(to);
   }
   const path = `${folder}/${stem}.md`;
@@ -568,7 +570,7 @@ export async function saveNote(root: string, { commentary, prompt: text, source 
   const content = `---\n${front}\n---\n\n# ${title}\n\n${body}\n`;
   if (delivery?.dryRun) return { path, title, content };
   if (routine) await createOnce(root, path, content);
-  else await writeFile(join(root, path), content);
+  else await writeFile(join(root, path), content, { flag: "wx" });
   return { path, title };
 }
 
