@@ -129,6 +129,23 @@ try {
     const label = await page.locator(selector).first().innerText();
     if (!/Dec 11/i.test(label)) failures.push(`Activity date shifted in ${selector}: ${label}`);
   }
+
+  // A note stays open across layout changes. It must still name the PR shown when it opened.
+  const pr = { number: 3, slug: "acme/core", url: "https://example.test/p/3", repo: "/acme/core", title: "Fix selection",
+    author: "kim", branch: "feature", base: "main", requestedOfMe: true, reviewers: [], additions: 3, deletions: 1,
+    createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+  await page.route("**/api/code", route => route.fulfill({ json: {
+    prs: [pr], donePrs: [], worktrees: [], me: "eve", repos: [pr.repo], errors: [], skills: [], runnable: [], previews: [],
+  } }));
+  await page.route("**/api/code/pr?*", route => route.fulfill({ json: { files: [], commits: [], discussion: [] } }));
+  await page.route("**/api/code/group-move", route => route.fulfill({ json: { note: "saved" } }));
+  await page.goto(new URL("/?view=code&layout=stacks", base).href);
+  await page.locator("[data-board-move]").first().click();
+  await page.locator("[data-move-note]").fill("Check the selection");
+  await page.locator('[data-code-pr-layout="list"]').click();
+  const saving = page.waitForRequest("**/api/code/group-move");
+  await page.locator('[data-move-send="note"]').click();
+  if (!(await saving).postDataJSON().prompt.includes(pr.url)) failures.push("Switching layouts lost the PR from the open note.");
 } finally {
   await browser.close();
   server.kill();

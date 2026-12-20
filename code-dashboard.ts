@@ -5,15 +5,26 @@ import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
 import { claudeNewSessionUrl as claudeUrl, codexNewTaskUrl } from "./codex-desktop.ts";
+import { reviewActions, type NoteAction } from "./public/review-actions.ts";
 import { fillPrompt } from "./prompts.ts";
 import { createLocalRuns } from "./local-runs.ts";
 import { createPrNotes } from "./pr-notes.ts";
 import { config, withNote } from "./public/config.ts";
+import { arrayOf, bool, cacheEntries, checked, fields, githubAuthor, graphqlPages, isRecord, maybe, nullable, num, optional, pullRequests, str, type Checked, type Guard } from "./github.ts";
 import { memo } from "./memo.ts";
 import { listOutbound, type OutboundDraft } from "./outbound.ts";
 import { listNotes } from "./steps.ts";
 
 const exec = promisify(execFile);
+const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
+function output(error: unknown, stream: "stderr" | "stdout") {
+  const text = isRecord(error) ? error[stream] : undefined;
+  return str(text) ? text : "";
+}
+const commandFailed = (label: string) => (error: unknown): never => {
+  const message = output(error, "stderr") || output(error, "stdout") || messageOf(error);
+  throw new Error(`${label}: ${message.trim().split("\n").pop()}`);
+};
 const STATUS_TTL_MS = 3 * 60_000;
 const STATUS_CONCURRENCY = 8;
 const HISTORY_TTL_MS = 10 * 60_000;
@@ -23,18 +34,37 @@ const BACKGROUND_MS = 10 * 60_000; // keeps PRs current for ⌘K without the Cod
 const STALE_MS = 14 * 24 * 60 * 60_000;
 const LOGIN_RETRY_MS = 60 * 60_000; // an email GitHub could not name yet; its commits may since have been pushed
 
+type CheckCommit = {
+  oid?: string; committedDate?: string;
+  statusCheckRollup?: {
+    state?: string;
+    contexts?: { pageInfo?: { hasNextPage?: boolean }; nodes?: ({ completedAt?: string | null; createdAt?: string | null; state?: string | null } | null)[] | null } | null;
+  } | null;
+};
+const checkRun = fields({ completedAt: maybe(str), createdAt: maybe(str), state: maybe(str) });
+const checkCommit = fields<CheckCommit>({
+  oid: optional(str), committedDate: optional(str),
+  statusCheckRollup: maybe(fields({
+    state: optional(str),
+    contexts: maybe(fields({
+      pageInfo: optional(fields({ hasNextPage: optional(bool) })),
+      nodes: maybe(arrayOf(nullable(checkRun))),
+    })),
+  })),
+});
+
 // Needs you compares these times to a wrap-up, never to a PR's updatedAt (also bumped by comments).
 // A force-push can move the head to an older commit. Remember when we observed that change.
-export function prTiming(commit: any, previous?: { checkedHead?: string; headAt?: string }) {
+export function prTiming(commit: CheckCommit | null | undefined, previous?: { checkedHead?: string; headAt?: string }) {
   const contexts = commit?.statusCheckRollup?.contexts;
   const moved = previous?.checkedHead && commit?.oid && previous.checkedHead !== commit.oid;
   let headAt = previous?.headAt || commit?.committedDate;
-  if (moved) headAt = commit.committedDate > headAt ? commit.committedDate : new Date().toISOString();
+  if (moved) headAt = commit.committedDate && commit.committedDate > (headAt || "") ? commit.committedDate : new Date().toISOString();
   // A failed rollup can still have checks in flight. A partial page is insufficient evidence too.
   const checks = contexts?.nodes || [];
-  const complete = !contexts?.pageInfo?.hasNextPage && checks.every((c: any) =>
-    c?.completedAt || (c?.createdAt && ["SUCCESS", "FAILURE", "ERROR"].includes(c.state)));
-  const ciFinishedAt = complete ? checks.map((c: any) => c.completedAt || c.createdAt).sort().at(-1) : undefined;
+  const times = checks.map((check) => check?.completedAt ||
+    (check?.state && ["SUCCESS", "FAILURE", "ERROR"].includes(check.state) ? check.createdAt || undefined : undefined));
+  const ciFinishedAt = !contexts?.pageInfo?.hasNextPage && times.every(Boolean) ? times.sort().at(-1) : undefined;
   return { checkedHead: commit?.oid, headAt, ciFinishedAt };
 }
 
@@ -44,16 +74,11 @@ export const prSkills = () => [...config().code.prSkills, { id: "discuss", label
 
 // Fills `{path}` / `{number}` in a configured command and runs it.
 const runCommand = (command: string[], values: Record<string, string>) =>
-  exec(command[0], command.slice(1).map((arg) => arg.replace(/\{(\w+)\}/g, (match, key) => values[key] ?? match)), { cwd: values.cwd });
+  exec(command[0], command.slice(1).map((arg) => arg.replace(/\{(\w+)\}/g, (match, key: string) => values[key] ?? match)), { cwd: values.cwd });
 
 // Prompts over the user's local PR notes (`code.prNotesDir`); the draft notes follow the prompt as Markdown. The words
 // are prompts/pr-notes-*.md (or the workspace's override).
 const postSkill = () => config().code.postNotesSkill ? ` Read and follow ${config().code.postNotesSkill}.` : "";
-const notePrompt = (id: string) => (planning: string, url: string, where: string, path: string) => fillPrompt(planning, id, { url, where, "post-skill": postSkill(), path });
-const NOTE_PROMPTS = { "notes-post": notePrompt("pr-notes-post"), "notes-work": notePrompt("pr-notes-work") };
-// Stack notes sit on the stack's final code; `{prs}` lists the stack bottom first, so the agent can find the PR that
-// brought in each note's code.
-const STACK_NOTE_PROMPTS = { "stack-notes-post": "stack-notes-post", "stack-notes-work": "stack-notes-work" };
 
 // The user's own review of a PR, as the planning workspace holds it: every `outbound: pr-comment` draft whose `target`
 // names the PR (`owner/repo#123`), newest first. `send:` gives the verdict (`--review approve`, `--review request-changes`,
@@ -113,8 +138,14 @@ type DiscussionItem = {
   id: number; user?: { login: string; type?: string } | null; body?: string | null; html_url?: string;
   path?: string; line?: number | null; original_line?: number | null; state?: string;
 };
+const discussionFields = {
+  id: num, user: maybe(fields({ login: str, type: optional(str) })), body: maybe(str), html_url: optional(str),
+  path: optional(str), line: maybe(num), original_line: maybe(num), state: optional(str),
+};
+const comment = fields({ ...discussionFields, created_at: str });
+const review = fields({ ...discussionFields, submitted_at: maybe(str) });
 type Comment = DiscussionItem & { created_at: string };
-type Review = DiscussionItem & { submitted_at: string | null };
+type Review = DiscussionItem & { submitted_at?: string | null };
 
 export function prDiscussion(issueComments: Comment[], lineComments: Comment[], reviews: Review[]) {
   const entry = (kind: "comment" | "line" | "review", item: DiscussionItem, at: string | null) => ({
@@ -126,11 +157,63 @@ export function prDiscussion(issueComments: Comment[], lineComments: Comment[], 
   return [
     ...issueComments.map((item) => entry("comment", item, item.created_at)),
     ...lineComments.map((item) => entry("line", item, item.created_at)),
-    ...reviews.filter((item) => item.body?.trim()).map((item) => entry("review", item, item.submitted_at)),
+    ...reviews.filter((item) => item.body?.trim()).map((item) => entry("review", item, item.submitted_at ?? null)),
   ].filter((item) => item.body.trim()).sort((a, b) => String(a.at).localeCompare(String(b.at)));
 }
 
 type HistoryPr = { isCrossRepository: boolean; number: number; branch: string; state: string; title: string; author: string };
+const historyPr = fields<HistoryPr>({ number: num, branch: str, title: str, state: str, author: str, isCrossRepository: bool });
+const extras = {
+  checkedHead: optional(str), headAt: optional(str), ciFinishedAt: optional(str), ci: optional(str),
+  mergeable: optional(str), mergeStateStatus: optional(str), comments: optional(num),
+  labels: optional(arrayOf(fields({ name: str, color: str }))),
+  reviews: optional(arrayOf(fields({ login: str, state: str, at: str, commit: str }))),
+};
+const cachedExtras = fields(extras);
+type Extras = Partial<Checked<typeof cachedExtras>>;
+const extrasPair = (value: unknown): value is [number, Extras] =>
+  Array.isArray(value) && value.length === 2 && num(value[0]) && cachedExtras(value[1]);
+const extrasEntry = fields({ at: num, byNumber: arrayOf(extrasPair) });
+const prFields = {
+  slug: str, number: num, title: str,
+  url: optional(str), head: optional(str), base: optional(str), isCrossRepository: optional(bool),
+  fromDefault: optional(bool), draft: optional(bool), createdAt: optional(str), closedAt: optional(str), state: optional(str),
+  additions: optional(num), deletions: optional(num), changedFiles: optional(num), requestedOfMe: optional(bool),
+  reviewDecision: optional(str), reviewers: optional(arrayOf(str)), ...extras,
+};
+const cachedPr = fields({ ...prFields, repo: str, author: str, branch: str, updatedAt: str });
+const samplePr = fields({ ...prFields, repo: optional(str), author: optional(str), branch: optional(str), updatedAt: optional(str), state: str });
+const cachedList = fields({ at: num, prs: arrayOf(cachedPr), done: optional(arrayOf(cachedPr)) });
+type PrSummary = Pick<HistoryPr, "title" | "number" | "author" | "branch"> & { repo: string; slug: string };
+type ListedPr = PrSummary & { updatedAt: string } & Partial<Checked<typeof cachedPr>>;
+type PrList = { at: number; prs: ListedPr[]; done?: ListedPr[] };
+
+const ghBranch = { title: str, headRefName: str, isCrossRepository: bool, author: githubAuthor };
+const ghList = fields({
+  ...ghBranch, number: num, url: str, headRefOid: maybe(str), baseRefName: str, isDraft: bool, reviewDecision: maybe(str),
+  createdAt: str, updatedAt: str, additions: num, deletions: num, changedFiles: maybe(num), state: optional(str), closedAt: optional(str),
+  reviewRequests: maybe(arrayOf(fields({ login: maybe(str), name: maybe(str), slug: maybe(str) }))),
+});
+const ghDetail = fields({
+  headRefName: str, isCrossRepository: bool, author: githubAuthor, title: optional(str), url: optional(str),
+  state: optional(str), baseRefName: optional(str), isDraft: optional(bool), reviewDecision: maybe(str),
+  additions: optional(num), deletions: optional(num), createdAt: optional(str), updatedAt: optional(str),
+  mergedAt: maybe(str), headRefOid: optional(str), baseRefOid: optional(str), body: maybe(str),
+  files: maybe(arrayOf(fields({ path: str, additions: num, deletions: num }))),
+  commits: maybe(arrayOf(fields({
+    oid: str, messageHeadline: str, committedDate: str,
+    authors: maybe(arrayOf(fields({ login: maybe(str), name: maybe(str), email: maybe(str) }))),
+  }))),
+});
+const ghSizes = fields({ nodes: arrayOf(fields({ commit: fields({
+  oid: str, additions: num, deletions: num, parents: maybe(fields({ totalCount: num })), message: maybe(str),
+}) })) });
+const ghExtras = fields({
+  number: num, mergeable: str, mergeStateStatus: str, commits: fields({ nodes: arrayOf(fields({ commit: maybe(checkCommit) })) }),
+  labels: fields({ nodes: arrayOf(fields({ name: str, color: str })) }), comments: fields({ totalCount: num }),
+  latestReviews: fields({ nodes: arrayOf(fields({ author: githubAuthor, state: str, submittedAt: maybe(str), commit: maybe(fields({ oid: str })) })) }),
+});
+
 type Cleanup = { level: "safe" | "review" | "keep" | "pending"; reason: string };
 type Worktree = { repo: string; path: string; branch: string; head: string; commitTime: number; subject?: string; created: number; ownCommits?: number; dirty: number | null; files?: string[]; ahead?: number; behind?: number; editTime: number; activity: number; main: boolean; prState?: string; prNumber?: number; cleanup?: Cleanup };
 
@@ -178,10 +261,10 @@ export function createCodeDashboard(root: string) {
   const prNotes = createPrNotes(root, config().code.prNotesDir);
   const configPath = join(root, config().code.reposFile);
   const statusCache = new Map<string, { at: number; dirty: number; editTime: number; files: string[]; ownCommits?: number }>();
-  const prExtras = new Map<string, { at: number; byNumber: Map<number, any> }>();
+  const prExtras = new Map<string, { at: number; byNumber: Map<number, Extras> }>();
   const prHistory = new Map<string, { at: number; prs: HistoryPr[]; byBranch: Map<string, HistoryPr> }>();
-  const openPrs = new Map<string, { at: number; prs: any[]; done?: any[] }>(); // done: recently merged or closed
-  const openPrsLoading = new Map<string, Promise<{ at: number; prs: any[]; done?: any[] }>>();
+  const openPrs = new Map<string, PrList>(); // done: recently merged or closed
+  const openPrsLoading = new Map<string, Promise<PrList>>();
   let scan: Promise<void> | null = null;
   let known = new Set<string>();
   let lastWorktrees: Worktree[] = [];
@@ -190,13 +273,15 @@ export function createCodeDashboard(root: string) {
   // Open review notes (+ Review's Save note) by PR, read the same way.
   const reviewIndex = memo(() => listOutbound(planning).then(reviewDrafts));
   const noteIndex = memo(() => listNotes(planning).then((notes) => reviewNotes(notes, config().code.reviewMove?.label || "Review")));
-  const withReviews = async (prs: any[]) => {
+  const withReviews = async <T extends { slug: string; number: number }>(prs: T[]) => {
     const [index, notes] = await Promise.all([reviewIndex().catch(() => new Map<string, ReviewDraft[]>()), noteIndex().catch(() => new Map<string, ReviewNote[]>())]);
     return prs.map((pr) => {
       const key = `${String(pr.slug).toLowerCase()}#${pr.number}`, drafts = index.get(key), waiting = notes.get(key);
       return drafts || waiting ? { ...pr, ...(drafts && { myDrafts: drafts }), ...(waiting && { myNotes: waiting }) } : pr;
     });
   };
+
+  const sampleReviews = (prs: unknown) => withReviews(checked(prs, arrayOf(samplePr), "sample PRs"));
 
   // PR lists survive restarts in tmp/code-cache.json, so ⌘K and the Code page answer from disk while gh catches up.
   const cachePath = join(root, "tmp", "code-cache.json");
@@ -206,13 +291,14 @@ export function createCodeDashboard(root: string) {
     prHistory.set(slug, { at, prs, byBranch });
   };
   try {
-    const saved = JSON.parse(readFileSync(cachePath, "utf8"));
+    const saved = checked(JSON.parse(readFileSync(cachePath, "utf8")), isRecord, "PR cache");
     // Older branch lists lack fork ownership and must be read from GitHub again.
     if (saved.version === 2) {
-      for (const [repo, entry] of Object.entries<any>(saved.openPrs || {})) openPrs.set(repo, entry);
-      for (const [slug, entry] of Object.entries<any>(saved.prHistory || {})) setHistory(slug, entry.at, entry.prs);
+      for (const [repo, entry] of cacheEntries(saved.openPrs, cachedList)) openPrs.set(repo, entry);
+      const history = fields({ at: num, prs: arrayOf(historyPr) });
+      for (const [slug, entry] of cacheEntries(saved.prHistory, history)) setHistory(slug, entry.at, entry.prs);
     }
-    for (const [slug, entry] of Object.entries<{ at: number; byNumber: [number, object][] }>(saved.prExtras || {})) {
+    for (const [slug, entry] of cacheEntries(saved.prExtras, extrasEntry)) {
       // Warm older caches without waiting for the next refresh interval.
       const at = entry.byNumber.some(([, pr]) => !("mergeStateStatus" in pr)) ? 0 : entry.at;
       prExtras.set(slug, { at, byNumber: new Map(entry.byNumber) });
@@ -237,7 +323,7 @@ export function createCodeDashboard(root: string) {
     (await exec("git", ["-C", cwd, ...args], { maxBuffer: 32 << 20, env: { ...process.env, ...env } })).stdout;
 
   async function readRepos(): Promise<string[]> {
-    try { return JSON.parse(await readFile(configPath, "utf8")).repos || []; } catch { return []; }
+    try { return checked(JSON.parse(await readFile(configPath, "utf8")), fields({ repos: arrayOf(str) }), "tracked repositories").repos; } catch { return []; }
   }
 
   async function saveRepos(repos: string[]) {
@@ -254,6 +340,10 @@ export function createCodeDashboard(root: string) {
     return slug;
   }
 
+  async function repoSlugs(repos: string[]) {
+    return new Map(await Promise.all(repos.map(async (repo): Promise<[string, string]> => [repo, await githubSlug(repo)])));
+  }
+
   // The tracked clone of a GitHub repo, or "".
   async function cloneFor(slug: string) {
     for (const repo of await readRepos()) if ((await githubSlug(repo)).toLowerCase() === slug.toLowerCase()) return repo;
@@ -268,13 +358,13 @@ export function createCodeDashboard(root: string) {
     }).filter((tree) => tree.path && !tree.prunable && existsSync(tree.path));
     const heads = [...new Set(trees.map((tree) => tree.head).filter(Boolean))];
     // Each head's commit time and subject; the subject names a detached worktree and says what a branch last did.
-    const commits = new Map((await git(repo, ["show", "-s", "--format=%H %ct %s", ...heads])).trim().split("\n").map((line) => {
+    const commits = new Map((await git(repo, ["show", "-s", "--format=%H %ct %s", ...heads])).trim().split("\n").map((line): [string, { time: number; subject: string }] => {
       const [sha, time, ...subject] = line.split(" ");
-      return [sha, { time: Number(time) * 1000, subject: subject.join(" ") }] as const;
+      return [sha, { time: Number(time) * 1000, subject: subject.join(" ") }];
     }));
-    const counts = new Map((await git(repo, ["for-each-ref", "--format=%(refname:short) %(ahead-behind:origin/main)", "refs/heads"]).catch(() => "")).trim().split("\n").map((line) => {
+    const counts = new Map((await git(repo, ["for-each-ref", "--format=%(refname:short) %(ahead-behind:origin/main)", "refs/heads"]).catch(() => "")).trim().split("\n").map((line): [string, { ahead: number; behind: number }] => {
       const [branch, ahead, behind] = line.split(" ");
-      return [branch, { ahead: Number(ahead), behind: Number(behind) }] as const;
+      return [branch, { ahead: Number(ahead), behind: Number(behind) }];
     }));
     return trees.map(({ prunable, ...tree }) => {
       const commitTime = commits.get(tree.head)?.time || 0;
@@ -312,7 +402,7 @@ export function createCodeDashboard(root: string) {
   // Every PR ever opened, newest first, so each branch maps to its latest PR. ~10s for a large repo, hence the cache.
   async function loadPrHistory(slug: string) {
     const { stdout } = await exec("gh", ["pr", "list", "-R", slug, "--state", "all", "--limit", "5000", "--json", "number,isCrossRepository,headRefName,state,title,author"], { maxBuffer: 64 << 20 });
-    setHistory(slug, Date.now(), JSON.parse(stdout).map((pr: any) => ({ number: pr.number, isCrossRepository: pr.isCrossRepository, branch: pr.headRefName, state: pr.state, title: pr.title, author: pr.author?.login || "" })));
+    setHistory(slug, Date.now(), checked(JSON.parse(stdout), arrayOf(fields({ ...ghBranch, number: num, state: str })), "PR history").map((pr) => ({ number: pr.number, isCrossRepository: pr.isCrossRepository, branch: pr.headRefName, state: pr.state, title: pr.title, author: pr.author?.login || "" })));
     persist();
   }
 
@@ -322,20 +412,18 @@ export function createCodeDashboard(root: string) {
     const [owner, name] = slug.split("/");
     const query = `query($owner:String!,$name:String!,$endCursor:String){repository(owner:$owner,name:$name){pullRequests(states:OPEN,first:40,after:$endCursor,orderBy:{field:UPDATED_AT,direction:DESC}){pageInfo{hasNextPage endCursor} nodes{number mergeable mergeStateStatus labels(first:6){nodes{name color}} comments{totalCount} latestReviews(first:10){nodes{author{login} state submittedAt commit{oid}}} commits(last:1){nodes{commit{oid committedDate statusCheckRollup{state contexts(first:100){pageInfo{hasNextPage} nodes{... on CheckRun{completedAt} ... on StatusContext{createdAt state}}}}}}}}}}}`;
     const { stdout } = await exec("gh", ["api", "graphql", "--paginate", "-F", `owner=${owner}`, "-F", `name=${name}`, "-f", `query=${query}`], { maxBuffer: 64 << 20 });
-    const byNumber = new Map<number, any>();
-    // --paginate concatenates one JSON document per page
-    for (const page of stdout.replace(/}\s*{"data"/g, '}\n{"data"').split("\n").filter(Boolean)) {
-      for (const pr of JSON.parse(page).data.repository.pullRequests.nodes) {
-        const commit = pr.commits.nodes[0]?.commit;
-        byNumber.set(pr.number, {
-          ...prTiming(commit, prExtras.get(slug)?.byNumber.get(pr.number)),
-          ci: commit?.statusCheckRollup?.state || "",
-          mergeable: pr.mergeable, mergeStateStatus: pr.mergeStateStatus,
-          labels: pr.labels.nodes,
-          comments: pr.comments.totalCount,
-          reviews: pr.latestReviews.nodes.map((review: any) => ({ login: review.author?.login || "", state: review.state, at: review.submittedAt || "", commit: review.commit?.oid || "" })),
-        });
-      }
+    const byNumber = new Map<number, Extras>();
+    for (const node of pullRequests(stdout)) {
+      const pr = checked(node, ghExtras, "PR checks");
+      const commit = pr.commits.nodes[0]?.commit;
+      byNumber.set(pr.number, {
+        ...prTiming(commit, prExtras.get(slug)?.byNumber.get(pr.number)),
+        ci: commit?.statusCheckRollup?.state || "",
+        mergeable: pr.mergeable, mergeStateStatus: pr.mergeStateStatus,
+        labels: pr.labels.nodes,
+        comments: pr.comments.totalCount,
+        reviews: pr.latestReviews.nodes.map((review) => ({ login: review.author?.login || "", state: review.state, at: review.submittedAt || "", commit: review.commit?.oid || "" })),
+      });
     }
     prExtras.set(slug, { at: Date.now(), byNumber });
     persist();
@@ -358,26 +446,26 @@ export function createCodeDashboard(root: string) {
   }
 
   async function listPrs(repo: string, slug: string) {
-    const fields = "number,title,author,isCrossRepository,headRefName,headRefOid,baseRefName,isDraft,reviewDecision,updatedAt,createdAt,url,additions,deletions,changedFiles,reviewRequests";
+    const columns = "number,title,author,isCrossRepository,headRefName,headRefOid,baseRefName,isDraft,reviewDecision,updatedAt,createdAt,url,additions,deletions,changedFiles,reviewRequests";
     const [all, requested, closed, repoInfo] = await Promise.all([
-      exec("gh", ["pr", "list", "-R", slug, "--state", "open", "--limit", "500", "--json", fields], { maxBuffer: 32 << 20 }),
+      exec("gh", ["pr", "list", "-R", slug, "--state", "open", "--limit", "500", "--json", columns], { maxBuffer: 32 << 20 }),
       exec("gh", ["pr", "list", "-R", slug, "--state", "open", "--limit", "500", "--search", "review-requested:@me", "--json", "number"]),
       // The Done view: the most recently merged or closed PRs, newest first.
-      exec("gh", ["pr", "list", "-R", slug, "--state", "closed", "--limit", "60", "--search", "sort:updated-desc", "--json", `${fields},state,closedAt`], { maxBuffer: 32 << 20 }).catch(() => ({ stdout: "[]" })),
+      exec("gh", ["pr", "list", "-R", slug, "--state", "closed", "--limit", "60", "--search", "sort:updated-desc", "--json", `${columns},state,closedAt`], { maxBuffer: 32 << 20 }).catch(() => ({ stdout: "[]" })),
       // A PR from the default branch (a release PR, main → deploy/staging) is a promotion, never a stack base.
       exec("gh", ["repo", "view", slug, "--json", "defaultBranchRef", "-q", ".defaultBranchRef.name"]).catch(() => ({ stdout: "" })),
     ]);
     const defaultBranch = repoInfo.stdout.trim();
-    const requestedOfMe = new Set(JSON.parse(requested.stdout).map((pr: { number: number }) => pr.number));
-    const shape = (pr: any) => ({
+    const requestedOfMe = new Set(checked(JSON.parse(requested.stdout), arrayOf(fields({ number: num })), "review requests").map((pr) => pr.number));
+    const shape = (pr: Checked<typeof ghList>) => ({
       repo, slug, number: pr.number, title: pr.title, url: pr.url, author: pr.author?.login || "", isCrossRepository: pr.isCrossRepository, branch: pr.headRefName, head: pr.headRefOid || "", base: pr.baseRefName,
       fromDefault: !!defaultBranch && pr.headRefName === defaultBranch, draft: pr.isDraft, reviewDecision: pr.reviewDecision || "", updatedAt: pr.updatedAt, createdAt: pr.createdAt,
       additions: pr.additions, deletions: pr.deletions, changedFiles: pr.changedFiles || 0, requestedOfMe: requestedOfMe.has(pr.number),
-      reviewers: (pr.reviewRequests || []).map((request: any) => request.login || request.name || request.slug).filter(Boolean),
+      reviewers: (pr.reviewRequests || []).map((request) => request.login || request.name || request.slug || "").filter(Boolean),
     });
     return {
-      prs: JSON.parse(all.stdout).map(shape),
-      done: JSON.parse(closed.stdout).map((pr: any) => ({ ...shape(pr), requestedOfMe: false, state: pr.state, closedAt: pr.closedAt })),
+      prs: checked(JSON.parse(all.stdout), arrayOf(ghList), "open PRs").map(shape),
+      done: checked(JSON.parse(closed.stdout), arrayOf(ghList), "closed PRs").map((pr) => ({ ...shape(pr), requestedOfMe: false, state: pr.state, closedAt: pr.closedAt })),
     };
   }
 
@@ -403,8 +491,8 @@ export function createCodeDashboard(root: string) {
   // then every other PR from the history. A stale cache refreshes in the background.
   async function prIndex({ cachedOnly = false } = {}) {
     const repos = await readRepos();
-    const slugs = new Map(await Promise.all(repos.map(async (repo) => [repo, await githubSlug(repo)] as const)));
-    const prs: any[] = [];
+    const slugs = await repoSlugs(repos);
+    const prs: (PrSummary & Partial<ListedPr> & { state: string })[] = [];
     for (const repo of repos) {
       const slug = slugs.get(repo) || "";
       if (!slug) continue;
@@ -412,8 +500,8 @@ export function createCodeDashboard(root: string) {
         if (Date.now() - (openPrs.get(repo)?.at || 0) > PR_TTL_MS) refreshOpenPrs(repo, slug).catch(() => {});
         refreshBackground([], [slug]); // history and CI, each only when past its own TTL
       }
-      const open = (openPrs.get(repo)?.prs || []).map((pr: any) => ({ ...pr, ...prExtras.get(slug)?.byNumber.get(pr.number), state: "OPEN" }));
-      const openNumbers = new Set(open.map((pr: any) => pr.number));
+      const open = (openPrs.get(repo)?.prs || []).map((pr) => ({ ...pr, ...prExtras.get(slug)?.byNumber.get(pr.number), state: "OPEN" }));
+      const openNumbers = new Set(open.map((pr) => pr.number));
       prs.push(...open, ...(prHistory.get(slug)?.prs || []).filter((pr) => !openNumbers.has(pr.number)).map((pr) => ({ repo, slug, ...pr, url: `https://github.com/${slug}/pull/${pr.number}` })));
     }
     if (!cachedOnly && !login) login = (await exec("gh", ["api", "user", "--jq", ".login"]).catch(() => ({ stdout: "" }))).stdout.trim();
@@ -443,11 +531,14 @@ export function createCodeDashboard(root: string) {
   async function load(force = false) {
     const scanning = Boolean(scan); // read before the caches so a scan finishing mid-load still triggers one more poll
     const repos = await readRepos();
-    const slugs = new Map(await Promise.all(repos.map(async (repo) => [repo, await githubSlug(repo)] as const)));
-    const mergedBranches = new Map(await Promise.all(repos.map(async (repo) => [repo, new Set((await git(repo, ["for-each-ref", "--merged", "origin/main", "--format=%(refname:short)", "refs/heads"]).catch(() => "")).split("\n").filter(Boolean))] as const)));
+    const slugs = await repoSlugs(repos);
+    const mergedBranches = new Map(await Promise.all(repos.map(async (repo): Promise<[string, Set<string>]> => [repo, new Set((await git(repo, ["for-each-ref", "--merged", "origin/main", "--format=%(refname:short)", "refs/heads"]).catch(() => "")).split("\n").filter(Boolean))])));
     if (!login) login = (await exec("gh", ["api", "user", "--jq", ".login"]).catch(() => ({ stdout: "" }))).stdout.trim();
     const errors: string[] = [];
-    const settle = <T>(label: string, work: Promise<T[]>) => work.catch((error) => { errors.push(`${label}: ${error.message.split("\n")[0]}`); return [] as T[]; });
+    const settle = <T>(label: string, work: Promise<T[]>) => work.catch<T[]>((error: unknown) => {
+      errors.push(`${label}: ${messageOf(error).split("\n")[0]}`);
+      return [];
+    });
     const [worktrees, prLists] = await Promise.all([
       Promise.all(repos.map((repo) => settle(repo, listWorktrees(repo)))).then((lists) => lists.flat()),
       Promise.all(repos.map((repo) => settle(`${repo} PRs`, cachedPrs(repo, slugs.get(repo) || "", force)))).then((lists) => lists.flat()),
@@ -456,7 +547,7 @@ export function createCodeDashboard(root: string) {
     const donePrs = prLists.flatMap((entry) => entry.done || []);
     known = new Set([...repos, ...worktrees.map((tree) => tree.path)]);
     lastWorktrees = worktrees;
-    if (force) for (const cache of [statusCache, prHistory, prExtras] as Map<string, { at: number }>[]) for (const entry of cache.values()) entry.at = 0;
+    if (force) for (const cache of [statusCache, prHistory, prExtras]) for (const entry of cache.values()) entry.at = 0;
     refreshBackground(worktrees, [...new Set(slugs.values())].filter(Boolean));
     for (const tree of worktrees) {
       const pr = prHistory.get(slugs.get(tree.repo) || "")?.byBranch.get(tree.branch);
@@ -466,7 +557,7 @@ export function createCodeDashboard(root: string) {
         : { level: "pending", reason: "loading PR history" };
     }
     worktrees.sort((a, b) => b.activity - a.activity);
-    const richPrs = prs.map((pr: any) => ({ ...pr, ...prExtras.get(pr.slug)?.byNumber.get(pr.number) }));
+    const richPrs = prs.map((pr) => ({ ...pr, ...prExtras.get(pr.slug)?.byNumber.get(pr.number) }));
     const previews = repos.filter(previewFor);
     const runnable = repos.filter(runFor);
     return { repos, me: login, slugs: Object.fromEntries(slugs), worktrees, prs: await withReviews(richPrs), donePrs: await withReviews(donePrs), skills: prSkills(), previews, runnable, runs: runs.list(), scanning: scanning || Boolean(scan) || openPrsLoading.size > 0, errors };
@@ -480,12 +571,15 @@ export function createCodeDashboard(root: string) {
     return knownPath(path);
   }
 
+  function branchPr(tree: Worktree) {
+    return openPrs.get(tree.repo)?.prs.find((pr) => !pr.isCrossRepository && pr.branch === tree.branch);
+  }
+
   // What the worktree's changes are measured against: its open PR's base branch (so a stacked branch matches its PR),
   // else main. The main checkout has no fork point, so it compares with HEAD.
   function baseBranch(tree: Worktree | undefined) {
     if (!tree || tree.main) return "";
-    const pr = (openPrs.get(tree.repo)?.prs || []).find((candidate: any) => !candidate.isCrossRepository && candidate.branch === tree.branch);
-    return pr?.base || "main";
+    return branchPr(tree)?.base || "main";
   }
   async function branchBase(path: string) {
     const name = baseBranch(lastWorktrees.find((candidate) => candidate.path === path));
@@ -497,7 +591,7 @@ export function createCodeDashboard(root: string) {
   async function untrackedPatch(path: string) {
     const untracked = (await git(path, ["ls-files", "--others", "--exclude-standard", "-z"]).catch(() => "")).split("\0").filter(Boolean).slice(0, 200);
     // `git diff --no-index` exits 1 when files differ, so the patch arrives on the rejection.
-    const added = await Promise.all(untracked.map((file) => git(path, ["diff", "--no-index", "--no-color", "--", "/dev/null", file]).catch((error) => error.stdout || "")));
+    const added = await Promise.all(untracked.map((file) => git(path, ["diff", "--no-index", "--no-color", "--", "/dev/null", file]).catch((error: unknown) => output(error, "stdout"))));
     return added.join("");
   }
 
@@ -530,7 +624,7 @@ export function createCodeDashboard(root: string) {
     if (!preview) throw new Error(`${repo} has no PR preview command.`);
     if (!/^\d+$/.test(number)) throw new Error("Not a PR number.");
     const { command } = preview;
-    await runCommand(command, { number, cwd: repo }).catch((error) => { throw new Error(`${command.join(" ")} failed for #${number}: ${(error.stderr || error.stdout || error.message).trim().split("\n").pop()}`); });
+    await runCommand(command, { number, cwd: repo }).catch(commandFailed(`${command.join(" ")} failed for #${number}`));
   }
 
   // `code.run` starts a repo's own local server (e.g. `bun all --ports`) in a worktree; a PR without one is checked out
@@ -559,7 +653,7 @@ export function createCodeDashboard(root: string) {
     await knownWorktree(repo);
     if (!/^[\w./-]+$/.test(branch) || branch.startsWith("-") || branch === "HEAD") throw new Error("Not a branch name.");
     await git(repo, ["check-ref-format", `refs/heads/${branch}`]).catch(() => { throw new Error("Not a branch name."); });
-    const failed = (what: string) => (error: any) => { throw new Error(`${what} failed for ${branch}: ${(error.stderr || error.stdout || error.message).trim().split("\n").pop()}`); };
+    const failed = (what: string) => commandFailed(`${what} failed for ${branch}`);
     const remoteRef = `refs/remotes/origin/${branch}`;
     await git(repo, ["fetch", "origin", `+refs/heads/${branch}:${remoteRef}`]).catch(failed("git fetch"));
     const worktreePath = async () => {
@@ -637,7 +731,7 @@ export function createCodeDashboard(root: string) {
     const untracked = entries.filter((entry) => entry.startsWith("?? ")).map((entry) => entry.slice(3));
     const [summaries, untrackedSummaries] = await Promise.all([ignored, untracked].map((list) => Promise.all(list.slice(0, 60).map(async (entry) => ({ path: entry, ...await summarize(join(path, entry)) })))));
     const slug = tree ? await githubSlug(tree.repo) : "";
-    const open = tree && (openPrs.get(tree.repo)?.prs || []).find((pr: any) => !pr.isCrossRepository && pr.branch === tree.branch);
+    const open = tree && branchPr(tree);
     const past = tree && prHistory.get(slug)?.byBranch.get(tree.branch);
     const pr = open ? { ...open, ...prExtras.get(slug)?.byNumber.get(open.number), state: "OPEN" } : past ? { slug, number: past.number, state: past.state, title: past.title, url: `https://github.com/${slug}/pull/${past.number}` } : null;
     return {
@@ -679,24 +773,31 @@ export function createCodeDashboard(root: string) {
 
   // `gh pr view` and `gh pr diff` take 1–3s each, so the PR overview caches both. An open PR's entry stays valid while
   // its updatedAt in the open-PR list is unchanged (else for PR_TTL_MS); a closed or merged PR no longer changes.
-  const prCache = new Map<string, { at: number; version: string; value: Promise<any> }>();
+  type PrValues = {
+    detail: ReturnType<typeof loadPrDetail>;
+    refs: Promise<{ repo: string; base: string; head: string }>;
+    diff: Promise<string>;
+  };
+  const prCache = new Map<string, { at: number; version: string; values: Partial<PrValues> }>();
   function prVersion(slug: string, number: number) {
     for (const entry of openPrs.values()) {
-      const pr = entry.prs.find((candidate: any) => candidate.slug === slug && candidate.number === number);
+      const pr = entry.prs.find((candidate) => candidate.slug === slug && candidate.number === number);
       if (pr) return pr.updatedAt;
     }
     const closed = prHistory.get(slug)?.prs.find((pr) => pr.number === number && pr.state !== "OPEN");
     return closed ? closed.state : "";
   }
-  function cachedPr<T>(kind: string, slug: string, number: number, load: () => Promise<T>): Promise<T> {
-    const key = `${kind} ${slug}#${number}`;
+  function cachedPr<K extends keyof PrValues>(kind: K, slug: string, number: number, load: () => PrValues[K], stack = ""): PrValues[K] {
+    const key = `${kind} ${stack} ${slug}#${number}`;
     const version = prVersion(slug, number);
     const hit = prCache.get(key);
-    if (hit && (version ? hit.version === version : Date.now() - hit.at < PR_TTL_MS)) return hit.value;
+    const cached = hit?.values[kind];
+    if (hit && cached && (version ? hit.version === version : Date.now() - hit.at < PR_TTL_MS)) return cached;
     const value = load();
-    prCache.set(key, { at: Date.now(), version, value });
+    prCache.set(key, { at: Date.now(), version, values: { [kind]: value } });
     value.catch(() => prCache.delete(key));
-    if (prCache.size > 60) prCache.delete(prCache.keys().next().value!); // oldest first
+    const oldest = prCache.keys().next();
+    if (prCache.size > 60 && !oldest.done) prCache.delete(oldest.value);
     return value;
   }
 
@@ -713,26 +814,31 @@ export function createCodeDashboard(root: string) {
 
   async function loadPrDetail(slug: string, number: number) {
     const fields = "body,files,commits,title,url,state,author,isCrossRepository,headRefName,baseRefName,headRefOid,baseRefOid,isDraft,reviewDecision,additions,deletions,createdAt,updatedAt,mergedAt";
-    const api = (path: string) => exec("gh", ["api", "--paginate", "--slurp", `repos/${slug}/${path}`], { maxBuffer: 32 << 20 }).then(({ stdout }) => JSON.parse(stdout).flat(), () => []);
+    const api = <T>(path: string, check: Guard<T>) => exec("gh", ["api", "--paginate", "--slurp", `repos/${slug}/${path}`], { maxBuffer: 32 << 20 }).then(({ stdout }) =>
+      checked(JSON.parse(stdout), arrayOf(arrayOf(check)), "PR discussion").flat(), () => []);
     const [{ stdout }, issueComments, lineComments, reviews, sizes] = await Promise.all([
       exec("gh", ["pr", "view", String(number), "-R", slug, "--json", fields], { maxBuffer: 32 << 20 }),
-      api(`issues/${number}/comments`), api(`pulls/${number}/comments`), api(`pulls/${number}/reviews`),
+      api(`issues/${number}/comments`, comment), api(`pulls/${number}/comments`, comment), api(`pulls/${number}/reviews`, review),
       commitSizes(slug, number),
     ]);
-    const pr = JSON.parse(stdout);
+    const pr = checked(JSON.parse(stdout), ghDetail, "PR detail");
     return {
       slug, number, title: pr.title, url: pr.url, state: pr.state, author: pr.author?.login || "", isCrossRepository: pr.isCrossRepository, branch: pr.headRefName, base: pr.baseRefName,
       draft: pr.isDraft, reviewDecision: pr.reviewDecision || "", additions: pr.additions, deletions: pr.deletions, createdAt: pr.createdAt, updatedAt: pr.updatedAt, mergedAt: pr.mergedAt,
       headSha: pr.headRefOid, baseSha: pr.baseRefOid,
       body: pr.body || "",
       discussion: prDiscussion(issueComments, lineComments, reviews),
-      files: (pr.files || []).map((file: any) => ({ path: file.path, additions: file.additions, deletions: file.deletions })),
+      files: (pr.files || []).map((file) => ({ path: file.path, additions: file.additions, deletions: file.deletions })),
       // Oldest first, full SHAs, so the PR overlay can walk them in order and fetch each diff.
-      commits: (pr.commits || []).map((commit: any) => ({
-        sha: commit.oid, subject: commit.messageHeadline, time: new Date(commit.committedDate).getTime(),
-        author: commit.authors?.[0]?.login || commit.authors?.[0]?.name || "", login: commit.authors?.[0]?.login || "", name: commit.authors?.[0]?.name || "", email: commit.authors?.[0]?.email || "",
-        ...sizes.get(commit.oid),
-      })),
+      commits: (pr.commits || []).map((commit) => {
+        const author = commit.authors?.[0];
+        const login = author?.login || "", name = author?.name || "";
+        return {
+          sha: commit.oid, subject: commit.messageHeadline, time: new Date(commit.committedDate).getTime(),
+          author: login || name, login, name, email: author?.email || "",
+          ...sizes.get(commit.oid),
+        };
+      }),
     };
   }
 
@@ -744,9 +850,12 @@ export function createCodeDashboard(root: string) {
     const query = `query($owner:String!,$name:String!,$number:Int!,$endCursor:String){repository(owner:$owner,name:$name){pullRequest(number:$number){commits(first:100,after:$endCursor){pageInfo{hasNextPage endCursor} nodes{commit{oid additions deletions parents{totalCount} message}}}}}}`;
     const sizes = new Map<string, { additions: number; deletions: number; merge: boolean; subject?: string }>();
     const { stdout } = await exec("gh", ["api", "graphql", "--paginate", "-F", `owner=${owner}`, "-F", `name=${name}`, "-F", `number=${number}`, "-f", `query=${query}`], { maxBuffer: 32 << 20 }).catch(() => ({ stdout: "" }));
-    // --paginate concatenates one JSON document per page
-    for (const page of stdout.replace(/}\s*{"data"/g, '}\n{"data"').split("\n").filter(Boolean)) {
-      for (const { commit } of JSON.parse(page).data?.repository?.pullRequest?.commits?.nodes || []) sizes.set(commit.oid, { additions: commit.additions, deletions: commit.deletions, merge: commit.parents?.totalCount > 1, ...(commit.message ? { subject: commit.message.split("\n")[0] } : {}) });
+    const data = fields({ data: fields({ repository: fields({ pullRequest: fields({ commits: ghSizes }) }) }) });
+    for (const page of graphqlPages(stdout)) {
+      if (!data(page)) continue;
+      for (const { commit } of page.data.repository.pullRequest.commits.nodes) {
+        sizes.set(commit.oid, { additions: commit.additions, deletions: commit.deletions, merge: (commit.parents?.totalCount || 0) > 1, ...(commit.message ? { subject: commit.message.split("\n")[0] } : {}) });
+      }
     }
     return sizes;
   }
@@ -775,41 +884,48 @@ export function createCodeDashboard(root: string) {
     return "";
   }
 
+  async function reviewDraft(action: NoteAction, slug: string, number: number, url: string, where: string, stack: number[]) {
+    const stacked = action.target === "stack";
+    if (stacked && stack.length < 2) throw new Error("Not a stack.");
+    const notes = stacked ? await prNotes.stackDrafts(slug, stack) : await prNotes.drafts(slug, number);
+    if (!notes.text) throw new Error(stacked ? "No draft notes on this stack." : "No draft notes on this PR.");
+
+    // Stacks list their PRs bottom first. Keep the two template slot sets distinct for workspace overrides.
+    const target: Record<string, string> = stacked
+      ? { prs: stack.map(n => `https://github.com/${slug}/pull/${n}`).join(", ") }
+      : { url };
+    const prompt = fillPrompt(planning, action.template, { ...target, where, "post-skill": postSkill(), path: notes.path });
+    return `${prompt}\n\n${notes.text}\n`;
+  }
+
   // Both desktop apps take a prefilled draft and wait for Enter, so the user can edit before sending.
   // `copy` returns the prompt instead of opening the app (⌥-click), for pasting into a chat already open.
   async function launchAgent(app: string, skill: string, prUrl: string, workspace: string, commentId = "", copy = false, note = "", stack: number[] = []) {
     await knownWorktree(workspace);
-    if (!prSkills().some((candidate) => candidate.id === skill) && !Object.hasOwn(NOTE_PROMPTS, skill) && !Object.hasOwn(STACK_NOTE_PROMPTS, skill) && skill !== "discuss-comment") throw new Error("Unknown skill.");
+    const action = reviewActions.get(skill);
+    if (!action && !prSkills().some(candidate => candidate.id === skill)) throw new Error("Unknown skill.");
     const pull = /^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)$/.exec(prUrl);
     if (!pull) throw new Error("Not a GitHub pull request URL.");
     // Open in the repo root so the app reuses its existing project and permissions; the prompt names the worktree.
     const tree = lastWorktrees.find((candidate) => candidate.path === workspace && !candidate.main);
     const root = tree?.repo || workspace;
     const where = tree ? ` Work in its worktree at ${tree.path} (branch ${tree.branch}).` : "";
-    const file = skillFile(root, skill);
     let draft: string;
-    if (Object.hasOwn(STACK_NOTE_PROMPTS, skill)) {
-      if (stack.length < 2) throw new Error("Not a stack.");
-      const notes = await prNotes.stackDrafts(pull[1], stack);
-      if (!notes.text) throw new Error("No draft notes on this stack.");
-      const prs = stack.map((number) => `https://github.com/${pull[1]}/pull/${number}`).join(", ");
-      draft = `${fillPrompt(planning, STACK_NOTE_PROMPTS[skill as keyof typeof STACK_NOTE_PROMPTS], { prs, where, "post-skill": postSkill(), path: notes.path })}\n\n${notes.text}\n`;
-    } else     if (Object.hasOwn(NOTE_PROMPTS, skill)) {
-      const notes = await prNotes.drafts(pull[1], Number(pull[2]));
-      if (!notes.text) throw new Error("No draft notes on this PR.");
-      draft = `${NOTE_PROMPTS[skill as keyof typeof NOTE_PROMPTS](planning, prUrl, where, notes.path)}\n\n${notes.text}\n`;
-    } else if (skill === "discuss-comment") {
+    if (action?.target === "comment") {
       const comment = (await prDetail(pull[1], Number(pull[2]))).discussion.find((item) => item.id === commentId);
       if (!comment) throw new Error("That comment is no longer on the PR.");
       const place = comment.kind === "line" ? ` on ${comment.path}${comment.line ? `:${comment.line}` : ""}` : "";
       const quote = comment.body.trim().split("\n").map((line) => `> ${line}`).join("\n");
       draft = `Let's talk through this comment from @${comment.author}${place} on ${prUrl} (${comment.url}).${where} Read the PR and the code it points at first.\n\n${quote}\n\n`;
+    } else if (action) {
+      draft = await reviewDraft(action, pull[1], Number(pull[2]), prUrl, where, stack);
     } else if (skill === "discuss") {
       draft = `Let's talk through this pull request: ${prUrl}.${where} Read it first, then `;
     } else if (app === "claude") {
       // Claude turns a leading "/" from a link into a full-width "／" so links can't run commands, so the command goes mid-sentence.
       draft = `Run /${skill} on ${prUrl}.${where}`;
     } else if (app === "codex") {
+      const file = skillFile(root, skill);
       if (!file) throw new Error(`No ${skill} skill under ${root}/.claude/skills or ~/.agents/skills.`);
       draft = `Read and follow the ${skill} skill at ${file} for this pull request: ${prUrl}.${where}`;
     } else throw new Error("Unknown agent app.");
@@ -831,8 +947,8 @@ export function createCodeDashboard(root: string) {
         statusCache.delete(path);
         known.delete(path);
         results.push({ path, ok: true });
-      } catch (error) {
-        results.push({ path, ok: false, error: (error as Error).message.split("\n").find((line) => line.startsWith("fatal")) || "git refused" });
+      } catch (error: unknown) {
+        results.push({ path, ok: false, error: messageOf(error).split("\n").find((line) => line.startsWith("fatal")) || "git refused" });
       }
     }
     return results;
@@ -896,7 +1012,11 @@ export function createCodeDashboard(root: string) {
       if (known && (known.login || Date.now() - known.at < LOGIN_RETRY_MS)) continue;
       const noreply = email.match(/^(?:\d+\+)?([^@]+)@users\.noreply\.github\.com$/)?.[1];
       if (noreply || (login && email && myEmails.has(email))) { emailLogins.set(email, { login: noreply || login, at: Date.now() }); continue; }
-      if (commit.slug) (pending.get(email) || pending.set(email, []).get(email)!).push({ slug: commit.slug, sha: commit.sha });
+      if (commit.slug) {
+        const candidates = pending.get(email) || [];
+        candidates.push({ slug: commit.slug, sha: commit.sha });
+        pending.set(email, candidates);
+      }
     }
     await Promise.all([...pending].map(async ([email, tries]) => {
       let who = "";
@@ -922,7 +1042,7 @@ export function createCodeDashboard(root: string) {
   };
   const checkFile = (file: string) => { if (!file || file.startsWith("-") || file.startsWith("/") || file.split("/").includes("..")) throw new Error("Bad file path."); return file; };
   // gh's own stderr ("Could not resolve to a PullRequest…") says more than "Command failed: gh …".
-  const gh = async (args: string[]) => (await exec("gh", args, { maxBuffer: 64 << 20 }).catch((error) => { throw new Error((error.stderr || "").trim().split("\n").pop() || error.message); })).stdout;
+  const gh = async (args: string[]) => (await exec("gh", args, { maxBuffer: 64 << 20 }).catch((error: unknown) => { throw new Error(output(error, "stderr").trim().split("\n").pop() || messageOf(error)); })).stdout;
 
   async function commitDetail(repo: string, sha: string) {
     knownPath(repo);
@@ -943,7 +1063,7 @@ export function createCodeDashboard(root: string) {
   // `code.checkoutsDir`/<name>; its GitHub slug is `github.owner`/<name>. The Code view passes a tracked path and slug instead.
   async function repoByName(name: string) {
     if (!/^[\w.-]+$/.test(name) || name.startsWith(".")) throw new Error("Bad repository name.");
-    const tracked = (await readRepos()).find((repo) => repo.split("/").pop()!.toLowerCase() === name.toLowerCase());
+    const tracked = (await readRepos()).find((repo) => repo.split("/").pop()?.toLowerCase() === name.toLowerCase());
     const guess = join(config().code.checkoutsDir.replace(/^~(?=\/|$)/, process.env.HOME || ""), name);
     return tracked || (existsSync(join(guess, ".git")) ? guess : "");
   }
@@ -959,11 +1079,13 @@ export function createCodeDashboard(root: string) {
 
   // Where a commit lives, so a link to it needs no trip to GitHub: the PRs that carry it, and up to five local branches with it.
   async function commitContext(repo: string, slug: string, sha: string) {
+    const ref = maybe(fields({ ref: str }));
+    const pull = fields({ number: num, title: str, merged_at: maybe(str), state: str, draft: optional(bool), base: ref, head: ref });
     const [pulls, refs] = await Promise.all([
-      slug ? gh(["api", `repos/${slug}/commits/${sha}/pulls`]).then(JSON.parse).catch(() => []) : [],
+      slug ? gh(["api", `repos/${slug}/commits/${sha}/pulls`]).then((out) => checked(JSON.parse(out), arrayOf(pull), "commit PRs")).catch(() => []) : [],
       repo ? git(repo, ["for-each-ref", "--contains", sha, "--count=5", "--format=%(refname:short)", "refs/heads", "refs/remotes/origin"]).catch(() => "") : "",
     ]);
-    const prs = pulls.map((pr: any) => ({ slug, number: pr.number, title: pr.title, state: pr.merged_at ? "Merged" : pr.state === "closed" ? "Closed" : pr.draft ? "Draft" : "Open", base: pr.base?.ref, head: pr.head?.ref }));
+    const prs = pulls.map((pr) => ({ slug, number: pr.number, title: pr.title, state: pr.merged_at ? "Merged" : pr.state === "closed" ? "Closed" : pr.draft ? "Draft" : "Open", base: pr.base?.ref || "", head: pr.head?.ref }));
     const branches = [...new Set(refs.split("\n").filter(Boolean).map((ref: string) => ref.replace(/^origin\//, "")).filter((ref: string) => ref !== "HEAD" && ref !== "origin"))];
     return { prs, branches };
   }
@@ -979,8 +1101,12 @@ export function createCodeDashboard(root: string) {
       return { sha: full, subject, author, time: Number(time) * 1000, ...shortstat(rest.join(" ")), local: true, ...await context };
     }
     if (!slug) throw new Error("Commit not found.");
-    const commit = JSON.parse(await gh(["api", `repos/${slug}/commits/${sha}`]).catch(() => { throw new Error(`${sha.slice(0, 8)} is not in a local checkout or on GitHub (${slug}).`); }));
-    return { sha: commit.sha, subject: commit.commit.message.split("\n")[0], author: commit.commit.author?.name || commit.author?.login || "", time: new Date(commit.commit.author?.date).getTime(), files: commit.files?.length || 0, additions: commit.stats?.additions || 0, deletions: commit.stats?.deletions || 0, local: false, ...await context };
+    const summary = fields({
+      sha: str, commit: fields({ message: str, author: maybe(fields({ name: maybe(str), date: str })) }),
+      author: githubAuthor, files: maybe(arrayOf(isRecord)), stats: maybe(fields({ additions: num, deletions: num })),
+    });
+    const commit = checked(JSON.parse(await gh(["api", `repos/${slug}/commits/${sha}`]).catch(() => { throw new Error(`${sha.slice(0, 8)} is not in a local checkout or on GitHub (${slug}).`); })), summary, "commit summary");
+    return { sha: commit.sha, subject: commit.commit.message.split("\n")[0], author: commit.commit.author?.name || commit.author?.login || "", time: new Date(commit.commit.author?.date ?? NaN).getTime(), files: commit.files?.length || 0, additions: commit.stats?.additions || 0, deletions: commit.stats?.deletions || 0, local: false, ...await context };
   }
 
   // Unified patch text for a commit, a worktree's uncommitted changes (tracked and untracked), or a pull request.
@@ -1006,14 +1132,14 @@ export function createCodeDashboard(root: string) {
     if (source === "pr" || source === "stack") {
       const { slug, number, refs } = await prRefs(params);
       const stack = source === "stack" ? stackTarget(params) : null;
-      return { patch: await cachedPr(stack ? `stack-diff ${stack.key}` : "diff", slug, number, async () => {
+      return { patch: await cachedPr("diff", slug, number, async () => {
         if (refs.repo) return (await exec("git", ["-C", refs.repo, "diff", "-M", "--no-color", refs.base, refs.head], { maxBuffer: 256 << 20 })).stdout;
         if (stack) return gh(["api", "-H", "Accept: application/vnd.github.diff", `repos/${slug}/compare/${stack.key}`]);
-        return gh(["pr", "diff", String(number), "-R", slug, "--color", "never"]).catch((error) => {
-          if (/too_large|exceeded the maximum/.test(error.message)) throw new Error(`This PR's diff is too large for GitHub to send; add a local clone of ${slug} to see it.`);
+        return gh(["pr", "diff", String(number), "-R", slug, "--color", "never"]).catch((error: unknown) => {
+          if (/too_large|exceeded the maximum/.test(messageOf(error))) throw new Error(`This PR's diff is too large for GitHub to send; add a local clone of ${slug} to see it.`);
           throw error;
         });
-      }) };
+      }, stack?.key) };
     }
     throw new Error("Unknown diff source.");
   }
@@ -1079,13 +1205,16 @@ export function createCodeDashboard(root: string) {
     const slug = params.get("slug") || "";
     const number = Number(params.get("number"));
     checkSlug(slug, number);
-    const refs = await cachedPr(stack ? `stack-refs ${stack.key}` : "refs", slug, number, async () => {
+    const refs = await cachedPr("refs", slug, number, async () => {
       const repo = await cloneFor(slug);
       if (repo) {
         try {
           let tips: (string | undefined)[];
           if (stack) {
-            const remote = new Map((await git(repo, ["ls-remote", "origin", `refs/heads/${stack.base}`, `refs/heads/${stack.head}`])).trim().split("\n").map((line) => line.split("\t").reverse() as [string, string]));
+            const remote = new Map((await git(repo, ["ls-remote", "origin", `refs/heads/${stack.base}`, `refs/heads/${stack.head}`])).trim().split("\n").map((line): [string, string] => {
+              const [sha, ref] = line.split("\t");
+              return [ref, sha];
+            }));
             tips = [remote.get(`refs/heads/${stack.base}`), remote.get(`refs/heads/${stack.head}`)];
           } else {
             const detail = await prDetail(slug, number);
@@ -1102,7 +1231,7 @@ export function createCodeDashboard(root: string) {
       const [base, head] = stack ? [stack.base, (await gh(["api", `repos/${slug}/commits/${stack.head}`, "--jq", ".sha"])).trim()]
         : (await gh(["api", `repos/${slug}/pulls/${number}`, "--jq", '.base.sha + " " + .head.sha'])).trim().split(" ");
       return { repo: "", base: (await gh(["api", `repos/${slug}/compare/${base}...${head}`, "--jq", ".merge_base_commit.sha"])).trim(), head };
-    });
+    }, stack?.key);
     return { slug, number, refs };
   }
 
@@ -1134,5 +1263,5 @@ export function createCodeDashboard(root: string) {
     return { before: old, after: now };
   }
 
-  return { notes: prNotes, readRepos, githubSlug, load, localDir, prIndex, withReviews, worktreeIndex, startBackgroundRefresh, commits, commitDetail, commitSummary, diff, fileContent, fileSides, lineCounts, worktreeDetail, prDetail, launchSession, addRepo, removeRepo, open, openPreview, startRun, checkoutPr, runPr, stopRun, restartRun, allRuns, runLog, launchAgent, removeWorktrees, cleanupPrompt, launchCleanup };
+  return { notes: prNotes, readRepos, githubSlug, load, localDir, prIndex, withReviews: sampleReviews, worktreeIndex, startBackgroundRefresh, commits, commitDetail, commitSummary, diff, fileContent, fileSides, lineCounts, worktreeDetail, prDetail, launchSession, addRepo, removeRepo, open, openPreview, startRun, checkoutPr, runPr, stopRun, restartRun, allRuns, runLog, launchAgent, removeWorktrees, cleanupPrompt, launchCleanup };
 }

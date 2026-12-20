@@ -1,18 +1,34 @@
-import type { createCodeDashboard, ReviewDraft, ReviewNote } from "../code-dashboard.ts";
+import type { createCodeDashboard } from "../code-dashboard.ts";
 import type { Note } from "../pr-notes.ts";
+import { reviewActions } from "./review-actions.ts";
 import type { DocumentSummary } from "../server.ts";
+import {
+  failingChecks, humanReviewers, indexStacks, isReviewBot, prWhen, requestView, reviewColumn as reviewLogin,
+  type BoardColumn, type IndexedPr, type PrRef, type PullRequest, type Rail, type RequestView,
+} from "./code-prs.ts";
+import {
+  canPreview, checkoutButton, localRun, previewButton, prEditorButton, rowMenu, runButton,
+  type ActionTree, type CodeActions,
+} from "./code-actions.ts";
+import { clearFilters, codeFilters, codeQuery, restoreFilters, textFilter } from "./code-filters.ts";
+import { installMentionCards, prPlanning } from "./code-mentions.ts";
 import { count, filterField, listToolbar, segments, toolbarKey, updateToolbar } from "./toolbar.ts";
-import { documentHref, escapeHtml, plainInline, renderMarkdown, renderMarkdownInRepo, SERVICE_ICONS } from "./markdown.ts";
+import { documentHref, escapeHtml, renderMarkdown, renderMarkdownInRepo, SERVICE_ICONS } from "./markdown.ts";
 import { brandMark, glyph } from "./icons.js";
 import { commitItem, prItem, worktreeItem } from "./chat-item.ts";
-import { dateOfPath, isTaskFile, taskFile, taskOfPath } from "./layout.ts";
+import { installPickers, picker, toggleValue, type Picker } from "./code-pickers.ts";
+import { isTaskFile } from "./layout.ts";
 import { agentApp, agentName as appName, config, escapeRegExp, withNote } from "./config.ts";
-import { decorate, lineClasses, markWords, type WordLine } from "./word-diff.ts";
+import { decorate, lineClasses, markWords } from "./word-diff.ts";
+import {
+  diffFileLink, fileMatcher, fileSelection, fileSig, fileTree, fileType, isGenerated, parsePatch, treeWalk,
+  type PatchFile, type PatchLine,
+} from "./code-files.ts";
 import { splitHighlightedLines, type Highlighter } from "./code-highlight.ts";
 import { commitCaption, diffHeading, diffProgress } from "./diff-heading.ts";
 import { type LineCounts, mapHtml, mapSvg, moveGroups, svgToPng, tileCard } from "./diff-map.ts";
 import { anchorNote } from "./note-anchor.ts";
-import { draftsKeepingMyRequest, hasMyReview, myReview, reviewBackToMe, waitsOnMyReview } from "./review-scope.ts";
+import { draftsKeepingMyRequest, myReview, reviewBackToMe, waitsOnMyReview } from "./review-scope.ts";
 import { keepSavedNotes, post, queuedReviewButton, reviewAsk, reviewMove, startReview } from "./pr-review.ts";
 import { openNotePopover } from "./note-popover.ts";
 import { announceClosed, createOverlay, setOverlayParams } from "./overlay.ts";
@@ -26,30 +42,17 @@ import { planning } from "./planning.ts";
 import { ago, DAY_MS as DAY, heat } from "./dates.ts";
 import { altKey, isSummonKey, modKey } from "./shortcuts.ts";
 
+export { mentionPatterns, mentionSections, mentionSnippet, planningSection } from "./code-mentions.ts";
+export { parsePatch, splitHighlightedLines, type PatchFile, type PullRequest };
+
 // Code dashboard: tracked repos' worktrees (most recent first), their open PRs, and worktree cleanup.
 export const TABS = { prs: "Pull requests", worktrees: "Worktrees", commits: "Commits", cleanup: "Cleanup" };
 type Dashboard = ReturnType<typeof createCodeDashboard>;
-// The server joins raw GitHub JSON with local reviews. CI, labels and comments arrive on a later poll.
-export type PullRequest = {
-  repo: string; slug: string; number: number; title: string; url: string; author: string;
-  branch: string; base: string; head: string; isCrossRepository: boolean; fromDefault: boolean;
-  state?: string; draft: boolean; createdAt: string; updatedAt: string; closedAt?: string;
-  additions: number; deletions: number; changedFiles: number; ci?: string; mergeable?: string;
-  reviewers: string[]; requestedOfMe: boolean; reviewDecision: string;
-  reviews?: { login: string; state: string; at: string; commit: string }[];
-  labels?: { name: string; color: string }[]; comments?: number;
-  myDrafts?: ReviewDraft[]; myNotes?: ReviewNote[];
-};
 type CodeData = Omit<Awaited<ReturnType<Dashboard["load"]>>, "prs" | "donePrs"> & {
   prs: PullRequest[];
   donePrs: PullRequest[];
 };
-// The index also includes history entries without CI, sizes, or a base branch.
-type PrRef = Pick<PullRequest, "slug" | "number"> & Partial<PullRequest>;
-type IndexedPr = PrRef & Pick<PullRequest, "repo" | "branch" | "title" | "url" | "author" | "isCrossRepository">;
 type PrIndex = Omit<Awaited<ReturnType<Dashboard["prIndex"]>>, "prs"> & { prs: (IndexedPr & { state: string })[] };
-// A commit can outlive its scanned worktree. Only its path and branch survive in that case.
-type ActionTree = Pick<Worktree, "path" | "branch"> & { repo?: string };
 type Commit = Awaited<ReturnType<Dashboard["commits"]>>["commits"][number];
 type Notice = (message: string, error?: boolean) => void;
 type ReviewSummary = NonNullable<ReturnType<typeof myReview>>;
@@ -63,17 +66,27 @@ type PrInfo = PrRef & Partial<Pick<PrDetails, "worktree" | "discussion" | "commi
 type CodeControl = HTMLButtonElement | HTMLInputElement;
 
 const ui = {
-  prLayout: "list", boardMove: "all", stackedOnly: false, repoActive: 0,
-  tab: "prs", data: null as CodeData | null, filter: "", treeScope: "all", treeGroup: "changed", prScope: "all", prState: "open", prSort: "updated", hideDrafts: false, failingOnly: false, readyOnly: false,
-  showKeep: false, openDescriptions: new Set<string>(), selected: new Set<string>(), removed: new Set<string>(), removing: null as { done: number; total: number } | null, poll: 0, sel: "",
-  treeDetails: new Map<string, WorktreeDetail | null>(), prDetails: new Map<string, PrDetails | null>(), commitDetails: new Map<string, Awaited<ReturnType<Dashboard["commitDetail"]>> | null>(),
-  commitScope: "local", commits: new Map<string, Commit[] | null>(), detailErrors: new Map<string, string>(), branches: new Set<string>(), prefixes: new Set<string>(), branchQuery: "", branchActive: 0,
-  authors: new Set<string>(), authorQuery: "", authorActive: 0, repos: new Set<string>(), runLogs: new Map<string, string[]>(),
+  ...codeFilters(),
+  data: null as (CodeData & { stacks: ReturnType<typeof indexStacks<PullRequest>> }) | null,
+  treeGroup: "changed", showKeep: false, commitScope: "local", poll: 0, sel: "",
+  openDescriptions: new Set<string>(), selected: new Set<string>(), removed: new Set<string>(),
+  removing: null as { done: number; total: number } | null,
+  treeDetails: new Map<string, WorktreeDetail | null>(),
+  prDetails: new Map<string, PrDetails | null>(),
+  commitDetails: new Map<string, Awaited<ReturnType<Dashboard["commitDetail"]>> | null>(),
+  commits: new Map<string, Commit[] | null>(), detailErrors: new Map<string, string>(), runLogs: new Map<string, string[]>(),
 };
 // Only the mounted Code page renders the dashboard. Overlays can open before the scan.
 function dashboard() {
   if (!ui.data) throw new Error("The code dashboard has not loaded.");
   return ui.data;
+}
+
+async function readCode<T>(url: string, fallback: string): Promise<T> {
+  const response = await fetch(url);
+  const body = await response.json();
+  if (!response.ok) throw new Error(body.error || fallback);
+  return body;
 }
 
 const storage = { get: (key: string, fallback: string) => { try { return localStorage.getItem(key) || fallback; } catch { return fallback; } }, set: (key: string, value: string) => { try { localStorage.setItem(key, value); } catch {} } };
@@ -93,32 +106,12 @@ let host: HTMLElement | null = null;
 export const codeTab = (value: string) => (value in TABS ? value : "prs");
 
 const copyButton = (value: string, tip: string) => iconButton("copy", tip, `data-code-copy="${escapeHtml(value)}"`);
-// One-line, width-capped branch name; click copies the full name.
-// Runs the configured `code.prPreview` command for the PR; blank slot keeps columns aligned elsewhere.
-const previewButton = (pr: PrRef, key = "D") => pr.repo && meta().previews?.includes(pr.repo) ? iconButton("preview", `Open signed-in PR deployment${key ? ` (${key})` : ""}`, `data-code-preview="${pr.number}" data-repo="${escapeHtml(pr.repo)}"`) : `<span class="code-icon-button is-blank"></span>`;
-// Starts `code.run` for a worktree, or for a PR (checked out first when it has no worktree); stops it while it runs.
-const runFor = (path: string) => (path && meta().runs?.[path]) || null; // meta(): the Code page data, or the PR index an overview loads elsewhere
-function runButton(repo: string | undefined, tree: ActionTree | null, branch: string, pr: PrRef | null = null) {
-  if (!repo || !meta().runnable?.includes(repo) || pr?.isCrossRepository) return `<span class="code-icon-button is-blank"></span>`;
-  const run = tree && runFor(tree.path);
-  if (tree && run && run.state !== "exited") return iconButton("stop", run.url ? `Stop local server at ${run.url} (L)` : "Stop local server · starting (L)", `data-code-stop-run="${escapeHtml(tree.path)}" data-run-state="${run.state}"`);
-  return iconButton("play", tree ? "Run local server (L)" : "Check out a worktree and run local server (L)", `data-code-run data-path="${escapeHtml(pr ? "" : tree?.path || "")}" data-repo="${escapeHtml(repo)}" data-branch="${escapeHtml(branch)}"`);
-}
-// A PR with no worktree yet: check its branch out, or check it out and open it in VS Code, in one click.
-const checkoutAttrs = (repo: string, branch: string) => `data-repo="${escapeHtml(repo)}" data-branch="${escapeHtml(branch)}"`;
-const checkoutButton = (repo: string, branch: string) => iconButton("download", "Check out a worktree", `data-code-checkout ${checkoutAttrs(repo, branch)}`);
-function prEditorButton(pr: PrRef, tree: ActionTree | null, keys = false) {
-  if (!pr.repo || !pr.branch) return "";
-  const label = tree ? "Open in VS Code" : "Check out a worktree and open it in VS Code";
-  return iconButton("vscode", `${label}${keys ? " (E)" : ""}`, `data-code-checkout="vscode" ${checkoutAttrs(pr.repo, pr.branch)}`);
-}
 // In a table the prefix (`claude/`, `codex/`) is quieter than the name after it.
 const branchLabel = (branch: string, className: string) => { const cut = className === "code-branch" ? branch.lastIndexOf("/") + 1 : 0; return cut ? `<span><small class="code-branch-prefix">${escapeHtml(branch.slice(0, cut))}</small>${escapeHtml(branch.slice(cut))}</span>` : `<span>${escapeHtml(branch)}</span>`; };
 const branchChip = (branch: string, className = "code-sub-branch") => `<button type="button" class="${className}" data-code-copy="${escapeHtml(branch)}" data-tip="${escapeHtml(branch)} · click to copy">${className === "code-sub-branch" ? icon("branch") : ""}${branchLabel(branch, className)}</button>`;
 
 const worktreeFor = (pr: Partial<PullRequest>) => pr.isCrossRepository ? undefined : ui.data?.worktrees.find((tree) => tree.repo === pr.repo && tree.branch === pr.branch && !ui.removed.has(tree.path));
 const prFor = (tree: Pick<Worktree, "repo" | "branch">) => ui.data?.prs.find((pr) => !pr.isCrossRepository && pr.repo === tree.repo && pr.branch === tree.branch);
-const matches = (text: string, filter = ui.filter) => !filter || filter.toLowerCase().split(/\s+/).every((word) => text.toLowerCase().includes(word));
 // The overview can open without the Code page, so the slug may come from the worktree detail instead.
 const githubUrl = (tree: ActionTree) => { const slug = (tree.repo && ui.data?.slugs?.[tree.repo]) || ui.treeDetails.get(`tree:${tree.path}`)?.slug; return slug && tree.branch !== "(detached)" ? `https://github.com/${slug}/tree/${tree.branch}` : ""; };
 
@@ -146,7 +139,7 @@ function aheadBehind(tree: Worktree) {
 
 function treeActions(tree: ActionTree, keys = true, pr: PrRef | null = null) { // keys: the Code page shortcuts, which mean other things inside an overview
   const url = githubUrl(tree);
-  return runButton(tree.repo, tree, tree.branch, pr)
+  return runButton(meta(), tree, pr)
     + (pr ? prEditorButton(pr, tree, keys) : iconButton("vscode", `Open in VS Code${keys ? " (E)" : ""}`, `data-code-open="vscode" data-path="${escapeHtml(tree.path)}"`))
     + iconButton("terminal", `Open in ${config().code.terminal.label}${keys ? " (X)" : ""}`, `data-code-open="terminal" data-path="${escapeHtml(tree.path)}"`)
     + iconButton("folder", "Reveal in Finder", `data-code-open="finder" data-path="${escapeHtml(tree.path)}"`)
@@ -172,40 +165,63 @@ function skillButtons(pr: Partial<PullRequest>, workspace: string, tree: ActionT
 const compact = new Intl.NumberFormat("en", { notation: "compact", maximumSignificantDigits: 3 });
 const sizeCount = (pr: PullRequest) => `<span class="code-size" data-tip="+${pr.additions.toLocaleString()} −${pr.deletions.toLocaleString()} lines"><b class="code-add">+${compact.format(pr.additions)}</b><b class="code-del">−${compact.format(pr.deletions)}</b></span>`;
 
-const REVIEW: Record<string, string[]> = { APPROVED: ["approved", "Approved"], CHANGES_REQUESTED: ["changes", "Changes requested"], REVIEW_REQUIRED: ["required", "Needs review"], AGAIN: ["required", "Your review again"] };
-const reviewTag = (pr: Partial<PullRequest>) => { const [kind, label] = REVIEW[backToMe(pr) ? "AGAIN" : pr.reviewDecision || ""] || ["", ""]; return kind ? `<span class="code-tag code-tag-${kind}">${label}</span>` : ""; };
-// One icon per row for the states that change what to do next, named on hover; an ordinary "needs review" stays blank.
-// Approval is a ringed check so it never reads as the bare CI check beside the PR number.
-const PR_STATES: Record<string, string[]> = { MERGED: ["merged", "merge"], CLOSED: ["fail", "fail"], draft: ["draft", "draft"], CHANGES_REQUESTED: ["fail", "diff"], APPROVED: ["pass", "approved"], mine: ["review", "review"], requested: ["requested", "person"] };
-// Bots (Copilot, anything[bot]) are requested automatically, so they don't count as asking someone for a review.
-const humanReviewers = (pr: PullRequest) => (pr.reviewers || []).filter((login) => !/copilot|\[bot\]$/i.test(login));
+const REVIEW: Record<string, { tag: string; tone: string; icon: string; label: string }> = {
+  APPROVED: { tag: "approved", tone: "pass", icon: "approved", label: "Approved" },
+  CHANGES_REQUESTED: { tag: "changes", tone: "fail", icon: "diff", label: "Changes requested" },
+  REVIEW_REQUIRED: { tag: "required", tone: "quiet", icon: "review", label: "Needs review" },
+  AGAIN: { tag: "required", tone: "mine", icon: "review", label: "Your review again" },
+};
+const reviewOf = (pr: Partial<PullRequest>) => REVIEW[backToMe(pr) ? "AGAIN" : pr.reviewDecision || ""];
+const reviewTag = (pr: Partial<PullRequest>) => {
+  const review = reviewOf(pr);
+  return review ? `<span class="code-tag code-tag-${review.tag}">${review.label}</span>` : "";
+};
+const openPr = (pr: Partial<PullRequest>) => !pr.state || pr.state === "OPEN";
+
+function decisionTip(pr: Partial<PullRequest>, review: typeof REVIEW[string]) {
+  if (review === REVIEW.AGAIN) return "You requested changes; the author has asked you to review again";
+  if (review === REVIEW.REVIEW_REQUIRED) return "";
+  const by = (pr.reviews || []).filter((item) => item.state === pr.reviewDecision).map((item) => item.login).join(", ");
+  return by ? `${review.label} by ${by}` : "";
+}
+
 // Your GitHub login: from the Code view when it has loaded, else from the PR index a PR overlay opened elsewhere loads.
 export const myLogin = () => ui.data?.me || prIndexData?.me;
 // People other than you (and the author) whose latest review approves, so a request of you reads as either the
 // approval GitHub still needs ("needed") or a request left over after someone else approved ("optional").
-const otherApprovers = (pr: Partial<PullRequest>) => (pr.reviews || []).filter((review) => review.state === "APPROVED" && review.login !== myLogin() && review.login !== pr.author && !/copilot|\[bot\]$/i.test(review.login)).map((review) => review.login);
+const otherApprovers = (pr: Partial<PullRequest>) => (pr.reviews || []).filter((review) => review.state === "APPROVED" && review.login !== myLogin() && review.login !== pr.author && !isReviewBot(review.login)).map((review) => review.login);
 const myRequest = (pr: Partial<PullRequest>) => !pr.requestedOfMe || pr.state === "MERGED" || pr.state === "CLOSED" ? "" : pr.reviewDecision === "APPROVED" ? "optional" : otherApprovers(pr).length ? "needed" : "";
 const backToMe = (pr: Partial<PullRequest>) => reviewBackToMe(pr, myLogin());
-const prState = (pr: PullRequest) => {
+// One mark in the table. The inspector below also shows draft and review state independently.
+function rowStatus(pr: PullRequest, people: string[]) {
+  if (pr.state === "MERGED" || pr.state === "CLOSED") {
+    const merged = pr.state === "MERGED";
+    const label = merged ? "Merged" : "Closed without merging";
+    return { tone: merged ? "merged" : "fail", icon: merged ? "merge" : "fail", tip: pr.closedAt ? `${label} ${ago(pr.closedAt)} ago` : label };
+  }
+  if (pr.draft) return { tone: "draft", icon: "draft", tip: "Draft" };
+  const review = reviewOf(pr);
+  if (review === REVIEW.APPROVED || review === REVIEW.CHANGES_REQUESTED) {
+    return { ...review, tip: decisionTip(pr, review) || review.label };
+  }
+  if (pr.requestedOfMe) {
+    const tip = review === REVIEW.AGAIN ? "Your review is requested again (you requested changes earlier)" : "Your review is requested";
+    return { tone: "review", icon: "review", tip };
+  }
+  if (people.length) return { tone: "requested", icon: "person", tip: `Review requested from ${people.join(", ")}` };
+}
+
+function prState(pr: PullRequest) {
   const people = humanReviewers(pr);
-  const key = pr.state === "MERGED" || pr.state === "CLOSED" ? pr.state : pr.draft ? "draft" : backToMe(pr) ? "mine" : PR_STATES[pr.reviewDecision] ? pr.reviewDecision : pr.requestedOfMe ? "mine" : people.length ? "requested" : "";
-  if (!key) return "";
-  const [name, glyph] = PR_STATES[key];
-  const mine = ["APPROVED", "mine"].includes(key) ? myRequest(pr) : "";
-  const by = (state: string) => (pr.reviews || []).filter((review) => review.state === state).map((review) => review.login).join(", ");
-  const tip = {
-    MERGED: pr.closedAt ? `Merged ${ago(pr.closedAt)} ago` : "Merged",
-    CLOSED: pr.closedAt ? `Closed without merging ${ago(pr.closedAt)} ago` : "Closed without merging",
-    draft: "Draft",
-    APPROVED: `Approved${by("APPROVED") ? ` by ${by("APPROVED")}` : ""}`,
-    CHANGES_REQUESTED: `Changes requested${by("CHANGES_REQUESTED") ? ` by ${by("CHANGES_REQUESTED")}` : ""}`,
-    mine: backToMe(pr) ? "Your review is requested again (you requested changes earlier)" : "Your review is requested",
-    requested: `Review requested from ${people.join(", ")}`,
-  }[key] + ({ "": "", optional: " · your review is still requested but optional", needed: ` · ${otherApprovers(pr).map(personName).join(", ")} approved; it still needs another approval` }[mine] || "");
+  const status = rowStatus(pr, people);
+  if (!status) return "";
+  const { tone: name, icon: glyph } = status;
+  const mine = glyph === "approved" || glyph === "review" ? myRequest(pr) : "";
+  const tip = status.tip + ({ "": "", optional: " · your review is still requested but optional", needed: ` · ${otherApprovers(pr).map(personName).join(", ")} approved; it still needs another approval` }[mine] || "");
   // A corner dot marks the other half: approved and still asking you (purple), or asking you after someone approved (green).
-  const dot = mine ? `<i class="code-state-dot is-${mine}"></i>` : key === "requested" ? `<b class="code-state-count">${people.length}</b>` : "";
+  const dot = mine ? `<i class="code-state-dot is-${mine}"></i>` : name === "requested" ? `<b class="code-state-count">${people.length}</b>` : "";
   return `<span class="code-state code-state-${name}" role="img" aria-label="${escapeHtml(tip)}" data-tip="${escapeHtml(tip)}">${icon(glyph)}${dot}</span>`;
-};
+}
 // Your review, one button per row in a fixed-width column: what it says and what you do next (send the draft, look
 // at new commits, or nothing), named on hover. A click peeks the newest draft; a review only on GitHub opens the PR
 // overview, whose discussion holds it. The same state leads the inspector's "You" row and the PR overview.
@@ -214,7 +230,7 @@ const reviewAttrs = (pr: PrRef, review: ReviewSummary) => review.path ? `data-co
 const reviewTip = (review: ReviewSummary) => `${review.tip}${review.modified ? ` · saved ${ago(review.modified)} ago` : ""}${review.drafts.length > 1 ? ` · ${review.drafts.length} drafts on this PR` : ""} · click to ${review.path ? "peek the draft" : "open the PR overview"}`;
 function reviewButton(pr: PrRef, className = "code-review") {
   const review = myReview(pr, myLogin());
-  if (!review) return pr.myNotes?.length ? queuedReviewButton(pr, className, icon, ago) : waitsOnMyReview(pr) && (!pr.state || pr.state === "OPEN") ? startReviewButton(pr, className) : "";
+  if (!review) return pr.myNotes?.length ? queuedReviewButton(pr, className, icon, ago) : waitsOnMyReview(pr) && openPr(pr) ? startReviewButton(pr, className) : "";
   // An unsent draft says how fresh it is (a minute-old draft is likely still being written); a posted review, when.
   const detail = review.modified ? `${review.detail} · ${ago(review.modified)}` : review.detail || ("at" in review && review.at ? `${ago(review.at)} ago` : "");
   return `<button type="button" class="${className} code-review-${review.kind}" ${reviewAttrs(pr, review)} data-tip="${escapeHtml(reviewTip(review))}" aria-label="${escapeHtml(reviewTip(review))}">${icon(REVIEW_GLYPHS[review.kind] || "review")}<span><b>${escapeHtml(review.label)}</b>${detail ? `<small>${escapeHtml(detail)}</small>` : ""}</span></button>`;
@@ -234,17 +250,18 @@ const labelDots = (pr: Pick<PullRequest, "labels">) => (pr.labels || []).map((la
 
 // ---------- worktrees ----------
 
+const treeScopes: Record<string, (tree: Worktree) => boolean> = {
+  all: () => true,
+  today: (tree) => Date.now() - tree.activity < DAY,
+  week: (tree) => Date.now() - tree.activity < 7 * DAY,
+  dirty: (tree) => (tree.dirty ?? 0) > 0,
+  pr: (tree) => Boolean(prFor(tree)),
+};
 function visibleTrees() {
-  const scopes: Record<string, (tree: Worktree) => boolean> = {
-    all: () => true,
-    today: (tree: Worktree) => Date.now() - tree.activity < DAY,
-    week: (tree: Worktree) => Date.now() - tree.activity < 7 * DAY,
-    dirty: (tree: Worktree) => (tree.dirty ?? 0) > 0,
-    pr: (tree: Worktree) => Boolean(prFor(tree)),
-  };
+  const { matches } = textFilter(ui.filter);
   return dashboard().worktrees
     .filter((tree) => !ui.removed.has(tree.path))
-    .filter(scopes[ui.treeScope] || scopes.all)
+    .filter(treeScopes[ui.treeScope] || treeScopes.all)
     .filter(repoFilter)
     .filter((tree) => matches(`${tree.branch} ${tree.path} ${tree.subject || ""} ${prFor(tree)?.title || ""}`));
 }
@@ -283,15 +300,23 @@ function authorFilterLabel() {
   return name === "you" ? "yours" : `${name}'s`;
 }
 
+// Keep the text in the empty state, the checkbox and its click handler together.
+const PR_CHECKS = [
+  { attr: "data-code-drafts", field: "hideDrafts", label: "No drafts", metric: null, tip: "" },
+  { attr: "data-code-failing", field: "failingOnly", label: "Failing CI", metric: "failing", tip: "" },
+  { attr: "data-code-ready", field: "readyOnly", label: "Ready to merge", metric: "ready",
+    tip: "Approved, not a draft, no conflicts, checks green, and not waiting on a stack parent" },
+] as const;
+
 function activeFilters() {
   const scopes: Record<string, string> = { requested: "review requested", reviewed: "your reviews", today: "last 24h", week: "this week", dirty: "uncommitted", pr: "with an open PR" };
   const filters: string[] = [];
   const openPrs = ui.tab === "prs" && ui.prState !== "done";
   if (openPrs) {
     if (scopes[ui.prScope]) filters.push(scopes[ui.prScope]);
-    if (ui.hideDrafts) filters.push("no drafts");
-    if (ui.failingOnly) filters.push("failing CI");
-    if (ui.readyOnly) filters.push("ready to merge");
+    for (const { field, label } of PR_CHECKS) {
+      if (ui[field]) filters.push(label[0].toLowerCase() + label.slice(1));
+    }
   }
   if (ui.tab === "worktrees" && scopes[ui.treeScope]) filters.push(scopes[ui.treeScope]);
   if (ui.tab === "commits" && (ui.branches.size || ui.prefixes.size)) filters.push("picked branches");
@@ -320,7 +345,8 @@ const AGE_GROUPS: [string, number][] = [["Last 24 hours", DAY], ["This week", 7 
 type TreeGroup = [string, Worktree[]];
 
 function treeGroups(trees: Worktree[]) {
-  const by = (keyOf: (tree: Worktree) => string, label: (key: string) => string) => [...new Set(trees.map(keyOf))].map<TreeGroup>((key) => [label(key), trees.filter((tree) => keyOf(tree) === key)]).sort((a, b) => b[1].length - a[1].length);
+  const by = (keyOf: (tree: Worktree) => string, label: (key: string) => string) =>
+    [...Map.groupBy(trees, keyOf)].map<TreeGroup>(([key, rows]) => [label(key), rows]).sort((a, b) => b[1].length - a[1].length);
   if (ui.treeGroup === "repo") return by((tree) => tree.repo, (repo) => `${repoBadge(repo)}${escapeHtml(repoName(repo))}`);
   if (ui.treeGroup === "folder") return by((tree) => treeWhere(tree, ui.data?.worktrees).root, (root) => root === "main checkout" ? "Main checkouts" : `<span class="code-where-root">${escapeHtml(root)}</span>`).sort((a, b) => Number(b[0] === "Main checkouts") - Number(a[0] === "Main checkouts"));
   const seen = new Set<string>();
@@ -343,93 +369,8 @@ function worktreesBody() {
 
 // Open PRs by default; "done" swaps in the recently merged and closed ones.
 const prList = () => ui.prState === "done" ? dashboard().donePrs || [] : dashboard().prs;
-const prWhen = (pr: PullRequest) => pr.closedAt || pr.updatedAt;
-
-type Facets = Partial<Pick<typeof ui, "filter" | "authors" | "hideDrafts" | "failingOnly" | "readyOnly" | "prScope">>;
-function visiblePrs(patch: Facets = {}) {
-  const {
-    filter = ui.filter, authors = ui.authors, hideDrafts = ui.hideDrafts,
-    failingOnly = ui.failingOnly, readyOnly = ui.readyOnly, prScope = ui.prScope,
-  } = patch;
-  const sorts: Record<string, (a: PullRequest, b: PullRequest) => number> = {
-    updated: (a, b) => prWhen(b).localeCompare(prWhen(a)),
-    created: (a, b) => a.createdAt.localeCompare(b.createdAt),
-    size: (a, b) => (b.additions + b.deletions) - (a.additions + a.deletions),
-  };
-  return prList()
-    .filter((pr) => ui.prState === "done" || prScope === "all" || (prScope === "reviewed" ? hasMyReview(pr, myLogin()) : waitsOnMyReview(pr)))
-    .filter((pr) => authorFilter(pr, authors))
-    .filter(repoFilter)
-    .filter((pr) => ui.prState === "done" || !(hideDrafts && pr.draft))
-    .filter((pr) => ui.prState === "done" || !failingOnly || ["FAILURE", "ERROR"].includes(pr.ci ?? ""))
-    .filter((pr) => ui.prState === "done" || !readyOnly || readyToMerge(pr))
-    .filter((pr) => matches(`#${pr.number} ${pr.number} ${pr.title} ${pr.author} ${pr.branch} ${(pr.labels || []).map((label) => label.name).join(" ")}`, filter))
-    .sort(sorts[ui.prSort] || sorts.updated);
-}
-// How many PRs the list would show with `patch` applied to the current filters, so each toggle's count answers
-// "what would I see if I picked this" under the search, author, repo and other toggles already set.
-const facetCount = (patch: Facets) => visiblePrs(patch).length;
-// The list before any toggle, author or search narrows it: column widths come from it, so picking one never resizes a column.
-const unnarrowedPrs = () => visiblePrs({ filter: "", prScope: "all", authors: new Set<string>(), hideDrafts: false, failingOnly: false, readyOnly: false });
-
-// Stacked PRs: a PR whose base is another open PR's head branch sits on top of it, unless that head is the default
-// branch (a release PR from main would otherwise parent every PR against main).
-function parentIn<T extends IndexedPr>(pr: T, prs: T[]) {
-  const up = prs.find((item) => item.repo === pr.repo && item.branch === pr.base && !item.isCrossRepository && !item.fromDefault);
-  return up === pr ? null : up;
-}
-const stackParent = (pr: PullRequest) => parentIn(pr, dashboard().prs);
-
-// The whole stack containing `pr`, base first, depth-first so each fork's subtree stays together.
-function stackOf<T extends IndexedPr>(pr: T, prs: T[]) {
-  const parent = (item: T) => parentIn(item, prs);
-  const children = new Map<T, T[]>();
-  for (const item of prs) {
-    const up = parent(item);
-    if (up) children.set(up, [...(children.get(up) || []), item]);
-  }
-  let root = pr;
-  const seen = new Set([pr]);
-  for (let up = parent(root); up && !seen.has(up); up = parent(root)) { root = up; seen.add(root); }
-  const out: T[] = [];
-  const walk = (item: T) => { if (out.includes(item)) return; out.push(item); (children.get(item) || []).sort((a, b) => a.number - b.number).forEach(walk); };
-  walk(root);
-  return out;
-}
-
-// Keeps each stack together at the position of its first visible member and lays out a subway rail:
-// a child continues its parent's lane when it is the next row, otherwise it forks into a new lane.
-type RailPart = { kind: "bottom" | "full" | "top"; lane: number } | { kind: "elbow"; from: number; lane: number };
-type Rail = { lane: number; parts: RailPart[]; position: number; size: number; parent: ReturnType<typeof stackParent>; width: number };
-function stackOrder(prs: PullRequest[]) {
-  const visible = new Set(prs);
-  const placed = new Set<PullRequest>();
-  const rows: { pr: PullRequest; rail: Rail | null }[] = [];
-  for (const pr of prs) {
-    if (placed.has(pr)) continue;
-    const stack = stackOf(pr, dashboard().prs);
-    const shown = stack.filter((item) => visible.has(item));
-    shown.forEach((item) => placed.add(item));
-    if (stack.length < 2) { rows.push({ pr, rail: null }); continue; }
-    const parts: RailPart[][] = shown.map(() => []);
-    const lane: number[] = [];
-    let lanes = 1;
-    shown.forEach((item, index) => {
-      let up = stackParent(item);
-      while (up && !visible.has(up)) up = stackParent(up);
-      const from = up ? shown.indexOf(up) : -1;
-      const own = from < 0 ? 0 : from === index - 1 ? lane[from] : lanes++;
-      lane.push(own);
-      if (from >= 0) {
-        parts[from].push(lane[from] === own ? { kind: "bottom", lane: own } : { kind: "elbow", from: lane[from], lane: own });
-        for (let row = from + 1; row < index; row++) parts[row].push({ kind: "full", lane: own });
-        parts[index].push({ kind: "top", lane: own });
-      }
-    });
-    shown.forEach((item, index) => rows.push({ pr: item, rail: { lane: lane[index], width: lanes, parts: parts[index], position: stack.indexOf(item) + 1, size: stack.length, parent: stackParent(item) } }));
-  }
-  return rows;
-}
+const stackParent = (pr: PullRequest) => dashboard().stacks.parent(pr);
+const prView = () => requestView(prList().filter(repoFilter), dashboard().stacks, ui, myLogin(), nextStep, Date.now());
 
 function railCell(pr: PullRequest, rail: Rail | null) {
   if (!rail) return `<td class="code-col-stack"></td>`;
@@ -474,12 +415,9 @@ const flag = (name: keyof typeof FLAGS, on: boolean, tip = FLAGS[name][1]) => on
 const prFlags = (pr: PullRequest, tree: ActionTree | null | undefined) => flag("local", Boolean(tree), tree ? `Local worktree: ${shortPath(tree.path)}` : "") + flag("conflict", pr.mergeable === "CONFLICTING")
   + `<span class="code-comments"${pr.comments ? ` data-tip="${pr.comments} comments"` : ' aria-hidden="true"'}>${pr.comments ? `${icon("comment")}${pr.comments}` : ""}</span>`;
 
-function prsBody() {
-  const prs = visiblePrs();
-  if (!prs.length) return emptyState("pull requests");
-  if (ui.prState !== "done" && ui.prLayout === "stacks") return stacksBody(prs);
-  const rows = ui.prState === "done" ? prs.map((pr) => ({ pr, rail: null })) : stackOrder(prs);
-  const lanes = ui.prState === "done" ? 1 : Math.max(1, ...stackOrder(unnarrowedPrs()).map(({ rail }) => rail?.width || 0));
+function prsBody({ rows, lanes, board }: RequestView) {
+  if (board) return stacksBody(board);
+  if (!rows.length) return emptyState("pull requests");
   return `<table class="code-table" style="--lanes:${lanes}">${tableHead([["code-col-stack", ""], ...repoHead(), ["code-col-num", "PR"], ["code-col-main", "Title · labels · author · branch"], ["code-col-flags", "Flags"], ["code-col-state", "State"], ["code-col-size", "Size"], ["code-col-when", ui.prState === "done" ? "Closed" : "Updated"], ["code-col-review", "Your review"], ["code-col-actions", ""]])}<tbody>${rows.map(({ pr, rail }) => prRow(pr, rail)).join("")}</tbody></table>`;
 }
 
@@ -490,7 +428,7 @@ export const personName = (login: string) => displayName(login, myLogin());
 function nextStep(pr: PullRequest): [string, string] {
   const parent = stackParent(pr);
   if (pr.mergeable === "CONFLICTING") return ["fix", parent ? `Merge #${parent.number} in` : `Merge ${pr.base} in`];
-  if (["FAILURE", "ERROR"].includes(pr.ci ?? "")) return ["fix", "Fix failing checks"];
+  if (failingChecks(pr)) return ["fix", "Fix failing checks"];
   if (backToMe(pr) && !pr.draft) return ["mine", "Your review again"];
   if (pr.reviewDecision === "CHANGES_REQUESTED") return ["fix", "Address requested changes"];
   if (pr.draft) return ["draft", "Draft: mark ready"];
@@ -500,13 +438,7 @@ function nextStep(pr: PullRequest): [string, string] {
   if (people.length) return ["wait", `Waiting on ${people.map(personName).join(", ")}`];
   return ["none", "No reviewer yet"];
 }
-// Mergeable now: the Merge move (approved, not a draft, no conflicts, not waiting on a stack parent) with checks green or none.
-const readyToMerge = (pr: PullRequest) => nextStep(pr)[0] === "merge" && !["PENDING", "EXPECTED"].includes(pr.ci ?? "");
-// A stack sits in the column of whoever moves its bottom PR next: the reviewer it waits on, else its author.
-// Stacks untouched for two weeks leave the board for the Idle strip under it, so parked work doesn't crowd today's moves.
-const IDLE = 14 * DAY;
-// GitHub can report a request before we know our login. The empty column is reserved for idle stacks.
-const reviewColumn = () => myLogin() || "@me";
+const reviewColumn = () => reviewLogin(myLogin());
 // Each move: label, glyph, the button that drafts it for the whole section, and the prompt's ask. Order is board order.
 const MOVES: Record<string, { label: string; glyph: string; verb: string; ask: (who: string) => string }> = {
   review: { label: "Review", glyph: "eye", verb: "Nudge", ask: (who: string) => who === reviewColumn() ? reviewAsk() : `These PRs wait on review from ${personName(who)}. For each, say how long the request has waited, and draft a short nudge to them or propose another reviewer who knows the touched files. Send nothing.` },
@@ -520,18 +452,6 @@ const MOVES: Record<string, { label: string; glyph: string; verb: string; ask: (
 // yourself; without one it asks for a plain review. Other people's review sections keep Nudge.
 const moveVerb = (move: string, column: string) => move === "review" && column === reviewColumn() ? reviewMove().label || "Review all" : MOVES[move].verb;
 
-function placeOf(stack: PullRequest[]): [string, string] {
-  const pr = stack[0];
-  if (stack.every((item) => Date.now() - Date.parse(prWhen(item)) > IDLE)) return ["", "idle"];
-  if (pr.draft) return [`draft:${pr.author}`, "draft"];
-  const [tone] = nextStep(pr);
-  if (tone === "mine") return [reviewColumn(), "review"];
-  if (tone === "wait") return [humanReviewers(pr)[0] || pr.author, "review"];
-  return [pr.author, tone];
-}
-
-// Lines changed on a log scale, so a 20-line fix and a 2,000-line refactor both read at a glance; the fill splits
-// green and red by lines added and removed. Exact counts sit in the hover text.
 const short = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
 const sizeBar = (pr: PullRequest) => {
   const lines = pr.additions + pr.deletions;
@@ -542,20 +462,18 @@ const sizeBar = (pr: PullRequest) => {
 };
 
 // Who moves next on a PR: a reviewer while it waits on review (the column's person when they are one), else its author.
-const actorOf = (pr: PullRequest, column: string) => {
-  const [tone] = nextStep(pr);
+const actorOf = (pr: PullRequest, column: string, tone: string, reviewers: string[]) => {
   if (tone === "mine") return myLogin();
   if (tone !== "wait") return pr.author;
-  const reviewers = humanReviewers(pr);
   return reviewers.includes(column) ? column : reviewers[0] || pr.author;
 };
 
 // Faces read author → reviewers; the ringed face is whoever moves next, so "who waits on whom" reads per row.
-function facesHtml(pr: PullRequest, column: string) {
+function facesHtml(pr: PullRequest, column: string, tone: string, people: string[]) {
   // Idle work has no pending move, so nobody gets the ring there.
-  const reviewers = humanReviewers(pr).filter((login) => login !== pr.author);
+  const reviewers = people.filter((login) => login !== pr.author);
   // The ring only means something beside another face: alone, the author is plainly whose PR it is.
-  const actor = column === "" || !reviewers.length ? null : actorOf(pr, column);
+  const actor = column === "" || !reviewers.length ? null : actorOf(pr, column, tone, people);
   const face = (login: string, role: string) => `<span class="code-face${login === actor ? " is-actor" : ""}" data-tip="${escapeHtml(`${role}: ${personName(login)}${login === actor ? " · moves next" : ""}`)}">${avatar(login)}</span>`;
   return face(pr.author, "Author") + (reviewers.length ? `${glyph("arrow-right", "code-chain-arrow")}<span class="code-chain-reviewers">${reviewers.map((login) => face(login, "Reviewer")).join("")}</span>` : "");
 }
@@ -570,7 +488,7 @@ function stackRow(pr: PullRequest, position: number, column: string, stack = [pr
   const step = tone === "wait" && people[0] === column ? (people.length > 1 ? `Also ${people.slice(1).map(personName).join(", ")}` : "")
     : tone === "merge" ? (approvers.length ? `Approved by ${approvers.join(", ")}` : "Approved") + (myRequest(pr) === "optional" ? "; your review optional" : "")
     : tone === "none" || tone === "draft" ? "" : text;
-  const faces = facesHtml(pr, column);
+  const faces = facesHtml(pr, column, tone, people);
   const place = position ? `${position} of ${stack.length} in this stack · on ${position === 1 ? stack[0].base : `#${stack[position - 2].number}`}` : "";
   const tree = worktreeFor(pr);
   return `<li class="code-chain-row" data-code-row="${escapeHtml(key)}" aria-selected="${ui.sel === key}">${position ? `<i class="code-chain-n${position === 1 ? " is-base" : ""}" data-tip="${escapeHtml(place)}">${position}</i>` : ""}
@@ -591,37 +509,9 @@ const moveHead = (move: string, stacks: PullRequest[][], column: string) => {
   return `<h4>${glyph(MOVES[move].glyph, "code-icon")}<span class="code-lane-label">${label}</span><span class="code-lane-count">${count}</span><button type="button" class="code-lane-move" data-board-move="${move}" data-board-column="${escapeHtml(column)}">${escapeHtml(moveVerb(move, column))}</button></h4>`;
 };
 
-// Stacks grouped by column and move; the move filter and "stacked only" narrow it, the sort orders stacks inside sections.
-type BoardColumn = { login: string; count: number; sections: Map<string, PullRequest[][]> };
-function boardGroups(prs: PullRequest[]) {
-  const visible = new Set(prs);
-  const seen = new Set<PullRequest>();
-  const columns = new Map<string, BoardColumn>();
-  const moves = Object.fromEntries(Object.keys(MOVES).map((move) => [move, 0]));
-  for (const pr of prs) {
-    if (seen.has(pr)) continue;
-    const stack = stackOf(pr, dashboard().prs).filter((item) => visible.has(item));
-    stack.forEach((item) => seen.add(item));
-    const [login, move] = placeOf(stack);
-    moves[move] = (moves[move] ?? 0) + stack.length;
-    if (ui.boardMove !== "all" && ui.boardMove !== move) continue;
-    if (ui.stackedOnly && stack.length < 2) continue;
-    let column = columns.get(login);
-    if (!column) {
-      column = { login, count: 0, sections: new Map() };
-      columns.set(login, column);
-    }
-    column.count += stack.length;
-    const section = column.sections.get(move);
-    if (section) section.push(stack); else column.sections.set(move, [stack]);
-  }
-  return { columns, moves };
-}
-
 // The PRs a section's move button acts on, read back from the board as drawn.
 function boardSection(move: string, login: string) {
-  const { columns } = boardGroups(visiblePrs());
-  return (columns.get(login)?.sections.get(move) || []).flat();
+  return (prView().board?.columns.get(login)?.sections.get(move) || []).flat();
 }
 
 // One line under a column's name that says the relationship: whose PRs this person reviews, and their own moves.
@@ -637,13 +527,11 @@ function columnRelation(column: BoardColumn) {
   return parts.join(" · ");
 }
 
-function stacksBody(prs: PullRequest[]) {
-  const { columns } = boardGroups(prs);
+function stacksBody({ columns }: NonNullable<RequestView["board"]>) {
   const idle = columns.get("");
-  columns.delete("");
   // You first, then whoever has the most to move, then drafts.
   const rank = (column: BoardColumn) => column.login === reviewColumn() ? 0 : column.login.startsWith("draft:") ? 2 : 1;
-  const order = [...columns.values()].sort((a, b) => rank(a) - rank(b) || b.count - a.count || personName(a.login).localeCompare(personName(b.login)));
+  const order = [...columns.values()].filter((column) => column !== idle).sort((a, b) => rank(a) - rank(b) || b.count - a.count || personName(a.login).localeCompare(personName(b.login)));
   const moveOrder = [...Object.keys(MOVES), "blocked"];
   const board = order.map((column) => {
     const draftOf = column.login.startsWith("draft:") && column.login.slice(6);
@@ -660,14 +548,14 @@ function stacksBody(prs: PullRequest[]) {
 }
 
 // The move popover: what the section's agent prompt will ask, room for a note, and draft / save note / copy.
-function movePrompt(move: string, login: string, note: string) {
+function movePrompt(move: string, login: string) {
   const prs = boardSection(move, login);
   const lines = prs.map((pr) => {
     const parent = stackParent(pr);
     const files = pr.changedFiles ? `, ${pr.changedFiles} files` : "";
     return `- ${pr.url} — ${pr.title} (${nextStep(pr)[1]}; +${pr.additions} −${pr.deletions}${files}; author ${personName(pr.author)}${parent ? `; stacked on #${parent.number}` : ""})`;
   });
-  return { prs, title: `${moveVerb(move, login)}: ${prs.length} PR${prs.length === 1 ? "" : "s"}`, prompt: `${MOVES[move].ask(login)}\n\n${lines.join("\n")}${note.trim() ? `\n\nNote: ${note.trim()}` : ""}\n` };
+  return { prs, title: `${moveVerb(move, login)}: ${prs.length} PR${prs.length === 1 ? "" : "s"}`, prompt: `${MOVES[move].ask(login)}\n\n${lines.join("\n")}` };
 }
 
 function openMovePop(button: CodeControl) {
@@ -675,15 +563,16 @@ function openMovePop(button: CodeControl) {
   const pop = host.querySelector<HTMLElement>("#code-move");
   const { move, column } = { move: button.dataset.boardMove, column: button.dataset.boardColumn };
   if (!pop || !move || column === undefined) return;
-  const { prs } = movePrompt(move, column, "");
+  const { prs, title, prompt } = movePrompt(move, column);
   host.querySelectorAll<HTMLElement>(".code-lane h4, .code-idle h4").forEach((item) => { item.style.removeProperty("anchor-name"); item.classList.remove("is-open"); });
   const head = button.closest("h4");
   if (!head) return;
   head.style.setProperty("anchor-name", "--code-move");
   head.classList.add("is-open");
   pop.ontoggle = (event) => { if (event.newState === "closed") head.classList.remove("is-open"); };
-  pop.dataset.move = move;
-  pop.dataset.column = column;
+  // Keep the PRs shown in the open note even when the board changes underneath.
+  pop.dataset.moveTitle = title;
+  pop.dataset.movePrompt = prompt;
   pop.innerHTML = `<header>${glyph(MOVES[move].glyph, "code-icon")}<b>${escapeHtml(moveVerb(move, column))}</b><span>${prs.length} PR${prs.length === 1 ? "" : "s"}</span></header>
     <p class="code-move-ask">${escapeHtml(MOVES[move].ask(column))}</p>
     <p class="code-move-prs">${prs.map((pr) => `#${pr.number}`).join(" ")}</p>
@@ -697,9 +586,10 @@ function openMovePop(button: CodeControl) {
 async function sendMove(kind: string, button: CodeControl) {
   if (!host) return;
   const pop = host.querySelector<HTMLElement>("#code-move");
-  if (!pop?.dataset.move || pop.dataset.column === undefined) return;
-  const note = part<HTMLTextAreaElement>(pop, "[data-move-note]").value;
-  const { title, prompt } = movePrompt(pop.dataset.move, pop.dataset.column, note);
+  if (!pop?.dataset.moveTitle || !pop.dataset.movePrompt) return;
+  const title = pop.dataset.moveTitle;
+  const note = part<HTMLTextAreaElement>(pop, "[data-move-note]").value.trim();
+  const prompt = `${pop.dataset.movePrompt}${note ? `\n\nNote: ${note}` : ""}\n`;
   if (kind === "copy") return copyPrompt(post("group-move", { title, prompt, copy: true }), button);
   const result = await post("group-move", { title, prompt, app: agentApp(), note: kind === "note", commentary: title });
   pop.hidePopover();
@@ -712,28 +602,43 @@ const COMMIT_SCOPES = { local: "Not on main", all: "Everything" };
 const commitsInScope = () => ui.commits.get(ui.commitScope);
 const commitFor = (key: string) => commitsInScope()?.find((commit) => `commit:${commit.sha}` === key);
 
-async function loadCommits(force = false) {
-  const scope = ui.commitScope;
-  if (!force && ui.commits.has(scope)) return;
-  ui.commits.set(scope, null);
-  if (host) host.dataset.commitsState = "loading";
+// A refresh can reopen the same detail or commit scope before the old read
+// finishes. Only the current request can publish a result or clear a cache entry.
+const pendingReads = new Map<string, Promise<unknown>>();
+
+async function fillCache<T>(cache: Map<string, T | null>, key: string, request: Promise<T>) {
+  cache.set(key, null);
+  pendingReads.set(key, request);
+  ui.detailErrors.delete(key);
   try {
-    const response = await fetch(`/api/code/commits?scope=${scope}`);
-    const body = await response.json();
-    if (!response.ok) throw new Error(body.error || "Could not load commits.");
-    ui.commits.set(scope, body.commits);
+    const value = await request;
+    if (pendingReads.get(key) !== request) return false;
+    cache.set(key, value);
   } catch (error) {
-    ui.commits.delete(scope);
+    if (pendingReads.get(key) !== request) return false;
+    cache.delete(key);
+    ui.detailErrors.set(key, error.message.split("\n")[0]);
     notify(error.message, true);
   }
+  pendingReads.delete(key);
+  return true;
+}
+
+async function loadCommits() {
+  const scope = ui.commitScope;
+  if (host) host.dataset.commitsState = ui.commits.get(scope) ? "ready" : "loading";
+  if (ui.commits.has(scope)) return;
+  const request = readCode<Awaited<ReturnType<Dashboard["commits"]>>>(`/api/code/commits?scope=${scope}`, "Could not load commits.");
+  const current = await fillCache(ui.commits, scope, request.then((body) => body.commits));
+  if (!current || ui.commitScope !== scope) return;
   if (ui.tab === "commits") render({ animate: true });
-  if (host && ui.commits.has(scope)) host.dataset.commitsState = "ready";
 }
 
 function visibleCommits() {
+  const { matches } = textFilter(ui.filter);
   return (commitsInScope() || [])
     .filter(branchFilter)
-    .filter((commit) => authorFilter(commit))
+    .filter((commit) => !ui.authors.size || ui.authors.has(authorOf(commit)))
     .filter(repoFilter)
     .filter((commit) => matches(`${commit.sha} ${commit.subject} ${commit.author} ${commit.branch}`));
 }
@@ -818,12 +723,25 @@ function repoTrigger() {
     + (picked.length ? `<button type="button" class="code-more" data-code-repo-clear>Clear</button>` : "");
 }
 
-function toggleRepo(name: string, only = false) {
-  if (only) ui.repos = new Set([name]);
-  else ui.repos.has(name) ? ui.repos.delete(name) : ui.repos.add(name);
-  syncUrl();
+const repoPicker = picker("repo", ui.repos, renderRepoList);
+const branchPicker = picker("branch", ui.branches, renderBranchList);
+const authorPicker = picker("author", ui.authors, renderAuthorList);
+const pickers = [branchPicker, repoPicker, authorPicker];
+
+function updatePicker(list: Picker) {
+  if (list !== branchPicker) syncUrl();
   render({ animate: true });
-  renderRepoList();
+  list.draw();
+}
+
+function pick(list: Picker, value: string, only = false) {
+  if (only) {
+    list.values.clear();
+    if (list === branchPicker) ui.prefixes.clear();
+  }
+  toggleValue(list.values, value);
+  updatePicker(list);
+  if (only) host?.querySelector<HTMLElement>(`#${list.id}`)?.hidePopover();
 }
 
 // Repos with rows on this tab come first; the rest sit under a quiet heading with no count, still pickable so the
@@ -833,8 +751,8 @@ function renderRepoList() {
   if (!panel?.matches(":popover-open")) return;
   const noun = { prs: "open PRs", worktrees: "worktrees", commits: "commits", cleanup: "cleanup candidates" }[ui.tab];
   const stats = repoStats();
-  ui.repoActive = Math.max(0, Math.min(stats.length - 1, ui.repoActive || 0));
-  const row = (entry: typeof stats[number], index: number) => `<li data-repo-row="${escapeHtml(entry.name)}" class="${entry.count ? "" : "is-empty"}" aria-selected="${index === ui.repoActive}">
+  repoPicker.active = Math.max(0, Math.min(stats.length - 1, repoPicker.active || 0));
+  const row = (entry: typeof stats[number], index: number) => `<li data-repo-row="${escapeHtml(entry.name)}" class="${entry.count ? "" : "is-empty"}" aria-selected="${index === repoPicker.active}">
       <input type="checkbox" tabindex="-1" ${ui.repos.has(entry.name) ? "checked" : ""} aria-label="Show ${escapeHtml(entry.name)}">
       <span class="code-repo-name">${repoBadge(entry.repo)}<b>${escapeHtml(entry.name)}</b></span>
       <span class="code-count"${entry.count ? ` data-tip="${entry.count} ${noun}"` : ""}>${entry.count || ""}</span>
@@ -845,21 +763,11 @@ function renderRepoList() {
   panel.querySelector('li[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
 }
 
-function repoKeys(event: KeyboardEvent) {
-  if (!host) return;
-  const rows = [...host.querySelectorAll<HTMLElement>("#code-repos [data-repo-row]")];
-  const step = { ArrowDown: 1, ArrowUp: -1, j: 1, k: -1 }[event.key];
-  if (step) { ui.repoActive += step; renderRepoList(); event.preventDefault(); return; }
-  const active = rows[ui.repoActive]?.dataset.repoRow;
-  if ((event.key === "Enter" || event.key === " ") && active) { event.preventDefault(); toggleRepo(active, event.shiftKey); if (event.shiftKey) host.querySelector<HTMLElement>("#code-repos")?.hidePopover(); }
-}
-
 // ---------- authors ----------
 // The author filter spans both tabs. Its key is a GitHub login, or the git name of a commit whose login is unknown.
 type AuthorItem = { author: string; sha?: string; login?: string; time?: number; updatedAt?: string };
 const authorOf = (item: AuthorItem) => item.sha ? item.login || item.author : item.author;
 const authorName = (key: string) => key === myLogin() ? "you" : key.replace(/^app\//, "");
-const authorFilter = (item: PullRequest | Commit, authors = ui.authors) => !authors.size || authors.has(authorOf(item));
 
 // A row's avatar (and name, when `labelled`) filters to that author on click.
 function authorButton(key: string, login: string, tip: string, labelled = false) {
@@ -904,31 +812,23 @@ const mineOnly = () => ui.authors.size === 1 && ui.authors.has(myLogin() ?? "");
 function toggleMine() {
   const login = myLogin();
   if (!login) return;
-  ui.authors = mineOnly() ? new Set() : new Set([login]);
-  syncUrl();
-  render({ animate: true });
-  renderAuthorList();
-}
-
-function toggleAuthor(key: string, only = false) {
-  if (only) ui.authors = new Set([key]);
-  else ui.authors.has(key) ? ui.authors.delete(key) : ui.authors.add(key);
-  syncUrl();
-  render({ animate: true });
-  renderAuthorList();
+  const clear = mineOnly();
+  ui.authors.clear();
+  if (!clear) ui.authors.add(login);
+  updatePicker(authorPicker);
 }
 
 // Like the branch picker: redrawn on its own so typing never replaces the search box.
 function renderAuthorList() {
   const panel = host?.querySelector<HTMLElement>("#code-authors");
   if (!panel?.matches(":popover-open")) return;
-  const words = ui.authorQuery.toLowerCase().split(/\s+/).filter(Boolean);
-  const rows = authorStats().filter((entry) => words.every((word) => `${entry.key} ${[...entry.names].join(" ")} ${authorName(entry.key)}`.toLowerCase().includes(word)));
-  ui.authorActive = Math.max(0, Math.min(rows.length - 1, ui.authorActive));
+  const { matches } = textFilter(authorPicker.query);
+  const rows = authorStats().filter((entry) => matches(`${entry.key} ${[...entry.names].join(" ")} ${authorName(entry.key)}`));
+  authorPicker.active = Math.max(0, Math.min(rows.length - 1, authorPicker.active));
   const noun = ui.tab === "prs" ? "open PRs" : "commits";
   part(panel, "[data-author-list]").innerHTML = rows.length ? rows.map((entry, index) => {
     const aka = [...entry.names].filter((name) => name.toLowerCase() !== entry.key.toLowerCase()).slice(0, 2).join(", ");
-    return `<li data-author-row="${escapeHtml(entry.key)}" aria-selected="${index === ui.authorActive}">
+    return `<li data-author-row="${escapeHtml(entry.key)}" aria-selected="${index === authorPicker.active}">
       <input type="checkbox" tabindex="-1" ${ui.authors.has(entry.key) ? "checked" : ""} aria-label="Show ${escapeHtml(entry.key)}">
       <span class="code-author-name">${avatar(entry.login, entry.key)}<b>${escapeHtml(authorName(entry.key))}</b>${entry.key === myLogin() ? `<span class="code-muted">${escapeHtml(entry.key)}</span>` : ""}${aka ? `<span class="code-muted">${escapeHtml(aka)}</span>` : ""}</span>
       <span class="code-count" data-tip="${entry.count} ${noun}">${entry.count}</span>${entry.latest ? `<span class="code-heat-${heat(entry.latest)}">${when(entry.latest)}</span>` : "<span></span>"}
@@ -936,15 +836,6 @@ function renderAuthorList() {
   }).join("") : `<li class="code-muted">No author matches.</li>`;
   part(panel, "[data-author-actions]").innerHTML = ui.authors.size ? `<button type="button" class="code-more" data-code-author-clear>Clear ${ui.authors.size} picked</button>` : "";
   panel.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
-}
-
-function authorKeys(event: KeyboardEvent) {
-  if (!host) return;
-  const rows = [...host.querySelectorAll<HTMLElement>("#code-authors [data-author-row]")];
-  const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
-  if (step) { ui.authorActive += step; renderAuthorList(); event.preventDefault(); return; }
-  const active = rows[ui.authorActive]?.dataset.authorRow;
-  if (event.key === "Enter" && active) { event.preventDefault(); toggleAuthor(active, event.shiftKey); if (event.shiftKey) host.querySelector<HTMLElement>("#code-authors")?.hidePopover(); }
 }
 
 function commitRow(commit: Commit, repeat = false, max = 0) {
@@ -993,13 +884,6 @@ function branchStats() {
   return [...stats.values()];
 }
 
-function toggleBranch(branch: string, only = false) {
-  if (only) { ui.branches = new Set([branch]); ui.prefixes.clear(); }
-  else ui.branches.has(branch) ? ui.branches.delete(branch) : ui.branches.add(branch);
-  render({ animate: true });
-  renderBranchList();
-}
-
 function commitControls() {
   const list = commitsInScope() || [];
   const prefixes = new Map<string, number>();
@@ -1019,9 +903,9 @@ function commitControls() {
 function renderBranchList() {
   const panel = host?.querySelector<HTMLElement>("#code-branches");
   if (!panel?.matches(":popover-open")) return;
-  const words = ui.branchQuery.toLowerCase().split(/\s+/).filter(Boolean);
-  const rows = branchStats().filter((entry) => words.every((word) => entry.branch.toLowerCase().includes(word)));
-  ui.branchActive = Math.max(0, Math.min(rows.length - 1, ui.branchActive));
+  const { matches, words } = textFilter(branchPicker.query);
+  const rows = branchStats().filter((entry) => matches(entry.branch));
+  branchPicker.active = Math.max(0, Math.min(rows.length - 1, branchPicker.active));
   const mark = (name: string) => {
     const word = words.find((candidate) => name.toLowerCase().includes(candidate));
     if (!word) return escapeHtml(name);
@@ -1031,7 +915,7 @@ function renderBranchList() {
   part(panel, "[data-branch-list]").innerHTML = rows.length ? rows.map((entry, index) => {
     const tree = entry.worktree ? dashboard().worktrees.find((candidate) => candidate.path === entry.worktree) : undefined;
     const pr = prFor(entry);
-    return `<li data-branch-row="${escapeHtml(entry.branch)}" aria-selected="${index === ui.branchActive}">
+    return `<li data-branch-row="${escapeHtml(entry.branch)}" aria-selected="${index === branchPicker.active}">
       <input type="checkbox" tabindex="-1" ${ui.branches.has(entry.branch) ? "checked" : ""} aria-label="Show ${escapeHtml(entry.branch)}">
       <span class="code-branch-name">${branchGlyph(entry.branch)}${mark(entry.branch)}</span>
       <span class="code-branch-meta">${tree?.dirty ? `<span class="code-tag code-tag-dirty">${tree.dirty} changed</span>` : ""}${pr ? `<span class="code-tag">#${pr.number}</span>` : ""}${tree ? `<span class="code-flag code-flag-local" data-tip="Local worktree">${icon("local")}</span>` : ""}</span>
@@ -1044,22 +928,13 @@ function renderBranchList() {
   panel.querySelector('[aria-selected="true"]')?.scrollIntoView({ block: "nearest" });
 }
 
-function branchKeys(event: KeyboardEvent) {
-  if (!host) return;
-  const rows = [...host.querySelectorAll<HTMLElement>("#code-branches [data-branch-row]")];
-  const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
-  if (step) { ui.branchActive += step; renderBranchList(); event.preventDefault(); return; }
-  const active = rows[ui.branchActive]?.dataset.branchRow;
-  if (event.key === "Enter" && active) { event.preventDefault(); toggleBranch(active, event.shiftKey); if (event.shiftKey) host.querySelector<HTMLElement>("#code-branches")?.hidePopover(); }
-}
-
 // The branch's open PR (or, from PR history, its last closed or merged one) so it is one click away.
 function commitPrSection(commit: Commit) {
   const pr = prFor(commit);
   if (pr) {
     return `<section><h4>Pull request</h4><div class="code-commit-pr"><a class="code-pr-link" href="${escapeHtml(pr.url)}" target="_blank" rel="noreferrer">${ciBadge(pr)}#${pr.number}</a><span class="code-commit-pr-title">${escapeHtml(pr.title)}</span></div>
       <div class="code-detail-meta">${reviewTag(pr)}${pr.draft ? '<span class="code-tag code-tag-draft">draft</span>' : ""}${pr.mergeable === "CONFLICTING" ? '<span class="code-tag code-tag-dirty">conflicts</span>' : ""}<span class="code-muted">updated ${ago(pr.updatedAt)} ago</span><span class="code-spacer"></span>
-      <button type="button" class="code-bar-button" data-code-goto-pr="${escapeHtml(`pr:${pr.slug}#${pr.number}`)}">Inspect PR</button>${previewButton(pr)}${copyButton(pr.url, "Copy PR link")}<a class="code-icon-button" href="${escapeHtml(pr.url)}" target="_blank" rel="noreferrer" aria-label="Open PR on GitHub">${brandMark("github", "code-icon")}</a></div></section>`;
+      <button type="button" class="code-bar-button" data-code-goto-pr="${escapeHtml(`pr:${pr.slug}#${pr.number}`)}">Inspect PR</button>${previewButton(meta(), pr)}${copyButton(pr.url, "Copy PR link")}<a class="code-icon-button" href="${escapeHtml(pr.url)}" target="_blank" rel="noreferrer" aria-label="Open PR on GitHub">${brandMark("github", "code-icon")}</a></div></section>`;
   }
   const tree = dashboard().worktrees.find((candidate) => candidate.repo === commit.repo && candidate.branch === commit.branch);
   const slug = dashboard().slugs?.[commit.repo];
@@ -1081,47 +956,6 @@ function commitDetailPane(commit: Commit) {
 }
 
 // ---------- diff overlay ----------
-
-// Splits `git diff` / `git show -p` output into files of numbered lines.
-type PatchLine = {
-  kind: "hunk" | "ctx" | "del" | "add";
-  text: string;
-  old?: number;
-  new?: number;
-  html?: string;
-  marks?: WordLine["marks"];
-};
-export type PatchFile = {
-  path: string; old: string; status: string; binary: boolean; symlink?: boolean;
-  additions: number; deletions: number; lines: PatchLine[];
-  sig?: string; marked?: boolean; highlighted?: boolean;
-  anchors?: Map<string, ReturnType<typeof anchorNote>>;
-};
-export function parsePatch(patch: string) {
-  const files: PatchFile[] = [];
-  let file: PatchFile | null = null;
-  let oldLine = 0;
-  let newLine = 0;
-  for (const line of patch.split("\n")) {
-    const start = line.match(/^diff --git a\/(.*) b\/(.*)$/);
-    if (start) { file = { path: start[2], old: start[1], status: "M", binary: false, additions: 0, deletions: 0, lines: [] }; files.push(file); continue; }
-    if (!file) continue;
-    const hunk = line.match(/^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/);
-    if (hunk) { oldLine = Number(hunk[1]); newLine = Number(hunk[2]); file.lines.push({ kind: "hunk", text: line }); continue; }
-    if (!file.lines.length) {
-      if (/ 120000$/.test(line)) file.symlink = true; // git's mode for a symbolic link, on the mode or index line
-      if (line.startsWith("new file")) file.status = "A";
-      else if (line.startsWith("deleted file")) file.status = "D";
-      else if (line.startsWith("rename from ")) { file.status = "R"; file.old = line.slice(12); }
-      else if (line.startsWith("Binary files")) file.binary = true;
-      continue;
-    }
-    if (line.startsWith("+")) { file.additions++; file.lines.push({ kind: "add", text: line.slice(1), new: newLine++ }); }
-    else if (line.startsWith("-")) { file.deletions++; file.lines.push({ kind: "del", text: line.slice(1), old: oldLine++ }); }
-    else if (line.startsWith(" ")) file.lines.push({ kind: "ctx", text: line.slice(1), old: oldLine++, new: newLine++ });
-  }
-  return files;
-}
 
 const isMarkdown = (path: string) => /\.(md|markdown|mdx)$/i.test(path);
 let diffLayout = storage.get("code-diff-layout", "split");
@@ -1154,7 +988,7 @@ const diff = {
   files: null as PatchFile[] | null, error: "", index: 0, mode: "diff", texts: new Map<string, FileText>(),
   pr: null as { slug: string; number: number; key: string } | null,
   wt: null as { path: string; key: string } | null,
-  local: null as { path: string; text: FileText } | null, dirs: new Map<string, LocalDir | "loading" | { error: string }>(), scope: "all", filter: "",
+  local: null as { path: string; text: FileText } | null, dirs: new Map<string, LocalDir | { loading: true } | { error: string }>(), scope: "all", filter: "",
   collapsed: new Map<string, boolean>(), viewed: null as { key: string; map: ViewedFiles } | null, refreshing: false,
   notes: null as NoteList | null, stackNotes: null as (NoteList & { slug: string; numbers: number[] }) | null,
   zoom: "", move: null as number | null,
@@ -1166,17 +1000,9 @@ let jumpedAt = 0;
 const ROW_PX = 18; // one unwrapped diff row, for placeholder heights before a section renders
 const BIG_FILE = 1500;
 
-const meta = (): Partial<Pick<CodeData, "runs" | "skills" | "previews" | "runnable">> => ui.data || prIndexData || {};
+const meta = (): CodeActions => ui.data || prIndexData || {};
 const prKey = (slug: string, number: number) => `${slug}#${number}`;
 
-// GitHub-style "Viewed" for the PR overview, per PR in localStorage. Each mark stores a hash of the file's diff and when
-// it was checked, so a file that changes after it was viewed comes back unviewed and marked as changed since.
-function hashText(text: string) {
-  let hash = 5381;
-  for (let index = 0; index < text.length; index++) hash = (hash * 33 + text.charCodeAt(index)) | 0;
-  return (hash >>> 0).toString(36);
-}
-const fileSig = (file: PatchFile) => (file.sig ||= hashText(file.lines.map((line) => line.kind[0] + line.text).join("\n")));
 // The overview's subject: a PR ({ slug, number, key }) or a worktree browsed like one ({ path, key: "wt:<path>" }).
 const subject = () => diff.pr || diff.wt;
 function viewedMap() {
@@ -1191,8 +1017,13 @@ function viewedMap() {
 }
 const viewedMark = (file: PatchFile): ViewedMark | null => { const mark = viewedMap()?.[file.path]; return typeof mark === "string" ? { sig: mark } : mark || null; };
 const isViewed = (file: PatchFile) => viewedMark(file)?.sig === fileSig(file);
-const changedSinceViewed = (file: PatchFile) => Boolean(viewedMark(file)) && !isViewed(file);
-const viewedTip = (file: PatchFile) => { const mark = viewedMark(file); return !mark ? "" : `${isViewed(file) ? "Viewed" : "Changed since you viewed it"}${mark.at ? ` ${ago(mark.at)} ago` : ""}`; };
+function viewedState(file: PatchFile) {
+  const mark = viewedMark(file);
+  if (!mark) return { seen: false, changed: false, tip: "" };
+  const seen = mark.sig === fileSig(file);
+  const tip = `${seen ? "Viewed" : "Changed since you viewed it"}${mark.at ? ` ${ago(mark.at)} ago` : ""}`;
+  return { seen, changed: !seen, tip };
+}
 function toggleViewed(file: PatchFile) {
   const current = subject();
   const map = viewedMap();
@@ -1202,9 +1033,6 @@ function toggleViewed(file: PatchFile) {
   storage.set(`code-pr-viewed:${current.key}`, JSON.stringify(map));
   return isViewed(file);
 }
-// Lockfiles, snapshots, minified and vendored output start collapsed in "All files".
-const GENERATED = /(^|\/)(package-lock\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?|uv\.lock|poetry\.lock|Cargo\.lock|go\.sum)$|\.min\.(js|css)$|\.snap$|(^|\/)(vendor|__snapshots__)\//;
-const isGenerated = (file: PatchFile) => GENERATED.test(file.path);
 const isCollapsed = (file: PatchFile) => diff.collapsed.get(file.path) ?? (isViewed(file) || isGenerated(file));
 
 // Required elements of our own templates. Optional controls use querySelector directly.
@@ -1529,31 +1357,41 @@ function markViewedAndAdvance() {
   const { files, index } = diff;
   if (!files?.[index]) return;
   const viewed = toggleViewed(files[index]);
-  const unviewed = viewed ? visibleFileIndexes().filter((index) => !isViewed(files[index])) : [];
+  const unviewed = viewed ? visibleFiles().indexes.filter((index) => !isViewed(files[index])) : [];
   const next = unviewed.find((candidate) => candidate > index) ?? unviewed[0];
   if (next !== undefined) focusFile(next); else renderDiff();
 }
 
-async function loadPatch() {
-  const params = diff.params;
-  const key = JSON.stringify(params);
-  diff.error = "";
+function focusPath(path: string) {
+  const index = diff.files?.findIndex((file) => file.path === path) ?? -1;
+  focusFile(Math.max(0, index));
+}
+
+// The initial file belongs to this request too. A second open at another file
+// can have the same worktree or PR key but always has its own params object.
+async function loadPatch(file = "") {
+  const { params } = diff;
   if (!params) return;
+  diff.error = "";
+  const key = JSON.stringify(params);
   const cached = patches.get(key);
-  if (cached) { diff.files = cached; return renderDiff(); }
-  diff.files = null;
-  renderDiff();
-  try {
-    const response = await fetch(`/api/code/diff?${new URLSearchParams(params)}`);
-    const body = await response.json();
-    if (!response.ok) throw new Error(body.error || "Could not load the diff.");
-    const files = treeWalk(parsePatch(body.patch)).flatMap((row) => row.dir ? [] : [row.file]); // tree order, so J/K follows the list
-    if (params.source !== "worktree") patches.set(key, files);
-    if (diff.params === params) diff.files = files;
-  } catch (error) {
-    if (diff.params === params) { diff.files = []; diff.error = error.message.split("\n")[0]; }
+  if (cached) diff.files = cached;
+  else {
+    diff.files = null;
+    renderDiff();
+    try {
+      const body = await readCode<Awaited<ReturnType<Dashboard["diff"]>>>(`/api/code/diff?${new URLSearchParams(params)}`, "Could not load the diff.");
+      if (diff.params !== params || !diffDialog?.open) return;
+      diff.files = treeWalk(parsePatch(body.patch)).flatMap((row) => row.dir ? [] : [row.file]); // J/K follows tree order
+      if (params.source !== "worktree") patches.set(key, diff.files);
+    } catch (error) {
+      if (diff.params !== params || !diffDialog?.open) return;
+      diff.files = [];
+      diff.error = error.message.split("\n")[0];
+    }
   }
-  if (diff.params === params) renderDiff();
+  if (file) focusPath(file);
+  else renderDiff();
 }
 
 async function openDiff(file = "", target = diffTarget()) {
@@ -1566,8 +1404,8 @@ async function openDiff(file = "", target = diffTarget()) {
   if (!same) resetDiffView();
   Object.assign(diff, target, { pr: null, wt: null, scope: "all", mode: "diff" }, same ? {} : { files: null, index: 0, texts: new Map() });
   showDiffDialog();
-  if (!diff.files) await loadPatch();
-  if (file && diff.files) focusFile(Math.max(0, diff.files.findIndex((candidate) => candidate.path === file)));
+  if (!diff.files) return loadPatch(file);
+  if (file) focusPath(file);
 }
 
 // ---------- PR overlay ----------
@@ -1623,8 +1461,7 @@ export async function openPrOverlay(slug: string, number: number, file = "", sco
   showDiffDialog();
   loadDetail(`pr:${key}`);
   loadNotes();
-  await loadPatch();
-  if (file && diff.files && diff.pr?.key === key) focusFile(Math.max(0, diff.files.findIndex((candidate) => candidate.path === file)));
+  return loadPatch(file);
 }
 
 function scopes() {
@@ -1678,191 +1515,6 @@ const CI_LABELS: Record<string, string[]> = { SUCCESS: ["pass", "Checks passing"
 const sideViews = (buttons: string) => `<nav class="code-diff-scopes code-side-views">${buttons}</nav>`;
 
 // ---------- linked planning documents ----------
-// Planning documents that mention a PR or issue, one row per task (its documents ride in its hover card instead of
-// rows of their own) and one per other document. The canonical tasks come first: one whose title names the PR or
-// key, then one whose own task file links it; everything else follows by its latest edit. The first LINKED_SHOWN rows
-// show; "Show N more" reveals the rest and stays open for that PR or issue.
-const LINKED_SHOWN = 8;
-const linkedOpen = new Set<string>();
-const mentionGroups = new Map<string, { entry: LinkedEntry; find: RegExp | null; mark: RegExp | null }>(); // row key → what its hover card lists
-let mentionSeq = 0;
-
-// `find` matches a mention in raw Markdown, `mark` the same mention in the plain text a snippet shows.
-export function mentionPatterns({ slug = "", number = 0, keys = [] }: { slug?: string; number?: number; keys?: string[] }) {
-  const keyPart = keys.map(escapeRegExp).join("|");
-  const repo = slug.split("/")[1] || "";
-  const find = [slug && `github\\.com/${escapeRegExp(slug)}/pull/${number}(?!\\d)`, repo && `\\b${escapeRegExp(repo)}#${number}(?!\\d)`, number && `(?<![\\w/#])#${number}(?!\\d)`, keyPart && `(?<![A-Za-z0-9])(?:${keyPart})(?!\\d)`].filter(Boolean).join("|");
-  const mark = [number && `(?:\\b${escapeRegExp(repo)})?#${number}(?!\\d)`, keyPart && `(?<![A-Za-z0-9])(?:${keyPart})(?!\\d)`].filter(Boolean).join("|");
-  return { find: find ? new RegExp(find, "i") : null, mark: mark ? new RegExp(mark, "gi") : null };
-}
-
-type LinkedEntry = { task?: string; file?: DocumentSummary; docs: DocumentSummary[]; head: DocumentSummary; tier: number; modified: number };
-type LinkedOptions = { id?: string; find?: RegExp | null; mark?: RegExp | null; canonical?: (file: DocumentSummary) => number };
-export function planningSection(title: string, docs: DocumentSummary[], { id = title, find = null, mark = null, canonical = () => 0 }: LinkedOptions = {}) {
-  if (!docs.length) return "";
-  if (mentionGroups.size > 400) mentionGroups.clear();
-  const all = planning.documents();
-  const tasks = new Map<string, DocumentSummary[]>();
-  const entries: LinkedEntry[] = [];
-  for (const doc of docs) {
-    const task = doc.task?.id || taskOfPath(doc.path);
-    if (task) {
-      const linked = tasks.get(task);
-      if (linked) linked.push(doc); else tasks.set(task, [doc]);
-    }
-    else entries.push({ docs: [doc], head: doc, tier: 2, modified: doc.modified || 0 });
-  }
-  for (const [task, linked] of tasks) {
-    const file = linked.find((doc) => doc.task) || all.find((doc) => doc.path === taskFile(task) && doc.task);
-    const rank = file ? canonical(file) : 0;
-    entries.push({ task, file, docs: linked, head: file || linked[0], tier: rank === 2 ? 0 : rank === 1 || linked.some((doc) => doc.task) ? 1 : 2, modified: Math.max(...linked.map((doc) => doc.modified || 0)) });
-  }
-  entries.sort((a, b) => a.tier - b.tier || b.modified - a.modified);
-  const open = linkedOpen.has(id);
-  const rows = entries.map((entry, index) => {
-    const key = `m${++mentionSeq}`;
-    mentionGroups.set(key, { entry, find, mark });
-    const { head, task, file } = entry;
-    const label = task ? `<code>${escapeHtml(task)}</code> ${escapeHtml(file?.task?.title || head.title)}` : escapeHtml(head.title);
-    const glyph = task ? SERVICE_ICONS.task : icon(dateOfPath(head.path) ? "calendar" : "doc");
-    const others = task ? entry.docs.filter((doc) => doc !== file).length : 0;
-    const meta = [others && `${others} ${others === 1 ? "document" : "documents"}`, entry.modified && `edited ${ago(entry.modified)} ago`].filter(Boolean).join(" · ");
-    return `<li${index >= LINKED_SHOWN && !open ? " hidden" : ""}><a class="planning-link" href="${escapeHtml(documentHref(head.path, ""))}" data-planning-path="${escapeHtml(head.path)}" data-mentions="${key}">${glyph}<span class="planning-link-title"><span>${label}</span>${meta ? `<small>${meta}</small>` : ""}</span>${file?.task?.status ? `<span class="planning-link-side">${escapeHtml(file.task.status)}</span>` : ""}</a></li>`;
-  });
-  const more = entries.length > LINKED_SHOWN && !open ? `<li><button type="button" class="planning-more" data-linked-more="${escapeHtml(id)}">Show ${entries.length - LINKED_SHOWN} more</button></li>` : "";
-  const hint = entries.length !== docs.length ? ` · ${docs.length} documents` : "";
-  return `<section>${sideHead(title, `${entries.length}${hint}`)}<ul class="planning-links">${rows.join("")}${more}</ul></section>`;
-}
-
-// Planning documents that link this PR or name a tracker key from its title or branch (MOD-123, `alex/mod-123-fix`).
-function prPlanning(slug: string, number: number, pr: Partial<PullRequest>) {
-  const ref = `${slug.toLowerCase()}#${number}`;
-  const keys = [...new Set((`${pr.title || ""} ${pr.branch || ""}`.toUpperCase().match(/(?<![A-Z0-9])[A-Z][A-Z0-9]*-\d+(?!\d)/g) || []))];
-  const patterns = mentionPatterns({ slug, number, keys });
-  // Canonical: the task's title names the PR or its key (2), or its own task file links the PR (1).
-  const canonical = (file: DocumentSummary) => (new RegExp(`#${number}(?!\\d)`).test(file.task?.title || "") || keys.some((key) => (file.task?.title || "").toUpperCase().includes(key)) ? 2 : file.pullRequests?.includes(ref) ? 1 : 0);
-  return planningSection("Linked", planning.documents().filter((doc) => doc.pullRequests?.includes(ref) || doc.issueKeys?.some((key) => keys.includes(key))), { id: ref, ...patterns, canonical });
-}
-
-// ---------- mention hover card ----------
-// Hovering a Linked row shows where each of its documents mentions the PR or issue: section by section, with the
-// line that mentions it. A section opens the document right there (closing the overlay); the row itself still peeks.
-const documentCache = new Map<string, Promise<MentionDocument | null>>(); // `${path}@${modified}` → the /api/document promise
-const loadDocument = (doc: DocumentSummary) => {
-  const key = `${doc.path}@${doc.modified || 0}`;
-  const known = documentCache.get(key);
-  if (known) return known;
-  const loading = fetch(`/api/document?path=${encodeURIComponent(doc.path)}`).then((response) => response.ok ? response.json() : null).catch(() => null);
-  documentCache.set(key, loading);
-  return loading;
-};
-const plainLine = (line: string) => plainInline(line.replace(/!\[[^\]]*\]\([^)]*\)/g, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/\s*\(https?:\/\/[^)\s]+\)/g, "").replace(/<[^>]+>/g, "").replace(/^\s*(?:[-*+]|\d+\.)\s+(?:\[[ xX]\]\s+)?/, "").replace(/^#{1,6}\s+/, "").replace(/\s*\|\s*/g, " · ").replace(/^ · | · $/g, "")).trim();
-// One snippet: the plain line around its first mention, at most ~170 characters, the mention marked.
-export function mentionSnippet(line: string, mark: RegExp | null) {
-  let text = plainLine(line);
-  const at = mark ? text.search(new RegExp(mark.source, "i")) : -1;
-  if (text.length > 170) {
-    const from = Math.max(0, Math.min(text.length - 170, (at < 0 ? 0 : at) - 60));
-    text = `${from ? "…" : ""}${text.slice(from, from + 170).trim()}${from + 170 < text.length ? "…" : ""}`;
-  }
-  return mark ? escapeHtml(text).replace(new RegExp(mark.source, "gi"), (match) => `<mark>${match}</mark>`) : escapeHtml(text);
-}
-// Sections of a loaded document that mention it, each with its first mentioning line.
-type MentionDocument = { chunks: { anchor: string; title: string; kind?: string; markdown: string }[] };
-export function mentionSections(body: MentionDocument | null, find: RegExp | null) {
-  if (!body?.chunks || !find) return [];
-  return body.chunks.flatMap((chunk) => {
-    const lines = chunk.markdown.split("\n").filter((line) => find.test(line));
-    return lines.length ? [{ anchor: chunk.anchor, title: chunk.kind === "overview" ? "" : chunk.title, line: lines[0], count: lines.length }] : [];
-  });
-}
-
-let mentionCard: HTMLDivElement | null = null;
-let mentionFor: HTMLElement | null = null;
-let mentionTimer = 0;
-function mentionBox() {
-  if (mentionCard) return mentionCard;
-  mentionCard = Object.assign(document.body.appendChild(document.createElement("div")), { className: "hover-card mention-card", popover: "manual" });
-  mentionCard.addEventListener("pointerenter", () => window.clearTimeout(mentionTimer));
-  mentionCard.addEventListener("pointerleave", () => hideMentionsSoon());
-  mentionCard.addEventListener("click", (event) => {
-    if (!(event.target instanceof Element)) return;
-    const go = event.target.closest<HTMLElement>("[data-mention-go]");
-    if (!go?.dataset.mentionGo) return;
-    event.preventDefault();
-    hideMentions();
-    planning.open(go.dataset.mentionGo, go.dataset.anchor || "");
-  });
-  return mentionCard;
-}
-function hideMentions() { window.clearTimeout(mentionTimer); mentionFor = null; if (mentionCard?.matches(":popover-open")) mentionCard.hidePopover(); }
-function hideMentionsSoon() { window.clearTimeout(mentionTimer); mentionTimer = window.setTimeout(hideMentions, 150); }
-// Beside the row (the Linked list sits in a left column), or below it when there's no room to the right.
-function placeMentions(row: HTMLElement) {
-  const box = mentionBox();
-  const anchor = row.getBoundingClientRect();
-  const size = box.getBoundingClientRect();
-  const right = anchor.right + 8 + size.width <= innerWidth - 12;
-  box.style.left = `${right ? anchor.right + 8 : Math.max(12, Math.min(innerWidth - size.width - 12, anchor.left))}px`;
-  const top = right ? anchor.top - 8 : anchor.bottom + 6;
-  box.style.top = `${Math.max(12, Math.min(innerHeight - size.height - 12, top))}px`;
-}
-async function showMentions(row: HTMLElement) {
-  if (!row.dataset.mentions) return;
-  const group = mentionGroups.get(row.dataset.mentions);
-  if (!group) return;
-  mentionFor = row;
-  const box = mentionBox();
-  // A modal dialog makes everything outside it inert, so the card lives in the row's dialog when it has one.
-  const home = row.closest("dialog[open]") || document.body;
-  if (box.parentElement !== home) { if (box.matches(":popover-open")) box.hidePopover(); home.appendChild(box); }
-  const { entry, find, mark } = group;
-  const docs = [...entry.docs].sort((a, b) => Number(!!b.task) - Number(!!a.task) || (b.modified || 0) - (a.modified || 0));
-  const head = entry.task ? `<header><code>${escapeHtml(entry.task)}</code> ${escapeHtml(entry.file?.task?.title || "")}</header>` : "";
-  const paint = (bodies: (MentionDocument | null)[] | null) => {
-    const blocks = docs.map((doc, index) => {
-      const sections = bodies ? mentionSections(bodies[index], find) : null;
-      const hits = !sections ? `<p class="code-muted">Loading…</p>` : !sections.length ? `<p class="code-muted">Linked from its front matter or a link title, not the text.</p>`
-        : sections.slice(0, 4).map((section) => `<button type="button" class="mention-hit" data-mention-go="${escapeHtml(doc.path)}" data-anchor="${escapeHtml(section.anchor)}"><b>${section.title ? `§ ${escapeHtml(section.title)}` : "Top of document"}${section.count > 1 ? ` <span>${section.count} mentions</span>` : ""}</b><span>${mentionSnippet(section.line, mark)}</span></button>`).join("")
-          + (sections.length > 4 ? `<p class="code-muted">${sections.length - 4} more ${sections.length - 4 === 1 ? "section" : "sections"}</p>` : "");
-      return `<section><button type="button" class="mention-doc" data-mention-go="${escapeHtml(doc.path)}">${doc.task ? "Task file" : escapeHtml(doc.title)}<span>${doc.modified ? `edited ${ago(doc.modified)} ago` : ""}</span></button>${hits}</section>`;
-    }).join("");
-    box.innerHTML = `${head}<div class="mention-card-body">${blocks}</div><footer>Click a section to open it there · click the row to peek</footer>`;
-    if (!box.matches(":popover-open")) box.showPopover();
-    placeMentions(row);
-  };
-  paint(null);
-  const bodies = await Promise.all(docs.map(loadDocument));
-  if (mentionFor === row) paint(bodies);
-}
-
-function installMentionCards() {
-  document.addEventListener("pointerover", (event) => {
-    const row = event.target instanceof Element && event.target.closest<HTMLElement>("[data-mentions]");
-    if (!row) return;
-    window.clearTimeout(mentionTimer);
-    if (mentionFor === row) return;
-    mentionTimer = window.setTimeout(() => showMentions(row), 450);
-  });
-  document.addEventListener("pointerout", (event) => {
-    const row = event.target instanceof Element && event.target.closest<HTMLElement>("[data-mentions]");
-    if (row && !(event.relatedTarget instanceof Node && row.contains(event.relatedTarget))) { if (mentionFor === row) hideMentionsSoon(); else window.clearTimeout(mentionTimer); }
-  });
-  document.addEventListener("focusin", (event) => { const row = event.target instanceof Element && event.target.closest<HTMLElement>("[data-mentions]"); if (row && row.matches(":focus-visible")) showMentions(row); });
-  document.addEventListener("focusout", (event) => { if (event.target instanceof Element && event.target.closest<HTMLElement>("[data-mentions]") && !(event.relatedTarget instanceof Node && mentionCard?.contains(event.relatedTarget))) hideMentionsSoon(); });
-  document.addEventListener("click", (event) => {
-    if (!(event.target instanceof Element)) return;
-    if (event.target.closest<HTMLElement>("[data-mentions]")) hideMentions();
-    const more = event.target.closest<HTMLElement>("[data-linked-more]");
-    if (!more?.dataset.linkedMore) return;
-    linkedOpen.add(more.dataset.linkedMore);
-    for (const row of more.closest("ul")?.querySelectorAll<HTMLElement>("li[hidden]") ?? []) row.hidden = false;
-    more.closest("li")?.remove();
-  });
-  document.addEventListener("keydown", (event) => { if (event.key === "Escape" && mentionCard?.matches(":popover-open")) { event.stopPropagation(); event.preventDefault(); hideMentions(); } }, true);
-  // The page scrolling away from the row closes the card; scrolling the card's own list doesn't.
-  addEventListener("scroll", (event) => { if (mentionFor && !(event.target instanceof Node && mentionCard?.contains(event.target))) hideMentions(); }, true);
-}
 // ---------- commit trails ----------
 // Every list of a branch's commits reads one way: the base branch at the top, commits oldest to newest down a line
 // through their authors' avatars, and the branch head at the bottom, so which end is newest never needs a guess.
@@ -1911,20 +1563,14 @@ function closedStatus(state?: string) {
 
 function prStatus(pr: Partial<PullRequest>) {
   const ci = CI_LABELS[pr.ci ?? ""];
-  const by = (state: string) => (pr.reviews || []).filter((review) => review.state === state).map((review) => review.login).join(", ");
-  const decisions: Record<string, [string, string, string, string?]> = {
-    APPROVED: ["pass", "approved", "Approved", by("APPROVED") && `Approved by ${by("APPROVED")}`],
-    CHANGES_REQUESTED: ["fail", "diff", "Changes requested", by("CHANGES_REQUESTED") && `Changes requested by ${by("CHANGES_REQUESTED")}`],
-    REVIEW_REQUIRED: ["quiet", "review", "Needs review"],
-    AGAIN: ["mine", "review", "Your review again", "You requested changes; the author has asked you to review again"],
-  };
-  const review = decisions[backToMe(pr) ? "AGAIN" : pr.reviewDecision || ""];
+  const review = reviewOf(pr);
+  const open = openPr(pr);
   return [
     closedStatus(pr.state),
     // Draft or ready leads, since a PR can pass checks and even be approved while still a draft.
-    !pr.state || pr.state === "OPEN" ? (pr.draft ? sideStatus("pending", "draft", "Draft", "Draft: not marked ready for review") : pr.draft === false ? sideStatus("quiet", "review", "Ready for review", "Marked ready for review") : "") : "",
+    open ? (pr.draft ? sideStatus("pending", "draft", "Draft", "Draft: not marked ready for review") : pr.draft === false ? sideStatus("quiet", "review", "Ready for review", "Marked ready for review") : "") : "",
     ci ? sideStatus(ci[0], ci[0], ci[1]) : "",
-    review && (!pr.state || pr.state === "OPEN") ? sideStatus(...review) : "",
+    review && open ? sideStatus(review.tone, review.icon, review.label, decisionTip(pr, review)) : "",
     { "": "", optional: sideStatus("quiet", "review", "You: optional", "Already approved; you are still requested, but your review isn't needed to merge"),
       needed: sideStatus("mine", "review", "You: approval needed", `${otherApprovers(pr).map(personName).join(", ")} approved; GitHub still needs another approval, and yours is requested`) }[myRequest(pr)] || "",
     pr.mergeable === "CONFLICTING" ? sideStatus("fail", "conflict", "Conflicts") : "",
@@ -1938,7 +1584,7 @@ function prReviewers(pr: Partial<PullRequest>) {
   const seen = new Set<string>();
   const people = [...(pr.reviews || []).map((review) => [review.login, review.state.toLowerCase().replace("_", " ")]), ...(pr.reviewers || []).map((login) => [login, "requested"])]
     .filter(([login]) => !seen.has(login) && seen.add(login));
-  return people.map(([login, state]) => /copilot|\[bot\]$/i.test(login)
+  return people.map(([login, state]) => isReviewBot(login)
     ? `<span class="code-reviewer is-bot" data-tip="${escapeHtml(`${login} ${state}`)}">${avatar(login)}</span>`
     : `<span class="code-reviewer code-reviewer-${state.replace(" ", "-")}" data-tip="${escapeHtml(`${login} ${state}`)}">${avatar(login)}${escapeHtml(login)}${REVIEW_MARK[state] ? icon(REVIEW_MARK[state]) : ""}</span>`).join("");
 }
@@ -1988,8 +1634,7 @@ export async function openWorktreeOverlay(path: string, file = "", scope = "") {
   showDiffDialog();
   ui.treeDetails.delete(`tree:${path}`); // local files change underfoot, so every open rescans them
   loadDetail(`tree:${path}`);
-  await loadPatch();
-  if (file && diff.files && diff.wt?.key === key) focusFile(Math.max(0, diff.files.findIndex((candidate) => candidate.path === file)));
+  return loadPatch(file);
 }
 
 // Commits not on main, oldest first, so N/P walks them in the order they were made.
@@ -2059,7 +1704,7 @@ function localFilesBody() {
     const open = diff.dirs.get(item.path);
     const head = `<tr><td>${fileType(item.path)}<button type="button" class="code-local-link code-local-dir" data-diff-local-dir="${escapeHtml(item.path)}" aria-expanded="${Boolean(open)}">${glyph("chevron-right", "inline-glyph")}${escapeHtml(item.path)}</button></td><td>${status(item.kind)}</td><td>${item.files.toLocaleString()}</td><td>${item.truncated ? "≥ " : ""}${bytes(item.bytes)}</td><td>${item.newest ? `${when(item.newest)} ago` : ""}</td></tr>`;
     if (!open) return head;
-    if (open === "loading" || "error" in open) return `${head}<tr class="is-nested"><td colspan="5" class="code-muted">${open === "loading" ? "Loading…" : escapeHtml(open.error)}</td></tr>`;
+    if ("loading" in open || "error" in open) return `${head}<tr class="is-nested"><td colspan="5" class="code-muted">${"loading" in open ? "Loading…" : escapeHtml(open.error)}</td></tr>`;
     const capped = open.total > open.files.length ? `<tr class="is-nested"><td colspan="5" class="code-muted">Newest ${open.files.length} of ${open.total.toLocaleString()} files.</td></tr>` : "";
     return head + open.files.map((file) => fileRow({ ...file, path: file.path }, item.kind, item.path)).join("") + capped;
   };
@@ -2070,20 +1715,27 @@ function localFilesBody() {
 
 // A folder row expands to its files, newest first, each of which opens like a top-level file.
 async function toggleLocalDir(dir: string) {
-  if (diff.dirs.has(dir)) { diff.dirs.delete(dir); return renderDiff(); }
-  if (!diff.wt) return;
-  const wtPath = diff.wt.path;
-  diff.dirs.set(dir, "loading");
+  const { wt, dirs } = diff;
+  if (dirs.delete(dir)) return renderDiff();
+  if (!wt) return;
+  const pending = { loading: true } as const;
+  dirs.set(dir, pending);
   renderDiff();
+  const params = new URLSearchParams({ path: wt.path, dir });
+  const result = await readCode<LocalDir>(`/api/code/local-dir?${params}`, "Could not list the folder.")
+    .catch((error) => ({ error: String(error.message) }));
+  if (diff.wt !== wt || dirs.get(dir) !== pending) return;
+  dirs.set(dir, result);
+  renderDiff();
+}
+
+async function fileText(params: URLSearchParams, fallback: string): Promise<FileText> {
   try {
-    const response = await fetch(`/api/code/local-dir?${new URLSearchParams({ path: wtPath, dir })}`);
-    const body = await response.json();
-    if (!response.ok) throw new Error(body.error || "Could not list the folder.");
-    if (diff.wt?.path === wtPath && diff.dirs.has(dir)) diff.dirs.set(dir, body);
+    const body = await readCode<Awaited<ReturnType<Dashboard["fileContent"]>>>(`/api/code/file?${params}`, fallback);
+    return body.text;
   } catch (error) {
-    if (diff.wt?.path === wtPath && diff.dirs.has(dir)) diff.dirs.set(dir, { error: error.message });
+    return { error: error.message };
   }
-  if (diff.wt?.path === wtPath) renderDiff();
 }
 
 // An untracked file opens in its diff; an ignored one opens read-only in place.
@@ -2091,21 +1743,18 @@ async function openLocalFile(path: string, kind: string) {
   if (!path) { diff.local = null; return renderDiff(); }
   if (kind === "untracked") {
     diff.scope = "all";
-    return focusFile(Math.max(0, diff.files?.findIndex((file) => file.path === path) ?? 0));
+    return focusPath(path);
   }
-  if (!diff.wt) return;
-  const wtPath = diff.wt.path;
-  diff.local = { path, text: null };
+  const wt = diff.wt;
+  if (!wt) return;
+  const local: NonNullable<typeof diff.local> = { path, text: null };
+  diff.local = local;
   renderDiff();
-  try {
-    const response = await fetch(`/api/code/file?${new URLSearchParams({ source: "worktree", path: wtPath, file: path })}`);
-    const body = await response.json();
-    if (!response.ok) throw new Error(body.error || "Could not read the file.");
-    if (diff.local?.path === path) diff.local.text = body.text;
-  } catch (error) {
-    if (diff.local?.path === path) diff.local.text = { error: error.message };
-  }
-  if (diff.wt?.path === wtPath) renderDiff();
+  const params = new URLSearchParams({ source: "worktree", path: wt.path, file: path });
+  const text = await fileText(params, "Could not read the file.");
+  if (diff.wt !== wt || diff.local !== local) return;
+  diff.local.text = text;
+  renderDiff();
 }
 
 // The open PR's stack, bottom (on main) first; [ and ] step down and up it.
@@ -2113,7 +1762,9 @@ function prStack() {
   const list = openPrList();
   const { pr } = diff;
   const current = pr && list.find((item) => item.slug === pr.slug && item.number === pr.number);
-  return { stack: current ? stackOf(current, list) : [], current };
+  if (!current) return { stack: [], current };
+  const stacks: ReturnType<typeof indexStacks<IndexedPr>> = ui.data?.stacks ?? indexStacks(list);
+  return { stack: stacks.stackOf(current), current };
 }
 
 // In a worktree, d cycles the views listed above the commits (Local files, All changes and Uncommitted); from a
@@ -2153,7 +1804,7 @@ function prAuthor(pr: Partial<PullRequest>) {
 }
 
 function prFacts(pr: PrRef, tree: ActionTree | null | undefined, wtPath: string | undefined, overlay = false) {
-  const open = pr.url && pr.repo && (!pr.state || pr.state === "OPEN"); // the Code page list holds only open PRs, without a state
+  const open = pr.url && pr.repo && openPr(pr); // the Code page list holds only open PRs, without a state
   return sideFacts([
     ["Status", prStatus(pr)],
     ["Author", prAuthor(pr)],
@@ -2162,9 +1813,15 @@ function prFacts(pr: PrRef, tree: ActionTree | null | undefined, wtPath: string 
     ["Reviews", prReviewers(pr)],
     ["You", reviewFacts(pr)],
     ...skillFacts(open ? pr : null, tree ?? null),
-    ["Open", overlay && pr.url ? `<span class="code-side-tools">${pr.repo && meta().previews?.includes(pr.repo) ? previewButton(pr, "") : ""}${iconButton("copy", "Copy PR link (Y)", `data-code-copy="${escapeHtml(pr.url)}" data-copy-pr-link`)}<a class="code-icon-button" href="${escapeHtml(pr.url)}" target="_blank" rel="noreferrer" data-tip="Open PR on GitHub" aria-label="Open PR on GitHub">${brandMark("github", "code-icon")}</a></span>` : ""],
-    ["Local", pr.isCrossRepository ? "Branch is in a fork" : wtPath ? `<span class="code-side-tools">${iconButton("branch", `Worktree overview${overlay ? " (W)" : ""}`, `data-diff-wt="${escapeHtml(wtPath)}"`)}${tree ? treeActions(tree, !overlay, pr) : ""}</span>` : open && pr.repo && pr.branch ? `<span class="code-side-tools">${checkoutButton(pr.repo, pr.branch)}${prEditorButton(pr, null, !overlay)}${runButton(pr.repo, null, pr.branch, pr)}</span><span class="code-muted">Not checked out</span>` : ""],
+    ["Open", overlay && pr.url ? `<span class="code-side-tools">${previewButton(meta(), pr, "overlay")}${iconButton("copy", "Copy PR link (Y)", `data-code-copy="${escapeHtml(pr.url)}" data-copy-pr-link`)}<a class="code-icon-button" href="${escapeHtml(pr.url)}" target="_blank" rel="noreferrer" data-tip="Open PR on GitHub" aria-label="Open PR on GitHub">${brandMark("github", "code-icon")}</a></span>` : ""],
+    ["Local", pr.isCrossRepository ? "Branch is in a fork" : wtPath ? `<span class="code-side-tools">${iconButton("branch", `Worktree overview${overlay ? " (W)" : ""}`, `data-diff-wt="${escapeHtml(wtPath)}"`)}${tree ? treeActions(tree, !overlay, pr) : ""}</span>` : open && pr.repo && pr.branch ? `<span class="code-side-tools">${checkoutButton(pr.repo, pr.branch)}${prEditorButton(pr, null, !overlay)}${runButton(meta(), null, pr)}</span><span class="code-muted">Not checked out</span>` : ""],
   ]);
+}
+
+function prCommitsSection(pr: PrRef, detail: PrDetails | null | undefined, failed: boolean) {
+  if (!detail?.commits) return `<section>${sideHead("Commits", "")}<p class="code-muted">${failed ? "Couldn't load commits." : "Loading…"}</p></section>`;
+  const ends = { base: detail.base || pr.base || "", head: detail.branch || pr.branch || "" };
+  return `<section>${sideHead("Commits", String(detail.commits.length))}${scopeCommits(detail.commits, ends)}</section>`;
 }
 
 function prColumn() {
@@ -2172,15 +1829,16 @@ function prColumn() {
   const { slug, number, key } = diff.pr;
   const pr = prInfo(slug, number);
   const detail = ui.prDetails.get(`pr:${key}`);
-  const wtPath = (ui.data && pr.branch && worktreeFor(pr)?.path) || detail?.worktree;
-  const tree = wtPath && pr.branch ? (ui.data && worktreeFor(pr)) || { repo: pr.repo, path: wtPath, branch: pr.branch } : null; // off the Code page, the PR detail names its worktree
+  // An overview can open before the dashboard scan. The detail still names its worktree.
+  const scanned = worktreeFor(pr);
+  const wtPath = scanned?.path || detail?.worktree;
+  const tree = scanned ?? (wtPath && pr.branch ? { repo: pr.repo, path: wtPath, branch: pr.branch } : null);
   const { stack, current } = prStack();
-  const commits = detail?.commits;
   return prFacts(pr, tree, wtPath, true)
     + prPlanning(slug, number, pr)
     + notesSection(pr, tree?.path || pr.repo || "")
     + (stack.length > 1 ? stackNotesSection(stack) : "")
-    + `<section>${sideHead("Commits", commits ? String(commits.length) : "")}${!commits ? `<p class="code-muted">${ui.detailErrors.has(`pr:${key}`) ? "Couldn't load commits." : "Loading…"}</p>` : scopeCommits(commits, { base: detail.base || pr.base || "", head: detail.branch || pr.branch || "" })}</section>`
+    + prCommitsSection(pr, detail, ui.detailErrors.has(`pr:${key}`))
     + (current && stack.length > 1 ? `<section>${sideHead("Stack", `${stack.indexOf(current) + 1} of ${stack.length} · on ${escapeHtml(stack[0].base)}`)}<ol class="code-stack-list code-diff-stack">${stack.map((item, index) => `<li class="${item === current ? "is-current" : ""}"><button type="button" class="code-diff-stack-row" data-diff-pr="${escapeHtml(prKey(item.slug, item.number))}" ${item === current ? 'aria-current="true"' : ""}><b class="code-stack-n">${index + 1}</b><span class="code-diff-stack-item">${ciBadge(item)}#${item.number}</span><span>${escapeHtml(item.title)}</span></button></li>`).join("")}</ol></section>` : "");
 }
 
@@ -2194,17 +1852,12 @@ function stackNotesSection(stack: IndexedPr[]) {
 async function loadFileText(file: PatchFile) {
   const key = file.path;
   if (diff.texts.has(key)) return;
-  const params = diff.params;
-  diff.texts.set(key, null);
-  try {
-    const response = await fetch(`/api/code/file?${new URLSearchParams({ ...params, file: file.path })}`);
-    const body = await response.json();
-    if (!response.ok) throw new Error(body.error || "Could not load the file.");
-    if (diff.params === params) diff.texts.set(key, body.text);
-  } catch (error) {
-    if (diff.params === params) diff.texts.set(key, { error: error.message });
-  }
-  if (diff.params === params) renderDiff();
+  const { params, texts } = diff;
+  texts.set(key, null);
+  const text = await fileText(new URLSearchParams({ ...params, file: key }), "Could not load the file.");
+  if (diff.params !== params || diff.texts !== texts) return;
+  texts.set(key, text);
+  renderDiff();
 }
 
 // ---------- syntax highlighting ----------
@@ -2213,8 +1866,6 @@ async function loadFileText(file: PatchFile) {
 let highlighter: Highlighter | null = null;
 let highlighterLoad: Promise<void> | null = null;
 const loadHighlighter = () => highlighterLoad ||= import("./vendor/highlight.js").then((module) => { highlighter = module.default; refreshAllFiles(); }, () => {});
-
-export { splitHighlightedLines };
 
 const languageFor = (path: string) => {
   const name = repoName(path).toLowerCase();
@@ -2659,21 +2310,23 @@ function splitTable(file: PatchFile) {
   return `<table class="code-diff-table code-diff-split-table"><colgroup><col><col><col><col></colgroup><tbody>${top}${rows.join("")}</tbody></table>`;
 }
 
-const viewedBox = (file: PatchFile, index: number) => subject() ? `<label class="code-diff-viewed${changedSinceViewed(file) ? " is-changed" : ""}" data-tip="${viewedTip(file)}"><input type="checkbox" data-diff-viewed="${index}" ${isViewed(file) ? "checked" : ""}> Viewed</label>` : "";
+function viewedBox(file: PatchFile, index: number) {
+  if (!subject()) return "";
+  const { seen, changed, tip } = viewedState(file);
+  return `<label class="code-diff-viewed${changed ? " is-changed" : ""}" data-tip="${tip}"><input type="checkbox" data-diff-viewed="${index}" ${seen ? "checked" : ""}> Viewed</label>`;
+}
 const fileHeadInner = (file: PatchFile, index: number, controls = "") => `<b>${escapeHtml(file.path)}</b>${file.symlink ? '<span class="code-muted">symlink</span>' : ""}${file.status === "R" ? `<span class="code-muted code-diff-from" title="from ${escapeHtml(file.old)}">from ${escapeHtml(file.old)}</span>` : ""}${copyButton(file.path, "Copy path")}${isGenerated(file) ? '<span class="code-muted">generated</span>' : ""}<span class="code-spacer"></span>${controls}${diff.pr && !file.binary ? iconButton("comment", "Note on the whole file", `data-note-file="${index}"`) : ""}<span class="code-ftree-delta"><b class="code-file-add">+${file.additions}</b><b class="code-file-del">−${file.deletions}</b></span>`;
 let lastBodyKey = "";
 
 function renderDiffFiles() {
   const files = diff.files;
   const current = isDocScope() ? null : files?.[diff.index];
-  const shown = files ? visibleFileIndexes().map((index) => files[index]) : [];
-  const done = allViewed();
-  const hidden = hidingViewed() && files ? files.filter((file, index) => isViewed(file) && index !== diff.index && fileMatches(file)).length : 0;
+  const { indexes, done, hidden, hiding } = visibleFiles();
   const toggle = part<HTMLElement>(dialogElement(), "[data-diff-hide]");
   toggle.hidden = !subject();
   toggle.setAttribute("aria-pressed", String(hideViewed));
   toggle.dataset.tip = `${hideViewed ? "Show" : "Hide"} viewed files (U)`;
-  toggle.innerHTML = `${icon("review")}${hidingViewed() ? `${hidden} hidden` : "All shown"}`;
+  toggle.innerHTML = `${icon("review")}${hiding ? `${hidden} hidden` : "All shown"}`;
   diffRegion("listmode", segments("File list", "data-diff-list", fileListMode, { list: "List", map: "Map" }));
   const map = fileListMode === "map";
   part<HTMLElement>(dialogElement(), ".code-diff-split").classList.toggle("is-map", map);
@@ -2685,9 +2338,11 @@ function renderDiffFiles() {
     restoreMapHover();
     return syncViewUrl();
   }
+  const shown = files ? indexes.map((index) => files[index]) : [];
+  const fileIndex = new Map(shown.map((file, i) => [file, indexes[i]]));
   diffRegion("files", !files ? `<p class="code-muted">Loading files…</p>`
-    : shown.length ? `${fileTree(shown, (item) => `data-diff-file="${files.indexOf(item)}"`, current, subject() ? (file) => ({ seen: isViewed(file), changed: changedSinceViewed(file), tip: viewedTip(file) }) : null)}${done ? `<p class="code-muted code-ftree-done">All ${files.length} files viewed.</p>` : ""}`
-    : `<p class="code-muted">${!files.length ? (diff.error ? "No files." : "No changed files.") : `No ${hidingViewed() ? "unviewed " : ""}files match “${escapeHtml(diff.filter.trim())}”.`}</p>`);
+    : shown.length ? `${fileTree(shown, (item) => `data-diff-file="${fileIndex.get(item)}"`, current, subject() ? viewedState : null)}${done ? `<p class="code-muted code-ftree-done">All ${files.length} files viewed.</p>` : ""}`
+    : `<p class="code-muted">${!files.length ? (diff.error ? "No files." : "No changed files.") : `No ${hiding ? "unviewed " : ""}files match “${escapeHtml(diff.filter.trim())}”.`}</p>`);
   dialogElement().querySelector('[data-d="files"] [aria-current="true"]')?.scrollIntoView({ block: "nearest" });
   syncViewUrl();
 }
@@ -2723,7 +2378,7 @@ function changeMap(files: PatchFile[], current: PatchFile | null | undefined) {
   const pad = getComputedStyle(region);
   const width = Math.max(120, region.clientWidth - parseFloat(pad.paddingLeft) - parseFloat(pad.paddingRight));
   const height = Math.max(120, region.clientHeight - mapChrome - parseFloat(pad.paddingBottom));
-  const canvas = mapHtml(files, counts, width, height, { zoom: diff.zoom, current, viewed: subject() ? isViewed : null, matches: diff.filter.trim() ? fileMatches : null, edges: mapEdges });
+  const canvas = mapHtml(files, counts, width, height, { zoom: diff.zoom, current, viewed: subject() ? isViewed : null, matches: diff.filter.trim() ? fileMatcher(diff.filter) : null, edges: mapEdges });
   const edges = moves.length ? `<button type="button" class="code-map-edges" data-map-edges aria-pressed="${mapEdges}" aria-label="Draw a ribbon for each move (E)">Edges <kbd>E</kbd></button>` : "";
   const copyButton = mapFull ? `<button type="button" class="code-bar-button code-map-copy" data-map-export="copy">${icon("copy")}Copy image</button>` : iconButton("copy", "Copy this map as an image, to paste into a PR", 'data-map-export="copy"');
   const exports = `${edges}${copyButton}${iconButton(mapFull ? "shrink" : "expand", mapFull ? "Shrink the map (F or Esc)" : "Expand the map to resize it (F)", "data-map-full")}${iconButton("download", "Download this map as PNG", 'data-map-export="download"')}`;
@@ -2830,15 +2485,7 @@ function mapHoverAt(region: HTMLElement, target: Element | null) {
 }
 
 // Once every file is viewed there is nothing left to hide, so the whole list comes back with a note under it.
-const allViewed = () => Boolean(subject() && diff.files?.length && diff.files.every(isViewed));
-const hidingViewed = () => hideViewed && Boolean(subject()) && !allViewed();
-const fileMatches = (file: PatchFile) => diff.filter.toLowerCase().split(/\s+/).filter(Boolean).every((term) => file.path.toLowerCase().includes(term));
-
-// J/K and X walk the files the filter (and Hide viewed) leave visible, in tree order.
-function visibleFileIndexes() {
-  const hide = hidingViewed();
-  return (diff.files || []).flatMap((file, index) => (fileMatches(file) && !(hide && isViewed(file) && index !== diff.index) ? [index] : []));
-}
+const visibleFiles = () => fileSelection(diff.files || [], diff.filter, diff.index, hideViewed, subject() ? isViewed : null);
 
 function toggleHideViewed() {
   hideViewed = !hideViewed;
@@ -2847,7 +2494,7 @@ function toggleHideViewed() {
 }
 
 function stepFile(step: number) {
-  const visible = visibleFileIndexes();
+  const visible = visibleFiles().indexes;
   if (!visible.length) return;
   const at = visible.indexOf(diff.index);
   const next = at < 0 ? visible.find((index) => (step > 0 ? index > diff.index : index < diff.index)) ?? visible[step > 0 ? visible.length - 1 : 0] : visible[Math.max(0, Math.min(visible.length - 1, at + step))];
@@ -2914,9 +2561,10 @@ function syncSections() {
     part(section, "[data-diff-lazy]").hidden = collapsed;
     const box = section.querySelector<HTMLInputElement>("[data-diff-viewed]");
     if (!box?.parentElement) continue;
-    box.checked = isViewed(file);
-    box.parentElement.classList.toggle("is-changed", changedSinceViewed(file));
-    box.parentElement.dataset.tip = viewedTip(file);
+    const { seen, changed, tip } = viewedState(file);
+    box.checked = seen;
+    box.parentElement.classList.toggle("is-changed", changed);
+    box.parentElement.dataset.tip = tip;
   }
 }
 
@@ -3065,11 +2713,15 @@ function cleanupCandidate(tree: Worktree): tree is Worktree & { cleanup: NonNull
   return !!tree.cleanup && !tree.main;
 }
 
+function cleanupSearch() {
+  const { matches } = textFilter(ui.filter);
+  return dashboard().worktrees.filter(cleanupCandidate)
+    .filter((tree) => matches(`${tree.branch} ${tree.path} ${tree.cleanup.reason}`));
+}
+
 function cleanupBody() {
-  const all = dashboard().worktrees.filter(cleanupCandidate);
-  const bar = "";
   const groups = Object.keys(CLEANUP_LEVELS).filter((name) => name !== "keep" || ui.showKeep);
-  const candidates = all.filter(repoFilter).filter((tree) => matches(`${tree.branch} ${tree.path} ${tree.cleanup.reason}`));
+  const candidates = cleanupSearch().filter(repoFilter);
   const body = groups.map((group) => {
     const rows = candidates.filter((tree) => level(tree) === group).sort((a, b) => a.activity - b.activity);
     if (!rows.length) return "";
@@ -3088,7 +2740,7 @@ function cleanupBody() {
         <td class="code-col-actions">${removed ? "" : treeActions(tree)}</td></tr>`;
     }).join("")}</tbody>`;
   }).join("");
-  return `${bar}${body ? `<table class="code-table">${tableHead([["code-col-check", ""], ...repoHead(), ["code-col-main", "Branch"], ["code-col-reason", "Why"], ["code-col-ab", "vs main"], ["code-col-when", "Changed"], ["code-col-path", "Folder"], ["code-col-actions", "Open"]])}${body}</table>` : `<p class="code-empty">Nothing to clean up.</p>`}`;
+  return `${body ? `<table class="code-table">${tableHead([["code-col-check", ""], ...repoHead(), ["code-col-main", "Branch"], ["code-col-reason", "Why"], ["code-col-ab", "vs main"], ["code-col-when", "Changed"], ["code-col-path", "Folder"], ["code-col-actions", "Open"]])}${body}</table>` : `<p class="code-empty">Nothing to clean up.</p>`}`;
 }
 
 // ---------- detail pane ----------
@@ -3144,14 +2796,14 @@ function diffTarget() {
 
 function worktreeFacts(tree: Worktree) {
   const pr = prFor(tree);
-  const review = pr && REVIEW[backToMe(pr) ? "AGAIN" : pr.reviewDecision || ""];
+  const review = pr && reviewOf(pr);
   const { from } = treeWhere(tree, ui.data?.worktrees);
   return sideFacts([
     ["Path", worktreePath(tree.path, from)],
     ["Head", detached(tree) && tree.subject ? escapeHtml(tree.subject) : ""],
     ["Status", worktreeStatus(tree, "inspector")],
     ["History", worktreeHistory(tree)],
-    ["PR", pr ? worktreePrButton(pr, false) + (review ? `<span class="code-muted">${review[1]}</span>` : "") : historyChip(tree)],
+    ["PR", pr ? worktreePrButton(pr, false) + (review ? `<span class="code-muted">${review.label}</span>` : "") : historyChip(tree)],
     ["Cleanup", tree.cleanup ? `<span class="code-side-cleanup code-side-${{ safe: "pass", review: "pending", keep: "quiet", pending: "quiet" }[tree.cleanup.level] || "quiet"}">${escapeHtml(tree.cleanup.reason)}</span>` : ""],
     ...skillFacts(pr ?? null, tree),
     ["Open", `<span class="code-side-tools">${treeActions(tree)}</span>`],
@@ -3170,7 +2822,7 @@ function treeDetail(tree: Worktree) {
 
 // The running (or exited) local server's URL and the tail of its output.
 function runSection(path: string) {
-  const run = runFor(path);
+  const run = path && meta().runs?.[path];
   if (!run) return "";
   const state = run.state === "exited" ? `exited ${run.exitCode}` : run.state;
   const lines = (ui.runLogs.get(path) || []).slice(-24).join("\n");
@@ -3182,7 +2834,7 @@ function runSection(path: string) {
 function prDetail(pr: PullRequest) {
   const tree = worktreeFor(pr);
   const extra = ui.prDetails.get(`pr:${pr.slug}#${pr.number}`);
-  return `<header class="code-detail-head">${ciBadge(pr)}<h3><a class="code-pr-link" href="${escapeHtml(pr.url)}" target="_blank" rel="noreferrer" data-external>#${pr.number}</a> ${escapeHtml(pr.title)}</h3><span class="code-side-tools">${iconButton("expand", "PR overview (Enter)", "data-code-pr-overlay")}${dashboard().previews?.includes(pr.repo) ? previewButton(pr) : ""}${copyButton(pr.url, "Copy PR link")}</span></header>
+  return `<header class="code-detail-head">${ciBadge(pr)}<h3><a class="code-pr-link" href="${escapeHtml(pr.url)}" target="_blank" rel="noreferrer" data-external>#${pr.number}</a> ${escapeHtml(pr.title)}</h3><span class="code-side-tools">${iconButton("expand", "PR overview (Enter)", "data-code-pr-overlay")}${previewButton(meta(), pr, "inspector")}${copyButton(pr.url, "Copy PR link")}</span></header>
     ${prFacts(pr, tree, tree?.path)}
     ${tree ? runSection(tree.path) : ""}
     ${stackSection(pr)}
@@ -3191,71 +2843,8 @@ function prDetail(pr: PullRequest) {
     ${extra?.body ? descriptionSection(pr, extra.body) : ""}`;
 }
 
-// Changed files as a folder tree; single-child folder chains collapse into one row, as in VS Code.
-// Folder-tree order for a flat file list; single-child folder chains collapse into one row, as in VS Code.
-type ListedFile = Pick<PatchFile, "path"> & Partial<Pick<PatchFile, "status" | "symlink" | "additions" | "deletions">>;
-function treeWalk<F extends ListedFile>(files: F[]) {
-  type Folder = { dirs: Map<string, Folder>; files: { file: F; name: string }[] };
-  const root: Folder = { dirs: new Map(), files: [] };
-  for (const file of files) {
-    // Untracked folders arrive from `git status` as "dir/"; keep them as one entry named "dir/".
-    const parts = file.path.replace(/\/$/, "").split("/");
-    const name = parts.pop() + (file.path.endsWith("/") ? "/" : "");
-    let node = root;
-    for (const part of parts) {
-      let child = node.dirs.get(part);
-      if (!child) {
-        child = { dirs: new Map(), files: [] };
-        node.dirs.set(part, child);
-      }
-      node = child;
-    }
-    node.files.push({ file, name });
-  }
-  const rows: ({ name: string; depth: number } & ({ dir: true } | { dir?: false; file: F }))[] = [];
-  const walk = (node: Folder, depth: number) => {
-    for (let [name, child] of node.dirs) {
-      while (child.dirs.size === 1 && !child.files.length) { const [[next, inner]] = child.dirs; name += `/${next}`; child = inner; }
-      rows.push({ dir: true, name, depth });
-      walk(child, depth + 1);
-    }
-    for (const { file, name } of node.files) rows.push({ file, name, depth });
-  };
-  walk(root, 0);
-  return rows;
-}
-
-const statusTone = (code: string) => code === "??" || /A/.test(code) ? "new" : /D/.test(code) ? "del" : "mod";
-
-// The one file list used everywhere (inspector, uncommitted, diff overlay): indent guides and folders on the
-// left, a status letter and type badge when known, and +/- counts right-aligned. `attrs(file)` makes a row a link.
-// `viewed`, when given, adds a fixed check slot so viewed files line up whatever their name length.
-function fileTree<F extends ListedFile>(files: F[], attrs: (file: F) => string, current: F | null = null, viewed: ((file: F) => { seen: boolean; changed: boolean; tip: string }) | null = null) {
-  const rows = treeWalk(files).map((row) => {
-    const guides = `<span class="code-ftree-guides">${"<i></i>".repeat(row.depth)}</span>`;
-    if (row.dir) return `<li class="is-dir">${guides}<span class="code-ftree-name">${escapeHtml(row.name)}/</span></li>`;
-    const { file } = row;
-    const status = file.status ? `<b class="code-file-code code-file-${statusTone(file.status)}">${escapeHtml(file.status)}</b>` : "";
-    const delta = file.additions === undefined ? "" : `<span class="code-ftree-delta"><b class="code-file-add">+${file.additions}</b><b class="code-file-del">−${file.deletions}</b></span>`;
-    const { seen, changed, tip } = viewed?.(file) ?? {};
-    const check = viewed ? `<span class="code-ftree-viewed${changed ? " is-changed" : ""}" aria-label="${seen ? "Viewed" : changed ? "Changed since viewed" : ""}"${changed ? ` data-tip="${tip}"` : ""}>${seen ? glyph("check", "inline-glyph") : changed ? "●" : ""}</span>` : "";
-    return `<li class="is-link${seen ? " is-viewed" : ""}" ${attrs(file)} aria-current="${file === current}" title="${escapeHtml(file.path)}">${guides}${status}${file.symlink ? '<span class="code-ftype" style="--ft:#0f8a8a">link</span>' : fileType(file.path)}<span class="code-ftree-name">${escapeHtml(row.name)}</span>${delta}${check}</li>`;
-  });
-  return `<ul class="code-ftree">${rows.join("")}</ul>`;
-}
-const diffFileLink = (file: { path: string }) => `data-code-diff-file="${escapeHtml(file.path)}"`;
-
-// A small colored extension badge, so file types read at a glance in the diff file tree.
-const FILE_TYPES: Record<string, string> = { md: "#3b6fd4", mdx: "#3b6fd4", py: "#c69214", ts: "#2f74c0", tsx: "#2f74c0", js: "#b8a000", jsx: "#b8a000", json: "#7a5bd1", css: "#c2417a", html: "#d4572e", svg: "#d4572e", sh: "#3c8a4a", yml: "#8a5a2b", yaml: "#8a5a2b", toml: "#8a5a2b", sql: "#0f8a8a", rs: "#b4492b", go: "#1f8fb3" };
-const fileType = (path: string) => {
-  if (path.endsWith("/")) return `<span class="code-ftype" style="--ft:#8792a4">dir</span>`;
-  const name = repoName(path);
-  const ext = name.includes(".") ? name.slice(name.lastIndexOf(".") + 1).toLowerCase() : "";
-  return `<span class="code-ftype" style="--ft:${FILE_TYPES[ext] || "#8792a4"}">${escapeHtml(ext.slice(0, 4) || "·")}</span>`;
-};
-
 function stackSection(pr: PullRequest) {
-  const stack = stackOf(pr, dashboard().prs);
+  const stack = dashboard().stacks.stackOf(pr);
   if (stack.length < 2) return "";
   return `<section><h4>Stack <span>${stack.indexOf(pr) + 1} of ${stack.length} · on ${escapeHtml(stack[0].base)}</span></h4><ol class="code-stack-list">${stack.map((item, index) => `<li class="${item === pr ? "is-current" : ""}"><b class="code-stack-n">${index + 1}</b>${prChip(item)}<span>${escapeHtml(item.title)}</span></li>`).join("")}</ol></section>`;
 }
@@ -3271,28 +2860,22 @@ function descriptionSection(pr: PullRequest, body: string) {
   return `<section><h4>Description</h4><div class="markdown code-description${long && !open ? " is-collapsed" : ""}">${prBodyHtml(pr.slug, pr.number, body)}</div>${long ? `<button type="button" class="code-more" data-code-description="${escapeHtml(key)}">${open ? "Show less" : "Show full description"}</button>` : ""}</section>`;
 }
 
-async function loadDetail(key: string) {
-  const commit = key.startsWith("commit:") ? commitFor(key) : undefined;
-  if (key.startsWith("commit:") && !commit) return;
-  const details = commit ? ui.commitDetails : key.startsWith("tree:") ? ui.treeDetails : ui.prDetails;
-  if (details.has(key)) return;
-  details.set(key, null);
-  ui.detailErrors.delete(key);
-  try {
-    const url = commit ? `/api/code/commit?${new URLSearchParams({ repo: commit.repo, sha: commit.sha })}`
-      : key.startsWith("tree:") ? `/api/code/worktree?path=${encodeURIComponent(key.slice(5))}`
-      : `/api/code/pr?slug=${encodeURIComponent(key.slice(3).split("#")[0])}&number=${key.split("#")[1]}`;
-    const response = await fetch(url);
-    const body = await response.json();
-    if (!response.ok) throw new Error(body.error || "Could not load details.");
-    if (commit) ui.commitDetails.set(key, body);
-    else if (key.startsWith("tree:")) ui.treeDetails.set(key, body);
-    else ui.prDetails.set(key, body);
-  } catch (error) {
-    details.delete(key);
-    ui.detailErrors.set(key, error.message.split("\n")[0]);
-    notify(error.message, true);
+function loadDetail(key: string) {
+  if (key.startsWith("commit:")) {
+    const commit = commitFor(key);
+    if (!commit) return;
+    const params = new URLSearchParams({ repo: commit.repo, sha: commit.sha });
+    return readDetail(key, ui.commitDetails, `/api/code/commit?${params}`);
   }
+  if (key.startsWith("tree:")) return readDetail(key, ui.treeDetails, `/api/code/worktree?path=${encodeURIComponent(key.slice(5))}`);
+  const [slug, number] = key.slice(3).split("#");
+  return readDetail(key, ui.prDetails, `/api/code/pr?slug=${encodeURIComponent(slug)}&number=${number}`);
+}
+
+async function readDetail<T>(key: string, details: Map<string, T | null>, url: string) {
+  if (details.has(key)) return;
+  const current = await fillCache(details, key, readCode<T>(url, "Could not load details."));
+  if (!current) return;
   if (ui.sel === key) renderDetail();
   if (diffDialog?.open) renderDiff(); // the overview shows the same details
 }
@@ -3312,51 +2895,57 @@ function renderDetail({ animate = false } = {}) {
 
 // ---------- page ----------
 
-function toolbar() {
+function worktreeControls(trees: Worktree[]) {
+  // Scope counts replace the old stat tiles; uncommitted counts wait for the scan.
+  const pending = dashboard().scanning && trees.some((tree) => tree.dirty === null);
+  return segments("Worktree scope", "data-code-tree-scope", ui.treeScope, {
+    all: `All${count(trees.length)}`,
+    today: `24h${count(trees.filter(treeScopes.today).length)}`,
+    week: `Week${count(trees.filter(treeScopes.week).length)}`,
+    dirty: `Uncommitted${count(pending ? "…" : trees.filter(treeScopes.dirty).length)}`,
+    pr: `Open PR${count(trees.filter(treeScopes.pr).length)}`,
+  }) + `<span class="code-group-pick"><span class="plan-group-label">Group</span>${segments("Group worktrees", "data-code-tree-group", ui.treeGroup, TREE_GROUPS)}</span>`;
+}
+
+function prControls({ counts, board }: RequestView) {
   const most = dashboard().prs.length;
+  const state = segments("Pull request state", "data-code-pr-state", ui.prState, {
+    open: `Open${count(most)}`,
+    done: `Merged & closed${count((dashboard().donePrs || []).length)}`,
+  });
+  const sort = segments("Sort pull requests", "data-code-sort", ui.prSort, { updated: counts ? "Updated" : "Closed", created: "Oldest", size: "Largest" });
+  if (!counts) return state + authorTrigger() + sort;
+  const checks = PR_CHECKS.map(({ attr, field, label, metric, tip }) =>
+    `<label class="code-check"${tip ? ` data-tip="${tip}"` : ""}><input type="checkbox" ${attr} ${ui[field] ? "checked" : ""}> ${label}${metric ? count(counts[metric], most) : ""}</label>`
+  ).join("");
+  // Drafts that still carry my request sit outside the count; the figure ignores every filter so toggling one never resizes the tab.
+  const draftNote = () => { const drafts = draftsKeepingMyRequest(dashboard().prs); return drafts ? ` <span class="code-count code-count-drafts" data-tip="${drafts} draft ${drafts === 1 ? "PR keeps" : "PRs keep"} a review request. Drafts are not counted here; All lists them.">+${drafts} draft</span>` : ""; };
+  return state + segments("Review scope", "data-code-scope", ui.prScope, {
+      all: `All${count(counts.all, most)}`,
+      requested: `Review requested${count(counts.requested, most)}${draftNote()}`,
+      reviewed: `<span data-tip="PRs you have drafted or posted a review on">Your reviews</span>${count(counts.reviewed, most)}`,
+    })
+    + authorTrigger()
+    + segments("Pull request layout", "data-code-pr-layout", ui.prLayout, { list: "List", stacks: "Stacks" })
+    + (board ? boardControls(board.moves) : "")
+    + sort + checks;
+}
+
+function toolbar(view: RequestView | null) {
   const trees = dashboard().worktrees.filter((tree) => !ui.removed.has(tree.path));
   const counts: Record<string, number | string> = { worktrees: trees.length, prs: dashboard().prs.length, commits: commitsInScope()?.length ?? "…", cleanup: trees.filter((tree) => level(tree) === "safe").length };
   const tabs = segments("Code view", "data-code-tab", ui.tab, Object.fromEntries(Object.entries(TABS).map(([id, label]) => [id, label + count(counts[id])])), "code-tabs");
-  // Scope counts replace the old stat tiles; uncommitted counts wait for the scan.
-  const pending = dashboard().scanning && trees.some((tree) => tree.dirty === null);
-  let controls = "";
-  if (ui.tab === "worktrees") controls = segments("Worktree scope", "data-code-tree-scope", ui.treeScope, {
-    all: `All${count(trees.length)}`,
-    today: `24h${count(trees.filter((tree) => Date.now() - tree.activity < DAY).length)}`,
-    week: `Week${count(trees.filter((tree) => Date.now() - tree.activity < 7 * DAY).length)}`,
-    dirty: `Uncommitted${count(pending ? "…" : trees.filter((tree) => (tree.dirty ?? 0) > 0).length)}`,
-    pr: `Open PR${count(trees.filter((tree) => prFor(tree)).length)}`,
-  }) + `<span class="code-group-pick"><span class="plan-group-label">Group</span>${segments("Group worktrees", "data-code-tree-group", ui.treeGroup, TREE_GROUPS)}</span>`;
-  const done = ui.prState === "done";
-  // Drafts that still carry my request sit outside the count; the figure ignores every filter so toggling one never resizes the tab.
-  const draftNote = () => { const drafts = draftsKeepingMyRequest(dashboard().prs); return drafts ? ` <span class="code-count code-count-drafts" data-tip="${drafts} draft ${drafts === 1 ? "PR keeps" : "PRs keep"} a review request. Drafts are not counted here; All lists them.">+${drafts} draft</span>` : ""; };
-  if (ui.tab === "prs") controls = segments("Pull request state", "data-code-pr-state", ui.prState, {
-    open: `Open${count(dashboard().prs.length)}`,
-    done: `Merged & closed${count((dashboard().donePrs || []).length)}`,
-  })
-    + (done ? "" : segments("Review scope", "data-code-scope", ui.prScope, {
-      all: `All${count(facetCount({ prScope: "all" }), most)}`,
-      requested: `Review requested${count(facetCount({ prScope: "requested" }), most)}${draftNote()}`,
-      reviewed: `<span data-tip="PRs you have drafted or posted a review on">Your reviews</span>${count(facetCount({ prScope: "reviewed" }), most)}`,
-    }))
-    + authorTrigger()
-    + (done ? "" : segments("Pull request layout", "data-code-pr-layout", ui.prLayout, { list: "List", stacks: "Stacks" }))
-    + (done || ui.prLayout !== "stacks" ? "" : boardControls())
-    + segments("Sort pull requests", "data-code-sort", ui.prSort, { updated: done ? "Closed" : "Updated", created: "Oldest", size: "Largest" })
-    + (done ? "" : `<label class="code-check"><input type="checkbox" data-code-drafts ${ui.hideDrafts ? "checked" : ""}> No drafts</label><label class="code-check"><input type="checkbox" data-code-failing ${ui.failingOnly ? "checked" : ""}> Failing CI${count(facetCount({ failingOnly: true }), most)}</label><label class="code-check" data-tip="Approved, not a draft, no conflicts, checks green, and not waiting on a stack parent"><input type="checkbox" data-code-ready ${ui.readyOnly ? "checked" : ""}> Ready to merge${count(facetCount({ readyOnly: true }), most)}</label>`);
-  if (ui.tab === "commits") controls = commitControls();
-  if (ui.tab === "cleanup") controls = cleanupControls();
-  controls = repoTrigger() + controls;
+  const controls = view ? prControls(view) : ui.tab === "commits" ? commitControls()
+    : ui.tab === "cleanup" ? cleanupControls() : worktreeControls(trees);
   // Tabs and the filter on top, this tab's controls below; scanning shows as the spinning refresh icon, so nothing shifts.
   return listToolbar(`${tabs}${filterField("data-code-filter", "Filter code", ui.filter)}<span class="code-spacer"></span>${iconButton("refresh", dashboard().scanning ? "Scanning worktrees, CI, and PR history…" : "Refresh everything  (R)", `data-code-refresh class="code-icon-button${dashboard().scanning ? " is-spinning" : ""}"`)}${iconButton("settings", `Tracked repositories (${dashboard().repos.length})`, 'popovertarget="code-settings" data-code-settings')}`,
-    controls);
+    repoTrigger() + controls);
 }
 
 // The board's own filter: one move at a time (counts are before the filter), and stacks of two or more only.
-function boardControls() {
-  const { moves } = boardGroups(visiblePrs());
+function boardControls(moves: Record<string, number>) {
   const total = Object.values(moves).reduce((sum, count) => sum + count, 0);
-  const options: [string, string, number][] = [["all", "All moves", total], ...Object.entries(MOVES).map<[string, string, number]>(([move, { label }]) => [move, move === "idle" ? "Idle" : label, moves[move]])];
+  const options: [string, string, number][] = [["all", "All moves", total], ...Object.entries(MOVES).map<[string, string, number]>(([move, { label }]) => [move, move === "idle" ? "Idle" : label, moves[move] ?? 0])];
   return `<div class="code-segment code-move-filter" role="group" aria-label="Next move">${options.map(([id, label, count]) => `<button type="button" data-board-filter="${id}" data-move="${id}" aria-pressed="${ui.boardMove === id}" data-tip="${escapeHtml(id === "all" ? "Every move" : `Only ${label}`)}" aria-label="${escapeHtml(label)}" ${count || id === "all" ? "" : "disabled"}>${id === "all" ? "All " : glyph(MOVES[id].glyph, "code-icon")}<span class="code-count">${count}</span></button>`).join("")}</div><label class="code-check"><input type="checkbox" data-board-stacked ${ui.stackedOnly ? "checked" : ""}> Stacked only</label>`;
 }
 
@@ -3385,11 +2974,12 @@ function render({ animate = false } = {}) {
     new ResizeObserver(([entry]) => host?.style.setProperty("--code-bar-h", `${Math.ceil(entry.borderBoxSize[0].blockSize)}px`)).observe(part(host, '[data-region="toolbar"]'));
   }
   if (ui.tab === "commits") loadCommits();
-  const body = ui.tab === "prs" ? prsBody() : ui.tab === "commits" ? commitsBody() : ui.tab === "cleanup" ? cleanupBody() : worktreesBody();
+  const view = ui.tab === "prs" ? prView() : null;
+  const body = view ? prsBody(view) : ui.tab === "commits" ? commitsBody() : ui.tab === "cleanup" ? cleanupBody() : worktreesBody();
   hideTip();
-  updateToolbar(host, () => patch("toolbar", toolbar()));
+  updateToolbar(host, () => patch("toolbar", toolbar(view)));
   patch("errors", ui.data.errors.map((error) => `<p class="work-warning">${escapeHtml(error)}</p>`).join(""));
-  part(host, "[data-code-dashboard]").classList.toggle("is-board", ui.tab === "prs" && ui.prState !== "done" && ui.prLayout === "stacks");
+  part(host, "[data-code-dashboard]").classList.toggle("is-board", Boolean(view?.board));
   const list = patch("list", body);
   if (list && animate) fadeIn(list);
   patch("repos", repoBar());
@@ -3400,15 +2990,13 @@ async function load(refresh = false) {
   window.clearTimeout(ui.poll);
   try {
     const requested = Date.now();
-    const response = await fetch(refresh ? "/api/code?refresh" : "/api/code");
-    const data: CodeData & { error?: string } = await response.json();
-    if (!response.ok) throw new Error(data.error || "Could not load the code dashboard.");
+    const data = await readCode<CodeData>(refresh ? "/api/code?refresh" : "/api/code", "Could not load the code dashboard.");
     keepSavedNotes(data.prs, requested);
-    ui.data = data;
+    ui.data = { ...data, stacks: indexStacks(data.prs) };
     const paths = new Set(data.worktrees.map((tree) => tree.path));
     for (const path of ui.selected) if (!paths.has(path)) ui.selected.delete(path);
     if (!ui.removing) for (const path of ui.removed) if (!paths.has(path)) ui.removed.delete(path);
-    if (refresh) { ui.treeDetails.clear(); ui.prDetails.clear(); ui.commitDetails.clear(); ui.commits.clear(); }
+    if (refresh) { pendingReads.clear(); ui.treeDetails.clear(); ui.prDetails.clear(); ui.commitDetails.clear(); ui.commits.clear(); }
     render();
     if (diffDialog?.open) renderDiff(); // an overview opened from the URL learns its worktree here
     // Agents wait on [data-code-state="ready"] instead of polling the table.
@@ -3607,13 +3195,13 @@ function renderServers() {
 
 function syncUrl() {
   const url = new URL(location.href);
-  url.search = new URLSearchParams({ view: "code", ...(ui.tab === "prs" ? (ui.prLayout === "stacks" ? { layout: "stacks", ...(ui.boardMove !== "all" ? { move: ui.boardMove } : {}), ...(ui.stackedOnly ? { stacked: "1" } : {}) } : {}) : { tab: ui.tab }), ...(ui.authors.size ? { author: [...ui.authors].join(",") } : {}), ...(ui.repos.size ? { repo: [...ui.repos].join(",") } : {}) }).toString();
+  url.search = codeQuery(ui);
   history.replaceState(null, "", url);
 }
 
 function resetFilters() {
-  Object.assign(ui, { filter: "", treeScope: "all", prScope: "all", hideDrafts: false, failingOnly: false, readyOnly: false, boardMove: "all", stackedOnly: false });
-  ui.branches.clear(); ui.prefixes.clear(); ui.authors.clear(); ui.repos.clear(); syncUrl();
+  clearFilters(ui);
+  syncUrl();
   const input = host?.querySelector<HTMLInputElement>("[data-code-filter]");
   if (input) input.value = "";
 }
@@ -3696,12 +3284,22 @@ function changeView(changes: Partial<typeof ui>) {
   Object.assign(ui, changes);
   if ("treeGroup" in changes) storage.set("code-tree-group", ui.treeGroup);
   if ("prLayout" in changes) storage.set("code-pr-layout", ui.prLayout);
-  if ("tab" in changes || "boardMove" in changes || "stackedOnly" in changes || "prLayout" in changes) syncUrl();
+  if (["tab", "boardMove", "stackedOnly", "prLayout"].some((key) => key in changes)) syncUrl();
   return render({ animate: true });
 }
 
 // A handled click can return undefined. Only this marker passes it to the next group.
 const unhandled = Symbol("unhandled");
+
+// The same data attributes drive clicks on segments and checkboxes. Only
+// changeView writes their persistence and URL state.
+const segmentsByKey = {
+  codeTreeScope: "treeScope", codeTreeGroup: "treeGroup", codeCommitScope: "commitScope",
+  codePrState: "prState", codeScope: "prScope", boardFilter: "boardMove", codePrLayout: "prLayout", codeSort: "prSort",
+} as const satisfies Record<string, keyof typeof ui>;
+const checkControls = [
+  ...PR_CHECKS, { attr: "data-board-stacked", field: "stackedOnly" }, { attr: "data-code-keep", field: "showKeep" },
+] as const;
 
 function toolbarAction(target: CodeControl, anchor: CodeControl) {
   const { dataset: data } = target;
@@ -3710,52 +3308,52 @@ function toolbarAction(target: CodeControl, anchor: CodeControl) {
   if (data.codeTab) return changeView({ tab: codeTab(data.codeTab) });
   if (data.codeGuard) { changeGuard(data.codeGuard); return render({ animate: true }); }
   if ("codeReset" in data) { resetFilters(); return render({ animate: true }); }
-  if (data.codeTreeScope) return changeView({ treeScope: data.codeTreeScope });
-  if (data.codeTreeGroup) return changeView({ treeGroup: data.codeTreeGroup });
-  if (data.codeCommitScope) return changeView({ commitScope: data.codeCommitScope });
+  for (const [key, field] of Object.entries(segmentsByKey)) {
+    if (data[key]) return changeView({ [field]: data[key] });
+  }
+  if ("checked" in target) {
+    for (const { attr, field } of checkControls) {
+      if (target.hasAttribute(attr)) return changeView({ [field]: target.checked });
+    }
+  }
   return unhandled;
-}
-
-function pickOnly(toggle: (value: string, only: boolean) => void, value: string, selector: string) {
-  toggle(value, true);
-  return host?.querySelector<HTMLElement>(selector)?.hidePopover();
-}
-
-function clearPicker(values: Set<string>, redraw: () => void) {
-  values.clear();
-  syncUrl();
-  render({ animate: true });
-  return redraw();
 }
 
 function pickerAction({ dataset: data }: CodeControl) {
-  if (data.codeBranchFilter) return toggleBranch(data.codeBranchFilter);
-  if (data.codeAuthorFilter) return toggleAuthor(data.codeAuthorFilter);
-  if (data.codeRepoFilter) return toggleRepo(data.codeRepoFilter);
-  if (data.repoOnly) return pickOnly(toggleRepo, data.repoOnly, "#code-repos");
-  if ("codeRepoClear" in data) return clearPicker(ui.repos, renderRepoList);
-  if (data.authorOnly) return pickOnly(toggleAuthor, data.authorOnly, "#code-authors");
   if ("codeMine" in data) return toggleMine();
-  if ("codeAuthorClear" in data) return clearPicker(ui.authors, renderAuthorList);
-  if (data.branchOnly) return pickOnly(toggleBranch, data.branchOnly, "#code-branches");
   if (data.codePrefix) {
-    ui.prefixes.has(data.codePrefix) ? ui.prefixes.delete(data.codePrefix) : ui.prefixes.add(data.codePrefix);
+    toggleValue(ui.prefixes, data.codePrefix);
     return render({ animate: true });
   }
-  if ("codeBranchClear" in data) { ui.branches.clear(); ui.prefixes.clear(); render({ animate: true }); return renderBranchList(); }
-  if ("branchAll" in data) {
-  if (!host) return;
-    for (const row of host.querySelectorAll<HTMLElement>("#code-branches [data-branch-row]")) if (row.dataset.branchRow) ui.branches.add(row.dataset.branchRow);
-    render({ animate: true });
-    return renderBranchList();
+  if ("branchAll" in data && host) {
+    for (const row of host.querySelectorAll<HTMLElement>("#code-branches [data-branch-row]")) {
+      if (row.dataset.branchRow) ui.branches.add(row.dataset.branchRow);
+    }
+    return updatePicker(branchPicker);
+  }
+  for (const list of pickers) {
+    const key = `code${list.name[0].toUpperCase()}${list.name.slice(1)}`;
+    const filter = data[`${key}Filter`], only = data[`${list.name}Only`];
+    if (filter) return pick(list, filter);
+    if (only) return pick(list, only, true);
+    if (`${key}Clear` in data) {
+      list.values.clear();
+      if (list === branchPicker) ui.prefixes.clear();
+      return updatePicker(list);
+    }
   }
   return unhandled;
 }
 
+// Enter, double-click and inspector buttons open the same selection.
+function openSelection({ pr, tree, commit } = selectedItem()) {
+  if (pr) return openPrOverlay(pr.slug, pr.number);
+  if (tree) return openWorktreeOverlay(tree.path);
+  if (commit) return openDiff();
+}
+
 function overviewAction({ dataset: data }: CodeControl, anchor: CodeControl) {
-  if ("codeViewDiff" in data) return openDiff();
-  if ("codePrOverlay" in data) { const { pr } = selectedItem(); return pr && openPrOverlay(pr.slug, pr.number); }
-  if ("codeWtOverlay" in data) { const { tree } = selectedItem(); return tree && openWorktreeOverlay(tree.path); }
+  if ("codeViewDiff" in data || "codePrOverlay" in data || "codeWtOverlay" in data) return openSelection();
   if (data.diffWt) return openWorktreeOverlay(data.diffWt);
   if (data.codeReview) return planning.peek(data.codeReview);
   if (data.codeReviewStart) {
@@ -3763,7 +3361,7 @@ function overviewAction({ dataset: data }: CodeControl, anchor: CodeControl) {
     if (pr) startReview(anchor, pr, { author: personName(pr.author), parent: stackParent(pr)?.number, notify, render });
     return;
   }
-  if (data.codeReviewPr) { const [slug, number] = data.codeReviewPr.split("#"); return openPrOverlay(slug, Number(number)); }
+  if (data.codeReviewPr) return openLinkedPr(data.codeReviewPr);
   if (data.codeGotoPr) { changeView({ tab: "prs", prScope: "all" }); return select(data.codeGotoPr, true); }
   if (data.codeRowDiff) { select(data.codeRowDiff); return openDiff(); }
   return unhandled;
@@ -3771,19 +3369,8 @@ function overviewAction({ dataset: data }: CodeControl, anchor: CodeControl) {
 
 function boardAction(target: CodeControl) {
   const { dataset: data } = target;
-  const checked = "checked" in target && target.checked;
-  if (data.codePrState) return changeView({ prState: data.codePrState });
-  if (data.codeScope) return changeView({ prScope: data.codeScope });
   if (data.boardMove) return openMovePop(target);
   if (data.moveSend) return sendMove(data.moveSend, target).catch((error) => notify(error.message));
-  if (data.boardFilter) return changeView({ boardMove: data.boardFilter });
-  if ("boardStacked" in data) return changeView({ stackedOnly: checked });
-  if (data.codePrLayout) return changeView({ prLayout: data.codePrLayout });
-  if (data.codeSort) return changeView({ prSort: data.codeSort });
-  if ("codeDrafts" in data) return changeView({ hideDrafts: checked });
-  if ("codeFailing" in data) return changeView({ failingOnly: checked });
-  if ("codeReady" in data) return changeView({ readyOnly: checked });
-  if ("codeKeep" in data) return changeView({ showKeep: checked });
   if ("codeRefresh" in data) { target.classList.add("is-spinning"); return load(true); }
   return unhandled;
 }
@@ -3795,13 +3382,12 @@ function selectionAction(target: CodeControl) {
   if (data.codeSelectGroup || data.codeSelectLevel) {
     const name = data.codeSelectGroup || data.codeSelectLevel;
     const on = data.codeSelectLevel || checked;
-    const group = dashboard().worktrees.filter(cleanupCandidate).filter((tree) =>
-      level(tree) === name && !ui.removed.has(tree.path) && matches(`${tree.branch} ${tree.path} ${tree.cleanup.reason}`));
+    const group = cleanupSearch().filter((tree) => level(tree) === name && !ui.removed.has(tree.path));
     for (const tree of group) on ? ui.selected.add(tree.path) : ui.selected.delete(tree.path);
     return render();
   }
   if (data.codeDescription) {
-    ui.openDescriptions.has(data.codeDescription) ? ui.openDescriptions.delete(data.codeDescription) : ui.openDescriptions.add(data.codeDescription);
+    toggleValue(ui.openDescriptions, data.codeDescription);
     return renderDetail();
   }
   if ("codeSelectNone" in data) { ui.selected.clear(); return render(); }
@@ -3830,12 +3416,13 @@ function skillAction(anchor: HTMLElement, data: DOMStringMap, altKey: boolean) {
 
 async function handleClick(event: MouseEvent) {
   if (!(event.target instanceof Element)) return;
-  for (const [name, toggle] of [["branch", toggleBranch], ["repo", toggleRepo], ["author", toggleAuthor]] as const) {
+  for (const list of pickers) {
+    const { name } = list;
     const row = event.target.closest<HTMLElement>(`[data-${name}-row]`);
     if (row && !event.target.closest(`[data-${name}-only]`)) {
       event.preventDefault();
       const value = row.dataset[`${name}Row`];
-      if (value !== undefined) return toggle(value);
+      if (value !== undefined) return pick(list, value);
     }
   }
   const target = event.target.closest<CodeControl | HTMLAnchorElement>("button, input[type=checkbox], a");
@@ -3853,10 +3440,13 @@ async function clickControl(target: CodeControl, anchor: CodeControl, altKey: bo
       const result = handle(target, anchor);
       if (result !== unhandled) return result;
     }
-    if (data.codeCheckout !== undefined && data.repo && data.branch) return await checkoutPr({ repo: data.repo, branch: data.branch, open: data.codeCheckout, button: anchor });
-    if ("codeRun" in data && data.path !== undefined && data.repo && data.branch) return await startRun({ path: data.path, repo: data.repo, branch: data.branch });
+    if (data.repo && data.branch) {
+      const { repo, branch } = data;
+      if (data.codeCheckout !== undefined) return await checkoutPr({ repo, branch, open: data.codeCheckout, button: anchor });
+      if ("codeRun" in data && data.path !== undefined) return await startRun({ path: data.path, repo, branch });
+    }
     if (data.codeStopRun) return stopRun(data.codeStopRun);
-    if (data.codePreview) { notify(`Opening the PR #${data.codePreview} deployment…`); await post("preview", { repo: data.repo, number: data.codePreview }); return; }
+    if (data.codePreview) { await openPreview(data.repo, data.codePreview); return; }
     if (data.codeOpen) { await post("open", { kind: data.codeOpen, path: data.path }); return; }
     if ("codeSession" in data && data.path) return sessionNote(anchor, data.path);
     if (data.codeSkill) return skillAction(anchor, data, altKey);
@@ -3875,9 +3465,8 @@ async function clickControl(target: CodeControl, anchor: CodeControl, altKey: bo
 // Launch buttons (a PR's skills, New session, Agent review) open the note popover: Enter saves the prompt they would
 // have sent as an Up next note; the launch itself is the popover's quiet button, and ⌥-click still copies the prompt.
 // The comment typed in the popover reaches the prompt as `note` either way.
-const SKILL_LABELS: Record<string, string> = { "notes-post": "Post review notes", "notes-work": "Work through review notes", "stack-notes-post": "Post stack notes", "stack-notes-work": "Work through stack notes", "discuss-comment": "Discuss comment" };
 export function skillNote(anchor: HTMLElement, skillId: string, url: string, path: string, commentId = "", stack: number[] = []) {
-  const label = (meta().skills || []).find((candidate) => candidate.id === skillId)?.label || SKILL_LABELS[skillId] || skillId;
+  const label = (meta().skills || []).find((candidate) => candidate.id === skillId)?.label || reviewActions.get(skillId)?.label || skillId;
   const pr = [...(ui.data?.prs || []), ...(ui.data?.donePrs || [])].find((candidate) => candidate.url === url);
   const body = { app: agentApp(), skill: skillId, url, path, comment: commentId, ...(stack.length ? { stack } : {}) };
   openNotePopover(anchor, {
@@ -3919,6 +3508,11 @@ function filterKey(event: KeyboardEvent) {
   if (event.key === "ArrowDown") { filter.blur(); move(1); event.preventDefault(); }
 }
 
+function openPreview(repo: string | undefined, number: string) {
+  notify(`Opening the PR #${number} deployment…`);
+  return post("preview", { repo, number });
+}
+
 function rowKeyActions(item: ReturnType<typeof selectedItem>, container: HTMLElement): Record<string, () => unknown> {
   const data = dashboard();
   const worktree = item.commit?.worktree;
@@ -3927,21 +3521,18 @@ function rowKeyActions(item: ReturnType<typeof selectedItem>, container: HTMLEle
   const skill = (index: number) => item.pr && data.skills[index] && skillNote(rowAnchor(), data.skills[index].id, item.pr.url, tree?.path || item.pr.repo);
   const copyText = (text: string) => navigator.clipboard.writeText(text).then(() => notify(`Copied ${text}`));
   return {
-    enter: () => item.commit ? openDiff() : item.pr ? openPrOverlay(item.pr.slug, item.pr.number) : item.tree && openWorktreeOverlay(item.tree.path),
+    enter: () => openSelection(item),
     e: () => item.pr?.branch && !item.pr.isCrossRepository ? checkoutPr({ repo: item.pr.repo, branch: item.pr.branch, open: "vscode" }) : tree && post("open", { kind: "vscode", path: tree.path }),
     x: () => tree && post("open", { kind: "terminal", path: tree.path }),
     s: () => tree && sessionNote(rowAnchor(), tree.path),
     y: () => { const value = item.commit?.sha || item.pr?.url || tree?.path; if (value) return copyText(value); },
-    d: () => { const pr = item.pr || (item.tree && prFor(item.tree)); if (!pr || !data.previews?.includes(pr.repo)) return; notify(`Opening the PR #${pr.number} deployment…`); return post("preview", { repo: pr.repo, number: String(pr.number) }); },
-    l: () => {
+    d: () => {
       const pr = item.pr || (item.tree && prFor(item.tree));
-      const repo = tree?.repo || pr?.repo;
-      if (!repo || !data.runnable?.includes(repo)) return;
-      const run = tree && runFor(tree.path);
-      if (tree && run && run.state !== "exited") return stopRun(tree.path);
-      if (item.pr?.isCrossRepository) return;
-      const branch = tree?.branch || pr?.branch;
-      if (branch && (item.pr || tree)) return startRun({ path: item.pr ? "" : tree?.path ?? "", repo, branch });
+      if (pr && canPreview(data, pr)) return openPreview(pr.repo, String(pr.number));
+    },
+    l: () => {
+      const action = localRun(data, tree, item.pr);
+      if (action) return action.kind === "stop" ? stopRun(action.path) : startRun(action);
     },
     ...Object.fromEntries([1, 2, 3, 4, 5, 6, 7, 8, 9].map((n) => [n, () => skill(n - 1)])),
     o: () => {
@@ -4127,32 +3718,14 @@ export function installCommitCards({ showNotice }: { showNotice?: Notice } = {})
   document.addEventListener("scroll", () => { if (cardFor) hideCard(); }, { capture: true, passive: true });
 }
 
-// The ⋯ menu of a PR row: one shared popover filled for the row that opened it, items carrying the same data
-// attributes as the buttons they replace, so handleClick runs them with the ⋯ button as their anchor.
-const menuItem = (glyph: string, label: string, attrs: string, key = "") => `<button type="button" role="menuitem" class="code-row-menu-item" ${attrs}>${icon(glyph)}<span>${escapeHtml(label)}</span>${key ? `<kbd>${key}</kbd>` : ""}</button>`;
 let rowMenuAnchor: CodeControl | null = null;
 function openRowMenu(button: CodeControl) {
   if (!host || !button.dataset.codeRowMenu) return;
   const menu = host.querySelector<HTMLElement>("#code-row-menu");
-  const [slug, number] = button.dataset.codeRowMenu.split("#");
-  const pr = ui.data?.prs.find((candidate) => candidate.slug === slug && candidate.number === Number(number));
+  const pr = ui.data?.prs.find((item) => prKey(item.slug, item.number) === button.dataset.codeRowMenu);
   if (!menu || !pr) return;
   if (rowMenuAnchor === button && menu.matches(":popover-open")) return closeRowMenu();
-  const tree = worktreeFor(pr);
-  const workspace = tree?.path || pr.repo;
-  const on = (attrs: string) => `${attrs} data-url="${escapeHtml(pr.url)}" data-path="${escapeHtml(workspace)}"`;
-  const skills = (meta().skills || []).map((skill, index) => menuItem(skill.icon || skill.id, skill.label, on(`data-code-skill="${escapeHtml(skill.id)}"`), index < 9 ? String(index + 1) : ""));
-  const run = tree && runFor(tree.path);
-  const open = [
-    meta().runnable?.includes(pr.repo) && !pr.isCrossRepository && (tree && run && run.state !== "exited"
-      ? menuItem("stop", "Stop local server", `data-code-stop-run="${escapeHtml(tree.path)}"`, "L")
-      : menuItem("play", tree ? "Run local server" : "Check out and run local server", `data-code-run data-path="" data-repo="${escapeHtml(pr.repo)}" data-branch="${escapeHtml(pr.branch)}"`, "L")),
-    meta().previews?.includes(pr.repo) && menuItem("preview", "Open signed-in deployment", `data-code-preview="${pr.number}" data-repo="${escapeHtml(pr.repo)}"`, "D"),
-    pr.branch && !pr.isCrossRepository && menuItem("vscode", tree ? "Open in VS Code" : "Check out and open in VS Code", `data-code-checkout="vscode" ${checkoutAttrs(pr.repo, pr.branch)}`, "E"),
-    menuItem("copy", "Copy PR link", `data-code-copy="${escapeHtml(pr.url)}"`, "Y"),
-    `<a role="menuitem" class="code-row-menu-item" href="${escapeHtml(pr.url)}" target="_blank" rel="noreferrer">${brandMark("github", "code-icon")}<span>Open on GitHub</span></a>`,
-  ].filter(Boolean);
-  menu.innerHTML = `<p class="code-row-menu-head">Send to ${escapeHtml(appName())}</p>${skills.join("")}<p class="code-row-menu-head">Open</p>${open.join("")}`;
+  menu.innerHTML = rowMenu(meta(), pr, worktreeFor(pr) ?? null);
   rowMenuAnchor?.setAttribute("aria-expanded", "false");
   rowMenuAnchor = button;
   button.setAttribute("aria-expanded", "true");
@@ -4178,13 +3751,7 @@ export function renderCodePage(container: HTMLElement, { tab, showNotice }: { ta
   ui.tab = codeTab(tab);
   if (host !== container) {
     host = container;
-    ui.authors = new Set((new URLSearchParams(location.search).get("author") || "").split(",").filter(Boolean));
-    ui.repos = new Set((new URLSearchParams(location.search).get("repo") || "").split(",").filter(Boolean));
-    const layout = new URLSearchParams(location.search).get("layout");
-    if (layout) ui.prLayout = layout === "stacks" ? "stacks" : "list";
-    const move = new URLSearchParams(location.search).get("move");
-    ui.boardMove = move && Object.hasOwn(MOVES, move) ? move : "all";
-    ui.stackedOnly = new URLSearchParams(location.search).get("stacked") === "1";
+    restoreFilters(ui, new URLSearchParams(location.search), MOVES);
     // The move popover holds typed text, so only Esc, its own buttons, or an outside click while it is empty close it.
     // ↑↓ (and J/K, Home, End) walk the ⋯ menu's items; Esc closes it (a popover's own light dismiss) and focus goes back.
     container.addEventListener("keydown", (event) => {
@@ -4223,31 +3790,14 @@ export function renderCodePage(container: HTMLElement, { tab, showNotice }: { ta
       if (!row?.dataset.codeRow || event.target.closest("button, a, input, label")) return;
       window.getSelection()?.removeAllRanges(); // the double-click also selected a word
       select(row.dataset.codeRow);
-      const { pr, tree, commit } = selectedItem();
-      if (pr) openPrOverlay(pr.slug, pr.number);
-      else if (tree) openWorktreeOverlay(tree.path);
-      else if (commit) openDiff();
+      openSelection();
     });
     container.addEventListener("input", (event) => {
       if (!(event.target instanceof HTMLInputElement) || !event.target.matches("[data-code-filter]")) return;
       ui.filter = event.target.value;
       render();
     });
-    container.addEventListener("input", (event) => {
-      if (!(event.target instanceof HTMLInputElement) || !event.target.matches("[data-branch-query]")) return;
-      ui.branchQuery = event.target.value;
-      ui.branchActive = 0;
-      renderBranchList();
-    });
-    container.addEventListener("keydown", (event) => { if (event.target instanceof Element && event.target.matches("[data-branch-query]")) branchKeys(event); });
-    container.addEventListener("input", (event) => {
-      if (!(event.target instanceof HTMLInputElement) || !event.target.matches("[data-author-query]")) return;
-      ui.authorQuery = event.target.value;
-      ui.authorActive = 0;
-      renderAuthorList();
-    });
-    container.addEventListener("keydown", (event) => { if (event.target instanceof Element && event.target.matches("[data-author-query]")) authorKeys(event); });
-    container.addEventListener("keydown", (event) => { if (event.target instanceof Element && event.target.matches("#code-repos")) repoKeys(event); });
+    installPickers(container, pickers, pick);
     container.addEventListener("submit", async (event) => {
       if (!(event.target instanceof HTMLFormElement) || !event.target.matches("[data-code-add-repo]")) return;
       event.preventDefault();
@@ -4261,28 +3811,13 @@ export function renderCodePage(container: HTMLElement, { tab, showNotice }: { ta
     });
     window.addEventListener("keydown", handleKey, true);
     container.addEventListener("toggle", (event) => {
-      if (!(event.target instanceof HTMLElement) || event.newState !== "open" || !["code-settings", "code-branches", "code-authors", "code-repos"].includes(event.target.id)) return;
-      if (event.target.id === "code-repos") {
-        if (!CSS.supports("anchor-name: --a")) { const at = part(container, "[data-code-repo-trigger]").getBoundingClientRect(); Object.assign(event.target.style, { top: `${at.bottom + 6}px`, left: `${at.left}px` }); }
-        event.target.focus();
-        ui.repoActive = 0;
-        return renderRepoList();
-      }
-      const authors = event.target.id === "code-authors";
-      const branches = authors || event.target.id === "code-branches";
-      const anchor = part(container, authors ? "[data-code-author-trigger]" : branches ? "[data-code-branch-trigger]" : "[data-code-settings]").getBoundingClientRect();
       const panel = event.target;
-      // The pickers follow their trigger through CSS anchors (styles.css); settings, and older browsers, get placed once here.
-      if (!branches || !CSS.supports("anchor-name: --a")) {
-        panel.style.top = `${anchor.bottom + 6}px`;
-        // Settings never runs past the window; its repository list scrolls instead.
-        if (!branches) panel.style.maxHeight = `${innerHeight - anchor.bottom - 14}px`;
-        panel.style.left = `${Math.max(8, Math.min(innerWidth - panel.offsetWidth - 8, branches ? anchor.left : anchor.right - panel.offsetWidth))}px`;
-      }
-      const input = panel.querySelector("input");
-      input?.focus();
-      if (authors) { input?.select(); ui.authorActive = 0; renderAuthorList(); }
-      else if (branches) { input?.select(); ui.branchActive = 0; renderBranchList(); }
+      if (!(panel instanceof HTMLElement) || panel.id !== "code-settings" || event.newState !== "open") return;
+      const anchor = part(container, "[data-code-settings]").getBoundingClientRect();
+      panel.style.top = `${anchor.bottom + 6}px`;
+      panel.style.maxHeight = `${innerHeight - anchor.bottom - 14}px`;
+      panel.style.left = `${Math.max(8, Math.min(innerWidth - panel.offsetWidth - 8, anchor.right - panel.offsetWidth))}px`;
+      panel.querySelector("input")?.focus();
     }, true);
     container.addEventListener("pointerover", (event) => {
       if (!(event.target instanceof Element)) return;

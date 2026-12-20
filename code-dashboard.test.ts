@@ -44,7 +44,7 @@ test("parsePatch numbers lines and reads file status", async () => {
   const [added, changed] = parsePatch("diff --git a/n.md b/n.md\nnew file mode 100644\n--- /dev/null\n+++ b/n.md\n@@ -0,0 +1 @@\n+hi\ndiff --git a/x.ts b/x.ts\n--- a/x.ts\n+++ b/x.ts\n@@ -3,2 +3,2 @@\n a\n-b\n+c\n");
   assert.equal(added.status, "A");
   assert.equal(added.additions, 1);
-  assert.deepEqual(changed.lines.map((line: any) => [line.kind, line.old, line.new]), [["hunk", undefined, undefined], ["ctx", 3, 3], ["del", 4, undefined], ["add", undefined, 4]]);
+  assert.deepEqual(changed.lines.map(line => [line.kind, line.old, line.new]), [["hunk", undefined, undefined], ["ctx", 3, 3], ["del", 4, undefined], ["add", undefined, 4]]);
 });
 
 test("splitHighlightedLines reopens spans that cross line breaks", async () => {
@@ -140,7 +140,11 @@ test("PR details use the origin owner and repository, and skip local branches fo
   await mkdir(join(root, "config"));
   await writeFile(join(root, "config/code-repos.json"), JSON.stringify({ repos: [wrong, right] }));
   await writeFile(join(root, "gh"), `#!/bin/sh
-if [ "$1" = "api" ]; then echo '[]'
+if [ "$1" = "api" ]; then
+  case "$*" in
+    */reviews) echo '[[{"id":1,"state":"PENDING","body":"In progress"}]]' ;;
+    *) echo '[]' ;;
+  esac
 elif [ "$3" = "2" ]; then echo '{"headRefName":"feature","isCrossRepository":true}'
 else echo '{"headRefName":"feature","isCrossRepository":false}'; fi
 `, { mode: 0o755 });
@@ -149,6 +153,7 @@ else echo '{"headRefName":"feature","isCrossRepository":false}'; fi
   t.after(() => { process.env.PATH = path; });
   const dashboard = createCodeDashboard(root);
   const sameRepo = await dashboard.prDetail("ACME/app", 1);
+  assert.equal(sameRepo.discussion[0].body, "In progress");
   assert.equal(sameRepo.repo, right);
   assert.equal(sameRepo.worktree, right);
   assert.equal((await dashboard.prDetail("acme/app", 2)).worktree, "");
