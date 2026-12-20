@@ -1,0 +1,79 @@
+/* A focused command uses the selected fill. Give a filled or selected command
+   the deeper active color. Never change box metrics to indicate focus. */
+:is(button, a[href], summary, [role="button"], [role="option"]):focus-visible {
+  outline: none;
+  background-color: var(--selected);
+  color: var(--action-ink);
+  transition: none;
+}
+:is(button, a[href], summary):is(.is-primary, .global-handoff, .send-button, .note-button, .note-pop-save, .task-detail-open, .outbound-primary, [aria-current="page"], [aria-pressed="true"]):focus-visible {
+  background-color: var(--action-deep);
+  color: var(--on-action);
+}
+.view-navigation-link[aria-current="page"]:focus-visible .view-navigation-count,
+.day-row[aria-current="page"]:focus-visible :is(time, time span, .day-more, .day-focus) { color: inherit; }
+
+/* Let inline controls use the full row height without widening an icon or a badge. */
+:where(.show-done, button.task-list-id, button.task-row-select, button.task-status, .task-detail-more,
+  .task-detail-chip, .nv-trace-button, .nv-step-title.is-open, .activity-key, .activity-stream-item,
+  .setup-goto, .issue-project-toggle, button.issue-parent, button.issue-pr-open, button.crumb,
+  .handoff-button, .step-row-open) { min-height: var(--control-compact); }
+
+:where(input, textarea, select)::placeholder { color: var(--muted); opacity: 1; }
+:is(.view-navigation-link, .day-row, .action-card, .step-row, .doc-dock-button, .dock-link, .search-result, .status-menu button) {
+  transition: none;
+}
+/* The enclosing label or cell provides the highlight for native checkboxes. */
+:is(.step-done-box, .issue-col-check input, .issue-table thead input[type="checkbox"]) {
+  position: relative;
+}
+/* Keep the native check mark and expand its target into the cell padding. */
+:is(.step-done-box, .issue-col-check input, .issue-table thead input[type="checkbox"])::before {
+  content: "";
+  position: absolute;
+  inset: calc((100% - var(--control-compact)) / 2);
+}
+:is(select, input[type="checkbox"]):enabled { cursor: pointer; }
+:is(select, input[type="checkbox"]):focus-visible { outline: none; }
+:is(.show-done, .code-check):has(:focus-visible),
+:is(.issue-col-check, .step-col-done, .issue-table th):has(> input:focus-visible),
+select:enabled:focus-visible {
+  background: var(--selected);
+  color: var(--action-ink);
+  border-color: var(--action);
+}
+:is(.show-done, .code-check, select:enabled, input[type="checkbox"]):active {
+  background-color: var(--control-press);
+}
+input[type="checkbox"]:enabled:active { scale: .94; }
+@media (hover: none) {
+  .issue-row .code-col-skills .code-icon-button, .slack-row .slack-star,
+  .slack-message .slack-message-actions .code-icon-button { opacity: 1; }
+}
+@media (hover: hover) {
+  :is(select:enabled, .show-done):hover { background-color: var(--control-hover); border-color: var(--line-hover); }
+  :is(.step-row-open, .setup-goto, .nv-context .markdown-external-link):hover { background-color: var(--selected); }
+  :is(.show-done, .code-check):has(input:hover), .issue-col-check:has(input:hover),
+  .issue-table th:has(> input:hover), .step-col-done:has(input:hover) { background-color: var(--control-hover); }
+  .search input:hover:not(:focus) { border-color: var(--line-hover); }
+}
+@media (prefers-reduced-motion: reduce) {
+  /* copyTaskPath uses animationend to clear its confirmation. */
+  *, *::before, *::after {
+    transition-duration: 0s !important;
+    transition-delay: 0s !important;
+    animation-duration: .01ms !important;
+    animation-delay: 0s !important;
+    animation-iteration-count: 1 !important;
+  }
+  :is(a[href], button, summary, input, [role="option"]):active { scale: none !important; }
+}
+@media (forced-colors: active) {
+  /* The system replaces fills and shadows. Keep selection and focus distinct. */
+  :is([aria-current="page"], [aria-selected="true"], [aria-pressed="true"]) {
+    outline: 1px solid Highlight;
+    outline-offset: -1px;
+  }
+  :focus-visible { outline: 2px solid Highlight !important; outline-offset: -2px !important; }
+  :is(dialog, [popover], .hover-card, .toast) { border: 1px solid CanvasText; }
+}

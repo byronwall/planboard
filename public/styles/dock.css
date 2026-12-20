@@ -1,0 +1,321 @@
+/* Sticky document dock: a thin, frosted bar of overview buttons whose panels pop out of their triggers. */
+.doc-dock { position: sticky; top: 0; z-index: 6; min-width: 0; container: doc-dock / inline-size; margin: -6px -8px 0; }
+.doc-dock-bar {
+  height: 44px; display: flex; align-items: center; gap: 14px; padding: 0 var(--space-4);
+  border: 1px solid transparent; border-top: 0;
+  border-radius: 0 0 var(--radius-xl) var(--radius-xl);
+  transition: background-color var(--duration-panel) ease, border-color var(--duration-panel) ease, box-shadow var(--duration-panel) ease;
+}
+.doc-dock.is-stuck .doc-dock-bar { border-color: var(--line); background: rgba(255, 255, 255, .84); box-shadow: var(--elev-stuck); -webkit-backdrop-filter: saturate(1.6) blur(14px); backdrop-filter: saturate(1.6) blur(14px); }
+.doc-dock-title {
+  flex: 1 1 0; width: 0; min-width: 0; overflow: hidden; color: var(--ink);
+  font-size: var(--type-ui); font-weight: var(--weight-strong); letter-spacing: -.01em;
+  text-overflow: ellipsis; white-space: nowrap; opacity: 0; transform: translateY(4px);
+  transition: opacity var(--duration-panel) var(--ease-out), transform 240ms var(--ease-out);
+}
+.doc-dock.is-stuck .doc-dock-title { opacity: 1; transform: none; }
+.doc-dock-buttons { flex: none; display: flex; align-items: center; gap: var(--space-1); margin-left: auto; }
+.doc-dock-button {
+  height: 30px; display: inline-flex; align-items: center; gap: var(--space-3); border: 0;
+  border-radius: var(--radius-md); background: transparent; padding: 0 9px 0 var(--space-4);
+  color: var(--body-ink); font-size: var(--type-caption); font-weight: var(--weight-strong);
+  white-space: nowrap;
+}
+.doc-dock-button:hover { background: var(--dock-hover); color: var(--ink); }
+.doc-dock-draft { color: var(--action-ink); }
+.doc-dock-draft:hover { background: var(--selected); color: var(--action-ink); }
+.doc-dock-divider { width: 1px; height: 18px; margin: 0 var(--space-3); background: var(--line); }
+.doc-dock-button[aria-expanded="true"] { background: var(--selected); color: var(--action-ink); }
+.doc-dock-draft[aria-expanded="true"] { background: var(--action); color: var(--on-action); }
+.doc-dock-icon { display: inline-grid; place-items: center; width: 16px; height: 16px; }
+.doc-dock-icon svg, .dock-link-icon svg, .dock-link-group h3 svg { width: 15px; height: 15px; }
+.dock-glyph { fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.dock-ring circle { fill: none; stroke-width: 2.2; }
+.dock-ring circle:first-child { stroke: var(--line); }
+.dock-ring circle:last-child { stroke: var(--success); stroke-linecap: round; transform: rotate(-90deg); transform-origin: center; }
+.doc-dock-badge {
+  min-width: 18px; height: 18px; display: inline-grid; place-items: center;
+  border-radius: var(--radius-pill); background: var(--quiet-field); padding: 0 5px;
+  color: var(--muted); font: var(--weight-title) var(--type-meta)/1 var(--font-mono);
+  font-variant-numeric: tabular-nums; transition: var(--transition-control);
+}
+.doc-dock-button[aria-expanded="true"] .doc-dock-badge { background: var(--paper); color: var(--action-ink); }
+@container doc-dock (max-width: 820px) { .doc-dock-label { display: none; } .doc-dock-bar { gap: var(--space-4); } }
+
+/* Canonical references: one fixed-height line under the dock bar. Titles get the spare width, live items first
+   (fitReferenceRow in dock.js), and titles arriving from the metadata lookup never move the page. */
+.doc-dock-bar.has-refs { height: auto; flex-wrap: wrap; row-gap: var(--space-1); padding-top: 7px; padding-bottom: 5px; }
+.doc-dock-refs { flex: 1 0 100%; order: 3; height: 24px; display: flex; align-items: center; column-gap: var(--space-1); overflow: hidden; min-width: 0; }
+/* Groups flatten so every item shares one line; fitReferenceRow in dock.js drops whole items and hands out title widths. */
+.doc-dock-ref-group { display: contents; }
+.doc-dock-ref-group + .doc-dock-ref-group > .doc-dock-ref-role { margin-left: 12px; }
+.doc-dock-ref-role, .doc-dock-ref-more {
+  flex: none; height: 24px; display: inline-flex; align-items: center; border: 0;
+  border-radius: var(--radius-sm); background: transparent; padding: 0 var(--space-3);
+  color: var(--muted); font-family: inherit; font-size: var(--type-caption);
+  font-weight: var(--weight-strong); line-height: 1; cursor: pointer;
+  transition: var(--transition-control);
+}
+.doc-dock-ref-more { color: var(--body-ink); font-variant-numeric: tabular-nums; }
+.doc-dock-ref-role[hidden], .doc-dock-ref-more[hidden], .doc-dock-ref[hidden] { display: none; }
+.doc-dock-ref {
+  flex: none; height: 24px; display: inline-flex; align-items: center; gap: 5px;
+  border-radius: var(--radius-sm); padding: 0 var(--space-3); color: var(--action-ink);
+  font-size: var(--type-ui); text-decoration: none; white-space: nowrap;
+  transition: var(--transition-fill);
+}
+.doc-dock-ref-mark { flex: none; width: 14px; height: 14px; display: inline-grid; place-items: center; color: var(--muted); }
+.doc-dock-ref-mark .service-icon { width: 13px; height: 13px; margin: 0; }
+.doc-dock-ref-glyph, .dock-ref-mark svg.doc-dock-ref-glyph { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2.1; stroke-linecap: round; stroke-linejoin: round; }
+/* A PR's mark carries its state in color only, so the line never reflows when states change. */
+.doc-dock-ref[data-tone="open"] .doc-dock-ref-mark, .doc-dock-ref[data-tone="progress"] .doc-dock-ref-mark, .dock-ref-mark[data-tone="open"], .dock-ref-mark[data-tone="progress"] { color: var(--action-ink); }
+.doc-dock-ref[data-tone="done"] .doc-dock-ref-mark, .dock-ref-mark[data-tone="done"] { color: var(--success-ink); }
+.doc-dock-ref[data-tone="closed"] .doc-dock-ref-mark, .dock-ref-mark[data-tone="closed"] { color: var(--danger-ink); }
+.doc-dock-ref[data-tone="draft"] .doc-dock-ref-mark, .dock-ref-mark[data-tone="draft"] { color: var(--draft-ink); }
+.doc-dock-ref[data-tone="done"] .doc-dock-ref-id, .doc-dock-ref[data-tone="closed"] .doc-dock-ref-id { color: var(--body-ink); }
+.doc-dock-ref-id, .doc-dock-ref-state, .doc-dock-ref-steps { flex: none; }
+.doc-dock-ref-title { flex: none; overflow: hidden; text-overflow: ellipsis; color: var(--body-ink); }
+.doc-dock-ref-title[hidden], .doc-dock-ref-title:empty, .doc-dock-ref-state:empty { display: none; }
+.doc-dock-ref-state, .dock-ref-state { color: var(--muted); font-size: var(--type-caption); font-weight: var(--weight-strong); }
+.doc-dock-ref-state[data-tone="open"], .doc-dock-ref-state[data-tone="progress"], .dock-ref-state[data-tone="open"], .dock-ref-state[data-tone="progress"] { color: var(--action-ink); }
+.doc-dock-ref-state[data-tone="draft"], .dock-ref-state[data-tone="draft"] { color: var(--draft-ink); }
+.doc-dock-ref-state[data-tone="done"], .dock-ref-state[data-tone="done"] { color: var(--success-ink); }
+.doc-dock-ref-state[data-tone="closed"], .dock-ref-state[data-tone="closed"] { color: var(--danger-ink); }
+.doc-dock-ref-steps, .dock-ref-steps { color: var(--muted); font: var(--weight-strong) var(--type-meta)/1 var(--font-mono); }
+.doc-dock-ref.is-unlinked { color: var(--danger); cursor: help; }
+@media (hover: hover) { a.doc-dock-ref:hover, .doc-dock-ref-role:hover, .doc-dock-ref-more:hover { background: var(--dock-hover); color: var(--ink); } a.doc-dock-ref:hover { color: var(--action-ink); } }
+a.doc-dock-ref:active, .doc-dock-ref-role:active, .doc-dock-ref-more:active { background: var(--dock-press); }
+
+/* Every reference in full: opens under the line, left-aligned with it. */
+.doc-dock-panel.doc-dock-panel-refs { left: anchor(left); right: auto; position-try-fallbacks: --dock-slide, --dock-fit; width: min(720px, calc(100vw - 24px)); transform-origin: top left; }
+.doc-dock-panel-refs .doc-dock-panel-body { display: grid; grid-template-columns: 30px max-content minmax(0, 1fr) max-content max-content; padding: var(--space-1) var(--space-3) var(--space-4); }
+.dock-ref-group { display: contents; }
+.dock-ref-group h3 { grid-column: 1 / -1; margin: 0; padding: var(--space-4) var(--space-4) var(--space-2); color: var(--muted); font-size: var(--type-caption); font-weight: var(--weight-strong); }
+.dock-ref-group h3 span { font-weight: var(--weight-medium); font-variant-numeric: tabular-nums; }
+.dock-ref-row {
+  min-height: 28px; display: grid; grid-column: 1 / -1; grid-template-columns: subgrid;
+  align-items: center; border-radius: var(--radius-sm); padding: 0 var(--space-4);
+  color: var(--action-ink); font-size: var(--type-ui); text-decoration: none;
+  transition: var(--transition-fill);
+}
+.dock-ref-mark { display: inline-grid; place-items: center; width: 16px; height: 16px; color: var(--muted); }
+.dock-ref-mark .service-icon { width: 13px; height: 13px; margin: 0; }
+.dock-ref-row[data-tone="done"] .dock-ref-id, .dock-ref-row[data-tone="closed"] .dock-ref-id { color: var(--body-ink); }
+.dock-ref-id, .dock-ref-title, .dock-ref-state { padding-right: var(--space-5); }
+.dock-ref-id { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.dock-ref-title { min-width: 0; overflow: hidden; color: var(--body-ink); text-overflow: ellipsis; white-space: nowrap; }
+.dock-ref-state { white-space: nowrap; }
+.dock-ref-steps { text-align: right; white-space: nowrap; }
+.dock-ref-row.is-unlinked { color: var(--danger); }
+@media (hover: hover) { a.dock-ref-row:hover { background: var(--dock-hover); } }
+a.dock-ref-row:active { background: var(--dock-press); }
+
+.doc-dock-panel {
+  position: fixed; inset: auto; top: anchor(bottom); right: anchor(right);
+  position-try-fallbacks: flip-inline, --dock-fit; width: min(540px, calc(100vw - 24px));
+  max-height: min(72vh, 680px); margin: var(--space-4) 0 0; overflow: auto;
+  overscroll-behavior: contain; border: 1px solid var(--line); border-radius: var(--radius-xl);
+  background: var(--paper); padding: 0; color: var(--ink); box-shadow: var(--elev-pop);
+  transform-origin: top right;
+  transition: opacity 180ms var(--ease-out), transform 220ms var(--ease-out), overlay 220ms allow-discrete, display 220ms allow-discrete;
+  overflow-x: hidden;
+}
+/* Work opens down and to the right of its button, so the eye stays where it clicked. Short of room, it slides left only as far as the viewport edge instead of flipping to the button's other side. */
+.doc-dock-panel-work { left: anchor(left); right: auto; position-try-fallbacks: --dock-slide, --dock-fit; width: min(780px, calc(100vw - 24px)); transform-origin: top left; }
+@position-try --dock-slide { top: anchor(bottom); left: auto; right: 12px; }
+.doc-dock-panel:not(:popover-open) { opacity: 0; transform: translateY(-4px) scale(.98); transition-duration: var(--duration-fast); }
+@starting-style { .doc-dock-panel:popover-open { opacity: 0; transform: translateY(-6px) scale(.97); } }
+/* When neither side of the button has room, span the viewport instead of running off it. */
+@position-try --dock-fit { top: anchor(bottom); right: 12px; bottom: 12px; left: 12px; width: auto; height: auto; max-height: none; }
+@supports not (anchor-name: --dock) { .doc-dock-panel { top: 52px; right: 24px; } }
+@media (prefers-reduced-motion: reduce) { .doc-dock-panel, .doc-dock-panel:not(:popover-open) { transform: none; } }
+.doc-dock-panel-header {
+  position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: 11px;
+  border-bottom: 1px solid var(--line); background: rgba(255, 255, 255, .94);
+  padding: var(--space-6) 14px 11px var(--space-8); -webkit-backdrop-filter: blur(10px);
+  backdrop-filter: blur(10px);
+}
+.doc-dock-panel-header > .doc-dock-icon { width: 28px; height: 28px; flex: none; border-radius: var(--radius-md); background: var(--selected); color: var(--action-ink); }
+.doc-dock-panel-header > .doc-dock-panel-title { flex: 1; min-width: 0; }
+.doc-dock-panel-header h2 { margin: 0; font-size: var(--type-body); letter-spacing: -.01em; }
+.doc-dock-panel-header p { margin: var(--space-1) 0 0; color: var(--muted); font-size: var(--type-caption); }
+.doc-dock-jump {
+  flex: none; height: 28px; border: 1px solid var(--line); border-radius: var(--radius-sm);
+  background: var(--paper); padding: 0 var(--space-5); color: var(--body-ink);
+  font-size: var(--type-caption); font-weight: var(--weight-strong);
+}
+.doc-dock-jump:hover { border-color: var(--line-strong); background: var(--hover-field); color: var(--ink); }
+.doc-dock-panel-body { padding: var(--space-5) var(--space-8) var(--space-8); }
+.dock-empty { margin: var(--space-3) 0; color: var(--muted); font-size: var(--type-ui); }
+
+/* The panel is as tall as its All list (capped); switching tabs holds that height (app.js) so it never jumps. */
+.doc-dock-panel-links { width: min(860px, calc(100vw - 24px)); max-height: min(72vh, 600px); }
+.doc-dock-panel-links:popover-open { display: flex; flex-direction: column; overflow: hidden; }
+.doc-dock-panel-links .doc-dock-panel-body, .dock-link-browser { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; padding: 0; }
+.dock-sources { display: flex; flex-wrap: wrap; gap: var(--space-2); border-bottom: 1px solid var(--line); background: var(--hover-field); padding: 5px var(--space-5); }
+.dock-source {
+  display: inline-flex; align-items: center; gap: var(--space-3); border: 0;
+  border-radius: var(--radius-sm); background: transparent; padding: var(--space-2) 9px;
+  color: var(--body-ink); font-size: var(--type-ui); font-weight: var(--weight-strong);
+  white-space: nowrap; transition: var(--transition-control);
+}
+.dock-sources-keys { display: inline-flex; align-items: center; gap: var(--space-1); margin-left: auto; padding-right: var(--space-1); color: var(--muted); }
+.dock-source:hover { background: var(--dock-hover); color: var(--ink); }
+.dock-source[aria-selected="true"] { background: var(--paper); color: var(--action-ink); box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgba(24, 33, 47, .06); }
+.dock-source small { color: var(--muted); font: var(--weight-title) var(--type-meta)/1 var(--font-mono); font-variant-numeric: tabular-nums; }
+.dock-source[aria-selected="true"] small { color: var(--action-muted); }
+.dock-source-lists { flex: 1 1 auto; min-width: 0; min-height: 0; overflow-y: auto; overscroll-behavior: contain; }
+
+@media (max-width: 600px) {
+  .dock-sources-keys { display: none; }
+  .dock-source:not([aria-selected="true"]) > span:not(.dock-link-icon) { display: none; }
+  .dock-sources { gap: 0; padding: 5px var(--space-3); }
+  .dock-source { gap: var(--space-2); padding: var(--space-2) 7px; }
+  .dock-source .dock-link-icon { margin-right: 0; }
+}
+/* Rows and channel sections are subgrids of the list, so every row shares one set of column edges. */
+.dock-source-list { display: grid; grid-template-columns: minmax(6.5rem, max-content) minmax(0, 1fr) auto 12px; align-content: start; column-gap: var(--space-6); padding: var(--space-2) var(--space-3); }
+.dock-source-list.is-unlabeled { grid-template-columns: minmax(0, 1fr) auto 12px; }
+.dock-source-list.is-unlabeled .dock-link-label { display: none; }
+.dock-source-list[hidden] { display: none; }
+.dock-channel { grid-column: 1 / -1; display: grid; grid-template-columns: subgrid; }
+.dock-channel + .dock-channel { margin-top: var(--space-1); }
+/* In "All", sources are the sticky headings and Slack's channels become quieter subheadings under them. */
+.dock-group + .dock-group { margin-top: var(--space-4); }
+.dock-channel-heading.dock-group-heading { align-items: center; }
+.dock-group-heading .dock-link-icon { width: 18px; margin-right: 0; color: var(--muted); }
+.dock-group .dock-channel .dock-channel-heading { position: static; padding-top: var(--space-2); }
+.dock-group .dock-channel .dock-channel-name { color: var(--body-ink); font-size: var(--type-caption); }
+.dock-channel-heading { grid-column: 1 / -1; position: sticky; top: -6px; z-index: 1; display: flex; align-items: baseline; gap: var(--space-4); margin: 0 -6px; background: var(--paper); padding: 7px var(--space-8) 3px; }
+.dock-channel-name { color: var(--ink); font-size: var(--type-ui); font-weight: var(--weight-title); letter-spacing: -.005em; }
+.dock-channel-name.is-unnamed { color: var(--muted); }
+.dock-channel-name code { margin-left: 4px; color: var(--muted); font: var(--weight-strong) var(--type-meta)/1 var(--font-mono); }
+.dock-channel-heading small { color: var(--muted); font: var(--weight-title) var(--type-meta)/1 var(--font-mono); }
+.doc-dock-panel-backlinks .doc-dock-panel-body, .doc-dock-panel-documents .doc-dock-panel-body { padding: var(--space-3); }
+.doc-dock-panel-backlinks .dock-source-list, .doc-dock-panel-documents .dock-source-list { padding: 0; }
+/* Task documents: icon, title over its sections, then when and how big, so rows compare at a glance. */
+.doc-dock-panel-documents { width: min(620px, calc(100vw - 24px)); }
+.doc-dock-panel-documents .doc-dock-panel-header { flex-wrap: wrap; row-gap: var(--space-4); }
+.doc-dock-panel-documents .doc-dock-panel-title { min-width: 12rem; }
+.dock-doc-list { grid-template-columns: 18px minmax(0, 1fr) auto 12px; column-gap: var(--space-5); }
+.doc-dock-panel-documents [data-doc-parent] { margin-bottom: var(--space-1); }
+.dock-doc { padding-block: var(--space-3); }
+.dock-doc .dock-link-icon { margin-right: 0; color: var(--muted); }
+.dock-doc[aria-current="page"] .dock-link-icon { color: var(--action-ink); }
+.dock-doc .dock-link-detail { color: var(--ink); font-weight: var(--weight-medium); }
+.dock-doc .dock-link-detail code { border-radius: var(--radius-xs); background: var(--quiet-field); padding: 0 3px; font: var(--weight-strong) var(--type-caption)/var(--leading-ui) var(--font-mono); }
+.dock-doc-sections { display: block; margin-top: 1px; color: var(--muted); font-size: var(--type-caption); font-weight: var(--weight-normal); }
+.dock-doc-facts { display: grid; justify-items: end; color: var(--muted); font-size: var(--type-meta); line-height: var(--leading-copy); white-space: nowrap; font-variant-numeric: tabular-nums; grid-auto-flow: row; }
+
+.dock-doc-facts > span { order: 1; }
+/* A row with no sections is one line tall, so its size and time share that line, time last. */
+.dock-doc-facts.is-inline { display: flex; justify-content: flex-end; gap: var(--space-3); align-items: baseline; }
+.dock-doc-facts.is-inline > span { order: 0; }
+.dock-doc-facts.is-inline > span::after { content: "·"; margin-left: 6px; }
+.dock-doc-facts time { color: var(--body-ink); font-weight: var(--weight-strong); }
+.dock-doc-list > .dock-empty { grid-column: 1 / -1; margin: var(--space-5); }
+.dock-doc-list .dock-channel-heading { position: static; padding: var(--space-4) var(--space-5) var(--space-1); }
+.dock-doc-list .dock-channel:first-child .dock-channel-heading { padding-top: var(--space-2); }
+.dock-doc-list .dock-channel-name { color: var(--muted); font-size: var(--type-caption); }
+/* The Documents panel's folder bar: breadcrumb, filter and the Subfolders switch, on the sticky header's second row. */
+.dock-doc-bar { flex: 1 0 100%; display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3) var(--space-4); min-width: 0; }
+.dock-doc-crumbs { flex: 1 0 auto; max-width: 100%; min-width: 0; display: flex; flex-wrap: wrap; align-items: center; gap: 0 var(--space-1); font: var(--weight-strong) var(--type-caption)/24px var(--font-mono); }
+.dock-doc-crumb { min-height: 24px; border: 0; border-radius: var(--radius-sm); background: none; padding: 0 var(--space-2); color: var(--action-ink); font: inherit; white-space: nowrap; transition: var(--transition-fill); }
+button.dock-doc-crumb { cursor: pointer; }
+@media (hover: hover) { button.dock-doc-crumb:hover { background: var(--hover-field); } }
+button.dock-doc-crumb:active { background: var(--selected); }
+.dock-doc-crumb[aria-current] { color: var(--ink); }
+.dock-doc-slash { color: var(--muted); }
+.dock-doc-filter {
+  flex: 1 1 12rem; max-width: 15rem; min-width: 9rem; display: flex; align-items: center;
+  gap: var(--space-3); height: 26px; border: 1px solid var(--line);
+  border-radius: var(--radius-sm); background: var(--paper); padding: 0 var(--space-4);
+  color: var(--muted); cursor: text;
+  transition: border-color var(--duration-hover) ease, box-shadow var(--duration-hover) ease;
+}
+.dock-doc-filter:focus-within { border-color: var(--action); background-color: var(--prompt-field); }
+.dock-doc-filter .dock-glyph { flex: none; width: 13px; height: 13px; }
+.dock-doc-filter input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; padding: 0; color: var(--ink); font: inherit; font-size: var(--type-caption); }
+.dock-doc-filter input::placeholder { color: var(--muted); }
+.dock-doc-filter input::-webkit-search-cancel-button { -webkit-appearance: none; width: 12px; height: 12px; background: currentColor; -webkit-mask: var(--mask-x) center / contain no-repeat; color: var(--muted); cursor: pointer; }
+.dock-doc-nested {
+  flex: none; height: 26px; border: 1px solid var(--line); border-radius: var(--radius-sm);
+  background: var(--paper); padding: 0 9px; color: var(--muted);
+  font-size: var(--type-caption); font-weight: var(--weight-strong); cursor: pointer;
+  transition: background-color var(--duration-hover) ease, color var(--duration-hover) ease, border-color var(--duration-hover) ease;
+}
+@media (hover: hover) { .dock-doc-nested:hover { border-color: var(--line-strong); color: var(--ink); } }
+.dock-doc-nested:active { transform: scale(.97); }
+.dock-doc-nested[aria-pressed="true"] { border-color: transparent; background: var(--selected); color: var(--action-ink); }
+
+/* A row below the browsed folder leads with its folder path; folder rows open that folder in place. */
+.dock-doc-path { color: var(--muted); font: var(--weight-medium) var(--type-caption)/var(--leading-ui) var(--font-mono); }
+.dock-doc mark { border-radius: 2px; background: var(--selected); color: inherit; }
+.dock-folder { width: 100%; border: 0; background: none; font: inherit; text-align: left; cursor: pointer; }
+.dock-folder .dock-link-icon { color: var(--muted); }
+.dock-folder-name { font: var(--weight-strong) var(--type-caption)/var(--leading-ui) var(--font-mono); white-space: nowrap; }
+.dock-folder .dock-link-out { font-size: var(--type-body); }
+.dock-folder-count { margin-left: 10px; color: var(--muted); font-size: var(--type-caption); font-weight: var(--weight-normal); white-space: nowrap; }
+
+.dock-sort { flex: none; display: inline-flex; gap: var(--space-1); border-radius: var(--radius-sm); background: var(--hover-field); padding: var(--space-1); }
+.dock-sort button {
+  border: 0; border-radius: var(--radius-sm); background: transparent;
+  padding: 3px var(--space-4); color: var(--muted); font-size: var(--type-caption);
+  font-weight: var(--weight-strong); transition: var(--transition-control);
+}
+.dock-sort button:hover { color: var(--ink); }
+.dock-sort button[aria-pressed="true"] { background: var(--paper); color: var(--action-ink); box-shadow: 0 0 0 1px var(--line), 0 1px 2px rgba(24, 33, 47, .06); }
+
+.dock-link {
+  --status-ink: var(--action-ink); grid-column: 1 / -1; display: grid;
+  grid-template-columns: subgrid; align-items: baseline; border-radius: var(--radius-sm);
+  padding: var(--space-2) var(--space-5); color: var(--body-ink); font-size: var(--type-ui);
+  line-height: var(--leading-ui); text-decoration: none;
+}
+.dock-link::after { content: none !important; }
+.dock-link:hover { background: var(--hover-field); color: var(--ink); }
+.dock-link[aria-current="page"] { background: var(--selected); color: var(--action-ink); }
+.dock-link-icon { display: inline-grid; place-items: center; margin-right: 6px; vertical-align: -3px; color: var(--status-ink); }
+.dock-source .dock-link-icon { height: auto; color: inherit; }
+.dock-link-detail { min-width: 0; overflow-wrap: anywhere; }
+.dock-link-detail.is-placeholder { color: var(--muted); }
+/* A row with no key (a document by title) starts its title at the key column instead of leaving it blank. */
+.dock-link-label:empty { display: none; }
+.dock-source-list:not(.is-unlabeled) .dock-link-label:empty + .dock-link-detail { grid-column: 1 / span 2; }
+.dock-link-path { display: block; color: var(--muted); font: var(--weight-medium) var(--type-meta)/var(--leading-ui) var(--font-mono); overflow-wrap: normal; }
+.dock-link-label { min-width: 0; max-width: 15em; overflow: hidden; text-overflow: ellipsis; color: var(--action-ink); white-space: nowrap; font: var(--weight-strong) var(--type-caption)/var(--leading-ui) var(--font-mono); }
+.dock-link-state { color: var(--muted); font-size: var(--type-caption); font-weight: var(--weight-strong); white-space: nowrap; animation: dock-state-in 220ms var(--ease-out) both; }
+.dock-link-state[data-tone="open"], .dock-link-state[data-tone="progress"] { color: var(--action-ink); }
+.dock-link-state[data-tone="draft"] { color: var(--status-deferred-ink); }
+.dock-link-state[data-tone="done"] { color: var(--success-ink); }
+.dock-link-state[data-tone="closed"] { color: var(--danger-ink); }
+@keyframes dock-state-in { from { opacity: 0; } }
+.dock-link-out { width: 1em; height: 1em; color: var(--muted); font-size: var(--type-caption); line-height: 1.12rem; opacity: 0; transition: opacity var(--duration-hover) ease; }
+.dock-link:hover .dock-link-out { opacity: 1; }
+.task-status-ink-open { --status-ink: var(--status-open-ink); }
+.task-status-ink-active { --status-ink: var(--action); }
+.task-status-ink-waiting { --status-ink: var(--status-waiting-ink); }
+.task-status-ink-deferred { --status-ink: var(--status-deferred-ink); }
+.task-status-ink-completed { --status-ink: var(--success); }
+
+/* Task updates as a timeline: newest first, a rail of dots, title over a relative date. */
+.markdown .update-timeline { margin: var(--space-2) 0 0; padding: 0; list-style: none; }
+.markdown:has(> .update-timeline) { margin-left: 8px; }
+.doc-dock-panel-body .markdown { margin-left: 0; }
+.update-head { display: flex; align-items: baseline; gap: var(--space-6); }
+.markdown .update-entry { position: relative; margin: 0; padding: 0 0 20px var(--space-12); }
+.markdown .update-entry:last-child { padding-bottom: var(--space-1); }
+.update-entry::before { content: ""; position: absolute; left: 5px; top: 20px; bottom: 2px; width: 2px; border-radius: 1px; background: var(--line); }
+.update-entry:last-child::before { display: none; }
+.update-entry::after { content: ""; position: absolute; left: 0; top: 5px; width: 12px; height: 12px; box-sizing: border-box; border: 2px solid var(--line-strong); border-radius: 50%; background: var(--paper); }
+.update-entry:first-child::after { border-color: var(--action); background: var(--action); box-shadow: 0 0 0 3px var(--selected); }
+.markdown .update-title { flex: 1; min-width: 0; margin: 0; color: var(--ink); font-size: var(--type-reading); font-weight: var(--weight-strong); line-height: var(--leading-ui); letter-spacing: -.008em; }
+.update-when { flex: none; margin-left: auto; white-space: nowrap; color: var(--muted); font-size: var(--type-caption); font-weight: var(--weight-medium); cursor: default; }
+.update-when:only-child { margin-left: 0; }
+.update-entry:first-child .update-when { color: var(--action-ink); }
+.markdown .update-body { margin: var(--space-2) 0 0; color: var(--body-ink); font-size: var(--type-body); line-height: var(--leading-copy); }
+.update-body > :first-child { margin-top: 0; }
+.update-body > :last-child { margin-bottom: 0; }
+
+/* At phone width the dock's buttons scroll inside the bar instead of widening the page (which also shifted dialogs). */
+@container doc-dock (max-width: 480px) { .doc-dock-buttons { flex: 0 1 auto; min-width: 0; overflow-x: auto; scrollbar-width: none; } }

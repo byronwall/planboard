@@ -1,0 +1,297 @@
+/* Issues page: the Code page's list, inspector and overview, with Jira's marks */
+
+.issue-type { display: inline-grid; place-items: center; flex: none; width: 16px; height: 16px; }
+.issue-type .code-icon { width: 14px; height: 14px; stroke-width: 2; }
+.issue-type-epic { color: var(--merged); } .issue-type-bug { color: var(--fail); } .issue-type-task { color: var(--action); } .issue-type-story { color: var(--pass); } .issue-type-initiative { color: #0f8a8a; }
+.issue-priority { display: inline-grid; place-items: center; width: 16px; height: 16px; }
+.issue-priority .code-icon { width: 14px; height: 14px; stroke-width: 2.4; }
+.issue-priority-urgent { color: var(--fail); } .issue-priority-high { color: #e8590c; } .issue-priority-medium { color: var(--muted); } .issue-priority-low { color: #5b7fd6; }
+.issue-key-cell { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; }
+.issue-key-cell code { color: var(--body-ink); font-size: var(--type-caption); }
+.issue-col-key { width: 1%; }
+.issue-col-priority, .issue-col-confidence { width: 22px; text-align: center; }
+.issue-col-status { white-space: nowrap; }
+.issue-col-person { white-space: nowrap; max-width: 140px; overflow: hidden; text-overflow: ellipsis; }
+td.issue-col-person { color: var(--body-ink) !important; }
+.issue-people { display: inline-flex; align-items: center; gap: var(--space-2); }
+.issue-reporter { display: inline-flex; flex: none; width: 18px; }
+.issue-people-arrow { flex: none; width: 1.1em; color: var(--muted); font-size: var(--type-caption); text-align: center; }
+.issue-col-code { white-space: nowrap; min-width: 64px; }
+.issue-col-code > * + * { margin-left: 4px; }
+.issue-col-code > .code-muted:first-child { padding-left: 7px; } /* "1 in Jira" starts where a PR chip's text does */
+.issue-col-check { width: 22px; }
+.issue-col-check input, .issue-table thead input { margin: 0; vertical-align: -2px; }
+.issue-col-progress { white-space: nowrap; }
+.issue-col-dates { white-space: nowrap; }
+.issue-status { font-weight: var(--weight-strong); }
+.issue-status-new { background: var(--quiet-field); color: var(--muted); }
+.issue-status-triage { background: var(--dirty-field); color: var(--status-waiting-ink); }
+.issue-status-indeterminate { background: var(--prompt-field); color: var(--action-ink); }
+.issue-status-done { background: var(--success-field); color: var(--success-ink); }
+/* width 0 / min-width 100%: the sub-line never widens the title column; it ellipsizes to whatever the title leaves. */
+.issue-sub { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-5); width: 0; min-width: 100%; margin-top: 1px; color: var(--muted); font-size: var(--type-caption); }
+.issue-parent { display: inline-flex; align-items: center; gap: var(--space-2); min-width: 0; max-width: 100%; }
+.issue-parent .issue-type { width: 13px; height: 13px; }
+.issue-parent .code-icon { width: 11px; height: 11px; }
+.issue-parent > span:last-child { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.issue-row.is-context td { opacity: .6; }
+.issue-row.is-done .code-pr-title { color: var(--muted); font-weight: var(--weight-medium); }
+.issue-table .code-col-main { max-width: 600px; }
+.issue-table .code-pr-title { overflow-wrap: anywhere; } /* a long identifier in a title must not widen the table past its column */
+/* Repository sections: the name reads as a heading, not an uppercase label; the chevron collapses the section. */
+.issue-project-row th { padding: 14px var(--space-3) 5px; text-transform: none; letter-spacing: 0; font-size: var(--type-ui); vertical-align: middle; }
+.issue-project-row th > * { vertical-align: middle; }
+.issue-project-toggle {
+  display: inline-flex; align-items: center; gap: var(--space-3); border: 0; background: none;
+  padding: var(--space-1) var(--space-3) var(--space-1) var(--space-1); margin-left: -2px;
+  border-radius: var(--radius-sm); color: var(--ink); transition: var(--transition-fill);
+}
+.issue-project-toggle:hover { background: var(--hover-field); }
+.issue-project-toggle .code-icon { width: 13px; height: 13px; color: var(--muted); transform: rotate(90deg); transition: transform var(--duration-hover) ease; }
+.issue-project-toggle[aria-expanded="false"] .code-icon { transform: none; }
+.code-group-row th .issue-project-name { color: var(--ink); font-weight: var(--weight-strong); }
+.code-group-row th .issue-project-count { color: var(--muted); font-weight: var(--weight-medium); font-variant-numeric: tabular-nums; }
+.issue-project-link {
+  display: inline-grid; place-items: center; width: 20px; height: 20px;
+  border-radius: var(--radius-xs); color: var(--muted);
+  transition: color var(--duration-hover) ease, background-color var(--duration-hover) ease;
+}
+.issue-project-link:hover { color: var(--action-ink); background: var(--hover-field); }
+.issue-project-link .code-icon { width: 12px; height: 12px; }
+.issue-project-row:has([aria-expanded="false"]) th { border-bottom-color: transparent; }
+.issue-quiet-repos td { padding: var(--space-6) var(--space-4) var(--space-3); border-bottom: 0; color: var(--muted); font-size: var(--type-caption); }
+/* Two-line rows (labels, comments under the title) keep the number, box, time and drafts on the title's line. */
+.issue-table .issue-row td { vertical-align: top; }
+.issue-table .issue-row td:not(.code-col-main) { padding-top: var(--space-3); }
+.issue-table .issue-row .code-col-when { padding-top: var(--space-3); }
+.issue-table .issue-col-check input { margin: var(--space-1) 0 0; }
+.issue-table .code-col-skills { width: 30px; padding: 3px 2px 0 !important; }
+.issue-table .code-col-skills .code-icon-button { width: var(--control-compact); height: var(--control-compact); }
+.issue-table .code-col-skills .code-icon { width: 14px; height: 14px; }
+/* A row's send button stays out of sight until the row is hovered, selected or reached by keyboard; headers keep theirs. */
+.issue-row .code-col-skills .code-icon-button { opacity: 0; transition: opacity var(--control-fade), background-color var(--control-fade), color var(--control-fade); }
+.issue-row:hover .code-col-skills .code-icon-button, .issue-row[aria-selected="true"] .code-col-skills .code-icon-button, .issue-table .code-col-skills .code-icon-button:focus-visible, .issue-table .code-col-skills [aria-expanded="true"] {
+  opacity: 1;
+}
+.issue-table .code-col-skills [aria-expanded="true"] { border-color: var(--line); background: var(--paper); color: var(--action-ink); }
+/* Send to the agent: one button per row opens this menu; the inspector shows the same list inline. */
+.issue-skills-pop { position: fixed; margin: 0; width: max-content; min-width: 200px; max-width: min(320px, calc(100vw - 16px)); padding: var(--space-2); display: none; }
+.issue-skills-pop:popover-open { display: block; }
+.issue-skill-list { display: grid; margin: 0; padding: 0; list-style: none; }
+.issue-skill-list li { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; border-radius: var(--radius-sm); transition: var(--transition-fill); }
+.issue-skill-list li:hover { background: var(--hover-field); }
+.issue-skill-row {
+  display: flex; align-items: center; gap: var(--space-4); min-width: 0; border: 0;
+  background: none; padding: 3px var(--space-3); color: var(--ink); font: inherit;
+  font-size: var(--type-ui); text-align: left; cursor: pointer;
+}
+.issue-skill-row .code-icon { flex: none; width: 14px; height: 14px; color: var(--muted); }
+.issue-skill-row span { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.issue-skill-row kbd { flex: none; }
+.issue-skill-row:hover .code-icon, .issue-skill-row:hover span { color: var(--action-ink); }
+.issue-skill-list .code-icon-button { width: var(--control-compact); height: var(--control-compact); color: var(--muted); opacity: 0; }
+.issue-skill-list li:hover .code-icon-button, .issue-skill-list .code-icon-button:focus-visible { opacity: 1; }
+.code-side-facts .issue-skill-list { margin: 0 0 0 -6px; max-width: 280px; }
+.code-side-facts dt:has(+ dd > .issue-skill-list) { align-self: start; padding-top: var(--space-3); }
+.issue-skills-head { margin: var(--space-1) var(--space-3) var(--space-2); max-width: 300px; overflow: hidden; color: var(--muted); font-size: var(--type-caption); text-overflow: ellipsis; white-space: nowrap; }
+.issue-skills-head code { color: var(--body-ink); font-size: var(--type-meta); }
+@media (prefers-reduced-motion: reduce) { .issue-skill-list li, .issue-row .code-col-skills .code-icon-button { transition: none; } }
+/* A narrow list (no inspector, or a small window) keeps every column: assignees shrink to their pictures, titles wrap sooner. */
+@container (max-width: 1040px) {
+  .issue-table .code-side-person .issue-person-name, .issue-table .issue-reporter, .issue-table .issue-people-arrow { display: none; }
+  .issue-table td.issue-col-person, .issue-table th.issue-col-person { max-width: none; }
+  .issue-table .code-col-main, .issue-table .code-col-main:has(.code-pr-title) { min-width: 180px; }
+  .issue-epics .issue-progress { width: 44px; }
+  .issue-epics .issue-col-dates { white-space: normal; min-width: 4.5em; }
+}
+.issue-row.is-picked td { background: #f6f8fe; }
+.issue-project-row .issue-col-check { padding-left: var(--space-3); text-transform: none; }
+.issue-project-row th.code-col-when, .issue-project-row th.code-col-skills { font-size: var(--type-caption); font-weight: var(--weight-medium); letter-spacing: 0; vertical-align: middle; }
+.issue-project-row th.code-col-skills .code-icon-button { color: var(--muted); }
+.issue-project-row th.code-col-skills .code-icon-button:hover { color: var(--action-ink); }
+.issue-labels { flex: none; color: var(--muted); }
+.issue-comment-count { display: inline-flex; flex: none; align-items: center; gap: 3px; white-space: nowrap; color: var(--muted); }
+.issue-comment-count .code-icon { width: 11px; height: 11px; }
+@media (prefers-reduced-motion: reduce) { .issue-project-toggle, .issue-project-toggle .code-icon, .issue-project-link { transition: none; } }
+.issue-row.is-seen .code-pr-title { color: var(--muted); font-weight: var(--weight-medium); }
+.issue-seen-mark { display: inline-grid; place-items: center; width: 16px; margin-left: 6px; color: var(--pass); vertical-align: -3px; }
+.issue-seen-mark .code-icon { width: 13px; height: 13px; stroke-width: 2.4; }
+.issue-all-seen { display: flex; align-items: center; gap: var(--space-5); padding: var(--space-8) var(--space-3); font-size: var(--type-body); }
+.issue-more { padding: var(--space-5) var(--space-3) var(--space-2); }
+.issue-local { display: inline-grid; place-items: center; color: var(--muted); vertical-align: middle; }
+.issue-pr-merged { color: var(--review-ink) !important; }
+.issue-pr-closed { color: var(--muted) !important; text-decoration: line-through; }
+button.code-pr-chip { border: 0; background: none; font: inherit; cursor: pointer; }
+.issue-child-title { color: var(--ink); line-height: var(--leading-ui); }
+.issue-indent { padding-left: 22px; }
+.issue-epic-row .code-pr-title { font-weight: var(--weight-strong); }
+.issue-chevron { display: inline-grid; place-items: center; width: 18px; height: 18px; border: 0; border-radius: var(--radius-sm); background: none; padding: 0; color: var(--muted); transition: var(--transition-control); }
+.issue-chevron:hover:not(:disabled) { background: var(--quiet-field); color: var(--ink); }
+.issue-chevron:disabled { visibility: hidden; }
+.issue-chevron .code-icon { width: 13px; height: 13px; transition: transform 160ms cubic-bezier(0.23, 1, 0.32, 1); }
+.issue-chevron[aria-expanded="true"] .code-icon { transform: rotate(90deg); }
+.issue-initiative-row th { display: table-cell; }
+.issue-initiative-row th > .issue-type { vertical-align: -3px; margin-right: 6px; }
+.issue-initiative { border: 0; background: none; padding: 0; margin-right: 6px; color: var(--ink); font: inherit; font-size: var(--type-caption); letter-spacing: .03em; cursor: pointer; transition: color var(--duration-hover); }
+.issue-initiative:hover { color: var(--action-ink); }
+.issue-progress-wrap { display: inline-flex; align-items: center; gap: var(--space-3); }
+.issue-progress { display: inline-flex; width: 84px; height: 6px; overflow: hidden; border-radius: var(--radius-xs); background: var(--status-open-field); }
+.issue-progress-done { background: var(--pass); } .issue-progress-indeterminate { background: #7d97e8; }
+.issue-progress-count { min-width: 3.2em; color: var(--muted); font-size: var(--type-caption); font-variant-numeric: tabular-nums; }
+.issue-confidence { font-size: var(--type-meta); }
+.issue-dates { color: var(--muted); font-size: var(--type-caption); font-variant-numeric: tabular-nums; }
+.issue-dates.is-late { color: var(--danger); font-weight: var(--weight-strong); }
+.issue-activity-change { display: block !important; color: var(--muted); font-size: var(--type-caption); }
+.issue-activity .code-col-main { min-width: 420px; max-width: 620px; }
+.issue-activity-change b { color: var(--ink); font-weight: var(--weight-strong); }
+.issue-activity-quote { color: var(--body-ink); }
+.issue-synced { white-space: nowrap; }
+.issue-bulk { display: inline-flex; align-items: center; gap: var(--space-3); color: var(--ink); font-size: var(--type-ui); font-weight: var(--weight-strong); }
+.issue-bulk > .code-muted { font-weight: var(--weight-medium); }
+.issue-bulk .code-bar-button .code-icon { width: 13px; height: 13px; }
+.issue-people-trigger.is-active { border-color: var(--action); background: var(--selected); color: var(--action-ink); }
+.issue-people-trigger .code-icon { width: 13px; height: 13px; }
+.issue-person-row {
+  display: flex; align-items: center; gap: 7px; width: 100%; border: 0;
+  border-radius: var(--radius-sm); background: none; padding: var(--space-2) var(--space-3);
+  color: var(--ink); font-size: var(--type-ui); text-align: left;
+  transition: var(--transition-fill);
+}
+.issue-person-row:hover { background: var(--hover-field); }
+.issue-person-row[aria-pressed="true"] { background: var(--selected); color: var(--action-ink); font-weight: var(--weight-strong); }
+.issue-person-row > span:nth-child(2) { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.issue-person-row .code-icon { width: 18px; height: 18px; color: var(--muted); }
+.issue-code-list, .code-diff-pr .issue-code-list { display: grid; gap: 1px; margin: 0; padding: 0; list-style: none; }
+.issue-code-list li { display: flex; align-items: center; gap: var(--space-3); min-width: 0; font-size: var(--type-ui); }
+.issue-code-list li > span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.issue-code-list .issue-progress-wrap { margin-bottom: var(--space-2); }
+section > .issue-progress-wrap { margin-bottom: var(--space-3); }
+.issue-link-row {
+  display: flex; align-items: center; gap: var(--space-3); width: 100%; min-width: 0;
+  border: 0; border-radius: var(--radius-sm); background: none;
+  padding: var(--space-1) var(--space-2); margin-left: -4px; color: var(--ink); font: inherit;
+  text-align: left; transition: var(--transition-fill);
+}
+a.issue-link-row { text-decoration: none; }
+.issue-link-row:hover { background: var(--hover-field); }
+/* Linked planning documents (planningSection in code.js): a task heads the documents filed under it, which sit
+   indented beneath it with no repeated ID; daily plans and reference documents follow by title. */
+.planning-links { display: grid; gap: var(--space-1); margin: 0; padding: 0; list-style: none; font-size: var(--type-ui); }
+.planning-link {
+  display: grid; grid-template-columns: 14px minmax(0, 1fr) auto; align-items: start;
+  column-gap: 7px; padding: 3px var(--space-3); margin-left: -6px;
+  border-radius: var(--radius-sm); color: var(--body-ink); text-decoration: none;
+  cursor: pointer;
+}
+.planning-link > svg { width: 14px; height: 14px; margin-top: 1px; color: var(--muted); }
+.planning-link-title { display: grid; min-width: 0; overflow-wrap: anywhere; line-height: var(--leading-ui); }
+.planning-link-title code { margin-right: 2px; color: var(--muted); font-size: var(--type-meta); }
+.planning-link-title small { color: var(--muted); font-size: var(--type-meta); font-variant-numeric: tabular-nums; }
+.planning-link-side { color: var(--muted); font-size: var(--type-meta); line-height: 1.9; white-space: nowrap; }
+.planning-link:active { scale: .99; }
+
+@media (hover: hover) { .planning-link:hover { background: var(--hover-field); } }
+.planning-more {
+  margin: var(--space-1) 0 0 15px; border: 0; border-radius: var(--radius-xs);
+  background: none; padding: var(--space-1) var(--space-3); color: var(--action);
+  font: inherit; font-size: var(--type-caption); cursor: pointer;
+}
+@media (hover: hover) { .planning-more:hover { background: var(--hover-field); } }
+.planning-more:active { scale: .97; }
+
+/* The Linked row's hover card: each document, then the sections that mention the PR or issue with the line itself. */
+.mention-card { inset: auto; margin: 0; width: 420px; max-width: calc(100vw - 24px); max-height: min(70vh, 560px); padding: 0; gap: 0; overflow: hidden; pointer-events: auto; grid-template-rows: auto minmax(0, 1fr) auto; }
+.mention-card:not(:popover-open) { display: none; }
+.mention-card > header { padding: var(--space-4) var(--space-6) var(--space-3); border-bottom: 1px solid var(--line); color: var(--ink); font-weight: var(--weight-strong); line-height: var(--leading-ui); }
+.mention-card > header code { margin-right: 3px; color: var(--muted); font-size: var(--type-meta); font-weight: var(--weight-medium); }
+.mention-card-body { display: grid; gap: var(--space-4); overflow: auto; overscroll-behavior: contain; padding: var(--space-3) var(--space-3) var(--space-4); }
+.mention-card section { display: grid; gap: 1px; }
+.mention-card .code-muted { margin: 0; padding: var(--space-1) var(--space-3); font-size: var(--type-caption); }
+.mention-doc, .mention-hit { display: grid; width: 100%; border: 0; border-radius: var(--radius-sm); background: none; padding: 3px var(--space-3); color: var(--body-ink); font: inherit; text-align: left; cursor: pointer; }
+.mention-doc { grid-template-columns: minmax(0, 1fr) auto; column-gap: var(--space-4); color: var(--ink); font-weight: var(--weight-strong); }
+.mention-doc span { color: var(--muted); font-size: var(--type-meta); font-weight: var(--weight-normal); white-space: nowrap; }
+.mention-hit { gap: 1px; padding-left: var(--space-6); }
+.mention-hit b { color: var(--action-ink); font-size: var(--type-caption); font-weight: var(--weight-strong); }
+.mention-hit b span { color: var(--muted); font-weight: var(--weight-normal); }
+.mention-hit > span { color: var(--muted); font-size: var(--type-caption); line-height: var(--leading-ui); overflow-wrap: anywhere; }
+.mention-hit mark { border-radius: var(--radius-xs); background: #fff1b8; color: var(--ink); padding: 0 1px; }
+@media (hover: hover) { .mention-doc:hover, .mention-hit:hover { background: var(--hover-field); } }
+.mention-doc:active, .mention-hit:active { scale: .99; }
+.mention-card > footer { padding: 5px var(--space-6) var(--space-3); border-top: 1px solid var(--line); color: var(--muted); font-size: var(--type-meta); }
+.issue-link-row > span:not(.code-tag):not(.issue-type) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.issue-link-row > .code-muted { flex: none !important; }
+.issue-link-row code { flex: none; font-size: var(--type-caption); color: var(--body-ink); }
+.code-side-facts dd > .issue-link-row { flex: 1; }
+.issue-markdown { margin: 0; font-size: var(--type-ui); line-height: var(--leading-copy); }
+.issue-markdown > :first-child { margin-top: 0; } .issue-markdown > :last-child { margin-bottom: 0; }
+.issue-text-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 1px 14px; margin: var(--space-1) 0 var(--space-5); }
+.issue-text-facts dt { color: var(--label-text); white-space: nowrap; }
+.issue-text-facts dd { margin: 0; min-width: 0; overflow-wrap: break-word; }
+.issue-markdown li > a.is-whole { white-space: normal; } /* a list item that is one link wraps rather than clips */
+.issue-markdown li.issue-text-pr::marker { content: ""; }
+.issue-markdown li.issue-text-pr { margin-left: -18px; }
+.issue-text-pr > .code-pr-chip { min-width: 4.4em; margin-right: 4px; padding: 0; }
+/* Code list rows: CI, a fixed number column, the title, then the author pinned right */
+.issue-pr-row code { min-width: 3.3em; font-variant-numeric: tabular-nums; }
+.issue-pr-row code.issue-pr-open { color: var(--action-ink); }
+.issue-pr-row code.issue-pr-draft { color: var(--muted); }
+.issue-link-row.issue-pr-row > span:is(.code-ci, .code-avatar) { flex: none; margin-right: 0; }
+.issue-more-toggle { border: 0; background: none; padding: var(--space-1) 0; color: var(--muted); font: inherit; font-size: var(--type-caption); cursor: pointer; transition: color var(--duration-hover); }
+.issue-more-toggle:hover { color: var(--ink); }
+.issue-comments { display: grid; gap: var(--space-6); margin: 0; padding: 0; list-style: none; }
+.issue-comments header { display: flex; align-items: center; gap: var(--space-3); margin-bottom: 3px; font-size: var(--type-ui); }
+.issue-comments header time { color: var(--muted); }
+.issue-milestones { display: grid; gap: var(--space-6); margin: 0; padding: 0; list-style: none; }
+.issue-milestones header { display: flex; align-items: baseline; gap: var(--space-4); font-size: var(--type-body); }
+.issue-milestones header b { font-weight: var(--weight-strong); }
+.issue-milestone-done header b { color: var(--muted); text-decoration: line-through; }
+.issue-overview { max-width: 1400px; }
+.issue-overview .code-diff-head > .issue-type { width: 20px; height: 20px; }
+.issue-overview .code-diff-head > .issue-type .code-icon { width: 18px; height: 18px; }
+.issue-overview-title { min-width: 0; }
+.issue-overview-title h3 code { font-size: var(--type-ui); color: var(--muted); margin-right: 4px; }
+.issue-overview-split { display: grid; grid-template-columns: minmax(280px, 400px) minmax(0, 1fr); min-height: 0; }
+.issue-overview-split > .code-diff-pr { display: block; overflow-wrap: anywhere; overflow: auto; overscroll-behavior: contain; padding: var(--space-5) 14px 20px; border-right: 1px solid var(--line); font-size: var(--type-ui); }
+.issue-overview-main { overflow: auto; overscroll-behavior: contain; }
+.issue-overview-text { max-width: 860px; padding: var(--space-4) 28px 60px; }
+.issue-overview-text section { margin-top: 18px; }
+.issue-overview-text h4 { margin: 0 0 var(--space-4); color: var(--label-text); font-size: var(--type-meta); font-weight: var(--weight-strong); letter-spacing: .05em; text-transform: uppercase; }
+.issue-overview-text h4 span { color: var(--muted); font-weight: var(--weight-medium); text-transform: none; letter-spacing: 0; }
+.issue-overview-text .issue-markdown { font-size: var(--type-reading); }
+
+.code-detail-head > .service-icon { width: 16px; height: 16px; margin: 0; }
+.code-detail-head > .issue-type { margin-top: 3px; }
+.code-detail-head h3 code { font-size: var(--type-ui); color: var(--muted); }
+.search-icon.is-issue { color: var(--action); } .search-icon.is-issue.is-done { color: var(--pass); } .search-icon.is-issue.is-indeterminate { color: #e8590c; }
+.search-icon.is-work.is-active { color: var(--action); } .search-icon.is-work.is-completed { color: var(--pass); }
+.issue-markdown :is(h1, h2, h3, h4, h5, h6) { margin: var(--space-6) 0 var(--space-2); color: var(--ink); font-size: var(--type-body); font-weight: var(--weight-strong); letter-spacing: 0; text-transform: none; }
+.issue-code-list li > :is(.code-pr-chip, .code-avatar, .issue-type, code) { flex: none; }
+.issue-type-linear { color: #5e6ad2; } .issue-type-project { color: #0f8a8a; }
+.issue-type-github { color: #1a7f37; } .issue-type-github-done { color: #8250df; }
+.issue-col-side { white-space: nowrap; }
+.issue-col-side > * + * { margin-top: var(--space-1); }
+.issue-col-relation { color: var(--muted); font-size: var(--type-caption); white-space: nowrap; text-align: center; }
+.issue-member {
+  display: flex; align-items: center; gap: 5px; border: 0; border-radius: var(--radius-sm);
+  background: none; padding: 1px var(--space-2); margin-left: -4px; color: var(--body-ink);
+  font: inherit; transition: var(--transition-fill);
+}
+.issue-member:hover { background: var(--quiet-field); }
+.issue-member code { font-size: var(--type-caption); }
+.issue-migration-note { padding: var(--space-4) var(--space-3) 0; }
+.code-side-progress { color: var(--action-ink); }
+.issue-people-pop { width: min(300px, calc(100vw - 16px)); }
+.issue-key-none { color: var(--muted); font-size: var(--type-caption); }
+.issue-priority-head { display: inline-grid; place-items: center; color: var(--muted); cursor: help; vertical-align: -2px; }
+.issue-priority-head .code-icon { width: 12px; height: 12px; stroke-width: 2.2; }
+button.issue-parent { border: 0; border-radius: var(--radius-sm); background: none; padding: 0 3px; margin-left: -3px; color: var(--muted); font: inherit; text-align: left; cursor: pointer; transition: var(--transition-control); }
+button.issue-parent:hover { background: var(--hover-field); color: var(--action-ink); }
+.issue-sub .issue-progress { width: 56px; height: 5px; }
+.issue-epics .issue-progress { width: 60px; }
+.issue-children { margin-top: var(--space-2); }
+.issue-children tr[data-issue-open] { cursor: pointer; }
+.markdown blockquote { margin: var(--space-3) 0; border-radius: var(--radius-sm); background: var(--hover-field); padding: var(--space-3) var(--space-5); color: var(--body-ink); }
+.markdown blockquote > :first-child { margin-top: 0; } .markdown blockquote > :last-child { margin-bottom: 0; }
+.issue-people-pop .code-branch-list li { display: block; padding: 0; }
+
+.issue-people-pop .code-branch-list li:hover { background: none; }

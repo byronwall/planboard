@@ -1,0 +1,252 @@
+.tasks-page { max-width: 1480px; container-type: inline-size; }
+.task-browser { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: start; }
+.task-detail { display: none; }
+@container (min-width: 1000px) { .task-browser { grid-template-columns: minmax(0, 1fr) minmax(340px, 420px); } .task-detail { display: block; } }
+/* The Tasks page uses a wide monitor, as Activity does: the list stops at a readable width and the inspector takes the rest. */
+.tasks-page:has(> [data-tasks-browser]) { max-width: none; }
+/* The list stops at 1040px, where a title still reads in about 50 characters; the inspector grows to 640px beside it
+   and no further, and a very wide window leaves the rest empty on the right. */
+@container (min-width: 1000px) {
+  .task-browser[data-tasks-browser] { grid-template-columns: minmax(0, 1040px) clamp(380px, 36%, 640px); }
+}
+.task-index-tools { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4) var(--space-5); min-height: 28px; margin: 0 0 var(--space-4) var(--space-1); }
+.task-index-tools .show-done { margin: 0; white-space: nowrap; }
+.task-index-tools .task-filter { flex: 1 1 140px; max-width: 280px; }
+.task-index-tools .code-segment button { height: 26px; }
+.task-table tbody tr.task-group-row { cursor: default; }
+.task-group-row th { padding: var(--space-8) var(--space-4) var(--space-3); }
+.task-table tbody tr.task-group-row:first-child th { padding-top: var(--space-4); }
+.task-group-row th b { color: var(--ink); font-weight: var(--weight-strong); }
+.task-group-row th span { margin-left: 6px; font-variant-numeric: tabular-nums; }
+.task-detail-buttons { display: inline-flex; align-items: center; gap: var(--space-3); }
+.task-detail-buttons .code-bar-button { height: var(--control-height); }
+.task-table tr.is-done .task-row-select { color: var(--muted); }
+.task-index { overflow: hidden; border-radius: var(--radius-lg); background: var(--paper); padding: 8px clamp(10px, 2vw, 18px) 12px; border: 1px solid var(--line); }
+.task-table { width: 100%; border-collapse: collapse; font-size: var(--type-body); }
+.task-table th { padding: 0; border-bottom: 1px solid var(--line); text-align: left; }
+.task-table th button {
+  display: inline-flex; gap: var(--space-2); border: 0; background: none;
+  padding: var(--space-6) var(--space-4) var(--space-5); color: var(--label-text);
+  font-size: var(--type-meta); font-weight: var(--weight-strong);
+  line-height: var(--leading-tight); letter-spacing: .04em; text-transform: uppercase;
+  cursor: pointer;
+}
+.task-table th button:hover, .task-table th[aria-sort="ascending"] button, .task-table th[aria-sort="descending"] button { color: var(--ink); }
+.task-table td { padding: var(--space-5) var(--space-4); border-bottom: 1px solid var(--line); vertical-align: middle; color: var(--muted); }
+.task-table tr:last-child td { border-bottom: 0; }
+.task-table tbody tr { cursor: pointer; }
+.task-table tbody tr:hover td { background: var(--hover-field); }
+.task-table tr[aria-selected="true"] td { background: var(--selected); }
+.task-table tr[aria-selected="true"] td:first-child { box-shadow: inset 2px 0 var(--action); }
+.task-col-id, .task-col-status, .task-col-updated, .task-col-contents, .task-col-activity { width: 1%; white-space: nowrap; }
+/* Activity: the shared tick strip (public/task-activity.js) and its count; the header names the window's ends after its
+   label ("Dec 4 → now"), so it reads which end is newest. Updated holds "59m ago" at most. */
+.task-activity { display: inline-grid; grid-template-columns: 136px 3.2em; align-items: end; gap: var(--space-3); vertical-align: middle; }
+.task-activity-n { color: var(--muted); font-size: var(--type-caption); font-variant-numeric: tabular-nums; text-align: right; line-height: 1; }
+.task-table th.task-col-activity { white-space: nowrap; }
+.task-strip-axis { padding-right: var(--space-4); color: var(--muted); font-size: var(--type-meta); font-weight: var(--weight-medium); font-variant-numeric: tabular-nums; }
+/* The list is its own container, so Contents, the lowest-value column, drops by the list's width. */
+.tasks-page .task-index { container-type: inline-size; }
+@container (max-width: 900px) { .task-table .task-col-contents { display: none; } }
+.task-col-updated { min-width: 5.6em; font-size: var(--type-ui); font-variant-numeric: tabular-nums; }
+.task-sort-arrow { display: inline-block; width: .8em; }
+/* One count per line, so the column stays narrow. */
+.task-col-steps { width: 1%; color: var(--muted); font-size: var(--type-caption); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.task-col-steps span { display: block; line-height: var(--leading-ui); }
+.step-count-you { color: var(--status-waiting-ink); font-weight: var(--weight-strong); }
+.task-contents { display: grid; grid-template-columns: repeat(3, 3.9em); color: var(--body-ink); font-size: var(--type-ui); font-variant-numeric: tabular-nums; }
+.task-contents > span { display: inline-flex; align-items: center; gap: 3px; }
+.task-contents svg { width: 13px; height: 13px; fill: none; stroke: var(--mark); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.task-contents .is-none svg { visibility: hidden; }
+.task-col-title { min-width: 260px; }
+.task-detail-more { display: inline-block; margin-top: var(--space-2); font-size: var(--type-caption); }
+.task-row-select { border: 0; background: none; padding: 0; color: var(--ink); font: inherit; font-weight: var(--weight-strong); line-height: var(--leading-copy); text-align: left; cursor: pointer; }
+.task-list-id { border: 0; background: none; padding: 0; color: var(--action); font: var(--weight-title) var(--type-meta)/var(--leading-tight) var(--font-mono); letter-spacing: .025em; cursor: pointer; }
+button.task-list-id:hover { text-decoration: underline; }
+.task-browser .task-detail {
+  position: sticky; top: 20px; max-height: calc(100vh - 40px); overflow: auto;
+  border-radius: var(--radius-lg); background: var(--paper);
+  padding: 12px var(--pane-pad) 16px; border: 1px solid var(--line);
+}
+.task-detail-head { display: flex; align-items: center; justify-content: space-between; gap: var(--space-5); }
+.task-detail-badges { display: flex; align-items: center; gap: var(--space-4); }
+.task-detail-open {
+  flex: none; height: var(--control-height); display: inline-flex; align-items: center;
+  gap: 5px; border: 0; border-radius: var(--radius-sm); background: var(--action);
+  padding: 0 11px; color: var(--on-action); font: inherit; font-size: var(--type-caption);
+  font-weight: var(--weight-strong); cursor: pointer;
+}
+.task-detail-open:hover { background: var(--action-deep); }
+.task-detail h3 { margin: var(--space-5) 0 var(--space-2); font-size: var(--type-section); line-height: var(--leading-ui); letter-spacing: -.012em; text-wrap: balance; }
+.markdown-details { margin: var(--space-4) 0; }
+.markdown-details > summary { width: fit-content; color: var(--muted); font-weight: var(--weight-strong); cursor: pointer; }
+.markdown-details > summary:hover { color: var(--ink); }
+.markdown-details[open] > summary { margin-bottom: var(--space-3); }
+.task-detail-summary { margin: 0; color: var(--body-ink); font-size: var(--type-ui); line-height: var(--leading-copy); }
+.task-detail-meta { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-5); margin: var(--space-4) 0 0; color: var(--muted); font-size: var(--type-caption); }
+.task-detail-section { margin-top: var(--space-8); padding-top: var(--space-6); border-top: 1px solid var(--line); }
+.task-detail h4 { display: flex; justify-content: space-between; margin: 0 0 var(--space-4); color: var(--ink); font-size: var(--type-ui); font-weight: var(--weight-strong); }
+.task-detail h4 span { color: var(--muted); font-variant-numeric: tabular-nums; font-weight: var(--weight-medium); }
+.task-detail-progress { display: grid; gap: var(--space-3); margin: 0 0 var(--space-3); font-size: var(--type-caption); color: var(--muted); }
+.task-detail-progress > span[style] { border-radius: var(--radius-pill); background: linear-gradient(90deg, var(--success) calc(var(--done) * 100%), var(--quiet-field) 0); height: 3px; }
+.task-detail .ref-row {
+  min-width: 0; display: flex; align-items: baseline; gap: var(--space-4);
+  border-radius: var(--radius-sm); margin-inline: -6px; padding: var(--space-2) var(--space-3);
+  color: var(--ink); text-decoration: none;
+}
+.task-detail .ref-row:hover { background: var(--quiet-field); }
+.task-detail .ref-row span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-detail .ref-row code { flex: none; font: var(--weight-strong) var(--type-meta)/var(--leading-ui) var(--font-mono); color: var(--muted); font-weight: var(--weight-strong); }
+.task-detail .ref-row::after { content: none; }
+.task-detail-waiting ul { margin: 0; padding: 0; list-style: none; font-size: var(--type-ui); }
+.task-detail-checkin { margin: 0 0 var(--space-2); color: var(--muted); font-size: var(--type-caption); }
+.task-detail-checkin strong { color: var(--ink); font-weight: var(--weight-strong); }
+.task-detail .waiting-item em { flex: none; margin-left: auto; color: var(--muted); font-size: var(--type-meta); font-style: normal; }
+.task-detail .waiting-item em[data-tone="done"] { color: var(--success-ink); }
+.task-detail .waiting-item em[data-tone="closed"] { color: var(--danger-ink); }
+.task-detail .waiting-item.is-moved em { font-weight: var(--weight-title); }
+.task-detail-empty { margin: 0; color: var(--muted); font-size: var(--type-ui); }
+/* One quiet style in the detail pane: ink text, muted IDs, blue only on hover and the Open button. */
+.task-detail .action-card { margin-inline: -8px; width: calc(100% + 16px); }
+.task-detail .action-title { font-size: var(--type-ui); }
+.task-detail .action-note { display: none; }
+
+.task-detail .task-detail-more {
+  margin-top: var(--space-3); border: 0; background: transparent; padding: 0;
+  color: var(--muted); font: inherit; font-size: var(--type-caption);
+  font-weight: var(--weight-strong); text-decoration: none; cursor: pointer;
+}
+.task-detail-steps .step-row { --step-lead: 64px; }
+/* A ranked step's lead (score and move) takes its own width, so the step's words get the rest of a narrow inspector. */
+.task-detail-steps .step-row.is-ranked { grid-template-columns: auto minmax(0, 1fr) auto; }
+.task-detail-steps .step-row-title { font-size: var(--type-ui); display: -webkit-box; overflow: hidden; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.task-detail .task-detail-more:hover { color: var(--action-ink); }
+.task-detail .task-detail-more::after { content: none; }
+.task-detail-chats { margin-top: 14px; padding-top: var(--space-5); border-top: 1px solid var(--line); font-size: var(--type-ui); }
+.task-detail-chats summary { display: flex; color: var(--muted); font-weight: var(--weight-strong); cursor: pointer; list-style: none; justify-content: flex-start; }
+.task-detail-chats summary::-webkit-details-marker { display: none; }
+.task-detail-chats summary .inline-glyph { align-self: center; margin-right: 6px; color: var(--muted); transition: rotate var(--duration-hover) ease; display: inline-block; }
+.task-detail-chats[open] summary .inline-glyph { rotate: 90deg; }
+
+.task-detail-chats summary span { margin-left: auto; color: var(--muted); }
+.task-detail-chats summary:hover { color: var(--ink); }
+.task-detail-chats .chat-links { display: grid; gap: 1px; margin-top: var(--space-3); grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--space-2); }
+.task-detail-chats .chat-link {
+  overflow: hidden; border: 0; border-radius: var(--radius-sm); margin-inline: -6px;
+  padding: var(--space-2) var(--space-3); color: var(--body-ink); text-overflow: ellipsis;
+  white-space: nowrap; text-decoration: none;
+}
+.task-detail-chats .chat-link:hover { background: var(--quiet-field); color: var(--ink); }
+
+.task-empty { margin: 0; padding: 28px var(--space-5); color: var(--muted); font-size: var(--type-body); }
+
+.folder-count { color: var(--muted); font: var(--weight-strong) var(--type-meta)/var(--leading-tight) var(--font-mono); }
+
+/* ---------- Tasks page: one line per task, and the inspector ---------- */
+[data-tasks-browser] .task-table td { padding: 5px var(--space-4); white-space: nowrap; }
+[data-tasks-browser] .task-col-title { width: 100%; max-width: 0; min-width: 150px; }
+[data-tasks-browser] .task-row-select { display: block; width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-col-steps .task-steps-cell { display: inline-flex; align-items: center; gap: var(--space-4); }
+.task-col-steps .task-steps-cell > span { display: inline-flex; align-items: center; gap: 3px; }
+.step-count-icon svg { width: 13px; height: 13px; fill: none; stroke: var(--mark); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+[data-tasks-browser] .task-table th.task-col-status button { padding-inline: var(--space-3) var(--space-1); }
+[data-tasks-browser] .task-table th.task-col-status svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2.2; }
+[data-tasks-browser] td.task-col-status { width: 1%; padding: var(--space-1) 0 var(--space-1) var(--space-2); }
+.task-status-mark { display: grid; place-items: center; width: 24px; height: 24px; border: 0; border-radius: var(--radius-sm); background: none; color: var(--status-ink); cursor: pointer; }
+.task-status-mark svg { width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.task-status-mark.is-due { background: var(--status-waiting-field); color: var(--status-waiting-ink); }
+@media (hover: hover) { .task-status-mark:hover { background: var(--line); } }
+.task-status-mark:active { background: var(--line-strong); transform: scale(.94); }
+
+/* The inspector: its ID, status, Open and title stick to the top while the rest scrolls under them. */
+.task-browser[data-tasks-browser] .task-detail { padding-top: 0; }
+.task-detail > .task-detail-empty { margin-top: var(--space-8); }
+.task-detail-top { position: sticky; top: 0; z-index: 2; margin: 0 calc(-1 * var(--pane-pad)); padding: 12px var(--pane-pad) 6px; background: var(--paper); }
+.task-detail-top h3 { margin: var(--space-4) 0 0; }
+.task-detail-summary + .task-detail-meta, .task-detail-top + .task-detail-meta { margin-top: var(--space-3); }
+.task-detail-tags { color: var(--muted); }
+.task-detail-section h5 { display: flex; gap: 5px; margin: var(--space-5) 0 var(--space-1); color: var(--muted); font-size: var(--type-meta); font-weight: var(--weight-strong); }
+.task-detail-section h5 span { font-variant-numeric: tabular-nums; }
+
+/* One row shape for every inspector list: icon, title cut to one line, a quiet time or state at the right. */
+.task-detail-row {
+  display: grid; grid-template-columns: 16px minmax(0, 1fr) auto; align-items: center;
+  gap: var(--space-4); width: calc(100% + 12px); min-height: 26px; margin-inline: -6px;
+  padding: 3px var(--space-3); border: 0; border-radius: var(--radius-sm); background: none;
+  color: var(--ink); font: inherit; font-size: var(--type-ui); text-align: left;
+  cursor: pointer;
+}
+.task-detail-row svg { width: 14px; height: 14px; fill: none; stroke: var(--mark); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.task-detail-row > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.task-detail-row > em { color: var(--muted); font-size: var(--type-caption); font-style: normal; font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (hover: hover) { .task-detail-row:hover { background: var(--quiet-field); } }
+.task-detail-row:active { background: var(--line); }
+
+.task-detail-chips { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); }
+.task-detail-chip {
+  border: 0; border-radius: var(--radius-sm); background: var(--quiet-field);
+  padding: var(--space-1) var(--space-4); color: var(--body-ink); font: inherit;
+  font-size: var(--type-caption); font-weight: var(--weight-strong);
+  font-variant-numeric: tabular-nums; cursor: pointer;
+}
+@media (hover: hover) { .task-detail-chip:hover { background: var(--selected); color: var(--action-ink); } }
+.task-detail-chip:active { background: var(--line); }
+
+.task-detail-chips .task-detail-more { margin: 0 0 0 var(--space-2); }
+.task-detail-update { display: grid; grid-template-columns: 3.6em minmax(0, 1fr); gap: var(--space-4); padding: 3px 0; font-size: var(--type-ui); }
+.task-detail-update time { color: var(--muted); font-variant-numeric: tabular-nums; }
+.task-detail-update p { margin: 0; overflow: hidden; color: var(--body-ink); line-height: var(--leading-ui); text-overflow: ellipsis; white-space: nowrap; }
+.task-detail-update b { color: var(--ink); font-weight: var(--weight-strong); }
+.task-strip.is-large { height: 26px; }
+.task-strip.is-large i { height: 8px; }
+.task-strip.is-large i.is-doc { height: 16px; }
+.task-strip.is-large i.is-ask { height: 25px; }
+.task-detail-axis { display: flex; justify-content: space-between; margin: 3px 0 var(--space-1); color: var(--muted); font-size: var(--type-meta); font-variant-numeric: tabular-nums; }
+.task-detail-note { margin: var(--space-2) 0 0; color: var(--muted); font-size: var(--type-caption); }
+/* A long step reads in three lines in the inspector; its own page shows the rest. */
+
+/* Less ink in the Tasks inspector: sections part by space, not rules; steps carry no row lines. */
+[data-tasks-browser] .task-detail-section { margin-top: 18px; padding-top: 0; border-top: 0; }
+[data-tasks-browser] .task-detail-chats { margin-top: 18px; padding-top: 0; border-top: 0; }
+[data-tasks-browser] .task-detail h4 { margin-bottom: var(--space-2); }
+[data-tasks-browser] .task-detail-steps .step-row { border-top: 0; padding-block: 3px; }
+.task-detail-steps-head { display: inline-flex; align-items: center; gap: var(--space-4); }
+.task-detail-steps-head > span { display: inline; }
+.task-detail-bar { display: inline-block; width: 44px; height: 4px; border-radius: var(--radius-pill); background: linear-gradient(90deg, var(--success) calc(var(--done) * 100%), var(--quiet-field) 0); }
+/* A chat link and its token-use button share one line. */
+
+.task-detail-chats .chat-link:not(:has(+ .session-open)) { grid-column: 1 / -1; }
+
+/* A narrow list (a 1440px window) gives its title more room: a shorter strip. */
+@container (max-width: 760px) { [data-tasks-browser] .task-activity { grid-template-columns: 92px 2.8em; } }
+
+/* Steps keeps one width whatever rows a filter or range leaves, so Title never moves. */
+[data-tasks-browser] .task-table th.task-col-steps { width: 128px; min-width: 128px; }
+.task-index-tools .task-strip-view { display: grid; place-items: center; width: 28px; padding: 0; }
+.task-strip-view svg { width: 14px; height: 14px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+/* The ID and title stay together. Sort controls follow the same tracks as their cells. */
+@container (max-width: 650px) {
+  [data-tasks-browser] .task-table,
+  [data-tasks-browser] .task-table :is(thead, tbody) { display: block; }
+  [data-tasks-browser] .task-table tr:not(.task-group-row) {
+    display: grid;
+    grid-template-columns: 28px 76px minmax(0, 1fr) 84px;
+    border-bottom: 1px solid var(--line);
+  }
+  [data-tasks-browser] .task-table tr:not(.task-group-row) > :is(th, td) {
+    width: auto; min-width: 0; max-width: none; border: 0;
+    padding: var(--space-1) var(--space-2);
+  }
+  [data-tasks-browser] .task-table th button {
+    min-height: var(--control-compact); align-items: center; padding: var(--space-2) 0;
+  }
+  [data-tasks-browser] .task-table .task-col-title { grid-column: 3 / -1; }
+  [data-tasks-browser] .task-table .task-col-steps { grid-column: 1 / 3; }
+  [data-tasks-browser] .task-table td.task-col-title { white-space: normal; }
+  [data-tasks-browser] .task-row-select { white-space: normal; overflow-wrap: anywhere; }
+  [data-tasks-browser] .task-activity { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  [data-tasks-browser] .task-strip-axis { display: none; }
+  [data-tasks-browser] .task-table tr[aria-selected="true"] td:first-child { box-shadow: none; }
+  [data-tasks-browser] .task-index-tools .code-group-pick { flex-wrap: wrap; }
+}

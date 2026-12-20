@@ -1,0 +1,251 @@
+/* The tools sit like a tab on the table's top edge, in space the top margin always reserves, so they never cover headers or shift content. */
+.markdown-table { position: relative; display: flow-root; margin: 30px 0 22px; scroll-margin-top: 84px; }
+.markdown > .markdown-table:first-child { margin-top: 30px; }
+.table-tools { display: flex; align-items: center; gap: var(--space-1); font-size: var(--type-meta); }
+/* The same space above and below; the hover tab (20px) fits in the space above. */
+.markdown-code { position: relative; margin: 20px 0; }
+.markdown-code > pre { margin: 0; }
+/* The table's bar holds two such tabs. It is sticky below the 44px document dock, so on a tall table the view
+   controls stay in reach while the table scrolls by; it adds no height (its negative top margin sits in the reserved space). */
+.markdown-table > .table-bar { position: sticky; z-index: 3; top: 50px; display: flex; justify-content: flex-end; align-items: flex-end; gap: var(--space-2); height: 24px; margin: -23px 8px -1px; pointer-events: none; }
+.table-bar > .table-tools {
+  height: 24px; border: 1px solid var(--line); border-bottom: 0;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0; background: var(--paper);
+  padding: 1px var(--space-1) 0; opacity: 0;
+  transition: opacity var(--duration-hover) ease-out, box-shadow var(--duration-hover) ease-out;
+}
+.markdown-table:hover > .table-bar > .table-tools, .markdown-table:focus-within > .table-bar > .table-tools, .markdown-table.is-capped > .table-bar > .table-view-tools { opacity: 1; pointer-events: auto; }
+.table-bar.is-stuck > .table-tools { border-bottom: 1px solid var(--line); border-radius: var(--radius-sm); box-shadow: var(--elev-stuck); }
+.table-bar > .table-view-tools [data-table-expand] { margin-left: 0; border-left: 0; border-radius: var(--radius-sm); }
+.table-bar > .table-view-tools [data-table-all]:not([hidden]) + [data-table-expand] { margin-left: 3px; border-left: 1px solid var(--line); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
+.markdown-code > .table-tools {
+  position: absolute; z-index: 1; bottom: calc(100% - 1px); right: 8px;
+  border: 1px solid var(--line); border-bottom: 0;
+  border-radius: var(--radius-sm) var(--radius-sm) 0 0; background: var(--paper);
+  padding: 1px var(--space-1) 0; opacity: 0; pointer-events: none;
+  transition: opacity var(--duration-hover) ease-out;
+}
+.markdown-code:hover > .table-tools, .markdown-code:focus-within > .table-tools { opacity: 1; pointer-events: auto; }
+.markdown-code > .table-tools button { height: 19px; }
+
+.table-tools > span { padding: 0 var(--space-2) 0 5px; color: var(--muted); font-weight: var(--weight-strong); }
+.table-tools button {
+  height: 22px; border: 0; border-radius: var(--radius-sm); background: transparent;
+  padding: 0 7px; color: var(--action-ink); font: inherit; font-weight: var(--weight-strong);
+  transition: var(--transition-control);
+}
+.table-tools button:hover { background: var(--hover-field); color: var(--action-deep); }
+.table-tools button:active { background: var(--selected); }
+.table-tools button.is-copied { animation: path-copy-confirmation 900ms ease-out; }
+.table-tools [data-table-download], .table-tools [data-table-expand] { margin-left: 3px; border-left: 1px solid var(--line); border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
+/* table-size.js sets the width and height; the dialog stays centered, so a drag grows it on both sides. */
+.viewer-dialog.table-viewer { width: calc(100vw - 32px); max-width: calc(100vw - 32px); height: calc(100dvh - 32px); max-height: calc(100dvh - 32px); container: table-viewer / inline-size; }
+.table-viewer.is-easing { transition: width 180ms cubic-bezier(.2, .8, .2, 1), height 180ms cubic-bezier(.2, .8, .2, 1); }
+.table-viewer.is-sizing { user-select: none; }
+.table-viewer.is-sizing, .table-viewer.is-sizing * { cursor: var(--grip-cursor) !important; }
+.table-viewer[data-sizing="n"], .table-viewer[data-sizing="s"] { --grip-cursor: ns-resize; }
+.table-viewer[data-sizing="e"], .table-viewer[data-sizing="w"] { --grip-cursor: ew-resize; }
+.table-viewer[data-sizing="nw"], .table-viewer[data-sizing="se"] { --grip-cursor: nwse-resize; }
+.table-viewer[data-sizing="ne"], .table-viewer[data-sizing="sw"] { --grip-cursor: nesw-resize; }
+/* Fill width and the four sizes share one well; Fill width is a toggle, the sizes pick one. */
+.table-size { display: flex; flex: none; align-items: center; gap: 1px; white-space: nowrap; height: 26px; border-radius: var(--radius-sm); background: var(--quiet-field); padding: var(--space-1); }
+.table-size-rule { width: 1px; height: 14px; margin: 0 3px; background: var(--line); }
+.table-viewer .viewer-dialog-heading .table-size button {
+  width: auto; min-width: var(--control-height); height: 22px; border-radius: var(--radius-xs);
+  background: transparent; padding: 0 7px; color: var(--muted); font-size: var(--type-caption);
+  font-weight: var(--weight-strong); transition: var(--transition-control);
+}
+@media (hover: hover) { .table-viewer .viewer-dialog-heading .table-size button:hover { background: var(--paper); color: var(--ink); } }
+.table-viewer .viewer-dialog-heading .table-size button:active { transform: scale(.97); }
+.table-viewer .viewer-dialog-heading .table-size button[aria-pressed="true"] { background: var(--paper); color: var(--action-ink); box-shadow: var(--elev-raised); }
+
+/* Grips: 16px squares in the corners, 8px strips along the edges between them, all inside the dialog's box. */
+.table-grip { position: absolute; z-index: 5; }
+.table-grip[data-grip="n"], .table-grip[data-grip="s"] { left: 16px; right: 16px; height: 8px; cursor: ns-resize; }
+.table-grip[data-grip="e"], .table-grip[data-grip="w"] { top: 16px; bottom: 16px; width: 8px; cursor: ew-resize; }
+.table-grip[data-grip="n"] { top: 0; } .table-grip[data-grip="s"] { bottom: 0; }
+.table-grip[data-grip="e"] { right: 0; } .table-grip[data-grip="w"] { left: 0; }
+.table-grip:is([data-grip="nw"], [data-grip="ne"], [data-grip="se"], [data-grip="sw"]) { width: 18px; height: 18px; }
+.table-grip[data-grip="nw"] { top: 0; left: 0; cursor: nwse-resize; } .table-grip[data-grip="se"] { right: 0; bottom: 0; cursor: nwse-resize; }
+.table-grip[data-grip="ne"] { top: 0; right: 0; cursor: nesw-resize; } .table-grip[data-grip="sw"] { bottom: 0; left: 0; cursor: nesw-resize; }
+/* Each corner shows a bracket that follows the dialog's rounded corner: faint while the pointer is over the dialog, blue on the grip. */
+.table-grip:is([data-grip="nw"], [data-grip="ne"], [data-grip="se"], [data-grip="sw"])::after {
+  content: ""; position: absolute; inset: 2px; border: 0 solid var(--muted); opacity: 0;
+  transition: opacity var(--duration-hover) ease-out, border-color var(--duration-hover) ease-out;
+}
+.table-grip[data-grip="nw"]::after { border-width: 2px 0 0 2px; border-top-left-radius: 10px; }
+.table-grip[data-grip="ne"]::after { border-width: 2px 2px 0 0; border-top-right-radius: 10px; }
+.table-grip[data-grip="se"]::after { border-width: 0 2px 2px 0; border-bottom-right-radius: 10px; }
+.table-grip[data-grip="sw"]::after { border-width: 0 0 2px 2px; border-bottom-left-radius: 10px; }
+@media (hover: hover) { .table-viewer:hover .table-grip::after { opacity: .55; } .table-viewer .table-grip:hover::after { opacity: 1; border-color: var(--action); } }
+@media (hover: none) { .table-grip::after { opacity: .55; } }
+.table-viewer[data-sizing] .table-grip::after { opacity: .55; }
+.table-viewer[data-sizing] .table-grip:active::after { opacity: 1; border-color: var(--action); }
+.table-viewer-empty { position: sticky; left: 0; margin: 0; padding: 14px var(--space-4); color: var(--muted); font-size: var(--type-ui); }
+.table-viewer-empty button {
+  border: 0; border-radius: var(--radius-sm); background: transparent;
+  padding: 3px var(--space-3); color: var(--action-ink); font: inherit;
+  font-weight: var(--weight-strong); transition: var(--transition-fill);
+}
+@media (hover: hover) { .table-viewer-empty button:hover { background: var(--hover-field); color: var(--action-deep); } }
+
+/* While dragging, the size floats in the middle of the table. */
+.table-size-readout {
+  position: absolute; z-index: 6; top: 50%; left: 50%; display: grid; justify-items: center;
+  gap: 1px; border-radius: var(--radius-md); background: #18212fe0;
+  padding: 7px var(--space-6) var(--space-3); color: var(--on-action);
+  font-variant-numeric: tabular-nums; pointer-events: none; opacity: 0;
+  transform: translate(-50%, -50%) scale(.96);
+  transition: opacity var(--duration-fast) ease-out, transform var(--duration-fast) ease-out;
+}
+.table-viewer.is-sizing .table-size-readout { opacity: 1; transform: translate(-50%, -50%); }
+.table-size-readout b { font-size: var(--type-reading); font-weight: var(--weight-strong); }
+.table-size-readout span { color: #c5cddb; font-size: var(--type-caption); }
+.table-size-readout i { font-style: normal; }
+.table-size-readout i.is-snapped { color: var(--on-action); font-weight: var(--weight-strong); }
+.table-viewer[open] { display: grid; grid-template-rows: auto minmax(0, 1fr); }
+.table-viewer .viewer-dialog-heading { padding: var(--space-5) var(--space-6) var(--space-5) 20px; justify-content: flex-start; gap: var(--space-5); }
+.table-viewer .viewer-dialog-heading > [data-dialog-close] { width: 26px; height: 26px; font-size: var(--type-heading); line-height: 1; flex: none; }
+.table-viewer input[type="search"]::-webkit-search-cancel-button { display: none; } /* Clear and Esc clear filters */
+.table-viewer h2 span { margin-left: 6px; color: var(--muted); font-size: var(--type-ui); font-weight: var(--weight-medium); font-variant-numeric: tabular-nums; }
+.table-viewer .table-tools { margin-left: auto; }
+.table-viewer .viewer-dialog-heading .table-tools button { width: auto; height: 26px; background: transparent; color: var(--action-ink); font-size: var(--type-caption); }
+.table-viewer .viewer-dialog-heading .table-tools button:hover { background: var(--hover-field); color: var(--action-deep); }
+/* A 12px inset keeps the table's edges off the dialog's border. */
+.table-viewer-body { margin: 0; padding: 0 var(--space-6) var(--space-6); overflow: auto; overscroll-behavior: contain; scrollbar-width: thin; }
+.table-viewer-body:focus-visible { outline: none; }
+
+/* Narrower overlays: title, filter and close on top; copy tools on the left of a second row, layout on its right. */
+@container table-viewer (max-width: 1180px) {
+  .table-viewer .viewer-dialog-heading { display: grid; grid-template-columns: auto minmax(0, 420px) minmax(0, 1fr) auto; grid-template-areas: "title filter clear close" "tools tools layout layout"; row-gap: var(--space-4); }
+  .table-viewer .viewer-dialog-heading h2 { grid-area: title; }
+  .table-viewer .table-viewer-filter { grid-area: filter; width: auto; }
+  .table-viewer .viewer-dialog-heading .table-viewer-clear { grid-area: clear; justify-self: start; }
+  .table-viewer .viewer-dialog-heading > [data-dialog-close] { grid-area: close; justify-self: end; }
+  .table-viewer .table-tools { grid-area: tools; margin-left: -6px; flex-wrap: wrap; }
+  .table-viewer .table-size { grid-area: layout; justify-self: end; }
+}
+@container table-viewer (max-width: 640px) {
+  .table-viewer .viewer-dialog-heading { grid-template-columns: auto minmax(0, 1fr) auto auto; grid-template-areas: "title title title close" "filter filter clear clear" "tools tools tools tools" "layout layout layout layout"; }
+  .table-viewer .viewer-dialog-heading h2 { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+  .table-viewer .table-size { justify-self: start; margin-left: -2px; }
+}
+
+.table-viewer h2 { white-space: nowrap; }
+
+.table-viewer-filter {
+  display: flex; align-items: center; gap: var(--space-3); width: 260px; height: 26px;
+  border: 1px solid var(--line); border-radius: var(--radius-sm);
+  padding: 0 var(--space-2) 0 var(--space-4); color: var(--muted);
+  transition: border-color var(--duration-hover) ease-out;
+}
+.table-viewer-filter:focus-within { border-color: var(--action); }
+.table-viewer-filter .glyph { width: 13px; height: 13px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.table-viewer-filter input { flex: 1; min-width: 0; border: 0; background: none; padding: 0; color: var(--ink); font: inherit; font-size: var(--type-ui); outline: none; }
+.table-viewer-filter:focus-within kbd { visibility: hidden; }
+.table-viewer .viewer-dialog-heading .table-viewer-clear {
+  width: auto; height: 26px; background: transparent; padding: 0 var(--space-4);
+  color: var(--action-ink); font-size: var(--type-caption); font-weight: var(--weight-strong);
+  transition: var(--transition-fill);
+}
+.table-viewer .viewer-dialog-heading .table-viewer-clear:hover { background: var(--hover-field); color: var(--action-deep); }
+
+.table-viewer.is-resizing, .table-viewer.is-resizing * { cursor: col-resize !important; user-select: none; }
+@media (prefers-reduced-motion: reduce) { .table-viewer.is-easing, .table-grip::after, .table-size-readout, .table-viewer .viewer-dialog-heading .table-size button { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .table-bar > .table-tools, .markdown-code > .table-tools, .table-tools button { transition: none; } }
+/* position: relative makes the frame the containing block of the links' absolute .sr-only text, so the frame clips it
+   instead of letting it stretch the page to the uncapped table's height. */
+.markdown-table-scroll { position: relative; overflow-x: auto; overscroll-behavior-inline: contain; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--paper); scrollbar-width: thin; }
+.markdown-table-scroll:focus-visible { outline: 3px solid rgba(49, 87, 213, .26); outline-offset: 2px; }
+.markdown table { width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--type-body); line-height: var(--leading-copy); }
+.markdown th, .markdown td { padding: 7px var(--space-5); vertical-align: top; overflow-wrap: break-word; border-bottom: 1px solid var(--line); border-right: 1px solid var(--line); text-align: left; }
+.markdown td { background: var(--paper); }
+/* table-fit.js measures each column on one line, then at its narrowest, and sets fixed widths that keep the table short. */
+.markdown-table-scroll table.is-fitted { table-layout: fixed; }
+:is(.markdown-table-scroll, .table-viewer-body) table.is-measuring-max { width: max-content; min-width: 0; table-layout: auto; }
+:is(.markdown-table-scroll, .table-viewer-body) table.is-measuring-max :is(th, td, td *) { white-space: nowrap !important; }
+:is(.markdown-table-scroll, .table-viewer-body) table.is-measuring-min { width: 0; min-width: 0; table-layout: auto; }
+.markdown td code { white-space: nowrap; }
+.markdown td :is(a, code).is-wrap { white-space: normal; }
+.markdown td a.is-wrap .link-tail { white-space: nowrap; }
+/* Tall tables scroll inside their frame under a sticky header; wide ones pin the first column. */
+.markdown-table-scroll thead th { position: sticky; z-index: 2; top: 0; }
+.markdown-table.is-capped:not(.is-showing-all) > .markdown-table-scroll { max-height: clamp(360px, 70vh, 900px); overflow-y: auto; overscroll-behavior-block: auto; }
+.markdown-table.is-capped > .markdown-table-scroll { border-bottom-right-radius: 0; border-bottom-left-radius: 0; }
+.markdown-table-scroll.is-wide :is(th, td):first-child { position: sticky; z-index: 1; left: 0; box-shadow: inset -1px 0 var(--line); }
+.markdown-table-scroll.is-wide thead th:first-child { z-index: 3; }
+.table-foot {
+  display: flex; align-items: center; gap: var(--space-1); height: 28px;
+  border: 1px solid var(--line); border-top: 0;
+  border-radius: 0 0 var(--radius-md) var(--radius-md); background: var(--hover-field);
+  padding: 0 var(--space-2) 0 var(--space-5); color: var(--muted);
+  font-size: var(--type-caption);
+}
+.table-foot-range { margin-right: auto; font-variant-numeric: tabular-nums; }
+.table-foot button {
+  height: 22px; border: 0; border-radius: var(--radius-sm); background: transparent;
+  padding: 0 7px; color: var(--action-ink); font: inherit; font-weight: var(--weight-strong);
+  transition: var(--transition-control);
+}
+.table-foot button:hover { background: var(--hover-field); color: var(--action-deep); }
+.table-foot button:active { background: var(--selected); }
+
+@media (prefers-reduced-motion: reduce) { .table-foot button { transition: none; } }
+.markdown th:last-child, .markdown td:last-child { border-right: 0; }
+.markdown th { background: var(--hover-field); color: var(--ink); font-size: var(--type-ui); font-weight: var(--weight-title); }
+.markdown tbody tr:last-child td { border-bottom: 0; }
+.markdown tbody tr:nth-child(even) td { background: var(--rail); }
+.markdown .align-center { text-align: center; }
+.markdown .align-right { text-align: right; }
+/* The expanded table: separate borders so the sticky header and first column carry their own lines. */
+.table-viewer-body table { width: max-content; min-width: 100%; border-collapse: separate; border-spacing: 0; font-size: var(--type-ui); line-height: var(--leading-ui); }
+.table-viewer-body table.is-sized { table-layout: fixed; min-width: 0; }
+.table-viewer-body :is(th, td) { min-width: 0; padding: 3px var(--space-4); }
+.table-viewer-body td { max-width: 60ch; }
+.table-viewer-body tbody tr td { background: var(--paper); }
+.table-viewer-body :is(th, td):first-child { position: sticky; z-index: 1; left: 0; box-shadow: inset -1px 0 var(--line); border-right: 0; }
+/* The pinned column sits inside the 12px inset; a strip to its left hides cells scrolling past underneath. */
+.table-viewer-body :is(th, td):first-child::before { content: ""; position: absolute; top: -1px; bottom: -1px; right: 100%; width: 12px; background: var(--paper); pointer-events: none; }
+.table-viewer-body .align-right { font-variant-numeric: tabular-nums; }
+.table-viewer-body thead { position: sticky; z-index: 2; top: 0; }
+.table-viewer-body thead th { position: relative; padding: 0; white-space: nowrap; }
+.table-viewer-body thead th:first-child { position: sticky; }
+.table-sort {
+  display: flex; align-items: center; gap: var(--space-2); width: 100%; height: 26px;
+  border: 0; background: none; padding: 0 var(--space-4); color: inherit; font: inherit;
+  text-align: inherit; cursor: pointer; transition: var(--transition-fill);
+}
+.table-sort:hover { background: var(--quiet-field); }
+
+.align-right .table-sort { flex-direction: row-reverse; }
+.align-center .table-sort { justify-content: center; }
+.table-sort-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+/* With Fill width on, a header label wraps (at its spaces) rather than holding its column wide. */
+.table-viewer-body table.is-filled thead tr:first-child th { white-space: normal; }
+.table-viewer-body table.is-filled .table-sort { height: auto; min-height: 26px; padding-block: var(--space-2); line-height: var(--leading-tight); }
+.table-viewer-body table.is-filled .table-sort-label { overflow: visible; }
+.table-sort-mark { display: inline-flex; flex: none; align-items: center; color: var(--action); opacity: 0; transition: opacity var(--duration-hover) ease-out; }
+.table-sort-mark .glyph { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; transition: transform var(--duration-hover) ease-out; }
+.table-sort-mark b { display: inline-block; min-width: .7em; font-size: var(--type-mark); font-variant-numeric: tabular-nums; }
+.table-sort:hover .table-sort-mark { opacity: .4; }
+[aria-sort="ascending"] .table-sort-mark, [aria-sort="descending"] .table-sort-mark { opacity: 1; }
+[aria-sort="descending"] .table-sort-mark .glyph { transform: rotate(180deg); }
+.table-resize { position: absolute; z-index: 1; top: 0; right: -4px; bottom: 0; width: 8px; cursor: col-resize; touch-action: none; }
+.table-resize::after { content: ""; position: absolute; top: 5px; bottom: 5px; left: 3px; width: 2px; border-radius: 1px; background: transparent; transition: var(--transition-fill); }
+.table-resize:hover::after, .table-viewer.is-resizing .table-resize:active::after { background: var(--action); }
+.table-viewer-body thead tr:first-child th:last-child .table-resize { right: 0; }
+.table-filter-row th { padding: var(--space-1) 3px; background: var(--paper); font-weight: var(--weight-normal); }
+.table-filter-row input {
+  width: 100%; height: 22px; border: 1px solid transparent; border-radius: var(--radius-xs);
+  background: var(--hover-field); padding: 0 var(--space-2);
+  /* text lines up with the header label above */ color: var(--ink); font: inherit;
+  font-size: var(--type-caption); text-align: inherit; outline: none;
+  transition: border-color var(--duration-hover) ease-out, background-color var(--duration-hover) ease-out;
+}
+.table-filter-row input::placeholder, .table-viewer-filter input::placeholder { color: var(--muted); }
+.table-filter-row input:hover { border-color: var(--line); }
+.table-filter-row input:focus { border-color: var(--action); background: var(--paper); }
+.table-filter-row input:not(:placeholder-shown) { background: var(--selected); }
+.table-viewer-body table.is-measuring :is(td, td *, .table-sort-label) { white-space: nowrap !important; }
+::highlight(table-match) { background: var(--highlight); color: var(--ink); }
+@media (prefers-reduced-motion: reduce) { .table-sort, .table-sort-mark, .table-resize::after, .table-filter-row input, .table-viewer-filter { transition: none; } }
