@@ -34,6 +34,11 @@ test("Chat Threads, Activity and the task strip agree across short and long loca
     assert.equal(rangeWindow("day", "", Date.parse(day + "T12:00:00"))[0], Date.parse(day + "T07:00:00"));
     assert.equal(rangeWindow("week")[0], now - 168 * 3_600_000);
   }
+  // Nuuk skips the last hour of March 28. Counting back six days must still include Saturday.
+  process.env.TZ = "America/Nuuk";
+  t.mock.method(Date, "now", () => Date.parse("2026-04-03T23:30:00"));
+  const saturday: Thread = { id: "day", updatedAt: Date.parse("2026-03-28T12:00:00"), state: "completed", provider: "Codex", source: "Desktop", cwd: "/acme", title: "Saturday", url: null };
+  assert.deepEqual(groupThreads([saturday], new Map(), thread => [thread], "state", "recent").get("Saturday")?.threads, [saturday]);
 });
 
 test("An agent run can bridge two file saves, but a gap of 45 minutes starts a new burst", () => {

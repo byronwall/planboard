@@ -28,8 +28,8 @@ export function localTodayKey(now = new Date()) {
 // A string is a YYYY-MM-DD key, which Date would otherwise read as UTC.
 export function localDayStart(time: number | string, offset = 0) {
   const date = typeof time === "string" ? new Date(`${time}T00:00:00`) : new Date(time);
-  date.setDate(date.getDate() + offset);
-  return date.setHours(0, 0, 0, 0);
+  // The original hour can be missing on the target day. Resolve its midnight directly.
+  return new Date(date.getFullYear(), date.getMonth(), date.getDate() + offset).getTime();
 }
 
 // Take one snapshot per list so a refresh across midnight cannot split a day.

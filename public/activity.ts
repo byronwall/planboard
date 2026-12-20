@@ -82,7 +82,11 @@ const ui: ActivityState = {
   pickerList: [], holdUntil: 0, inspected: "", pickerFresh: false, taskPanelOpen: "",
   host: null, done: false, documents: [], changes: [], diagrams: null, openDiagram: (_path: string) => {}, issues: null, prs: null, slack: null, type: "all", task: "", range: DEFAULT_RANGE, day: "", query: "", sel: "", visible: [], limit: 0, picker: false, pickerQuery: "", pickerAt: 0, model: null, docCache: new Map(), prCache: new Map(), openDocument: (_path: string, _anchor: string) => {}, timer: 0 };
 
-const shortDate = (time: number) => formatDateTime(time, "en-US", { weekday: "short", month: "short", day: "numeric" });
+// Format the local calendar key in UTC so a cached formatter never shifts it to another date.
+function shortDate(value: number | string) {
+  const day = typeof value === "string" ? value : localTodayKey(new Date(value));
+  return formatDateTime(day, "en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" });
+}
 const clock = (time: number) => formatDateTime(time, "en-US", { hour: "numeric", minute: "2-digit" }).replace(/\s?([AP])M/, (_, half) => half.toLowerCase());
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 const stateHtml = (label: string, tone: string, tip = "") => label ? `<span class="activity-state is-${tone}"${tip ? ` data-tip="${escapeHtml(tip)}"` : ""}>${escapeHtml(label)}</span>` : "";
@@ -352,7 +356,7 @@ function activityToolbar(m: Model, loading: ReturnType<typeof loadingSources>, h
   const failed = activity.unavailable;
   const warning = failed ? `<span role="status">${failed} unavailable. Retrying soon.</span> ` : "";
   const ranges = segments("Activity range", "data-activity-range", ui.day ? "" : ui.range, RANGES);
-  return `<div class="activity-toolbar" data-region="toolbar">${tabs}${taskButton(m)}<div class="code-segment activity-done" role="group" aria-label="Completed tasks"><button type="button" data-activity-done aria-pressed="${ui.done}" data-tip="${ui.done ? "Hide" : "Show"} completed tasks (${keyFor("activity", "toggle-done")})">Done <span class="code-count">${holding ? "" : m.doneCount}</span></button></div>${filterField("data-activity-filter", "Filter activity", ui.query)}${ranges}<span class="code-muted activity-status">${warning}${loading.length ? `Loading ${loading.join(", ")}…` : ui.day ? `${shortDate(localDayStart(ui.day))} · <button type="button" class="activity-clear-day" data-activity-day-clear>clear day</button>` : ""}</span></div>`;
+  return `<div class="activity-toolbar" data-region="toolbar">${tabs}${taskButton(m)}<div class="code-segment activity-done" role="group" aria-label="Completed tasks"><button type="button" data-activity-done aria-pressed="${ui.done}" data-tip="${ui.done ? "Hide" : "Show"} completed tasks (${keyFor("activity", "toggle-done")})">Done <span class="code-count">${holding ? "" : m.doneCount}</span></button></div>${filterField("data-activity-filter", "Filter activity", ui.query)}${ranges}<span class="code-muted activity-status">${warning}${loading.length ? `Loading ${loading.join(", ")}…` : ui.day ? `${shortDate(ui.day)} · <button type="button" class="activity-clear-day" data-activity-day-clear>clear day</button>` : ""}</span></div>`;
 }
 
 function dayRows(lanes: Model["lanes"], dayLabel: (time: number) => string) {
