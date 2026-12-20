@@ -309,7 +309,7 @@ async function codexThreads(home: string, files: LiveFiles | null, turns: TurnCa
     return codexTasks(path, size, taskCache, files.started.get(pid) || 0, files.descendants?.get(pid) ?? null).catch(() => []);
   }
 
-  async function load(id: string) {
+  async function read(id: string) {
     const live = rollouts?.get(id);
     const indexed = rows.get(id);
     const path = live || indexed?.path;
@@ -326,7 +326,11 @@ async function codexThreads(home: string, files: LiveFiles | null, turns: TurnCa
     const tasks = live && files ? await liveTasks(id, live, info.size, files, turn) : [];
     const thread = codexThread(row, turn, live, info.mtimeMs, tasks);
     if (forStreams && !includeStream(thread, turn, live)) return null;
-    (running(thread) ? active : completed).push(thread);
+    return thread;
+  }
+  async function load(id: string) {
+    const thread = await read(id);
+    if (thread) (running(thread) ? active : completed).push(thread);
     return thread;
   }
   // Live threads first, then the latest finished top-level threads, then the subagents of everything listed.
@@ -336,10 +340,19 @@ async function codexThreads(home: string, files: LiveFiles | null, turns: TurnCa
   if (forStreams) {
     // A closed log can still hold an unanswered question. Inspect only the last
     // turn edge, cached by size and mtime, without loading conversation history.
+    // Closed logs can only contribute completed decisions. Bound open files and
+    // append each batch in index order, even when a slow read finishes last.
+    const batch: Promise<Thread | null>[] = [];
+    async function flush() {
+      for (const thread of await Promise.all(batch)) if (thread) completed.push(thread);
+      batch.length = 0;
+    }
     for (const [id, row] of rows) {
       if (rollouts?.has(id) || row.source.includes('"subagent"')) continue;
-      await load(id).catch(() => null);
+      batch.push(read(id).catch(() => null));
+      if (batch.length === 8) await flush();
     }
+    if (batch.length) await flush();
     return { threads: [...active, ...completed], issue: index.issue };
   }
   let roots = 0;
