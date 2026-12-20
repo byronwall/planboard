@@ -1,3 +1,4 @@
+import { plural } from "./labels.ts";
 import type { DocumentSummary } from "../server.ts";
 import { escapeHtml, SERVICE_ICONS } from "./markdown.ts";
 import { docItem, documentIcon, linkList, linkRow } from "./dock-links.ts";
@@ -49,7 +50,6 @@ function timeLabel(time: number, now = Date.now()) {
 const whenLabel = (time: number) => startOfDay(time) === startOfDay(Date.now()) ? timeLabel(time) : dayLabel(time);
 const stamp = (time: number) => formatDateTime(time, undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" });
 const words = (count: number) => count < 1000 ? `${count} words` : `${(count / 1000).toFixed(count < 10_000 ? 1 : 0).replace(/\.0$/, "")}k words`;
-const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 
 // A document's folder inside its task folder: "" for one beside TASK-NNNN.md, "break-it/2358" for one below.
 export const documentFolder = (path: string) => taskRelative(path).split("/").slice(0, -1).join("/");

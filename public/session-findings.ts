@@ -1,3 +1,4 @@
+import { plural } from "./labels.ts";
 import type { Mark, Session, Tool } from "../agent-session.ts";
 
 // Problems and waste in one agent chat session, worst first, for the session overlay's Findings tab. Each finding names
@@ -57,7 +58,6 @@ function codeModeCommands(code: string) {
 
 const tokens = (chars: number) => Math.round(chars / CHARS_PER_TOKEN);
 const base = (path: string) => path.split("/").filter(Boolean).at(-1) || path;
-const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
 type Call = Tool & { index: number };
 type AgentCalls = Map<number, Call[]>;

@@ -1,3 +1,4 @@
+import { plural } from "./labels.ts";
 import type { ReviewDraft } from "../code-dashboard.ts";
 
 type Request = { requestedOfMe?: boolean; draft?: boolean };
@@ -71,6 +72,5 @@ function postedReview(pr: ReviewPR, posted: Posted | null | undefined, sent: Rev
   if (moved) return { ...base, kind: "moved", label: "New commits", detail: `since you ${did}`, tip: `The author pushed after your review (${did} at ${readAt.slice(0, 7)}; head is ${head.slice(0, 7)})` };
   return { ...base, kind: tone, label: said, detail: "", tip: `You ${did}${posted ? " on GitHub" : ""}${base.path ? "" : " · no draft in the planning workspace"}` };
 }
-const plural = (count: number, noun: string) => `${count} ${noun}${count === 1 ? "" : "s"}`;
 // The "Your reviews" scope: any PR I've drafted or posted a review on.
 export const hasMyReview = (pr: ReviewPR, me: Login) => Boolean(myReview(pr, me));

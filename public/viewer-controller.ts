@@ -3,7 +3,7 @@ import { viewerViewport } from "./viewer-viewport.ts";
 import { closest, hasKey, isPlainClick, required } from "./shell-dom.ts";
 import { agentName } from "./config.ts";
 import { onTipPointerOver } from "./feedback.ts";
-import { announceClosed, setOverlayParams } from "./overlay.ts";
+import { announceClosed, presentDialog, setOverlayParams } from "./overlay.ts";
 import { assetHref, diagramHref, escapeHtml, refreshAssetImages } from "./markdown.ts";
 import { deckBadge } from "./diagrams-page.ts";
 import { comparePanels, deckFrameOf, deckFrames, deckKind, gitFileKey, isDiffDiagram, parseGitFileKey, sourceHtml } from "./diagram.ts";
@@ -127,9 +127,9 @@ export function createImageViewer(dialog: HTMLDialogElement, chunks: HTMLElement
     view.index = index;
     view.trigger = trigger;
     resetView();
-    dialog.showModal();
+    presentDialog(dialog);
     viewport.fit();
-    window.requestAnimationFrame(() => stageElement()?.focus());
+    stageElement()?.focus({ preventScroll: true });
   }
 
   // The dependency graph reuses the image viewer's fit, zoom and pan; the item carries a copy of the visible graph instead of an image.
@@ -279,11 +279,6 @@ export function createImageViewer(dialog: HTMLDialogElement, chunks: HTMLElement
   };
 
   dialog.addEventListener("click", (event) => {
-    if (event.target === dialog) {
-      if (dialog.querySelector<HTMLTextAreaElement>("[data-diagram-ask] textarea")?.value.trim()) return; // typed text stays put
-      closeImageViewer();
-      return;
-    }
     const deckPage = closest(event, "[data-deck-page]");
     if (deckPage) {
       const item = currentDiagram();
@@ -370,6 +365,7 @@ export function createImageViewer(dialog: HTMLDialogElement, chunks: HTMLElement
 
   function autosizeDiagramAsk() {
     const textarea = dialog.querySelector<HTMLTextAreaElement>("[data-diagram-ask] textarea");
+    dialog.setAttribute("closedby", textarea?.value.trim() ? "closerequest" : "any");
     if (!textarea) return;
     textarea.style.height = "auto";
     textarea.style.height = `${Math.min(textarea.scrollHeight, 180)}px`;

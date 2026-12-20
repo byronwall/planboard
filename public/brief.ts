@@ -4,6 +4,7 @@
 // sessionStorage, so it survives navigation and reloads, and a dismissed brief stays a one-click chip.
 import { escapeHtml, inlineMarkdown, renderMarkdown } from "./markdown.ts";
 import { glyph } from "./icons.js";
+import { topDialog } from "./overlay.ts";
 
 const KEY = "plan-viewer:brief";
 
@@ -59,8 +60,8 @@ export function installBrief({ follow }: { follow: (path: string, anchor?: strin
   const save = () => { try { sessionStorage.setItem(KEY, JSON.stringify(brief)); } catch {} };
   // A manual popover draws in the top layer, but a modal dialog makes everything outside it inert, so the brief lives
   // inside the newest open modal (the diagram viewer, a PR or issue overview) and is shown again to sit above it.
-  const raise = (opened?: HTMLDialogElement) => {
-    const host = opened?.matches(":modal") ? opened : [...document.querySelectorAll("dialog")].filter((dialog) => dialog.matches(":modal")).at(-1) || document.body;
+  const raise = () => {
+    const host = topDialog() ?? document.body;
     if (panel.parentElement !== host) host.append(panel);
     if (panel.matches(":popover-open")) panel.hidePopover();
     panel.showPopover();
@@ -82,8 +83,7 @@ export function installBrief({ follow }: { follow: (path: string, anchor?: strin
   });
   // A dialog opening or closing moves the brief; one that redraws its contents may have taken the brief with it.
   new MutationObserver((records) => {
-    const dialogs = records.flatMap(({ type, target }) => type === "attributes" && target instanceof HTMLDialogElement ? [target] : []);
-    if (dialogs.length || !panel.isConnected) raise(dialogs.findLast((dialog) => dialog.open));
+    if (!panel.isConnected || records.some(({ type, target }) => type === "attributes" && target instanceof HTMLDialogElement)) raise();
   }).observe(document.body, { subtree: true, childList: true, attributes: true, attributeFilter: ["open"] });
   render();
   raise();

@@ -1,3 +1,4 @@
+import { plural } from "./labels.ts";
 import { command, parseArgs, toolFiles } from "./session-findings.ts";
 import type { Session, Tool, Request, Message } from "../agent-session.ts";
 import type { Finding } from "./session-findings.ts";
@@ -20,7 +21,6 @@ export const num = (value: number) => value ? compact.format(value) : "0";
 export const exact = (value: number) => Math.round(value).toLocaleString();
 export const usd = (value: number | null | undefined) => value === null || value === undefined ? "—" : value < 0.01 ? "<$0.01" : `$${value.toFixed(value < 10 ? 2 : 1)}`;
 export const pct = (part: number, whole: number) => whole ? `${Math.round(100 * part / whole)}%` : "—";
-export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 export function span(ms: number | null | undefined) {
   if (ms === null || ms === undefined || !Number.isFinite(ms)) return "—";
   if (ms < 1000) return `${Math.round(ms)}ms`;

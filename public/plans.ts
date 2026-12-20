@@ -1,8 +1,9 @@
+import { hasLinkModifier, hasShortcutModifier } from "./shell-dom.ts";
 import type { Initiative, createPlans } from "../plans.ts";
 import { escapeHtml } from "./markdown.ts";
 import { PHASE_STAGE, STAGES, milestoneAnchor, milestoneCounts, milestoneState, stageIndex, stageStates } from "./plan-lifecycle.ts";
 import { READER_LINK, figureAt, figureCount, figureFolder, figureKey, figureSrc, figuresHtml, historySection, isMapObject, mapHtml, readerMarkdown, statusMark } from "./plan-content.ts";
-import { count, filterField, listToolbar, segments, toolbarKey, updateToolbar } from "./toolbar.ts";
+import { count, filterField, listToolbar, segments, updateToolbar } from "./toolbar.ts";
 import { agentApp, agentName as appName } from "./config.ts";
 import { termMatch } from "./search.ts";
 import { iconButton, sideFacts, when } from "./list-ui.ts";
@@ -12,7 +13,7 @@ import { isSummonKey } from "./shortcuts.ts";
 import { openPrOverlay, repoBadge } from "./code.ts";
 import { glyph } from "./icons.js";
 import { planItem } from "./chat-item.ts";
-import { announceClosed, createOverlay, setOverlayParams } from "./overlay.ts";
+import { announceClosed, createOverlay, onDialogClose, presentDialog, setOverlayParams, topDialog } from "./overlay.ts";
 import { openNotePopover } from "./note-popover.ts";
 
 // The Plans page and the initiative reader: initiatives on each tracked repo's origin/main (and proposed in open PRs,
@@ -331,7 +332,7 @@ async function planRequest(route: "plan-agent" | "plan-prompt", kind: string, id
   return body;
 }
 async function draft(kind: string, id: string, doc = "", anchor?: HTMLElement) {
-  const scope = [...document.querySelectorAll("dialog[open]")].pop() || document;
+  const scope = topDialog() ?? document;
   anchor ||= scope.querySelector<HTMLElement>(`[data-plan-agent="${kind}"][data-id="${CSS.escape(id)}"]`) || scope.querySelector<HTMLElement>(`[data-plan-agent][data-id="${CSS.escape(id)}"]`) || scope.querySelector<HTMLElement>("[aria-selected=true]") || document.body;
   openNotePopover(anchor, {
     heading: `${kind === "retire" ? "Retire" : "Update"} the initiative ${byId(id)?.title || id}${doc ? ` (${doc})` : ""}`, notify,
@@ -425,8 +426,7 @@ function ensureDialog() {
   const overlay = createOverlay("issue-overview plan-overview");
   dialog = overlay;
   dialog.innerHTML = `<header class="code-diff-head" data-o="head"></header><div class="issue-overview-split plan-reader-split"><aside class="code-diff-pr" data-o="side"></aside><div class="plan-reader"><nav class="plan-reader-tabs" data-o="tabs"></nav><div class="plan-files-pop" popover data-o="files"></div><div class="plan-reader-body"><article class="plan-reader-text markdown" data-o="main"></article><nav class="plan-outline" data-o="outline" aria-label="Outline"></nav></div></div></div>`;
-  dialog.addEventListener("close", () => {
-    if (overlay.open) return;
+  onDialogClose(dialog, () => {
     // On the Plans page the reader's initiative stays selected (J/K in the reader move it), so Enter reopens it
     // and no Reopen toast is needed.
     if (!onPage()) announceClosed();
@@ -450,7 +450,6 @@ function ensureDialog() {
     }
     const target = event.target.closest<HTMLElement>("button, input[type=checkbox]");
     if (!target) return;
-    if ("planClose" in target.dataset) return overlay.close();
     if ("planBack" in target.dataset) return goBack();
     if (target.dataset.readerDoc !== undefined) return showDoc(target.dataset.readerDoc);
     if (target.dataset.codeCopy !== undefined) return navigator.clipboard.writeText(target.dataset.codeCopy).then(() => copied(target));
@@ -463,13 +462,12 @@ function ensureDialog() {
   dialog.addEventListener("keydown", (event) => {
     if (isSummonKey(event)) return;
     event.stopPropagation();
-    if (!(event.target instanceof Element) || modified(event) || event.target.closest("input, textarea")) return;
+    if (!(event.target instanceof Element) || hasShortcutModifier(event) || event.target.closest("input, textarea")) return;
     if (readerKey(event.key.toLowerCase(), event.shiftKey)) event.preventDefault();
   });
   return overlay;
 }
 
-const modified = (event: KeyboardEvent) => event.metaKey || event.ctrlKey || event.altKey;
 
 // Both surfaces act on the selected initiative. Only the reader attaches a document to a draft.
 function initiativeKey(item: Initiative, key: string, shift: boolean, doc = "") {
@@ -536,7 +534,7 @@ function renderOverview() {
   if (!item || !dialog) return;
   const position = reader.list.indexOf(item.id);
   const walk = position >= 0 && reader.list.length > 1 ? `<span class="code-muted">${position + 1} of ${reader.list.length} · <kbd>J</kbd><kbd>K</kbd> walk · <kbd>[</kbd><kbd>]</kbd> documents</span>` : `<span class="code-muted"><kbd>[</kbd><kbd>]</kbd> documents</span>`;
-  requiredRegion(dialog, '[data-o="head"]').innerHTML = `${statusMark(item)}<div class="issue-overview-title"><h3>${escapeHtml(item.title)}</h3><p class="code-muted">${escapeHtml(repoName(item.repo))} · <button type="button" class="plan-head-path" data-code-copy="${escapeHtml(folderPath(item))}" data-tip="${escapeHtml(folderPath(item))} · click to copy (Y)">${escapeHtml(item.folder || ".")}</button> · ${escapeHtml(whereText(item))}</p></div><span class="code-spacer"></span>${walk}<span class="code-side-tools">${planActions(item)}</span>${iconButton("fail", "Close (Esc)", "data-plan-close")}`;
+  requiredRegion(dialog, '[data-o="head"]').innerHTML = `${statusMark(item)}<div class="issue-overview-title"><h3>${escapeHtml(item.title)}</h3><p class="code-muted">${escapeHtml(repoName(item.repo))} · <button type="button" class="plan-head-path" data-code-copy="${escapeHtml(folderPath(item))}" data-tip="${escapeHtml(folderPath(item))} · click to copy (Y)">${escapeHtml(item.folder || ".")}</button> · ${escapeHtml(whereText(item))}</p></div><span class="code-spacer"></span>${walk}<span class="code-side-tools">${planActions(item)}</span>${iconButton("fail", "Close (Esc)", "data-dialog-close")}`;
   requiredRegion(dialog, '[data-o="side"]').innerHTML = planPanel(item);
   renderTabs(item);
 }
@@ -696,7 +694,7 @@ export async function openPlan(id: string, doc = "", { keepBack = false, anchor 
   // J/K in the reader walk the Plans table's order when it is showing, else the open initiatives.
   const listed = (onPage() ? tableOrder() : sortItems(all().filter(isOpen), "changed")).map((entry) => entry.id);
   reader.list = listed.includes(id) ? listed : [id];
-  if (!overlay.open) { overlay.showModal(); overlay.focus({ preventScroll: true }); }
+  presentDialog(overlay);
   renderOverview();
   await showDoc(doc || item.docs[0]?.path || "map", { keepBack: true, anchor, milestone });
 }
@@ -716,8 +714,8 @@ export { milestoneAnchor, statusMark as planStatusMark };
 // screens, and the reader modal on Enter. URL: ?view=plans[&status=][&group=][&sort=][&q=][&sel=id].
 const page: {
   host: HTMLElement | null; bound: HTMLElement | null; query: string; status: string;
-  group: string; sort: string; sel: string; keys: boolean;
-} = { host: null, query: "", status: "open", group: "none", sort: "changed", sel: "", bound: null, keys: false };
+  group: string; sort: string; sel: string;
+} = { host: null, query: "", status: "open", group: "none", sort: "changed", sel: "", bound: null };
 const onPage = () => Boolean(page.host?.querySelector(":scope > .plans-layout"));
 const STATUS_ORDER = ["active", "paused", "planned", "invalid", "completed", "cancelled"];
 const statusOf = (item: Initiative) => (item.error ? "invalid" : item.status);
@@ -874,7 +872,7 @@ function pageClick(event: MouseEvent) {
   }
   const { dataset } = target;
   if (dataset.planTitle !== undefined) {
-    if (event.metaKey || event.ctrlKey || event.shiftKey) return; // a new tab
+    if (hasLinkModifier(event)) return; // a new tab
     event.preventDefault();
     selectRow(dataset.planTitle);
     return openPlan(dataset.planTitle);
@@ -885,7 +883,8 @@ function pageClick(event: MouseEvent) {
   planClick(dataset, target);
 }
 
-function filterKey(filter: HTMLInputElement, key: string, event: KeyboardEvent) {
+export function plansFieldKey(event: KeyboardEvent, filter: HTMLElement, key: string) {
+  if (!(filter instanceof HTMLInputElement) || !filter.matches("[data-plans-filter]")) return;
   if (key === "escape") {
     event.stopPropagation();
     if (!filter.value) return filter.blur();
@@ -926,16 +925,9 @@ function listKey(key: string, shift: boolean) {
   return true;
 }
 
-function pageKey(event: KeyboardEvent) {
-  if (!onPage() || document.querySelector("dialog[open]") || modified(event)) return;
-  if (toolbarKey(event) || !(event.target instanceof Element)) return;
-  const key = event.key.toLowerCase();
-  const filter = event.target.closest<HTMLInputElement>("[data-plans-filter]");
-  if (filter) return filterKey(filter, key, event);
-  if (event.target.closest("input, textarea, select, [contenteditable]")) return;
-  if (!listKey(key, event.shiftKey)) return;
-  event.preventDefault();
-  event.stopPropagation();
+export function plansKey(event: KeyboardEvent, key: string) {
+  if (!onPage()) return;
+  if (listKey(key, event.shiftKey)) event.preventDefault();
 }
 
 function bindPage(container: HTMLElement) {
@@ -956,10 +948,6 @@ function bindPage(container: HTMLElement) {
   });
   container.addEventListener("pointerover", (event) => { if (onPage()) onTipPointerOver(event); });
   container.addEventListener("pointerleave", () => { if (onPage()) hideTip(); });
-  if (page.keys) return;
-  page.keys = true;
-  // Page keys run in the capture phase, ahead of the viewer's global ones (J/K mean other things elsewhere).
-  document.addEventListener("keydown", pageKey, true);
 }
 
 // A GitHub link to a file or folder inside an initiative (on any branch) opens that initiative in the reader.

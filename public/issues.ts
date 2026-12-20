@@ -1,4 +1,5 @@
-import { toolbarKey, updateToolbar } from "./toolbar.ts";
+import { hasShortcutModifier } from "./shell-dom.ts";
+import { updateToolbar } from "./toolbar.ts";
 import {
   type IssueResponse, type IssueRow, issueIndex, byKey, byUpdated, changeSelection, changeView, childrenOf, draftKeys, installIssues,
   isSeen, issueTab, issueUrl, keyLabel, setHideSeen, toggle, toggleProject, toggleSeen, trackerName, ui,
@@ -12,7 +13,7 @@ import { copied, copyPrompt, fadeIn, hideTip, onTipPointerOver, showTip } from "
 import { planning } from "./planning.ts";
 import { isSummonKey } from "./shortcuts.ts";
 import { openPrOverlay, openWorktreeOverlay } from "./code.ts";
-import { announceClosed, createOverlay, setOverlayParams } from "./overlay.ts";
+import { announceClosed, createOverlay, onDialogClose, presentDialog, setOverlayParams } from "./overlay.ts";
 import { openNotePopover } from "./note-popover.ts";
 import { issueItem } from "./chat-item.ts";
 
@@ -74,15 +75,13 @@ function ensureDialog() {
   const overlay = createOverlay("issue-overview");
   dialog = overlay;
   dialog.innerHTML = `<header class="code-diff-head" data-o="head"></header><div class="issue-overview-split"><aside class="code-diff-pr" data-o="side"></aside><div class="issue-overview-main" data-o="main"></div></div>`;
-  dialog.addEventListener("close", () => {
-    if (overlay.open) return;
+  onDialogClose(dialog, () => {
     if (overview.key) announceClosed(); // not after a failed read
     syncIssueUrl("");
     overview.key = "";
   });
   dialog.addEventListener("click", (event) => {
     if (!(event.target instanceof Element) || event.target === dialog) return;
-    if (event.target.closest("[data-issue-close]")) return overlay.close();
     if (event.target.closest("[data-issue-reread]")) return rereadIssue(byKey().get(overview.key));
     handleClick(event);
   });
@@ -91,13 +90,12 @@ function ensureDialog() {
   dialog.addEventListener("keydown", (event) => {
     if (isSummonKey(event)) return;
     event.stopPropagation();
-    if (modified(event) || (event.target instanceof Element && event.target.closest("input, textarea"))) return;
+    if (hasShortcutModifier(event) || (event.target instanceof Element && event.target.closest("input, textarea"))) return;
     if (overviewKey(event.key.toLowerCase())) event.preventDefault();
   });
   return overlay;
 }
 
-const modified = (event: KeyboardEvent) => event.metaKey || event.ctrlKey || event.altKey;
 const rowSteps: Record<string, number> = { j: 1, arrowdown: 1, k: -1, arrowup: -1 };
 const openTracker = (issue: IssueRow) => window.open(issueUrl(issue.key), "_blank", "noreferrer");
 const copyTrackerLink = (issue: IssueRow) => navigator.clipboard.writeText(issueUrl(issue.key)).then(() => notify(`Copied ${issueUrl(issue.key)}`));
@@ -181,21 +179,14 @@ async function rereadIssue(issue?: IssueRow) {
   if (overview.key === issue.key && dialog?.open) loadDetail(issue.key);
 }
 
-function showDialog() {
-  const overlay = ensureDialog();
-  if (overlay.open) return;
-  overlay.showModal();
-  overlay.focus({ preventScroll: true });
-}
-
 function showReading(key: string) {
   ensureDialog();
   overview.key = key;
   syncIssueUrl(key);
-  overviewPart("head").innerHTML = `<span class="issue-reading">${icon("refresh")}</span><div class="issue-overview-title"><h3><a class="code-pr-link" data-external href="${escapeHtml(issueUrl(key))}" target="_blank" rel="noreferrer">${escapeHtml(key)}</a></h3><p class="code-muted">Reading from Jira…</p></div><span class="code-spacer"></span>${iconButton("fail", "Close (Esc)", "data-issue-close")}`;
+  overviewPart("head").innerHTML = `<span class="issue-reading">${icon("refresh")}</span><div class="issue-overview-title"><h3><a class="code-pr-link" data-external href="${escapeHtml(issueUrl(key))}" target="_blank" rel="noreferrer">${escapeHtml(key)}</a></h3><p class="code-muted">Reading from Jira…</p></div><span class="code-spacer"></span>${iconButton("fail", "Close (Esc)", "data-dialog-close")}`;
   overviewPart("side").innerHTML = "";
   overviewPart("main").innerHTML = `<p class="code-muted issue-overview-text">Loading…</p>`;
-  showDialog();
+  presentDialog(ensureDialog());
 }
 
 // Opens the overview from anywhere (the Issues page, ⌘K, an ?issue= URL, Recently viewed).
@@ -209,11 +200,12 @@ export async function openIssue(key: string, list?: string[]) {
     if (response?.ok) await load().catch(() => {});
     if (overview.key !== key || !dialog?.open) return true;
     if (!byKey().has(key)) { overview.key = ""; dialog.close(); return false; }
+    return showCachedIssue(key, list, false); // Update the loading dialog below any newer modal.
   }
   return showCachedIssue(key, list);
 }
 
-function showCachedIssue(key: string, list?: string[]) {
+function showCachedIssue(key: string, list?: string[], raise = true) {
   if (!byKey().has(key)) return notify(`${key} isn't in the cached issues.`, true), false;
   ensureDialog();
   overview.key = key;
@@ -221,7 +213,7 @@ function showCachedIssue(key: string, list?: string[]) {
   else if (!overview.list.includes(key)) overview.list = [key];
   syncIssueUrl(key);
   renderOverview();
-  showDialog();
+  if (raise) presentDialog(ensureDialog());
   overviewPart("main").scrollTop = 0;
   loadDetail(key);
   if (host?.isConnected && ui.sel !== key && host.querySelector(`[data-issue-row="${CSS.escape(key)}"]`)) select(key, true);
@@ -455,24 +447,15 @@ async function handleClick(event: MouseEvent) {
   }
 }
 
-function inputKey(event: KeyboardEvent) {
-  const target = event.target;
-  if (target instanceof HTMLElement && target.closest("input, textarea, select, [contenteditable]")) {
-    const filter = target instanceof HTMLInputElement && target.matches("[data-issue-filter]");
-    if (filter && event.key === "Escape") { ui.filter = ""; target.value = ""; target.blur(); render(); event.preventDefault(); }
-    if (filter && event.key === "ArrowDown") { target.blur(); move(1); event.preventDefault(); }
-    if (target.matches?.("[data-people-query]") && event.key === "Enter") { host?.querySelector<HTMLElement>("[data-issue-person]")?.click(); event.preventDefault(); }
-    return true;
-  }
-  return false;
+export function issuesFieldKey(event: KeyboardEvent, field: HTMLElement) {
+  if (!(field instanceof HTMLInputElement) || !field.matches("[data-issue-filter]")) return;
+  if (event.key === "Escape") { ui.filter = ""; field.value = ""; field.blur(); render(); event.preventDefault(); }
+  if (event.key === "ArrowDown") { field.blur(); move(1); event.preventDefault(); }
 }
 
-function handleKey(event: KeyboardEvent, container = host) {
-  if (!container?.querySelector(".issue-surface") || !container.isConnected || modified(event) || event.isComposing) return;
-  if (toolbarKey(event)) return;
-  if (document.querySelector("dialog[open]") || inputKey(event)) return;
-  if (document.querySelector(":popover-open:not(.code-tip):not(.tab-brief)")) return; // the tooltip stays a popover while hidden
-  const key = event.key.toLowerCase();
+export function issuesKey(event: KeyboardEvent, key: string) {
+  const container = host;
+  if (!container?.isConnected || !container.querySelector(".issue-surface")) return;
   const issue = byKey().get(ui.sel);
   const keys = draftKeys(issue);
   const skill = (index: number) => issueIndex().skills[index] && keys.length && draft(issueIndex().skills[index].id, keys, container.querySelector(`[data-issue-row="${CSS.escape(ui.sel || "")}"]`));
@@ -495,7 +478,6 @@ function handleKey(event: KeyboardEvent, container = host) {
   const action = step ? () => move(step) : actions[key];
   if (!action) return;
   event.preventDefault();
-  event.stopPropagation(); // A is the global Tasks shortcut elsewhere; here it picks people
   Promise.resolve(action()).catch((error) => notify(error.message, true));
 }
 
@@ -538,7 +520,12 @@ export function renderIssuesPage(container: HTMLElement, { tab, showNotice }: { 
       event.target.style.left = `${Math.max(8, Math.min(innerWidth - event.target.offsetWidth - 8, anchor.left))}px`;
       event.target.querySelector("input")?.focus();
     }, true);
-    window.addEventListener("keydown", handleKey, true);
+    container.addEventListener("keydown", (event) => {
+      if (event.key !== "Enter" || event.isComposing || event.defaultPrevented || hasShortcutModifier(event)) return;
+      if (!(event.target instanceof HTMLInputElement) || !event.target.matches("[data-people-query]")) return;
+      event.preventDefault();
+      container.querySelector<HTMLElement>("[data-issue-person]")?.click();
+    });
     container.addEventListener("pointerover", (event) => {
       if (!container.querySelector(".issue-surface")) return;
       if (!(event.target instanceof Element)) return;

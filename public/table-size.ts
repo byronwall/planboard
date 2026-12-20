@@ -4,6 +4,7 @@
 // While dragging, the edges snap to ½, ⅔, the table's fit and the full window, and a readout names the size.
 // Fill width spreads the columns across the overlay (prose wraps instead of scrolling sideways) and keeps them
 // following it through every resize, until a column is sized by hand.
+import { hasShortcutModifier } from "./shell-dom.ts";
 import type { enhanceTable } from "./table-viewer.ts";
 
 type Columns = ReturnType<typeof enhanceTable>;
@@ -157,7 +158,7 @@ export function sizeTableViewer(dialog: HTMLDialogElement, { size: mode, fill = 
   });
   // Keys work anywhere in the overlay except while typing in a filter.
   dialog.addEventListener("keydown", (event) => {
-    if (!(event.target instanceof Element) || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey || event.isComposing || event.target.closest("input, textarea, select")) return;
+    if (!(event.target instanceof Element) || event.defaultPrevented || hasShortcutModifier(event) || event.isComposing || event.target.closest("input, textarea, select")) return;
     const preset = PRESETS[Number(event.key) - 1];
     if (preset) commit(preset[0], { animate: true });
     else if (event.key.toLowerCase() === "f") toggleFill();

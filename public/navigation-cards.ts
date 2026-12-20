@@ -1,4 +1,5 @@
 // Each card uses the data its page already loaded. The app owns cache access.
+import { plural } from "./labels.ts";
 import { escapeHtml } from "./markdown.ts";
 import { ago } from "./dates.ts";
 import { waitsOnMyReview } from "./review-scope.ts";
@@ -25,7 +26,6 @@ export const tipHead = (name: string, state = "") => `<div class="hover-card-hea
 export const tipEmpty = (text: string) => `<div class="hover-card-line tip-empty">${escapeHtml(text)}</div>`;
 const recentDocs = (docs: Docs, count = 6) => docs.filter((doc) => doc.modified).sort((a, b) => b.modified - a.modified).slice(0, count);
 const docRows = (docs: Docs) => recentDocs(docs).map((doc) => tipRow(ago(doc.modified), doc.title, doc.path, "", `doc:${doc.path}`)).join("") || tipEmpty("Nothing here yet.");
-export const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 
 export function needs(rows: AttentionRow[] | null | undefined): Summary {
   const count = rows ? `${rows.length} for you` : "";

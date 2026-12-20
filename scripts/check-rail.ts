@@ -8,7 +8,7 @@
 // Exits 1 with the failing steps. rail.test.js holds the source to one owner (syncRailCurrent); this catches whatever
 // that text check can't see. The Check workflow runs it.
 import { spawn } from "node:child_process";
-import { cp, mkdtemp } from "node:fs/promises";
+import { appendFile, cp, mkdtemp } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -17,6 +17,7 @@ import { chromium } from "playwright-core";
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const workspace = await mkdtemp(join(tmpdir(), "plan-viewer-rail-"));
 await cp(join(repo, "examples/workspace"), workspace, { recursive: true });
+await appendFile(join(workspace, "tasks/TASK-0101/TASK-0101.md"), "\n[Linked PR](https://github.com/acme/core/pull/3)\n");
 const server = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", join(repo, "server.ts")], { env: { ...process.env, PLANNING_ROOT: workspace, PLAN_VIEWER_PORT: "0" }, stdio: ["ignore", "pipe", "ignore"] });
 const base = await new Promise<string>((done) => server.stdout.on("data", (chunk) => { const url = /is ready .* at (\S+)/.exec(chunk)?.[1]; if (url) done(url); }));
 
@@ -137,6 +138,7 @@ try {
   await page.route("**/api/code", route => route.fulfill({ json: {
     prs: [pr], donePrs: [], worktrees: [], me: "eve", repos: [pr.repo], errors: [], skills: [], runnable: [], previews: [],
   } }));
+  await page.route("**/api/code/pr-index", route => route.fulfill({ json: { prs: [pr, { ...pr, number: 4, title: "Another change", url: "https://example.test/p/4" }] } }));
   await page.route("**/api/code/pr?*", route => route.fulfill({ json: { files: [], commits: [], discussion: [] } }));
   await page.route("**/api/code/group-move", route => route.fulfill({ json: { note: "saved" } }));
   await page.goto(new URL("/?view=code&layout=stacks", base).href);
@@ -146,6 +148,52 @@ try {
   const saving = page.waitForRequest("**/api/code/group-move");
   await page.locator('[data-move-send="note"]').click();
   if (!(await saving).postDataJSON().prompt.includes(pr.url)) failures.push("Switching layouts lost the PR from the open note.");
+
+  const patch = ["first.ts", "second.ts", "third.ts"].map(file =>
+    `diff --git a/old/${file} b/new/${file}\nsimilarity index 100%\nrename from old/${file}\nrename to new/${file}\n`
+  ).join("");
+  await page.route("**/api/code/diff?*", route => route.fulfill({ json: { patch } }));
+  await page.route("**/api/code/worktree?*", route => route.fulfill({ json: { commits: [], ignored: [], untracked: [] } }));
+  await page.route("**/api/code/notes?*", route => route.fulfill({ json: { notes: [], path: "" } }));
+
+  // Raising the PR above its own document peek reverses the usual URL order.
+  await page.goto(new URL("/?view=tasks&pr=acme%2Fcore%233", base).href);
+  await page.locator('dialog[open] a[data-planning-path]').first().click();
+  await page.locator(".doc-peek article").waitFor();
+  const star = page.locator("#favorite-star");
+  await star.click();
+  const saved = () => page.evaluate(() => JSON.parse(localStorage.getItem("viewer-favorites") || "[]")[0]);
+  if (!(await saved())?.key.startsWith("peek:")) failures.push("Star missed the document on top.");
+  await page.keyboard.press("Control+k");
+  await page.locator("#document-search").fill("#4");
+  await page.locator("#search-dialog").getByText("Another change", { exact: false }).first().click();
+  await page.locator('dialog.code-diff:not(.doc-peek) #favorite-star[aria-pressed="false"]').waitFor();
+  await page.keyboard.press("Control+d");
+  const favorite = await saved();
+  if (favorite?.key !== "pr:acme/core#4" || favorite.href.includes("peek=")) failures.push("Shortcut saved the covered peek.");
+
+  // PR and worktree favorites share the file and scope parameters.
+  for (const query of ["pr=acme%2Fcore%233&scope=all", "wt=%2Facme%2Fcore&scope=uncommitted"]) {
+    await page.goto(new URL(`/?view=tasks&${query}&file=new%2Fsecond.ts`, base).href);
+    await page.locator('[data-diff-file="1"]').first().waitFor();
+    await star.click();
+    const href = new URL((await saved()).href, base);
+    await page.goto(href.href);
+    await page.locator('[data-diff-file="1"]').first().waitFor();
+    const params = new URL(page.url()).searchParams;
+    if (params.get("file") !== "new/second.ts" || params.get("scope") !== new URLSearchParams(query).get("scope")) failures.push(`Lost favorite view: ${query}`);
+  }
+
+  await page.locator('[data-diff-list="map"]').click();
+  for (const mouse of [true, false]) {
+    if (mouse) await page.locator("[data-map-full]").click();
+    else await page.keyboard.press("f");
+    await page.locator(".is-map-full").waitFor();
+    await page.locator("[data-map-edges]").click();
+    await page.keyboard.press("Escape");
+    await page.locator(".is-map-full").waitFor({ state: "hidden" });
+    if (!await page.locator("dialog.code-diff:modal").count()) failures.push("Map Escape closed the overview.");
+  }
 } finally {
   await browser.close();
   server.kill();

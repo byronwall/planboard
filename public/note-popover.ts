@@ -1,6 +1,7 @@
 import { escapeHtml } from "./markdown.ts";
 import { bindComposerImages } from "./composer-images.ts";
 import { glyph } from "./icons.js";
+import { topDialog } from "./overlay.ts";
 
 // Every button that would start an agent chat opens this popover instead: the prompt it would have sent is saved as an
 // Up next note for an orchestrator thread to pick up. Enter saves, Shift+Enter is a new line, Esc cancels. The old
@@ -50,7 +51,7 @@ export function openNotePopover(anchor: Element, options: Options) {
     textarea.maxLength = 60000;
     submit.textContent = "Save item";
   }
-  (anchor.closest("dialog[open]") || [...document.querySelectorAll("dialog[open]")].pop() || document.body).append(pop);
+  (topDialog() ?? document.body).append(pop);
   if (!pop.matches(":popover-open")) pop.showPopover();
   const box = anchor.getBoundingClientRect(), width = pop.offsetWidth;
   pop.style.left = `${Math.max(16, Math.min(box.left, innerWidth - width - 16))}px`;

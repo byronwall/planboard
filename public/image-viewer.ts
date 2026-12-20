@@ -1,4 +1,5 @@
 // Viewer controls and markup depend only on the selected item and viewer settings.
+import { hasShortcutModifier } from "./shell-dom.ts";
 import { comparePanels, deckFrames, isDiffDiagram, isReadOnlyDiagram, sourceHtml } from "./diagram.ts";
 import { glyph } from "./icons.js";
 import { escapeHtml } from "./markdown.ts";
@@ -90,7 +91,7 @@ export function viewerShortcut(event: Key, total: number, diagram: Diagram | nul
   // Modified zoom keys have always acted on the image too.
   const scale = zoom.get(event.key);
   if (scale) return scale;
-  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  if (hasShortcutModifier(event)) return;
   if (event.key === "ArrowLeft") return "previous";
   if (event.key === "ArrowRight") return "next";
   if (event.key === "ArrowUp" && total > 1) return "previous-image";

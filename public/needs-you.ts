@@ -278,6 +278,12 @@ function load(updateCounts: () => void, force = false) {
   return pending;
 }
 
+export function needsKey(event: KeyboardEvent, key: string) {
+  if (!page?.root.isConnected) return;
+  const action = pageAction("needs", key);
+  if (action) { event.preventDefault(); page.key(action, event.key.toUpperCase()); }
+}
+
 export function watchNeeds(updateCounts: () => void) {
   sends = readStored("needs-sent");
   window.addEventListener("storage", event => {
@@ -289,12 +295,6 @@ export function watchNeeds(updateCounts: () => void) {
   setInterval(() => {
     if (!document.hidden) load(updateCounts);
   }, 30000);
-  window.addEventListener("keydown", event => {
-    if (!page?.root.isConnected || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey ||
-        (event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable]")) || document.querySelector("dialog[open], :popover-open:not(.code-tip):not(.tab-brief)")) return;
-    const action = pageAction("needs", event.key.toLowerCase());
-    if (action) { event.preventDefault(); page.key(action, event.key.toUpperCase()); }
-  });
 }
 
 const storageKey = "needs-seen";

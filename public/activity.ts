@@ -1,5 +1,7 @@
+import { cleanChatTitle, plural } from "./labels.ts";
+import { hasLinkModifier } from "./shell-dom.ts";
 import { LANES, activityModel, isDone, taskLinks, topLevelMarkdown, workBursts } from "./activity-model.ts";
-import { filterField, segments, toolbarKey, updateToolbar } from "./toolbar.ts";
+import { filterField, segments, updateToolbar } from "./toolbar.ts";
 import { reportHeader } from "./routines.ts";
 // Activity page: one newest-first feed of what happened across every task, one row per entity: each document once
 // ("edited 4×"), each diagram, each chat request ("You asked"), each PR, plus issues and Slack threads where configured.
@@ -88,9 +90,7 @@ function shortDate(value: number | string) {
   return formatDateTime(day, "en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" });
 }
 const clock = (time: number) => formatDateTime(time, "en-US", { hour: "numeric", minute: "2-digit" }).replace(/\s?([AP])M/, (_, half) => half.toLowerCase());
-const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 const stateHtml = (label: string, tone: string, tip = "") => label ? `<span class="activity-state is-${tone}"${tip ? ` data-tip="${escapeHtml(tip)}"` : ""}>${escapeHtml(label)}</span>` : "";
-const cleanTitle = (title: string) => title.replace(/^[^\p{L}\p{N}#]+/u, "").replace(/^[a-z]+\s·\s/, "").trim() || title;
 const threadStage = (thread: Thread) => {
   const marks = [...thread.title.matchAll(/(🙋|👉|⏳|✅|🛠️|🛠|🧪|🔍|🚧|💤)/gu)].map((match) => match[1]);
   return STAGE_EMOJI[marks[0]] || THREAD_STAGES[thread.state] || ["", "quiet"];
@@ -174,7 +174,7 @@ function appendChats(out: Row[], taskOfText: Links["taskOfText"]) {
     const started = thread.startedAt || thread.updatedAt;
     out.push({
       id: `chat:${thread.provider}:${thread.id}`, type: "asked", task: id, label: id ? "" : (thread.cwd || "").split("/").filter(Boolean).pop() || thread.provider, at: thread.updatedAt, thread,
-      title: cleanTitle(thread.title), sub: `${thread.provider} chat · asked ${clock(started)} · last reply ${ago(thread.updatedAt)} ago`,
+      title: cleanChatTitle(thread.title), sub: `${thread.provider} chat · asked ${clock(started)} · last reply ${ago(thread.updatedAt)} ago`,
       state: stateHtml(stage, tone), text: `${thread.title} ${thread.provider} ${id} ${stage}`,
     });
   }
@@ -948,7 +948,7 @@ function rowClick(event: MouseEvent, target: Element) {
   const tr = target.closest<HTMLElement>("[data-activity-id]");
   if (!tr) return;
   if (target.closest("[data-activity-open]")) {
-    if (event.metaKey || event.ctrlKey || event.shiftKey) return; // a modified click opens the link in a new tab
+    if (hasLinkModifier(event)) return; // a modified click opens the link in a new tab
     event.preventDefault();
   }
   select(tr.dataset.activityId);
@@ -962,7 +962,8 @@ function pickerKey(event: KeyboardEvent, key: string) {
   if (handled) { event.preventDefault(); event.stopPropagation(); handled(); }
 }
 
-function filterKey(event: KeyboardEvent, target: Element) {
+export function activityFieldKey(event: KeyboardEvent, target: HTMLElement, key: string) {
+  if (ui.picker) return pickerKey(event, key);
   if (!(target instanceof HTMLInputElement) || !target.matches("[data-activity-filter]")) return;
   if (event.key === "Escape") { ui.query = ""; target.value = ""; target.blur(); syncUrl(); render(); event.preventDefault(); }
   if (event.key === "ArrowDown" || event.key === "Enter") { target.blur(); move(event.key === "Enter" ? 0 : 1); event.preventDefault(); }
@@ -1015,15 +1016,9 @@ document.addEventListener("pointerover", (event) => {
   const target = event.target.closest<HTMLElement>("[data-tip]");
   if (target) showTip(target); else hideTip();
 });
-window.addEventListener("keydown", (event) => {
-    if (!(event.target instanceof Element)) return;
-  if (!live() || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
-  if (document.querySelector("dialog[open]") || document.querySelector(":popover-open:not(.code-tip):not(.tab-brief)")) return;
-  const key = event.key.toLowerCase();
-  if (toolbarKey(event)) return;
-  // The picker: arrows walk it, Enter picks, Esc closes; every other key types into its filter.
+export function activityKey(event: KeyboardEvent, key: string) {
+  if (!live()) return;
   if (ui.picker) return pickerKey(event, key);
-  if (event.target.closest("input, textarea, select, [contenteditable]")) return filterKey(event, event.target);
   const row = selectedRow();
   const actions: Record<string, () => unknown> = {
     next: () => move(1), previous: () => move(-1),
@@ -1041,6 +1036,5 @@ window.addEventListener("keydown", (event) => {
   const action = id && actions[id];
   if (!action) return;
   event.preventDefault();
-  event.stopPropagation(); // J/K jump document sections elsewhere; here they walk the list
   action();
-});
+}

@@ -1,5 +1,7 @@
 // The Steps page (`?view=steps`): every open step of every unfinished task, grouped by who makes the next move, with an
 // inspector for the selected step. The Outbox is the same page filtered to outbound kinds (`&kind=outbound`).
+import { escapeRegExp } from "./config.ts";
+import { hasKey } from "./shell-dom.ts";
 import type { Move, Step } from "../steps.ts";
 import type { Action, WorkBreakdown, WorkNode } from "./actions.ts";
 import { CHOICE_KINDS, EDITABLE_KINDS, EDITABLE_STATUSES, OUTBOUND_KINDS, STEP_SIZES, isReadOnlyStatement, isSettled, renderWorkGraph, settledWork, showDoneToggle, workStatusIcon } from "./actions.ts";
@@ -18,10 +20,9 @@ export const stepTitleHtml = (title: string, query = "") => highlightHtml(escape
 // The filter box: whitespace-separated words, all of which must appear somewhere in a step (its title, IDs, task, kind,
 // why it is where it is, an outbound draft's target); `-word` leaves out the steps that have it.
 export const queryTerms = (query = "") => query.toLowerCase().split(/\s+/).filter((term) => term && term !== "-").map((term) => term.startsWith("-") ? { not: true, term: term.slice(1) } : { not: false, term });
-const escapeRegex = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 // Marks the filter's words in already-escaped HTML, outside tags and entities.
 export function highlightHtml(html: string, query = "") {
-  const terms = queryTerms(query).filter((t) => !t.not).map((t) => escapeRegex(escapeHtml(t.term)));
+  const terms = queryTerms(query).filter((t) => !t.not).map((t) => escapeRegExp(escapeHtml(t.term)));
   if (!terms.length) return html;
   const re = new RegExp(`(${terms.sort((a, b) => b.length - a.length).join("|")})`, "gi");
   return html.split(/(<[^>]*>|&[#\w]+;)/).map((part) => /^[<&]/.test(part) && part.length > 1 ? part : part.replace(re, "<mark>$1</mark>")).join("");
@@ -116,9 +117,6 @@ export function attachScorePopover(lookup: (key: string) => Step | undefined) {
 }
 
 // Sorts for the Steps page. Up next stays on top in all of them; Priority keeps the server's order.
-function hasKey<T extends object>(table: T, key: string | undefined): key is keyof T & string {
-  return key !== undefined && Object.hasOwn(table, key);
-}
 const pinNext = (a: Step, b: Step) => Number(b.next) - Number(a.next);
 export const SORTS = {
   priority: ["Priority", () => 0],

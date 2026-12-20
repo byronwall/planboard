@@ -1,3 +1,4 @@
+import { plural } from "./labels.ts";
 import { documentHref, escapeHtml as esc, renderMarkdown } from "./markdown.ts";
 import { formatDateTime, localTodayKey } from "./dates.ts";
 import { notesFolder, taskFile } from "./layout.ts";
@@ -19,7 +20,6 @@ const owners = new Map<string, Routine>(), reports = new Map<string, Run>();
 const date = (value: string) => Number.isFinite(Date.parse(value)) ? formatDateTime(value, "en-US", {dateStyle:"medium", timeStyle:"short"}) : "Date unknown";
 const valid = (value: string) => Number.isFinite(Date.parse(value));
 const short = (value: string) => valid(value) ? formatDateTime(value, "en-US", {month:"short", day:"numeric", timeZone:value.length === 10 ? "UTC" : undefined}) : "Date unknown";
-const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const link = (path: string, title: string, anchor = "") => `<a class="rt-link markdown-document-link" href="${esc(documentHref(path,anchor))}" data-document-path="${esc(path)}" data-document-anchor="${esc(anchor)}">${esc(title)}</a>`;
 const claim = ({ receipt }: Item) => receipt && "decision" in receipt ? receipt : undefined;
 const pending = (a: Item) => !a.receipt || claim(a)?.retry;
@@ -244,18 +244,17 @@ async function postDecision(item: Partial<Pick<Item, "key" | "digest" | "title">
   return result.status;
 }
 
+export function routinesKey(event: KeyboardEvent, key: string) {
+  const row = document.querySelector(".rt-page [aria-selected=true]");
+  if (!row) return;
+  const action = pageAction("routines", key);
+  if (!action) return;
+  event.preventDefault();
+  const next = action === "next" ? row.nextElementSibling : row.previousElementSibling;
+  if (next instanceof HTMLElement) next.focus();
+}
+
 export function installRoutineActions(notify: (message: string, error?: boolean) => void, refresh: () => Promise<unknown>, tips: { show?: (target: Element) => void, hide?: () => void } = {}) {
-  window.addEventListener("keydown", event => {
-    if (!(event.target instanceof Element)) return;
-    const row = document.querySelector(".rt-page [aria-selected=true]");
-    if (!row || event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey ||
-        event.target.closest?.("input, textarea, select, [contenteditable]") || document.querySelector("dialog[open], :popover-open:not(.code-tip):not(.tab-brief)")) return;
-    const action = pageAction("routines",event.key.toLowerCase());
-    if (!action) return;
-    event.preventDefault();
-    const next = action === "next" ? row.nextElementSibling : row.previousElementSibling;
-    if (next instanceof HTMLElement) next.focus();
-  });
   if (tips.show) {
     document.addEventListener("pointerover", event => {
       if (!(event.target instanceof Element)) return;
