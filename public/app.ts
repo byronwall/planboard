@@ -5,7 +5,8 @@ import { cleanChatTitle, stripCardHtml } from "./task-strip-card.ts";
 import { workUpdates, workItemTree, workRail, workItemHeader, workItemDetails } from "./work-item.ts";
 import * as cards from "./navigation-cards.ts";
 import { tipHead, tipRow, tipEmpty, plural } from "./navigation-cards.ts";
-import { DIFF_LAYOUTS, viewerHeader, viewerStage, viewerSource, viewerShortcut, railMatch, type ViewerItem } from "./image-viewer.ts";
+import { createImageViewer } from "./viewer-controller.ts";
+import { closest, hasKey, hasShortcutModifier, isPlainClick, required } from "./shell-dom.ts";
 import { setRoutines, routineOwner, sectionDecision, reportHeader, currentRoutine, renderRoutines, inReference, installRoutineActions, taskOrigins } from "./routines.ts";
 import { waitsOnMyReview } from "./review-scope.ts";
 import { contextScore, fuzzyChunks, searchDocuments, searchPrs, termMatch, textScore } from "./search.ts";
@@ -19,7 +20,7 @@ import "./detail-height.ts";
 import "./code-highlight.ts";
 import "./keycaps.ts";
 import { whenNotSelecting } from "./selection-hold.ts";
-import { assetHref, delimitedTable, diagramHref, documentHref, refreshAssetImages, escapeHtml, inlineMarkdown, isSlackLink, markdownOutline, renderChatLinks, renderMarkdown as renderMarkdownSource, renderUpdates, SERVICE_ICONS, sessionKey } from "./markdown.ts";
+import { delimitedTable, documentHref, escapeHtml, inlineMarkdown, isSlackLink, markdownOutline, renderChatLinks, renderMarkdown as renderMarkdownSource, renderUpdates, SERVICE_ICONS, sessionKey } from "./markdown.ts";
 import { GLOBAL_SHORTCUTS, OVERLAY_SHORTCUTS, PAGE_SHORTCUTS, keyName, overlayFor, pageClaim, isSummonKey, modKey } from "./shortcuts.ts";
 import { icon, setPeople } from "./list-ui.ts";
 import { copyPrompt, hideTip, onTipPointerOver, showTip } from "./feedback.ts";
@@ -37,8 +38,7 @@ import { announceClosed, createOverlay, setOverlayParams } from "./overlay.ts";
 import { installBrief } from "./brief.ts";
 import { bindComposerImages } from "./composer-images.ts";
 import { openNewItem, openNotePopover } from "./note-popover.ts";
-import { comparePanels, deckFrameOf, deckFrames, deckKind, gitFileKey, inlineSvg, isDiffDiagram, parseGitFileKey, sourceHtml } from "./diagram.ts";
-import { deckBadge, diagramsPageHtml, filterDiagrams } from "./diagrams-page.ts";
+import { diagramsPageHtml, filterDiagrams } from "./diagrams-page.ts";
 import { renderSetupPage } from "./setup-page.ts";
 import { bindOutbound, outboundPanel } from "./outbound.ts";
 import { MOVE_FILTERS, SORTS, GROUPS, FACETS, isFacet, facetMenuHtml, presetKinds, attachScorePopover, moveCounts, showStepLayer, stepActionsHtml, stepInspectorHtml, noteLike, stepKey, workItemKey, scheduledTasks, stepListHtml, stepRowHtml, stepTitleText, stepsTableHtml, stepsToolbarHtml, taskStepsHtml, visibleSteps } from "./steps-page.ts";
@@ -46,18 +46,13 @@ import { type TaskEvent, isChatRequest, TASK_DEFAULT_RANGE as DEFAULT_RANGE, TAS
 import { cachedPlans, loadPlans, openPlan, planChatItem, planForLink, planTitle, plansSummary, renderPlansPage, searchPlans, setPlanNotice, setPlanViewer } from "./plans.ts";
 import { agentApp, agentName, config, issuesOn, referenceConfig, setConfig, startView } from "./config.ts";
 import { addDays, dateKey, localTodayKey, parseDateKey, startOfWeek, formatDateTime, relativeTime, ago } from "./dates.ts";
-import { dailyFile, dateOfPath, isTaskAsset, isTaskFile, taskFile, taskOfPath, taskRelative } from "./layout.ts";
+import { dailyFile, dateOfPath, isTaskAsset, isTaskFile, taskFile, taskOfPath } from "./layout.ts";
 
 import { ActivityData } from "./activity-data.ts";
 import type { ChatItem } from "./chat-item.ts";
 import type { LinkMetadata, PrFacts } from "../link-metadata.ts";
 import type { OutlineNode } from "./markdown.ts";
 import type { DocumentChange, TaskSummary, DocumentSummary, slackIndex, waitingSignals as getWaitingSignals, listDiagrams, listDocuments, listTaskFiles, loadDocument, stepsIndex } from "../server.ts";
-
-// Delegated clicks can start on SVG children. Resolve the enclosing control from the actual target.
-function closest<T extends Element = HTMLElement>(event: Event, selector: string) {
-  return event.target instanceof Element ? event.target.closest<T>(selector) : null;
-}
 
 function containsTarget(root: Node | null, target: EventTarget | null) {
   return target instanceof Node && root?.contains(target);
@@ -84,13 +79,6 @@ type AppState = {
 const state: AppState = { documents: [], defaultPath: "", selectedPath: "", document: null, activeChunkId: "", openComposer: null, view: "document" };
 // The document a URL without `path` shows: today's plan, or the first document while today has none.
 const homePath = () => state.documents.find((doc) => doc.path === state.defaultPath)?.path || state.documents[0]?.path || "";
-
-// A missing shell control means the loaded HTML and client disagree.
-function required<T extends HTMLElement = HTMLElement>(selector: string, root: ParentNode = document) {
-  const element = root.querySelector<T>(selector);
-  if (!element) throw new Error(`Missing required element ${selector}`);
-  return element;
-}
 
 const elements = {
   library: required<HTMLElement>(".library"),
@@ -134,7 +122,6 @@ const elements = {
 };
 
 let handoffTrigger: HTMLElement | null = null;
-let imageViewerResizeObserver: ResizeObserver | null = null;
 let navigationScrollLock: { target: Element; retries: number } | null = null;
 let navigationScrollTimer = 0;
 type Chunk = ViewerDocument["chunks"][number];
@@ -142,38 +129,7 @@ type Heading = Omit<OutlineNode, "children"> & { key: string; children: Heading[
 type FlatHeading = Heading & { path: string[] };
 const chunkOutlines = new Map<string, { roots: Heading[]; flat: FlatHeading[]; paths: Map<string, string[]> }>();
 const actionGroups = new Map<string, ViewerDocument["nextActions"]>();
-// A per-browser on/off preference; private windows and blocked storage fall back to the default.
-function storedFlag(key: string, fallback: boolean) {
-  try { const value = localStorage.getItem(key); return value === null ? fallback : value === "1"; } catch { return fallback; }
-}
-function storeFlag(key: string, value: boolean) {
-  try { localStorage.setItem(key, value ? "1" : "0"); } catch {}
-}
-// How a diff diagram draws its changes: "inline" (one drawing with marks), "right" (panels side by side), "down"
-// (stacked), or "" for what the file says.
-function storedPanels() {
-  try { const value = localStorage.getItem("plan-viewer:diagram-panels"); return value && DIFF_LAYOUTS.some(([layout]) => layout === value) ? value : ""; } catch { return ""; }
-}
-// Below this width the drawing needs the room, so the diagram source starts hidden. Above it, the remembered choice
-// applies. A toggle holds until the width crosses the breakpoint again, and only a wide one is remembered.
-const narrowDiagramViewer = matchMedia("(max-width: 1599px)");
-const defaultShowSource = () => !narrowDiagramViewer.matches && storedFlag("plan-viewer:diagram-source", true);
 type Point = { x: number; y: number };
-type ViewerState = {
-  showSource: boolean;
-  panels: string;
-  items: ViewerItem[];
-  index: number;
-  scale: number;
-  fitScale: number;
-  isFitView: boolean;
-  offset: Point;
-  pan: (Point & { pointerId: number; stage: HTMLElement; startX: number; startY: number }) | null;
-  trigger: HTMLElement | null;
-  railQuery?: string;
-  moved?: boolean;
-};
-const imageViewerState: ViewerState = { showSource: defaultShowSource(), panels: storedPanels(), items: [], index: 0, scale: 1, fitScale: 1, isFitView: true, offset: { x: 0, y: 0 }, pan: null, trigger: null };
 
 // Sonner-style toasts: stacked bottom-right above the history button, newest in front. Hovering fans the stack out
 // and pauses every timer; a fourth toast pushes the oldest out.
@@ -201,7 +157,8 @@ function showNotice(message: string, error = false, { description = "", action =
   return entry;
 }
 setPlanNotice(showNotice);
-setPlanViewer((items, index, trigger) => openImageViewerAt(items, index, trigger));
+const viewer = createImageViewer(elements.imageViewer, elements.chunks, { state, showNotice, requestDispatch, inAppTarget, selectDocument });
+setPlanViewer(viewer.openImageViewerAt);
 setSlackNotice(showNotice);
 setSessionNotice(showNotice);
 setSlackFavorites({ toggle: (href) => toggleFavorite(href), has: (href) => isFavorite(href) });
@@ -554,9 +511,6 @@ let showDoneTasks = new URLSearchParams(location.search).get("done") === "1";
 const TASK_GROUPS = { status: "Status", move: "Next move", updated: "Updated", none: "None" };
 let taskQuery = "";
 let taskGroup: keyof typeof TASK_GROUPS = "none";
-function hasKey<T extends object>(options: T, value: string | null | undefined): value is keyof T & string {
-  return value != null && Object.hasOwn(options, value);
-}
 function optionKey<T extends object>(options: T, value: string | null | undefined, fallback: keyof T): keyof T {
   return hasKey(options, value) ? value : fallback;
 }
@@ -916,16 +870,20 @@ function stripCardClick(event: MouseEvent) {
     stripCardEl.scrollTop = reach?.dataset.stripReach === "later" ? scroll + (stripCardEl.scrollHeight - height) : scroll;
     return;
   }
-  const peek = closest(event, "[data-task-peek]");
-  const drawing = closest(event, "[data-task-diagram]");
-  const session = closest(event, "[data-task-session]");
-  const href = closest(event, "[data-task-href]");
-  if (!(peek || drawing || session || href)) return;
-  unpinStripCard();
-  if (peek?.dataset.taskPeek) peekDocument(peek.dataset.taskPeek);
-  else if (drawing?.dataset.taskDiagram) openDiagram(drawing.dataset.taskDiagram, drawing);
-  else if (session?.dataset.taskSession) openSession(session.dataset.taskSession);
-  else if (href?.dataset.taskHref) location.href = href.dataset.taskHref;
+  followTaskLink(event, unpinStripCard);
+}
+
+// The task inspector and pinned activity card show the same file and chat actions.
+function followTaskLink(event: MouseEvent, beforeOpen?: () => void) {
+  const link = closest(event, "[data-task-peek], [data-task-diagram], [data-task-session], [data-task-href]");
+  if (!link) return false;
+  beforeOpen?.();
+  const { taskPeek, taskDiagram, taskSession, taskHref } = link.dataset;
+  if (taskPeek) peekDocument(taskPeek);
+  else if (taskDiagram) viewer.openDiagram(taskDiagram, link);
+  else if (taskSession) openSession(taskSession);
+  else if (taskHref) location.href = taskHref;
+  return true;
 }
 elements.chunks.addEventListener("pointermove", (event) => {
   if (stripPin) return;
@@ -1006,6 +964,15 @@ elements.chunks.addEventListener("click", (event) => {
   updateTasksUrl("replace");
   renderTasksPage();
 });
+// Mouse and keyboard selection update the inspector without replacing the list or its focus.
+function selectTaskRow(path: string, rows: Iterable<HTMLElement>, scrollTo?: HTMLElement) {
+  selectedTaskPath = path;
+  updateTasksUrl("replace");
+  for (const row of rows) row.setAttribute("aria-selected", String(row.dataset.selectTask === path));
+  scrollTo?.scrollIntoView({ block: "nearest", behavior: "instant" });
+  renderTaskDetail();
+}
+
 // F focuses the filter; in it, Esc clears it (then leaves it) and Enter or ↓ selects the first listed task.
 function taskFilterKey(event: KeyboardEvent, filter: HTMLInputElement) {
   if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); if (filter.value) { taskQuery = ""; updateTasksUrl("replace"); renderTasksPage(); } else filter.blur(); }
@@ -1022,7 +989,7 @@ function taskFilterKey(event: KeyboardEvent, filter: HTMLInputElement) {
 }
 
 document.addEventListener("keydown", (event) => {
-  if (state.view !== "tasks" || event.metaKey || event.ctrlKey || event.altKey || document.querySelector("dialog[open]")) return;
+  if (state.view !== "tasks" || hasShortcutModifier(event) || document.querySelector("dialog[open]")) return;
   const filter = closest<HTMLInputElement>(event, "[data-task-filter]");
   if (filter) return taskFilterKey(event, filter);
   if (event.shiftKey || closest(event, "input, textarea, select, [contenteditable]")) return;
@@ -1034,11 +1001,7 @@ document.addEventListener("keydown", (event) => {
   if (next?.dataset.selectTask) {
     event.preventDefault();
     event.stopPropagation();
-    selectedTaskPath = next.dataset.selectTask;
-    updateTasksUrl("replace");
-    for (const row of rows) row.setAttribute("aria-selected", String(row === next));
-    next.scrollIntoView({ block: "nearest", behavior: "instant" });
-    renderTaskDetail();
+    selectTaskRow(next.dataset.selectTask, rows, next);
     return;
   }
   if ((key === "enter" || key === "o") && selectedTaskPath && !closest(event, "button, a")) {
@@ -1150,7 +1113,7 @@ async function loadDiagrams() {
   renderDiagramsPage();
   window.scrollTo({ top: y, behavior: "instant" });
   if (typing) elements.chunks.querySelector<HTMLInputElement>(".diagram-filter")?.focus();
-  if (pendingDiagram) { openDiagram(pendingDiagram[0], null, pendingDiagram[1]); pendingDiagram = null; }
+  if (pendingDiagram) { viewer.openDiagram(pendingDiagram[0], null, pendingDiagram[1]); pendingDiagram = null; }
 }
 
 function renderDiagramsPage() {
@@ -1206,7 +1169,7 @@ elements.chunks.addEventListener("keydown", (event) => {
 });
 
 document.addEventListener("keydown", (event) => {
-  if (event.key !== "/" || state.view !== "diagrams" || event.metaKey || event.ctrlKey || event.altKey) return;
+  if (event.key !== "/" || state.view !== "diagrams" || hasShortcutModifier(event)) return;
   if (closest(event, "input, textarea, [contenteditable]") || document.querySelector("dialog[open]")) return;
   const filter = elements.chunks.querySelector<HTMLInputElement>(".diagram-filter");
   if (!filter) return;
@@ -1257,7 +1220,7 @@ function renderNeedsPage() {
   state.view = "needs";
   pageHeader("Needs you");
   required("#chat-library-toggle").setAttribute("aria-expanded", "false");
-  renderNeeds(elements.chunks, { updateCounts: updateNeedsCount, notify: showNotice, openIssue, openPlan, documentArticle, peek: peekDocument, openDiagram: (path) => openDiagram(path) });
+  renderNeeds(elements.chunks, { updateCounts: updateNeedsCount, notify: showNotice, openIssue, openPlan, documentArticle, peek: peekDocument, openDiagram: viewer.openDiagram });
 }
 
 function renderChatThreadsPage() {
@@ -1279,7 +1242,7 @@ function renderActivity() {
   state.view = "activity";
   pageHeader("Activity");
   elements.chunks.classList.add("code-page", "activity-page");
-  renderActivityPage(elements.chunks, state.documents, { openDocument: (path, anchor) => selectDocument(path, { historyMode: "push", anchor }), openDiagram: (path) => openDiagram(path) });
+  renderActivityPage(elements.chunks, state.documents, { openDocument: (path, anchor) => selectDocument(path, { historyMode: "push", anchor }), openDiagram: viewer.openDiagram });
 }
 
 function resizeComposerTextarea(textarea: HTMLTextAreaElement | null) {
@@ -1339,305 +1302,6 @@ function closeComposer(returnFocus = false) {
   for (const button of elements.chunks.querySelectorAll(".handoff-button, [data-action-key]")) button.setAttribute("aria-expanded", "false");
   if (workItem) openWorkItem(workItem, dialogDoc || state.document);
   else if (returnFocus) trigger?.focus();
-}
-
-// Images in an open overlay (an issue's description, an expanded table) page among themselves; elsewhere among the
-// document's. The set is every picture in reading order: embedded images, link thumbnails and plain links to an image
-// file (a table cell's `[shot-01](shot-01.png)`), each image once, so a link and its thumbnail open the same entry.
-const IMAGE_SET = ".markdown-image-trigger:not([hidden]), a[data-image-link]";
-function imageViewerItems(trigger: HTMLElement) {
-  const items: ViewerItem[] = [];
-  const byPath = new Map<string, ViewerItem>();
-  for (const node of (trigger.closest("dialog") || elements.chunks).querySelectorAll<HTMLElement>(IMAGE_SET)) {
-    if (node.closest("[hidden]")) continue;
-    const path = node.dataset.imageLink || node.dataset.imagePath || node.dataset.diagram || "";
-    const existing = path ? byPath.get(path) : undefined;
-    if (existing?.triggers) {
-      existing.triggers.push(node);
-      continue;
-    }
-    const image = node.querySelector<HTMLImageElement>(".markdown-image");
-    const item: ViewerItem = image ? {
-      trigger: node,
-      src: image.currentSrc || image.src,
-      alt: image.alt || `Image ${items.length + 1}`,
-      diagram: node.dataset.diagram || "",
-      // On the Diagrams page each card sits under its task's heading; the rail repeats that grouping.
-      group: [...(node.closest(".diagram-group")?.querySelector(".diagram-group-title")?.children || [])].map((part) => part.textContent.trim()).join(" "),
-      width: image.naturalWidth,
-      height: image.naturalHeight,
-    } : {
-      trigger: node,
-      src: node instanceof HTMLAnchorElement ? node.href : "",
-      alt: node.textContent.trim() || path.split("/").pop() || path,
-      diagram: "",
-      group: "",
-    };
-    item.triggers = [node];
-    if (path) byPath.set(path, item);
-    items.push(item);
-  }
-  return items;
-}
-
-const imageItemIndex = (items: ViewerItem[], trigger: HTMLElement) => items.findIndex((item) => item.trigger === trigger || item.triggers?.includes(trigger));
-
-function resetImageViewerTransform() {
-  fitImageViewer();
-}
-
-function fitImageViewer() {
-  const item = imageViewerState.items[imageViewerState.index];
-  const image = elements.imageViewer.querySelector<HTMLImageElement>("img.image-viewer-main-image");
-  const stage = elements.imageViewer.querySelector(".image-viewer-stage");
-  const width = item?.width || image?.naturalWidth;
-  const height = item?.height || image?.naturalHeight;
-  if (!stage || !width || !height) return;
-  const rect = stage.getBoundingClientRect();
-  if (!rect.width || !rect.height) return;
-  const styles = getComputedStyle(stage);
-  const inlineInset = Number.parseFloat(styles.getPropertyValue("--image-fit-inline")) || 0;
-  const blockInset = Number.parseFloat(styles.getPropertyValue("--image-fit-block")) || 0;
-  const availableWidth = Math.max(1, rect.width - inlineInset);
-  const availableHeight = Math.max(1, rect.height - blockInset);
-  // A drawn diagram is vector, so it may grow to fill the stage; raster images stop at their own size. A diagram's
-  // placeholder picture fits the same way, so the inline drawing that replaces it lands at the same size.
-  imageViewerState.fitScale = Math.max(.01, Math.min(item?.svg || item?.diagram ? 2 : 1, availableWidth / width, availableHeight / height));
-  imageViewerState.scale = imageViewerState.fitScale;
-  imageViewerState.isFitView = true;
-  imageViewerState.offset = { x: 0, y: 0 };
-  imageViewerState.pan = null;
-  updateImageViewerTransform();
-}
-
-function updateImageViewerTransform() {
-  const image = elements.imageViewer.querySelector<HTMLElement>(".image-viewer-main-image");
-  const zoom = elements.imageViewer.querySelector("[data-image-zoom]");
-  // CSS pins the image at the stage center; preserve that exact origin as pan and zoom are composed.
-  if (image) image.style.transform = `translate(calc(-50% + ${imageViewerState.offset.x}px), calc(-50% + ${imageViewerState.offset.y}px)) scale(${imageViewerState.scale})`;
-  if (zoom) zoom.textContent = `${Math.round(imageViewerState.scale * 100)}%`;
-}
-
-function zoomImageViewer(factor: number, anchor?: Point) {
-  const stage = elements.imageViewer.querySelector(".image-viewer-stage");
-  if (!stage) return;
-  const previous = imageViewerState.scale;
-  const minimum = Math.min(.1, imageViewerState.fitScale);
-  const next = Math.min(8, Math.max(minimum, previous * factor));
-  if (next === previous) return;
-  const rect = stage.getBoundingClientRect();
-  const point = anchor || { x: rect.width / 2, y: rect.height / 2 };
-  const center = { x: rect.width / 2, y: rect.height / 2 };
-  const ratio = next / previous;
-  const relative = {
-    x: point.x - center.x - imageViewerState.offset.x,
-    y: point.y - center.y - imageViewerState.offset.y,
-  };
-  imageViewerState.scale = next;
-  imageViewerState.isFitView = false;
-  imageViewerState.offset = {
-    x: point.x - center.x - relative.x * ratio,
-    y: point.y - center.y - relative.y * ratio,
-  };
-  updateImageViewerTransform();
-}
-
-function renderImageViewer() {
-  const item = imageViewerState.items[imageViewerState.index];
-  if (!item) return;
-  const count = imageViewerState.items.length;
-  const source = item.diagram && imageViewerState.showSource;
-  if (item.diagram) {
-    setOverlayParams({ diagram: item.diagram, page: deckTarget(item) });
-    if (!item.loaded && !usePrefetchedDiagram(item)) loadDiagram(item);
-    if (hasPages(item)) loadDeckPages(item);
-  }
-  const deck = Boolean(item.diagram && hasPages(item));
-  const stage = viewerStage(item, count, deck);
-  elements.imageViewer.innerHTML = `<section class="image-viewer-shell">
-    ${viewerHeader(item, count, deck, imageViewerState)}
-    <div class="image-viewer-body${count === 1 ? " is-single" : ""}${source ? " has-source" : ""}">
-      ${count > 1 ? imageViewerRail() : ""}
-      ${deck ? `<div class="image-viewer-deck">${stage}${deckStrip(item)}</div>` : stage}
-      ${source && item.diagram ? viewerSource(item, agentName(), diagramDrafts.get(item.diagram) || "") : ""}
-    </div>
-  </section>`;
-  const mainImage = elements.imageViewer.querySelector<HTMLImageElement>("img.image-viewer-main-image");
-  const syncLoadedImage = () => {
-    if (!mainImage) return;
-    item.width = mainImage.naturalWidth;
-    item.height = mainImage.naturalHeight;
-    const label = elements.imageViewer.querySelector("[data-image-dimensions]");
-    if (label) label.textContent = `${item.width} × ${item.height}`;
-    if (imageViewerState.isFitView) fitImageViewer();
-  };
-  if (mainImage) {
-    mainImage.addEventListener("load", syncLoadedImage);
-    if (mainImage.complete && mainImage.naturalWidth) syncLoadedImage();
-  }
-  imageViewerResizeObserver?.disconnect();
-  imageViewerResizeObserver = new ResizeObserver(() => requestAnimationFrame(() => {
-    if (elements.imageViewer.open && imageViewerState?.isFitView) fitImageViewer();
-  }));
-  imageViewerResizeObserver.observe(required(".image-viewer-stage", elements.imageViewer));
-  const activeThumbnail = elements.imageViewer.querySelector('.image-viewer-thumbnail[aria-current="true"]');
-  window.requestAnimationFrame(() => activeThumbnail?.scrollIntoView({ block: "nearest", inline: "nearest" }));
-  updateImageViewerTransform();
-  autosizeDiagramAsk();
-  filterImageViewerRail();
-  // Re-rendering replaces the focused element (a diagram's drawing arrives after the viewer opens), which would drop
-  // focus to the page and leave the arrow keys and shortcuts with nothing to reach; hand it back to the stage.
-  if (elements.imageViewer.open && !elements.imageViewer.contains(document.activeElement)) elements.imageViewer.querySelector<HTMLElement>(".image-viewer-stage")?.focus({ preventScroll: true });
-}
-
-function showImageViewer(trigger: HTMLElement) {
-  const items = imageViewerItems(trigger);
-  const index = imageItemIndex(items, trigger);
-  openImageViewerAt(items, index, trigger);
-  return index >= 0;
-}
-
-// A plain click on a link to an image file opens it in the viewer among the page's images; a modified click still
-// opens the file in a tab.
-function openImageLink(event: MouseEvent, link: HTMLElement) {
-  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return false;
-  if (!showImageViewer(link)) return false;
-  event.preventDefault();
-  return true;
-}
-
-// A `.draft` named by a link or the URL opens among the document's images, at its embed when it has one.
-function openDiagram(path: string, trigger: HTMLElement | null = null, page = "") {
-  const items = imageViewerItems(trigger || elements.chunks);
-  let index = items.findIndex((item) => item.diagram === path);
-  if (index < 0) index = items.push({ trigger: trigger ?? undefined, diagram: path, src: diagramHref(path), alt: state.diagrams?.find((diagram) => diagram.path === path)?.title || (path.split("/").pop() || path).replace(/\.draft$/, "") }) - 1;
-  if (page) items[index].target = page;
-  openImageViewerAt(items, index, trigger);
-}
-
-// The dock's Diagrams panel opens the viewer on every diagram it counts, not only the page's. The rail groups them by
-// the document that embeds them: this page first, then the task's other documents by title, then the ones no document
-// embeds. A diagram embedded in several documents sits under the first of those.
-const NOT_EMBEDDED = "Not embedded";
-function openDiagramSet(links: HTMLElement[], trigger: HTMLElement) {
-  const here = state.document?.path || "";
-  const known = new Map((state.diagrams || []).map((diagram) => [diagram.path, diagram]));
-  const titleOf = (path: string) => state.documents.find((doc) => doc.path === path)?.title || taskRelative(path);
-  const homeOf = (path: string, embeddedHere: boolean) => {
-    if (embeddedHere) return here;
-    const docs = (known.get(path)?.embeddedIn || []).filter((doc) => doc !== here);
-    return docs.toSorted((a, b) => titleOf(a).localeCompare(titleOf(b)))[0] || "";
-  };
-  const items = links.map((link) => {
-    const path = link.dataset.diagramLink;
-    if (!path) throw new Error("Missing diagram path");
-    const home = homeOf(path, !link.querySelector(".dock-diagram-note"));
-    return {
-      trigger: link,
-      diagram: path,
-      src: link.querySelector("img")?.getAttribute("src") || diagramHref(path),
-      alt: link.querySelector(".dock-diagram-title")?.textContent.trim() || (path.split("/").pop() || path).replace(/\.draft$/, ""),
-      home,
-      group: !home ? NOT_EMBEDDED : home === here ? "This page" : titleOf(home),
-    };
-  });
-  const rank = (item: typeof items[number]) => (item.home === here ? "0" : item.home ? `1${item.group}` : "2");
-  items.sort((a, b) => rank(a).localeCompare(rank(b)));
-  // One group needs no heading.
-  if (new Set(items.map((item) => item.group)).size < 2) for (const item of items) item.group = "";
-  openImageViewerAt(items, items.findIndex((item) => item.trigger === trigger), trigger);
-}
-
-function openImageViewerAt(items: ViewerItem[], index: number, trigger: HTMLElement | null) {
-  if (index < 0) return;
-  imageViewerState.railQuery = "";
-  if (elements.imageViewer.open) closeImageViewer(false);
-  imageViewerState.items = items;
-  imageViewerState.index = index;
-  imageViewerState.trigger = trigger;
-  imageViewerState.scale = 1;
-  imageViewerState.fitScale = 1;
-  imageViewerState.isFitView = true;
-  imageViewerState.offset = { x: 0, y: 0 };
-  renderImageViewer();
-  elements.imageViewer.showModal();
-  fitImageViewer();
-  window.requestAnimationFrame(() => elements.imageViewer.querySelector<HTMLElement>(".image-viewer-stage")?.focus());
-}
-
-// The dependency graph reuses the image viewer's fit, zoom and pan; the item carries a copy of the visible graph instead of an image.
-function showGraphViewer(trigger: HTMLElement) {
-  const graph = [...(trigger.closest(".step-graph")?.querySelectorAll<HTMLElement>(".work-graph") || [])].find(g => getComputedStyle(g).display !== "none");
-  if (!graph) return;
-  imageViewerState.items = [{ trigger, alt: "Dependency graph", width: parseFloat(graph.style.width) + 24, height: parseFloat(graph.style.height) + 24, html: graph.outerHTML }];
-  imageViewerState.index = 0;
-  imageViewerState.trigger = trigger;
-  renderImageViewer();
-  elements.imageViewer.showModal();
-  fitImageViewer();
-  window.requestAnimationFrame(() => elements.imageViewer.querySelector<HTMLElement>(".image-viewer-stage")?.focus());
-}
-
-function closeImageViewer(returnFocus = true) {
-  const trigger = imageViewerState.trigger;
-  if (new URLSearchParams(location.search).get("diagram")) {
-    announceClosed();
-    setOverlayParams({ diagram: "", page: "" });
-  }
-  imageViewerState.pan = null;
-  imageViewerResizeObserver?.disconnect();
-  imageViewerResizeObserver = null;
-  if (elements.imageViewer.open) elements.imageViewer.close();
-  imageViewerState.items = [];
-  imageViewerState.trigger = null;
-  elements.imageViewer.replaceChildren();
-  // A live refresh may have redrawn the page behind the viewer, so the original trigger can be gone.
-  const target = trigger?.isConnected ? trigger : trigger?.dataset?.diagram && document.querySelector<HTMLElement>(`[data-diagram="${CSS.escape(trigger.dataset.diagram)}"]`);
-  if (returnFocus && target) target.focus();
-}
-
-// The rail lists every image as a small thumbnail with its title, under its task's heading when the set has groups,
-// with a filter once the set is long. Titles, not pictures, are how one diagram is found among dozens.
-const RAIL_FILTER_AT = 12;
-function imageViewerRail() {
-  const { items, index: current } = imageViewerState;
-  let group: string | undefined;
-  const rows = items.map((item, index) => {
-    const heading = item.group && item.group !== group ? `<div class="image-viewer-rail-group" data-rail-group="${escapeHtml(item.group)}" title="${escapeHtml(item.group)}">${escapeHtml(item.group)}</div>` : "";
-    group = item.group;
-    return `${heading}<button class="image-viewer-thumbnail${item.diagram ? " is-diagram" : ""}" type="button" data-image-index="${index}" data-rail-text="${escapeHtml(`${item.alt} ${item.group || ""} ${item.diagram || ""}`.toLowerCase())}" data-rail-of="${escapeHtml(item.group || "")}" aria-current="${index === current}" aria-label="View image ${index + 1}: ${escapeHtml(item.alt)}"><span class="image-viewer-thumb"><img src="${escapeHtml(item.src)}" alt="" loading="lazy" decoding="async">${item.diagram ? deckBadge(knownDiagram(item.diagram)) : ""}</span><span class="image-viewer-thumb-title">${escapeHtml(item.alt)}</span></button>`;
-  }).join("");
-  const filter = items.length > RAIL_FILTER_AT ? `<input class="image-viewer-rail-filter" type="search" placeholder="Filter ${items.length} ${items.some((item) => item.diagram) ? "diagrams" : "images"}" aria-label="Filter the images" value="${escapeHtml(imageViewerState.railQuery || "")}" spellcheck="false">` : "";
-  return `<aside class="image-viewer-rail${filter ? " has-filter" : ""}" aria-label="Images">${filter}<div class="image-viewer-rail-list">${rows}<p class="image-viewer-rail-none" hidden>No match.</p></div></aside>`;
-}
-
-function filterImageViewerRail() {
-  const rail = elements.imageViewer.querySelector(".image-viewer-rail");
-  if (!rail) return;
-  const words = (imageViewerState.railQuery || "").toLowerCase().split(/\s+/).filter(Boolean);
-  const shownGroups = new Set<string>();
-  let shown = 0;
-  for (const row of rail.querySelectorAll<HTMLElement>("[data-image-index]")) {
-    const match = words.every((word) => row.dataset.railText?.includes(word));
-    row.hidden = !match;
-    if (match) { shown += 1; shownGroups.add(row.dataset.railOf ?? ""); }
-  }
-  for (const heading of rail.querySelectorAll<HTMLElement>("[data-rail-group]")) heading.hidden = !shownGroups.has(heading.dataset.railGroup ?? "");
-  required(".image-viewer-rail-none", rail).hidden = shown > 0;
-}
-
-function selectImageViewerItem(index: number) {
-  const count = imageViewerState.items.length;
-  if (!count) return;
-  imageViewerState.index = ((index % count) + count) % count;
-  if (!imageViewerState.items[imageViewerState.index].diagram) setOverlayParams({ diagram: "", page: "" });
-  imageViewerState.scale = 1;
-  imageViewerState.fitScale = 1;
-  imageViewerState.isFitView = true;
-  imageViewerState.offset = { x: 0, y: 0 };
-  renderImageViewer();
-  fitImageViewer();
-  elements.imageViewer.querySelector<HTMLElement>(".image-viewer-stage")?.focus();
 }
 
 function openComposer(target: Parameters<typeof composerTemplate>[0], trigger: HTMLElement | null) {
@@ -2157,7 +1821,7 @@ workItemDialog.addEventListener("submit", async (event) => {
 });
 bindOutbound(workItemDialog, { notice: (message, error = false) => showNotice(message, error), refresh: reloadStepDialog, bodyOf: (path) => stepsOutboundBody(path) });
 workItemDialog.addEventListener("keydown", (event) => {
-  if (event.metaKey || event.ctrlKey || event.altKey || closest(event, "input, textarea, select")) return;
+  if (hasShortcutModifier(event) || closest(event, "input, textarea, select")) return;
   if (["ArrowLeft", "ArrowRight"].includes(event.key)) {
     event.preventDefault();
     const target = workItemDialog.dataset[event.key === "ArrowLeft" ? "prev" : "next"];
@@ -2884,7 +2548,7 @@ elements.chunks.addEventListener("keydown", (event) => {
   if (event.key === "ArrowDown") { event.preventDefault(); elements.chunks.querySelector<HTMLTableRowElement>("tr[data-select-step]")?.focus(); }
 });
 document.addEventListener("keydown", (event) => {
-  if (state.view !== "steps" || event.key !== "/" || event.metaKey || event.ctrlKey || event.altKey || document.querySelector("dialog[open], :popover-open:not(.score-pop)")) return;
+  if (state.view !== "steps" || event.key !== "/" || hasShortcutModifier(event) || document.querySelector("dialog[open], :popover-open:not(.score-pop)")) return;
   if (closest(event, "input, textarea, select, [contenteditable]:not([contenteditable='false'])")) return;
   event.preventDefault();
   elements.chunks.querySelector<HTMLInputElement>("[data-step-query]")?.select();
@@ -3090,7 +2754,7 @@ async function selectDocument(path: string, { historyMode = "push", anchor = "",
     state.document = body;
     closeComposer();
     // Opening a document closes an open image viewer; a live refresh of the same document (refreshFromMarkdown) leaves it open.
-    if (elements.imageViewer.open) closeImageViewer(false);
+    if (elements.imageViewer.open) viewer.closeImageViewer(false);
     renderLibrary();
     elements.chunks.classList.remove("is-live-refresh");
     renderedParts = null; // opening a document draws it whole
@@ -3314,9 +2978,9 @@ const LIVE_HANDLERS: Record<string, (update: LiveUpdate) => void> = {
       if (peekDialog?.open && peekDialog.dataset.path) peekDocument(peekDialog.dataset.path, peekDialog.dataset.anchor);
     }), 180);
   },
-  asset: (update) => refreshDiagram(update.path),
+  asset: (update) => viewer.refreshDiagram(update.path),
   diagram: (update) => {
-    refreshDiagram(update.path);
+    viewer.refreshDiagram(update.path);
     clearTimeout(diagramListTimer);
     diagramListTimer = window.setTimeout(() => whenNotSelecting("diagrams", loadDiagrams), 300);
   },
@@ -3491,7 +3155,7 @@ installRoutineActions(showNotice, async () => {
 // A routine's waiting decision opens in Needs you without a reload.
 document.addEventListener("click", (event) => {
   const link = closest<HTMLAnchorElement>(event, "a[data-needs-stream]");
-  if (!link || event.defaultPrevented || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  if (!link || event.defaultPrevented || !isPlainClick(event)) return;
   event.preventDefault();
   showPage("needs", { stream: link.dataset.needsStream });
 });
@@ -3554,7 +3218,7 @@ async function peekDocument(path: string, anchor = "") {
       bodyOf: (path) => dialog.outbound?.path === path ? dialog.outbound.body : "",
     });
     peekDialog.addEventListener("keydown", (event) => {
-      if (event.key === "Enter" && !closest(event, "a, button, input, textarea") && !(event.metaKey || event.ctrlKey || event.altKey)) { event.preventDefault(); openPeeked(); }
+      if (event.key === "Enter" && !closest(event, "a, button, input, textarea") && !hasShortcutModifier(event)) { event.preventDefault(); openPeeked(); }
     });
   }
   const summary: Pick<AppState["documents"][number], "path" | "title" | "task" | "date"> = state.documents.find((doc) => doc.path === path) || { path, title: path };
@@ -3596,7 +3260,7 @@ function openPeeked() {
   selectDocument(path, { historyMode: "push", anchor });
 }
 elements.meta.addEventListener("click", async (event) => {
-  const plainClick = !(event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey);
+  const plainClick = isPlainClick(event);
   const view = closest(event, "[data-crumb-view]");
   if (view?.dataset.crumbView && plainClick) {
     event.preventDefault();
@@ -3754,7 +3418,7 @@ function openRailItem(target: string) {
   else if (kind === "pr") { const [slug, number] = value.split("#"); openPrOverlay(slug, Number(number)); }
   else if (kind === "issue") openIssue(value);
   else if (kind === "slack") openSlackThread(value);
-  else if (kind === "diagram") openDiagram(value);
+  else if (kind === "diagram") viewer.openDiagram(value);
   else if (kind === "plan") openPlan(value);
 }
 elements.library.addEventListener("pointerover", (event) => {
@@ -3839,7 +3503,7 @@ elements.chunkNav.addEventListener("click", (event) => {
 // modified clicks keep normal browser behaviour.
 document.addEventListener("click", (event) => {
   const link = closest<HTMLAnchorElement>(event, "a.slack-link");
-  if (!link || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  if (!link || !isPlainClick(event)) return;
   if (inAppTarget(link)) return; // the thread preview, opened by the handler below
   event.preventDefault();
   fetch("/api/open-slack", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ url: link.href }) })
@@ -3872,7 +3536,7 @@ function inAppTarget(link: Pick<HTMLAnchorElement, "href" | "dataset">) {
 // modified clicks (a new tab) and the keyboard.
 document.addEventListener("click", (event) => {
   const link = closest<HTMLAnchorElement>(event, "a[href]:not([data-external], [data-row-link], .code-icon-button)");
-  if (!link || event.button || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+  if (!link || !isPlainClick(event)) return;
   const target = inAppTarget(link);
   if (!target) return;
   event.preventDefault();
@@ -3882,13 +3546,6 @@ document.addEventListener("click", (event) => {
 elements.meta.addEventListener("click", (event) => {
   const step = closest(event, "[data-doc-step]");
   if (step) stepTaskDocument(Number(step.dataset.docStep));
-});
-// Images inside an overlay (an issue's description, an expanded table) open the same viewer, stacked above the overlay.
-document.addEventListener("click", (event) => {
-  const imageTrigger = closest(event, "dialog .markdown-image-trigger");
-  if (imageTrigger) showImageViewer(imageTrigger);
-  const imageLink = closest<HTMLAnchorElement>(event, "dialog a[data-image-link]");
-  if (imageLink) openImageLink(event, imageLink);
 });
 function handleDockClick(event: MouseEvent): boolean {
   if (closest(event, "[data-dock-draft]")) {
@@ -3923,31 +3580,6 @@ function handleDockClick(event: MouseEvent): boolean {
   return false;
 }
 
-function handleMediaClick(event: MouseEvent): boolean {
-  const imageTrigger = closest(event, ".markdown-image-trigger");
-  if (imageTrigger) {
-    showImageViewer(imageTrigger);
-    return true;
-  }
-  const imageLink = closest<HTMLAnchorElement>(event, "a[data-image-link]");
-  if (imageLink && openImageLink(event, imageLink)) return true;
-  const diagramLink = closest<HTMLAnchorElement>(event, "a[data-diagram-link]");
-  if (diagramLink?.dataset.diagramLink && !(event.metaKey || event.ctrlKey || event.shiftKey)) {
-    event.preventDefault();
-    const set = diagramLink.closest(".dock-diagrams");
-    if (set) openDiagramSet([...set.querySelectorAll<HTMLAnchorElement>("a[data-diagram-link]")], diagramLink);
-    else openDiagram(diagramLink.dataset.diagramLink, diagramLink);
-    return true;
-  }
-  const graphExpand = closest(event, "[data-graph-expand]");
-  if (graphExpand) {
-    event.preventDefault();
-    showGraphViewer(graphExpand);
-    return true;
-  }
-  return false;
-}
-
 function handleTaskClick(event: MouseEvent): boolean {
   const sort = closest(event, "[data-task-sort]");
   if (sort?.dataset.taskSort && Object.hasOwn(TASK_SORTS, sort.dataset.taskSort)) {
@@ -3960,21 +3592,11 @@ function handleTaskClick(event: MouseEvent): boolean {
   // The Tasks inspector's lists: Show N more stays open for this task; a row peeks, draws or opens in place.
   const more = closest(event, "[data-task-more]");
   if (more?.dataset.taskMore) { expandedTaskLists.add(more.dataset.taskMore); renderTaskDetail(); return true; }
-  const peek = closest(event, "[data-task-peek]");
-  if (peek?.dataset.taskPeek) { peekDocument(peek.dataset.taskPeek); return true; }
-  const drawing = closest(event, "[data-task-diagram]");
-  if (drawing?.dataset.taskDiagram) { openDiagram(drawing.dataset.taskDiagram, drawing); return true; }
-  const session = closest(event, "[data-task-session]");
-  if (session?.dataset.taskSession) { openSession(session.dataset.taskSession); return true; }
-  const chat = closest(event, "[data-task-href]");
-  if (chat) { if (chat.dataset.taskHref) location.href = chat.dataset.taskHref; return true; }
+  if (followTaskLink(event)) return true;
   const selectTask = !closest(event, "[data-task-path], a, [data-action-key], [data-status-path]") && closest(event, "[data-select-task]");
   if (selectTask && selectTask.dataset.selectTask) {
     if (!taskPaneVisible()) { selectDocument(selectTask.dataset.selectTask); return true; }
-    selectedTaskPath = selectTask.dataset.selectTask;
-    updateTasksUrl("replace");
-    for (const row of elements.chunks.querySelectorAll<HTMLTableRowElement>("tr[data-select-task]")) row.setAttribute("aria-selected", String(row.dataset.selectTask === selectedTaskPath));
-    renderTaskDetail();
+    selectTaskRow(selectTask.dataset.selectTask, elements.chunks.querySelectorAll<HTMLElement>("tr[data-select-task]"));
     return true;
   }
   const task = closest(event, "[data-task-path]");
@@ -3989,7 +3611,7 @@ elements.chunks.addEventListener("click", (event) => {
   if (handleDockClick(event)) return;
   const dockPanel = closest(event, ".doc-dock-panel");
   if (dockPanel && closest(event, "a[href], [data-action-key], [data-work-item], .handoff-button")) queueMicrotask(() => dockPanel.matches(":popover-open") && dockPanel.hidePopover());
-  if (handleMediaClick(event) || handleTaskClick(event)) return;
+  if (viewer.handleMediaClick(event) || handleTaskClick(event)) return;
   const documentLink = closest<HTMLAnchorElement>(event, ".markdown-document-link");
   if (documentLink?.dataset.documentPath) {
     event.preventDefault();
@@ -4074,640 +3696,12 @@ elements.handoffPopover.addEventListener("click", (event) => {
   else if (form && closest(event, ".note-button")) saveComposerNote(form);
   else if (closest(event, ".popover-close")) requestComposerClose(true);
 });
-// Buttons and stage shortcuts share actions. A click that uses its own button or data stays in the click handler.
-const viewerActions = {
-  previous: () => pageImageViewer(-1),
-  next: () => pageImageViewer(1),
-  "zoom-in": () => zoomImageViewer(1.25),
-  "zoom-out": () => zoomImageViewer(.8),
-  reset: resetImageViewerTransform,
-  "edit-diagram": () => { const item = currentDiagram(); if (item) openDiagramEditor(item.diagram); },
-  "toggle-source": toggleDiagramSource,
-  "copy-png": copyDiagramPng,
-  "report-diagram": reportDiagram,
-};
-
-const viewerKeyActions = {
-  ...viewerActions,
-  "previous-image": () => selectImageViewerItem(imageViewerState.index - 1),
-  "next-image": () => selectImageViewerItem(imageViewerState.index + 1),
-  ask: focusDiagramAsk,
-  "cycle-panels": () => {
-    const current = imageViewerState.panels || comparePanels(currentDiagram()?.source ?? "");
-    const at = DIFF_LAYOUTS.findIndex(([layout]) => layout === current);
-    setDiagramPanels(DIFF_LAYOUTS[(at + 1) % DIFF_LAYOUTS.length][0]);
-  },
-};
-
-elements.imageViewer.addEventListener("click", (event) => {
-  if (event.target === elements.imageViewer) {
-    if (elements.imageViewer.querySelector<HTMLTextAreaElement>("[data-diagram-ask] textarea")?.value.trim()) return; // typed text stays put
-    closeImageViewer();
-    return;
-  }
-  const deckPage = closest(event, "[data-deck-page]");
-  if (deckPage) {
-    const item = currentDiagram();
-    if (item?.frames) showDeckFrame(item, item.frames.findIndex((frame) => frame.at === Number(deckPage.dataset.deckPage)));
-    return;
-  }
-  const thumbnail = closest(event, "[data-image-index]");
-  if (thumbnail) {
-    selectImageViewerItem(Number(thumbnail.dataset.imageIndex));
-    return;
-  }
-  const action = closest(event, "[data-image-action]")?.dataset.imageAction;
-  if (action === "close") closeImageViewer();
-  else if (hasKey(viewerActions, action)) viewerActions[action]();
-  else if (action === "copy-source") { const button = closest<HTMLButtonElement>(event, "button"); if (button) copyDiagramSource(button); }
-  else if (action === "retry-diagram") { const item = currentDiagram(); if (item) { item.source = undefined; item.loaded = false; renderImageViewer(); } }
-  else if (action === "copy-prompt") askAboutDiagram(true);
-  else if (action === "diagram-open") askAboutDiagram(false, true);
-  else if (action === "panels") { const panels = closest(event, "[data-panels]")?.dataset.panels; if (panels !== undefined) setDiagramPanels(panels); }
-  else if (!imageViewerState.moved) {
-    const link = closest<SVGElement>(event, ".image-viewer-diagram [data-href]");
-    if (link?.dataset.href) { openDiagramLink(link.dataset.href); return; }
-    // A click (not a drag) on a drawn object scrolls its statement into view.
-    const id = closest<SVGElement>(event, ".image-viewer-diagram [data-id]")?.dataset.id;
-    const line = id && elements.imageViewer.querySelector<HTMLElement>(`.draft-line[data-id="${CSS.escape(id)}"]`);
-    if (line) {
-      line.scrollIntoView({ block: "center", behavior: "smooth" });
-      line.classList.remove("is-flashed");
-      void line.offsetWidth;
-      line.classList.add("is-flashed");
-    }
-  }
-});
-
-function setDiagramPanels(panels: string) {
-  const item = currentDiagram();
-  if (!item || !isDiffDiagram(item.source)) return;
-  imageViewerState.panels = panels;
-  try { localStorage.setItem("plan-viewer:diagram-panels", panels); } catch {}
-  for (const button of elements.imageViewer.querySelectorAll<HTMLElement>("[data-panels]")) button.setAttribute("aria-pressed", String(button.dataset.panels === panels));
-  imageViewerState.isFitView = true;
-  loadDiagram(item);
-}
-
-function isDiagram(item: ViewerItem | undefined): item is ViewerItem & { diagram: string } {
-  return !!item?.diagram;
-}
-function currentDiagram() {
-  const item = imageViewerState.items[imageViewerState.index];
-  return isDiagram(item) ? item : null;
-}
-
-function toggleDiagramSource() {
-  if (!currentDiagram()) return;
-  imageViewerState.showSource = !imageViewerState.showSource;
-  if (!narrowDiagramViewer.matches) storeFlag("plan-viewer:diagram-source", imageViewerState.showSource);
-  renderImageViewer();
-  if (imageViewerState.isFitView) fitImageViewer();
-}
-narrowDiagramViewer.addEventListener("change", () => {
-  if (imageViewerState.showSource === defaultShowSource()) return;
-  imageViewerState.showSource = defaultShowSource();
-  if (!elements.imageViewer.open || !currentDiagram()) return;
-  renderImageViewer();
-  if (imageViewerState.isFitView) fitImageViewer();
-});
-
-// What's typed for each diagram stays until it is sent, across closing and reopening the viewer.
-const diagramDrafts = new Map<string, string>();
-
-// Opens a draft in the agent app about the diagram (or copies its prompt), naming the document it sits in.
-// Enter (Save note) keeps the ask as an Up next note; Open in starts the draft now (⌘Enter); copy hands back the prompt.
-async function askAboutDiagram(copy = false, open = false) {
-  const item = currentDiagram();
-  const form = elements.imageViewer.querySelector("[data-diagram-ask]");
-  if (!item || !form) return;
-  const textarea = required<HTMLTextAreaElement>("textarea", form);
-  const commentary = textarea.value.trim();
-  if (!commentary && !copy) { textarea.focus(); return; }
-  const button = form.querySelector<HTMLButtonElement>(copy ? '[data-image-action="copy-prompt"]' : open ? '[data-image-action="diagram-open"]' : '[type="submit"]');
-  if (!button) return;
-  button.disabled = true;
-  try {
-    const result = await requestDispatch({ scope: "diagram", diagram: item.diagram, path: state.view === "document" ? state.selectedPath || "" : "", commentary, note: !copy && !open }, copy);
-    if (copy) {
-      await navigator.clipboard.writeText(result.prompt);
-      button.classList.remove("is-copied");
-      void button.offsetWidth;
-      button.classList.add("is-copied");
-    } else {
-      diagramDrafts.delete(item.diagram);
-      textarea.value = "";
-      autosizeDiagramAsk();
-      showNotice(result.note ? `Saved a note for ${agentName()}; it waits under Up next.` : `Draft loaded in ${agentName()}. Review or edit it there, then send it.`);
-    }
-  } catch (error) {
-    showNotice(error.message, true);
-  } finally {
-    button.disabled = false;
-  }
-}
-
-function autosizeDiagramAsk() {
-  const textarea = elements.imageViewer.querySelector<HTMLTextAreaElement>("[data-diagram-ask] textarea");
-  if (!textarea) return;
-  textarea.style.height = "auto";
-  textarea.style.height = `${Math.min(textarea.scrollHeight, 180)}px`;
-}
-
-elements.imageViewer.addEventListener("submit", (event) => {
-  if (!closest(event, "[data-diagram-ask]")) return;
-  event.preventDefault();
-  askAboutDiagram();
-});
-elements.imageViewer.addEventListener("input", (event) => {
-  if (event.target instanceof HTMLInputElement && event.target.matches(".image-viewer-rail-filter")) {
-    imageViewerState.railQuery = event.target.value;
-    filterImageViewerRail();
-    return;
-  }
-  const textarea = closest<HTMLTextAreaElement>(event, "[data-diagram-ask] textarea");
-  const item = currentDiagram();
-  if (!textarea || !item) return;
-  diagramDrafts.set(item.diagram, textarea.value);
-  autosizeDiagramAsk();
-});
-
-function focusDiagramAsk() {
-  if (!currentDiagram()) return;
-  if (!imageViewerState.showSource) toggleDiagramSource();
-  const textarea = elements.imageViewer.querySelector<HTMLTextAreaElement>("[data-diagram-ask] textarea");
-  textarea?.focus();
-  textarea?.setSelectionRange(textarea.value.length, textarea.value.length);
-}
-
-async function copyDiagramPng() {
-  const item = currentDiagram();
-  const button = elements.imageViewer.querySelector('[data-image-action="copy-png"]');
-  if (!item || button?.getAttribute("aria-busy") === "true") return;
-  button?.setAttribute("aria-busy", "true");
-  try {
-    const response = await fetch("/api/diagram/copy", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: item.diagram, panels: imageViewerState.panels, page: item.frames?.[item.frame ?? 0]?.target || "" }) });
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok) throw new Error(result.error || "Could not copy the drawing.");
-    const now = elements.imageViewer.querySelector<HTMLButtonElement>('[data-image-action="copy-png"]');
-    now?.classList.remove("is-copied");
-    void now?.offsetWidth;
-    now?.classList.add("is-copied");
-    const size = result.width ? ` ${result.width}×${result.height}` : "";
-    showNotice(`Copied “${item.alt}” as a${size} PNG. draftably extract recovers its source.`);
-  } catch (error) {
-    showNotice(error.message, true);
-  } finally {
-    elements.imageViewer.querySelector('[data-image-action="copy-png"]')?.removeAttribute("aria-busy");
-  }
-}
-
-async function copyDiagramSource(button: HTMLElement) {
-  const item = currentDiagram();
-  if (typeof item?.source !== "string") return;
-  await navigator.clipboard.writeText(item.source);
-  button.classList.remove("is-copied");
-  void button.offsetWidth;
-  button.classList.add("is-copied");
-}
-
-// A diagram's drawing and source, fetched once per open (or on hover over a link to it, so the click finds it ready).
-// A drawing is ready once its fonts are, so it never draws first in a fallback font. A fetch that fails or takes over
-// 15 seconds leaves `source` null, which the source pane shows with a Retry.
-type DiagramResult = { drawn: ReturnType<typeof inlineSvg>; source: string | null };
-type DiagramFetch = { at: number; result: DiagramResult | null; promise: Promise<DiagramResult> };
-const diagramFetches = new Map<string, DiagramFetch>();
-const PREFETCH_FOR = 30_000;
-function fetchDiagram(path: string, panels = imageViewerState.panels, page = "") {
-  const key = `${path}|${panels}${page ? `#${page}` : ""}`;
-  const cached = diagramFetches.get(key);
-  if (cached && Date.now() - cached.at < PREFETCH_FOR) return cached.promise;
-  const signal = AbortSignal.timeout(15_000);
-  const at = Date.now();
-  const promise = Promise.all([
-    fetch(`${diagramHref(path)}&panels=${panels}${page ? `&page=${encodeURIComponent(page)}` : ""}&v=${Date.now()}`, { signal }).then((response) => response.text()).catch(() => ""),
-    fetch(`/api/asset?${new URLSearchParams({ path })}`, { signal }).then((response) => response.ok ? response.text() : null).catch(() => null),
-  ]).then(async ([svg, source]) => {
-    const drawn = inlineSvg(svg);
-    await drawn?.fonts;
-    if (!drawn || source === null) diagramFetches.delete(key); // a failure is asked again, not remembered
-    return (entry.result = { drawn, source });
-  });
-  const entry: DiagramFetch = { at, promise, result: null };
-  diagramFetches.set(key, entry);
-  return entry.promise;
-}
-
-function applyDiagram(item: ViewerItem, { drawn, source }: DiagramResult) {
-  if (drawn) Object.assign(item, { svg: drawn.html, width: drawn.width, height: drawn.height });
-  item.source = source;
-}
-
-// When a hover already fetched the diagram, the viewer draws it inline on its first render, with no placeholder.
-function usePrefetchedDiagram(item: ViewerItem) {
-  const entry = diagramFetches.get(`${item.diagram}|${imageViewerState.panels}`);
-  if (!entry?.result || Date.now() - entry.at >= PREFETCH_FOR) return false;
-  item.loaded = true;
-  applyDiagram(item, entry.result);
-  diagramFetches.delete(`${item.diagram}|${imageViewerState.panels}`);
-  return true;
-}
-
-// A deck (`slide` lines), poster or document (`panel` lines) shows one page at a time, with a strip of its pages under
-// the stage. ← → step through the pages and their build steps, then on to the next diagram; ↑ ↓ change diagram. Each
-// page is drawn on request (`/api/diagram?page=`), kept for the open, and its neighbours are drawn ahead, so a turn
-// that was looked ahead answers at once. The page shown is in the URL (`page=`, absent on the first).
-const knownDiagram = (path?: string) => state.diagrams?.find((diagram) => diagram.path === path);
-
-// Before the page list arrives, the Diagrams list (or the source) says whether a strip is coming, so its room is
-// there from the first paint and the stage never shrinks under the reader.
-function hasPages(item: ViewerItem) {
-  if (!item?.diagram) return false;
-  if (item.frames) return item.frames.length > 1;
-  // A diagram outside the workspace (an initiative's) carries what its list knew about its pages on the item itself.
-  const known = knownDiagram(item.diagram) || (item.deck ? { deck: item.deck, slides: item.slides } : null);
-  const kind = deckKind(item.source ?? "") || known?.deck || "";
-  return kind === "print" || (kind === "slides" && (known?.slides ?? 2) > 1);
-}
-
-const deckTarget = (item: ViewerItem) => item.frames ? (item.frame ? item.frames[item.frame]?.target || "" : "") : item.target || "";
-
-function deckCount(item: ViewerItem) {
-  const frame = item.frames?.[item.frame || 0];
-  const total = item.pages?.length || knownDiagram(item.diagram)?.slides || 0;
-  return `<span class="deck-count-pages"><strong>${frame ? frame.at + 1 : "–"}</strong> / ${total || "–"}</span><span class="deck-count-step">${frame?.steps ? `step ${frame.step} of ${frame.steps}` : ""}</span>`;
-}
-
-function deckStrip(item: ViewerItem) {
-  const path = item.diagram;
-  if (!path) return "";
-  const frame = item.frames?.[item.frame || 0];
-  const aspect = item.svg && item.width && item.height ? item.width / item.height : 16 / 9;
-  const href = (page: { id: string }) => `${diagramHref(path, knownDiagram(path)?.modified)}&page=${encodeURIComponent(page.id)}`;
-  const pages = item.pages
-    ? item.pages.map((page, at) => `<button class="deck-page" type="button" data-deck-page="${at}" aria-current="${frame?.at === at}" aria-label="Page ${at + 1}: ${escapeHtml(page.title)}" data-tip="${escapeHtml(`${at + 1}. ${page.title}${page.steps ? ` · ${page.steps} steps` : ""}`)}"><img src="${escapeHtml(href(page))}" alt="" loading="lazy" decoding="async"><span class="deck-page-number">${at + 1}</span></button>`).join("")
-    : Array.from({ length: Math.min(knownDiagram(item.diagram)?.slides || 0, 40) }, () => `<span class="deck-page is-placeholder"></span>`).join("");
-  return `<nav class="deck-strip" aria-label="Pages" style="--deck-aspect: ${aspect.toFixed(4)}"><span class="deck-count" aria-live="polite">${deckCount(item)}</span><div class="deck-pages">${pages}</div></nav>`;
-}
-
-function updateDeckStrip(item: ViewerItem) {
-  const strip = elements.imageViewer.querySelector(".deck-strip");
-  if (!strip) return;
-  const at = item.frames?.[item.frame ?? 0]?.at;
-  for (const page of strip.querySelectorAll<HTMLElement>("[data-deck-page]")) page.setAttribute("aria-current", String(Number(page.dataset.deckPage) === at));
-  required(".deck-count", strip).innerHTML = deckCount(item);
-  const current = strip.querySelector<HTMLElement>('[data-deck-page][aria-current="true"]');
-  const list = strip.querySelector<HTMLElement>(".deck-pages");
-  if (current && list) {
-    const left = current.offsetLeft - list.offsetLeft;
-    if (left < list.scrollLeft || left + current.offsetWidth > list.scrollLeft + list.clientWidth) list.scrollTo({ left: left - (list.clientWidth - current.offsetWidth) / 2, behavior: "instant" });
-  }
-}
-
-async function loadDeckPages(item: ViewerItem) {
-  if (!item.diagram || item.frames || item.pagesLoading) return;
-  const loading = item.pagesLoading = fetch(`/api/diagram/pages?${new URLSearchParams({ path: item.diagram })}`)
-    .then((response) => response.ok ? response.json() : { pages: [] }).then((body) => body.pages || [], () => []);
-  const pages = await loading;
-  if (item.pagesLoading !== loading) return; // the file changed meanwhile, and a newer list is on its way
-  item.pages = pages;
-  item.frames = deckFrames(pages);
-  item.frame = deckFrameOf(item.frames, pages, item.target);
-  seedDeckDrawing(item);
-  if (!elements.imageViewer.open || currentDiagram() !== item) return;
-  const strip = elements.imageViewer.querySelector(".deck-strip");
-  if (!strip || !hasPages(item)) return renderImageViewer();
-  strip.outerHTML = deckStrip(item);
-  updateDeckStrip(item);
-  if (item.svg && !drawnIsCurrent(item)) return showDeckFrame(item, item.frame ?? 0);
-  setOverlayParams({ page: deckTarget(item) });
-  drawNeighbours(item);
-}
-
-// The pages either side of the one shown are drawn ahead, so the next turn answers at once.
-function drawNeighbours(item: ViewerItem) {
-  if (item.frame === undefined) return;
-  for (const near of [item.frame + 1, item.frame - 1]) if (item.frames?.[near]) deckDrawing(item, item.frames[near].target);
-}
-
-// The first drawing (the file with no page, or the page the URL named) is the drawing of one frame; keep it as that.
-function drawnIsCurrent(item: ViewerItem) {
-  const frame = item.frames?.[item.frame ?? 0];
-  if (!frame) return true;
-  return item.drawnAs ? item.drawnAs === frame.target : item.frame === 0 && !frame.steps;
-}
-
-function seedDeckDrawing(item: ViewerItem) {
-  if (!item.frames?.length || !item.svg || item.drawnAs === undefined) return;
-  const target = item.drawnAs || (item.frames[0].steps ? "" : item.frames[0].target);
-  item.drawings ||= new Map();
-  if (target && item.svg && item.width !== undefined && item.height !== undefined && !item.drawings.has(target)) item.drawings.set(target, Promise.resolve({ html: item.svg, width: item.width, height: item.height }));
-}
-
-function deckDrawing(item: ViewerItem, target: string) {
-  if (!item.diagram) return;
-  item.drawings ||= new Map();
-  if (!item.drawings.has(target)) {
-    item.drawings.set(target, fetch(`${diagramHref(item.diagram)}&page=${encodeURIComponent(target)}&v=${Date.now()}`, { signal: AbortSignal.timeout(30_000) })
-      .then((response) => response.text())
-      .then(async (text) => { const drawn = inlineSvg(text); await drawn?.fonts; return drawn; })
-      .catch(() => null)
-      .then((drawn) => { if (!drawn) item.drawings?.delete(target); return drawn; }));
-  }
-  return item.drawings.get(target);
-}
-
-async function showDeckFrame(item: ViewerItem, index: number) {
-  const frame = item?.frames?.[index];
-  if (!frame) return;
-  item.frame = index;
-  const shown = () => elements.imageViewer.open && currentDiagram() === item;
-  if (shown()) { setOverlayParams({ page: deckTarget(item) }); updateDeckStrip(item); }
-  // A page not drawn yet dims the one on screen until it arrives, so the turn shows at once.
-  const slow = setTimeout(() => { if (shown() && item.frame === index) elements.imageViewer.querySelector(".image-viewer-stage")?.classList.add("is-turning"); }, 90);
-  const drawn = await deckDrawing(item, frame.target);
-  clearTimeout(slow);
-  if (item.frame !== index) return;
-  drawNeighbours(item);
-  if (shown()) elements.imageViewer.querySelector(".image-viewer-stage")?.classList.remove("is-turning");
-  if (!drawn) return;
-  Object.assign(item, { svg: drawn.html, width: drawn.width, height: drawn.height, drawnAs: frame.target });
-  if (!shown()) return;
-  placeDrawing(item);
-  fitImageViewer();
-}
-
-function placeDrawing(item: ViewerItem) {
-  const main = elements.imageViewer.querySelector(".image-viewer-main-image");
-  if (!main || !item.svg) return;
-  if (main.classList.contains("image-viewer-diagram")) { main.innerHTML = item.svg; return; }
-  const drawing = document.createElement("div");
-  drawing.className = "image-viewer-main-image image-viewer-diagram";
-  drawing.setAttribute("role", "img");
-  drawing.setAttribute("aria-label", item.alt);
-  drawing.innerHTML = item.svg;
-  main.replaceWith(drawing);
-}
-
-// ← and → turn a deck's pages and build steps, then move on to the neighbouring diagram.
-function pageImageViewer(delta: number) {
-  const item = currentDiagram();
-  const next = (item?.frame ?? 0) + delta;
-  if (item?.frames && item.frames.length > 1 && next >= 0 && next < item.frames.length) return showDeckFrame(item, next);
-  if (imageViewerState.items.length > 1) selectImageViewerItem(imageViewerState.index + delta);
-}
-
-document.addEventListener("pointerover", (event) => {
-  const trigger = closest(event, "[data-diagram], a[data-diagram-link], .image-viewer-thumbnail.is-diagram");
-  if (!trigger) return;
-  const path = trigger.dataset.diagram || trigger.dataset.diagramLink || imageViewerState.items[Number(trigger.dataset.imageIndex)]?.diagram;
-  const item = imageViewerState.items.find((each) => each.diagram === path);
-  if (path && !(item?.loaded && elements.imageViewer.open)) fetchDiagram(path);
-}, { passive: true });
-
-// Draws the item inline and reads its source, swapping both in place when the viewer still shows it, so zoom, pan,
-// scroll, focus and a half-typed request stay put. `fresh` skips a prefetched copy (a saved file redraws).
-async function loadDiagram(item: ViewerItem, { fresh = false } = {}) {
-  if (!item.diagram) return;
-  item.loaded = true;
-  const page = item.target || "";
-  const key = `${item.diagram}|${imageViewerState.panels}${page ? `#${page}` : ""}`;
-  if (fresh) diagramFetches.delete(key);
-  const result = await fetchDiagram(item.diagram, imageViewerState.panels, page);
-  item.drawnAs = page;
-  if (diagramFetches.get(key)?.result === result) diagramFetches.delete(key);
-  const wasDiff = isDiffDiagram(item.source ?? "");
-  const hadSource = typeof item.source === "string";
-  applyDiagram(item, result);
-  if (!elements.imageViewer.open || imageViewerState.items[imageViewerState.index] !== item) return;
-  if (hasPages(item)) {
-    seedDeckDrawing(item);
-    if (!elements.imageViewer.querySelector(".deck-strip")) return renderImageViewer();
-    loadDeckPages(item);
-    if (!drawnIsCurrent(item)) return showDeckFrame(item, item.frame ?? 0);
-  }
-  const main = elements.imageViewer.querySelector(".image-viewer-main-image");
-  const pre = elements.imageViewer.querySelector(".diagram-source pre");
-  const sameControls = typeof item.source === "string" && wasDiff === isDiffDiagram(item.source) && (hadSource || !isDiffDiagram(item.source));
-  if (main && item.svg && sameControls) {
-    placeDrawing(item);
-    if (pre && typeof item.source === "string") { const scroll = pre.scrollTop; pre.innerHTML = sourceHtml(item.source); pre.scrollTop = scroll; }
-    updateImageViewerTransform();
-  } else {
-    const scroll = pre?.scrollTop || 0;
-    renderImageViewer();
-    const next = elements.imageViewer.querySelector(".diagram-source pre");
-    if (next) next.scrollTop = scroll;
-  }
-  if (imageViewerState.isFitView) fitImageViewer();
-}
-
-// Hovering a drawn object marks its statement, and hovering a statement marks what it draws.
-// The viewer's controls use the shared hover tip, not native title tooltips.
-elements.imageViewer.addEventListener("pointerover", onTipPointerOver);
-elements.imageViewer.addEventListener("mouseover", (event) => {
-  const from = closest<HTMLElement | SVGElement>(event, ".image-viewer-diagram [data-id], .draft-line[data-id]");
-  for (const marked of elements.imageViewer.querySelectorAll(".is-linked")) marked.classList.remove("is-linked");
-  if (!from?.dataset.id || imageViewerState.pan) return;
-  // A box brings its connections with it, in the drawing and the source.
-  const id = CSS.escape(from.dataset.id);
-  const ids = [id, ...[...elements.imageViewer.querySelectorAll<HTMLElement>(`.draft-line[data-ends~="${id}"], .draft-line[data-in="${id}"]`)].flatMap((line) => line.dataset.id ? [CSS.escape(line.dataset.id)] : [])];
-  for (const each of ids) for (const target of elements.imageViewer.querySelectorAll(`.image-viewer-diagram [data-id="${each}"], .draft-line[data-id="${each}"]`)) target.classList.add("is-linked");
-});
-
-async function openDiagramEditor(path: string) {
-  if (!path) return;
-  const response = await fetch("/api/diagram/open", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path }) });
-  const result = await response.json().catch(() => ({}));
-  showNotice(response.ok ? "Opening the draftably editor. Saves redraw the diagram here." : result.error || "Could not open the draftably editor.", !response.ok);
-}
-
-// Report opens draftably's report page on this diagram, words hidden, to mark what is drawn badly and send it. The
-// server builds the link with `draftably report --no-open`; the copy rides after the link's #, so nothing is sent until
-// the page's own Send. The tab opens on the click itself, so a popup blocker lets it through.
-async function reportDiagram() {
-  const item = currentDiagram();
-  const button = elements.imageViewer.querySelector('[data-image-action="report-diagram"]');
-  if (!item || button?.getAttribute("aria-busy") === "true") return;
-  button?.setAttribute("aria-busy", "true");
-  const tab = window.open("", "_blank");
-  try {
-    const response = await fetch("/api/diagram/report", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: item.diagram, panels: imageViewerState.panels }) });
-    const result = await response.json().catch(() => ({}));
-    if (!response.ok || !result.url) throw new Error(result.error || "draftably could not build the report link.");
-    if (tab) { tab.opener = null; tab.location.href = result.url; }
-    else window.open(result.url, "_blank", "noreferrer");
-  } catch (error) {
-    tab?.close();
-    showNotice(error.message, true);
-  } finally {
-    elements.imageViewer.querySelector('[data-image-action="report-diagram"]')?.removeAttribute("aria-busy");
-  }
-}
-
-// A linked object in a drawing (`href=` in its source) opens what it names: a PR, commit, initiative, issue or Slack
-// thread in its in-app overview (over the viewer); a workspace document in the page (closing the viewer); another
-// `.draft` in this viewer; any other URL in a new tab. A relative path starts at the diagram's folder, as draftably writes it.
-function openDiagramLink(href: string) {
-  if (/^[a-z][\w+.-]*:/i.test(href)) {
-    const target = /^https?:/i.test(href) ? inAppTarget({ href, dataset: {} }) : null;
-    if (target) target.open();
-    else window.open(href, "_blank", "noreferrer");
-    return;
-  }
-  // draftably writes a file link as a path from the diagram's folder. A drawing made from a temporary copy (a diff
-  // diagram redrawn as panels) can't find the workspace, so it keeps the link as written: a path from the workspace
-  // root, where draftably starts a relative link. The folder is tried first, then the root.
-  const from = currentDiagram()?.diagram || "";
-  // A diagram in a repository (an initiative's) links to its neighbours there: another `.draft` opens in this viewer.
-  const repoFile = parseGitFileKey(from);
-  if (repoFile) {
-    const url = new URL(href, `https://repo/${repoFile.path.split("/").slice(0, -1).map(encodeURIComponent).join("/")}/`);
-    const target = decodeURIComponent(url.pathname.slice(1));
-    if (!target.endsWith(".draft")) { showNotice(`${target} is in the repository, not this workspace; give the diagram's link a URL to open it here.`, true); return; }
-    const key = gitFileKey(repoFile.ref, target);
-    const index = imageViewerState.items.findIndex((item) => item.diagram === key);
-    if (index >= 0) return selectImageViewerItem(index);
-    imageViewerState.items.push({ diagram: key, src: diagramHref(key), alt: (target.split("/").pop() || target).replace(/\.draft$/, ""), group: "" });
-    return selectImageViewerItem(imageViewerState.items.length - 1);
-  }
-  const resolve = (base: string) => {
-    const url = new URL(href, `https://workspace/${base}`);
-    return { path: decodeURIComponent(url.pathname.slice(1)).replace(/:\d+(?::\d+)?$/, ""), anchor: decodeURIComponent(url.hash.slice(1)) };
-  };
-  const folder = from.split("/").slice(0, -1).map(encodeURIComponent).join("/");
-  const known = ({ path }: { path: string }) => state.documents.some((doc) => doc.path === path) || !!state.diagrams?.some((diagram) => diagram.path === path);
-  const tries = [resolve(folder ? `${folder}/` : ""), resolve("")];
-  const { path, anchor } = tries.find(known) || tries[0];
-  if (path.endsWith(".draft")) {
-    const index = imageViewerState.items.findIndex((item) => item.diagram === path);
-    if (index >= 0) return selectImageViewerItem(index);
-    imageViewerState.items.push({ diagram: path, src: diagramHref(path), alt: state.diagrams?.find((diagram) => diagram.path === path)?.title || (path.split("/").pop() || path).replace(/\.draft$/, ""), group: "" });
-    return selectImageViewerItem(imageViewerState.items.length - 1);
-  }
-  if (state.documents.some((doc) => doc.path === path)) {
-    closeImageViewer(false);
-    selectDocument(path, { historyMode: "push", anchor });
-    return;
-  }
-  showNotice(`${path} is not a file in this workspace.`, true, { description: "The diagram links to a path outside it. Give the link a URL, or set link-base in the diagram's config line." });
-}
-
-// A saved `.draft` or image redraws every picture of it on the page (embeds, thumbnails, inspectors, the image
-// viewer's rail and stage); views rendered later ask for the new version.
-function refreshDiagram(path: string) {
-  refreshAssetImages(path);
-  for (const item of imageViewerState.items) {
-    const itemPath = item.diagram || (item.src?.includes("/api/asset?") ? new URL(item.src, location.href).searchParams.get("path") : "");
-    if (itemPath !== path) continue;
-    item.src = item.diagram ? diagramHref(path) : assetHref(path);
-    if (!item.diagram) continue;
-    // A deck lays out again: its page list and every page's drawing are read anew, and it stays on the page it shows.
-    if (item.frames) item.target = item.frames[item.frame ?? 0]?.target || item.target;
-    Object.assign(item, { pages: undefined, frames: undefined, drawings: undefined, pagesLoading: undefined });
-    if (item === currentDiagram() && elements.imageViewer.open) loadDiagram(item, { fresh: true });
-    else item.loaded = false;
-    for (const key of diagramFetches.keys()) if (key.startsWith(`${path}|`)) diagramFetches.delete(key);
-  }
-}
-elements.imageViewer.addEventListener("wheel", (event) => {
-  const stage = closest(event, ".image-viewer-stage");
-  if (!stage) return;
-  event.preventDefault();
-  const rect = stage.getBoundingClientRect();
-  zoomImageViewer(Math.exp(-event.deltaY * .0015), { x: event.clientX - rect.left, y: event.clientY - rect.top });
-}, { passive: false });
 elements.chunks.addEventListener("dblclick", (event) => {
   const row = closest(event, "tr[data-select-task]");
   if (!row?.dataset.selectTask || closest(event, "[data-task-path], a, [data-action-key], [data-status-path], input, label")) return;
   window.getSelection()?.removeAllRanges();
   selectDocument(row.dataset.selectTask);
 });
-elements.imageViewer.addEventListener("dblclick", (event) => {
-  if (closest(event, ".image-viewer-stage") && !closest(event, "button")) resetImageViewerTransform();
-});
-elements.imageViewer.addEventListener("pointerdown", (event) => {
-  const stage = closest(event, ".image-viewer-stage");
-  if (!stage || event.button !== 0 || closest(event, "button:not(.work-node)")) return;
-  // The pointer is captured only once it drags (pointermove): capturing here would retarget the click to the stage, and a
-  // click on a linked node or a drawn object would never reach it.
-  imageViewerState.pan = { pointerId: event.pointerId, stage, x: event.clientX, y: event.clientY, startX: event.clientX, startY: event.clientY };
-  imageViewerState.moved = false;
-});
-elements.imageViewer.addEventListener("pointermove", (event) => {
-  const pan = imageViewerState.pan;
-  if (!pan || pan.pointerId !== event.pointerId) return;
-  imageViewerState.offset.x += event.clientX - pan.x;
-  imageViewerState.offset.y += event.clientY - pan.y;
-  pan.x = event.clientX;
-  pan.y = event.clientY;
-  if (!imageViewerState.moved && Math.abs(pan.x - pan.startX) + Math.abs(pan.y - pan.startY) > 4) {
-    imageViewerState.moved = true;
-    imageViewerState.isFitView = false;
-    pan.stage.setPointerCapture(pan.pointerId);
-    pan.stage.classList.add("is-panning");
-  }
-  updateImageViewerTransform();
-});
-elements.imageViewer.addEventListener("pointerup", (event) => {
-  const pan = imageViewerState.pan;
-  if (!pan || pan.pointerId !== event.pointerId) return;
-  elements.imageViewer.querySelector(".image-viewer-stage")?.classList.remove("is-panning");
-  imageViewerState.pan = null;
-});
-elements.imageViewer.addEventListener("pointercancel", () => {
-  elements.imageViewer.querySelector(".image-viewer-stage")?.classList.remove("is-panning");
-  imageViewerState.pan = null;
-});
-elements.imageViewer.addEventListener("cancel", (event) => {
-  event.preventDefault();
-  if (document.activeElement?.closest?.("[data-diagram-ask] textarea, .image-viewer-rail-filter")) return; // Esc there leaves the box first
-  closeImageViewer();
-});
-// Focus can still land on the page behind the open viewer (a focused element removed by a re-render); its keys go to
-// the viewer too, ahead of the page's own shortcuts.
-document.addEventListener("keydown", (event) => {
-  if (elements.imageViewer.open && (event.target === document.body || event.target === document.documentElement)) imageViewerKeydown(event);
-}, true);
-elements.imageViewer.addEventListener("keydown", imageViewerKeydown);
-function handleRailKey(event: KeyboardEvent, input: HTMLInputElement) {
-  if (event.key === "Escape") {
-    event.preventDefault();
-    if (input.value) {
-      input.value = imageViewerState.railQuery = "";
-      filterImageViewerRail();
-    } else elements.imageViewer.querySelector<HTMLElement>(".image-viewer-stage")?.focus();
-    return;
-  }
-  const matches = [...elements.imageViewer.querySelectorAll<HTMLElement>(".image-viewer-rail [data-image-index]:not([hidden])")].map(row => Number(row.dataset.imageIndex));
-  const index = railMatch(event.key, matches, imageViewerState.index);
-  if (index === undefined) return;
-  event.preventDefault();
-  selectImageViewerItem(index);
-  elements.imageViewer.querySelector<HTMLInputElement>(".image-viewer-rail-filter")?.focus();
-}
-
-function imageViewerKeydown(event: KeyboardEvent) {
-  if (!elements.imageViewer.open) return;
-  const railFilter = closest<HTMLInputElement>(event, ".image-viewer-rail-filter");
-  if (railFilter) {
-    handleRailKey(event, railFilter);
-    event.stopPropagation();
-    return;
-  }
-  const typing = closest<HTMLTextAreaElement>(event, "textarea");
-  if (typing) {
-    if (event.key === "Enter" && !event.shiftKey && !event.isComposing) { event.preventDefault(); askAboutDiagram(false, event.metaKey || event.ctrlKey); }
-    else if (event.key === "Escape") { event.preventDefault(); typing.blur(); elements.imageViewer.querySelector<HTMLElement>(".image-viewer-stage")?.focus(); }
-    event.stopPropagation();
-    return;
-  }
-  const action = viewerShortcut(event, imageViewerState.items.length, currentDiagram());
-  if (!action) return;
-  viewerKeyActions[action]();
-  event.preventDefault();
-  event.stopPropagation();
-}
 document.addEventListener("click", (event) => {
   if (!state.openComposer || containsTarget(elements.handoffPopover, event.target) || closest(event, ".handoff-button, [data-action-key], .global-handoff, [data-dock-draft]")) return;
   requestComposerClose();
@@ -4959,7 +3953,7 @@ elements.shortcutsDialog.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && filter?.value) { event.preventDefault(); event.stopPropagation(); filter.value = ""; filter.dispatchEvent(new Event("input")); return; }
   if ((event.key === "ArrowDown" || event.key === "ArrowUp") && !event.metaKey && !event.altKey) { event.preventDefault(); stepShortcutContext(event.key === "ArrowDown" ? 1 : -1); return; }
   // Letters typed anywhere in the guide go to the filter.
-  if (!filter && event.key.length === 1 && !event.metaKey && !event.ctrlKey && !event.altKey) { const input = required<HTMLInputElement>("[data-shortcut-filter]", elements.shortcutsDialog); input.focus(); }
+  if (!filter && event.key.length === 1 && !hasShortcutModifier(event)) { const input = required<HTMLInputElement>("[data-shortcut-filter]", elements.shortcutsDialog); input.focus(); }
 }, true);
 
 type IndexedPr = NonNullable<ReturnType<typeof cachedPrIndex>>["prs"][number];
@@ -5466,7 +4460,7 @@ for (const dialog of [elements.searchDialog, elements.shortcutsDialog, elements.
 // is caught on the way down and acted on once the overview has had it: one that takes C itself (the PR diff's line
 // note, the step graph, the image viewer's copy) has prevented its default by then.
 window.addEventListener("keydown", (event) => {
-  if (event.key.toLowerCase() !== "c" || event.repeat || event.isComposing || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey || state.openComposer) return;
+  if (event.key.toLowerCase() !== "c" || event.repeat || event.isComposing || hasShortcutModifier(event) || event.shiftKey || state.openComposer) return;
   const dialog = closest<HTMLDialogElement>(event, "dialog[open]") || [...document.querySelectorAll<HTMLDialogElement>("dialog[open]")].pop();
   if (!dialog || !overlayFor(dialog) || closest(event, "input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox']")) return;
   setTimeout(() => {
@@ -5498,30 +4492,27 @@ function dockKey(event: KeyboardEvent, key: string) {
 }
 
 function globalShortcut(event: KeyboardEvent, key: string, modal: Element | null) {
-  const command = event.metaKey || event.ctrlKey;
-  if (command && !event.altKey && !event.shiftKey && key === "k") {
-    event.preventDefault();
-    openSearch();
-    return true;
-  }
-  if (command && key === "d") {
+  if ((event.metaKey || event.ctrlKey) && key === "d") {
     event.preventDefault();
     toggleFavorite();
     return true;
   }
-  if (event.key === "?" && !command && !event.altKey && !elements.shortcutsDialog.open && !closest(event, editableField)) {
+  if (!isSummonKey(event)) return false;
+  if (key === "?") {
+    if (event.metaKey || event.ctrlKey || elements.shortcutsDialog.open || closest(event, editableField)) return false;
     const overlay = overlayFor(event.target instanceof Element ? event.target : null) || overlayFor(modal);
     if (modal && !overlay) return true;
     event.preventDefault();
     openShortcutGuide("", overlay ? `overlay:${overlay}` : "");
-    return true;
-  }
-  if (isSummonKey(event) && event.key !== "?" && !historyMenu.matches(":popover-open")) {
+  } else if (key === "k") {
+    event.preventDefault();
+    openSearch();
+  } else {
+    if (historyMenu.matches(":popover-open")) return false;
     event.preventDefault();
     openHistoryMenu();
-    return true;
   }
-  return false;
+  return true;
 }
 
 document.addEventListener("keydown", (event) => {
@@ -5529,7 +4520,7 @@ document.addEventListener("keydown", (event) => {
   const key = event.key.toLowerCase();
   const modal = document.querySelector("dialog[open]");
   if (globalShortcut(event, key, modal) || modal) return;
-  if (event.metaKey || event.ctrlKey || event.altKey || (event.shiftKey && event.key !== "?")) return;
+  if (hasShortcutModifier(event) || (event.shiftKey && event.key !== "?")) return;
   if (closest(event, editableField) || dockKey(event, key)) return;
   if (state.openComposer || document.querySelector(":popover-open:not(.code-tip):not(.tab-brief)")) return;
   if (pageClaim(state.view, key)) return; // the open page's own key (public/shortcuts.js); its handler acts on it
@@ -5739,7 +4730,7 @@ const OVERLAYS: Overlay[] = [
   { param: "diagram",
     // On the Diagrams page the cards arrive with the list, so the viewer waits for them and opens with all of them.
     extra: ["page"],
-    open: (value, params) => { if (state.view === "diagrams" && !state.diagrams) pendingDiagram = [value, params.get("page") || ""]; else openDiagram(value, null, params.get("page") || ""); },
+    open: (value, params) => { if (state.view === "diagrams" && !state.diagrams) pendingDiagram = [value, params.get("page") || ""]; else viewer.openDiagram(value, null, params.get("page") || ""); },
     result: (value) => ({ icon: "diagram", title: escapeHtml(value.split("/").pop()), detail: escapeHtml(value), side: "Diagram" }),
     closed: (value) => ["diagram", value.split("/").pop() || value] },
   { param: "plan", extra: ["doc"],
@@ -5945,7 +4936,7 @@ function showHistoryTab(tab = required('[data-history-tab][aria-selected="false"
   filterHistory();
 }
 const historyFilter = () => required<HTMLInputElement>(".history-filter input", historyMenu);
-function selectHistoryRow(row: HTMLElement) {
+function selectHistoryRow(row: HTMLElement | undefined) {
   for (const candidate of historyMenu.querySelectorAll("[data-visit-href]")) candidate.setAttribute("aria-selected", String(candidate === row));
   if (document.activeElement !== historyFilter()) row?.focus({ preventScroll: true }); // while typing, focus stays in the filter
 
@@ -6031,7 +5022,7 @@ historyMenu.addEventListener("keydown", (event) => {
   event.stopPropagation(); // inside the PR overview, its J/K/arrow keys must not also fire
   const rows = historyRows();
   const filter = historyFilter();
-  const typing = !event.metaKey && !event.ctrlKey && !event.altKey;
+  const typing = !hasShortcutModifier(event);
   if (/^[1-9]$/.test(event.key) && typing && rows[Number(event.key) - 1]) { event.preventDefault(); rows[Number(event.key) - 1].click(); return; }
   if (event.key === "Tab") { event.preventDefault(); showHistoryTab(); return; }
   if (event.key === "Escape" && filter.value) { event.preventDefault(); filter.value = ""; filterHistory(); return; } // a second Esc closes
@@ -6112,7 +5103,7 @@ installCommitCards({ showNotice });
 // A brief's link closes any overlay; a section of the open document scrolls into view, any other document opens.
 installBrief({ follow: (path, anchor = "") => {
   closeOverview();
-  if (elements.imageViewer.open) closeImageViewer(false);
+  if (elements.imageViewer.open) viewer.closeImageViewer(false);
   if (state.view !== "document" || path !== state.selectedPath) return selectDocument(path, { historyMode: "push", anchor });
   const url = new URL(location.href);
   url.hash = anchor;

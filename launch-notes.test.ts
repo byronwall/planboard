@@ -40,9 +40,9 @@ test("the note popover saves on Enter and launches only on ⌘Enter or its quiet
 });
 
 test("the composer, diagram ask box, Slack composer and Stacks moves save a note on Enter", () => {
-  const app = read("app.ts"), slack = read("slack.ts"), code = read("code.ts");
-  assert.match(app, /askAboutDiagram\(false, event\.metaKey \|\| event\.ctrlKey\)/, "the diagram ask box opens a draft only with ⌘Enter");
-  assert.match(app, /note: !copy && !open/, "the diagram ask box saves a note by default");
+  const viewer = read("viewer-controller.ts"), slack = read("slack.ts"), code = read("code.ts");
+  assert.match(viewer, /askAboutDiagram\(false, event\.metaKey \|\| event\.ctrlKey\)/, "the diagram ask box opens a draft only with ⌘Enter");
+  assert.match(viewer, /note: !copy && !open/, "the diagram ask box saves a note by default");
   assert.match(slack, /dialog\.addEventListener\("submit", \(event\) => \{ event\.preventDefault\(\); discuss\(\); \}\)/);
   assert.match(slack, /if \(open\) await requestDiscuss\(box\.value\);/, "the Slack composer opens a draft only when asked to");
   assert.match(code, /const kind = event\.metaKey \|\| event\.ctrlKey \? "draft" : "note";/, "Stacks moves save a note on Enter");
