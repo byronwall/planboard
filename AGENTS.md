@@ -66,13 +66,13 @@ The server is TypeScript run by `node --experimental-strip-types`. The server an
 | Shared list icons, buttons, times, inspector facts and people | `public/list-ui.ts` |
 | Tooltips, copy feedback and fade effects | `public/feedback.ts` |
 | Document access for Code, Issues and Slack | `public/planning.ts` (connected by `app.ts`) |
-| Keycaps: every `<kbd>` shares one style (`kbd` rules near the top of `styles.css`); a MutationObserver wraps ⌘ ⌥ ⇧ and arrow glyphs so they draw at full size. Write plain `<kbd>` in markup | `public/keycaps.ts` |
+| Keycaps: every `<kbd>` shares one style (see `public/styles/base.css`); a MutationObserver wraps ⌘ ⌥ ⇧ and arrow glyphs so they draw at full size. Write plain `<kbd>` in markup | `public/keycaps.ts` |
 | Syntax colors for Markdown code fences (`.markdown-code`, found by a MutationObserver; highlight.js loaded on the first block) | `public/code-highlight.ts` |
 | Keyboard shortcuts: every app-wide key and each page's own keys in one registry; the app-wide handler steps aside for a key the open page claims, the ? guide lists the open page's keys first, and `shortcuts.test.ts` fails on a page key that takes an app-wide one without a `shadows` reason. Add or change a key here first | `public/shortcuts.ts` (registry), `SHORTCUT_RUNS` and the keydown dispatcher in `public/app.ts` |
 | Live updates keep the reader's place: `patchDocumentParts` in `app.ts` redraws only the document sections (and dock) whose HTML changed and holds a changed section that has the selection; other pages' live redraws and polls wait for a selection to clear through `whenNotSelecting` | `public/selection-hold.ts`, `patchDocumentParts` and `renderDocumentDock` in `public/app.ts` |
 | Search and date helpers | `public/search.ts`, `public/dates.ts` |
 | Icons: Lucide glyphs, Simple Icons brand marks and OpenAI’s Codex mark | Add names to `scripts/icons.json` and run `pnpm run icons` (Node and tar). `scripts/icons.ts` verifies pinned npm archives and `scripts/codex.svg`, regenerates `public/icons.js` and updates the manifest hash for offline tests |
-| Styles: tokens in the `:root` block at the top: the elevation scale (`--desk`, `--elev-raised`, `--elev-pop`, `--elev-modal`, `--elev-stuck`), corners (`--radius-xs` 4, `-sm` 6, `-md` 8, `-lg` 10, `-xl` 12) and the side-panel padding `--pane-pad`. A new shadow, corner or inspector padding uses one of those, never its own value | `public/styles.css` |
+| Styles: keep `public/styles.css` as the ordered imports. Put shared values in `public/styles/tokens.css`. Use the elevation scale (`--desk`, `--elev-raised`, `--elev-pop`, `--elev-modal`, `--elev-stuck`), corners (`--radius-xs` 4, `-sm` 6, `-md` 8, `-lg` 10, `-xl` 12) and the side-panel padding `--pane-pad`. A new shadow, corner or inspector padding uses one of those, never its own value | `DESIGN.md`, `public/styles/` |
 
 ## Commands
 

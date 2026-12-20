@@ -1,24 +1,26 @@
 ---
 name: Daily Planboard
-description: A focused local reading desk for turning Markdown milestones into Codex work.
+description: A local reading desk for turning Markdown milestones into agent work.
 colors:
   ink: "#18212f"
-  muted: "#657084"
+  body-ink: "#344055"
+  label-text: "#465268"
+  muted: "#59657a"
   canvas: "#eef1f5"
+  desk: "#f6f7f9"
   paper: "#ffffff"
   rail: "#f8f9fb"
   line: "#d9dee7"
-  line-strong: "#bfc7d4"
+  line-strong: "#c3cad6"
   line-hover: "#aeb8ca"
   action: "#3157d5"
   action-deep: "#2444ad"
   action-ink: "#1d3eae"
-  action-muted: "#5066ad"
+  action-muted: "#475c9e"
   selected: "#e7ecff"
   success: "#17725b"
-  success-ink: "#105b49"
-  success-field: "#e1f3ed"
-  success-soft: "#dff1eb"
+  success-ink: "#10634d"
+  success-field: "#dcf1e9"
   status-open-field: "#e3e7ed"
   status-open-ink: "#465268"
   status-waiting-field: "#f8e9c9"
@@ -26,104 +28,126 @@ colors:
   status-deferred-field: "#ece7f5"
   status-deferred-ink: "#5d477b"
   danger: "#a23b35"
-  danger-field: "#f7e8e7"
-  body-ink: "#344055"
-  control-ink: "#344057"
+  danger-field: "#fdeceb"
   code-ink: "#2c3e69"
-  code-field: "#f0f2f6"
-  code-block: "#f6f7fa"
-  hover-field: "#f7f8fa"
-  quiet-field: "#edf0f5"
-  quiet-text: "#8792a4"
-  search-text: "#7b8597"
-  label-text: "#7a8495"
+  code-field: "#eef1f5"
+  hover-field: "#f6f7f9"
+  quiet-field: "#eef1f5"
 typography:
   display:
     fontFamily: "ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif"
-    fontSize: "clamp(2rem, 4vw, 3.5rem)"
-    fontWeight: 750
-    lineHeight: 1.02
-    letterSpacing: "-0.035em"
+    fontSize: "clamp(1.5rem, 2.4vw, 2.1rem)"
+    fontWeight: 700
+    lineHeight: 1.12
+    letterSpacing: "-0.025em"
   body:
     fontFamily: "ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif"
-    fontSize: "1rem"
+    fontSize: "0.875rem"
     fontWeight: 400
-    lineHeight: 1.65
+    lineHeight: 1.5
   label:
     fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace"
-    fontSize: "0.75rem"
-    fontWeight: 650
+    fontSize: "0.6875rem"
+    fontWeight: 600
     lineHeight: 1.2
-    letterSpacing: "0.035em"
+    letterSpacing: "0.06em"
   title:
     fontFamily: "ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif"
-    fontSize: "clamp(1.12rem, 2.3vw, 1.45rem)"
-    fontWeight: 680
-    lineHeight: 1.25
+    fontSize: "1.125rem"
+    fontWeight: 700
+    lineHeight: 1.2
   reading:
     fontFamily: "ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif"
-    fontSize: "0.94rem"
+    fontSize: "0.9375rem"
     fontWeight: 400
-    lineHeight: 1.65
+    lineHeight: 1.6
   control:
     fontFamily: "ui-sans-serif, -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif"
-    fontSize: "0.82rem"
-    fontWeight: 650
-    lineHeight: 1.2
+    fontSize: "0.8125rem"
+    fontWeight: 600
+    lineHeight: 1.35
   metadata:
     fontFamily: "ui-monospace, SFMono-Regular, Menlo, monospace"
-    fontSize: "0.68rem"
-    fontWeight: 650
+    fontSize: "0.6875rem"
+    fontWeight: 600
     lineHeight: 1.2
 rounded:
-  xs: "5px"
-  sm: "8px"
-  field: "9px"
-  md: "10px"
+  xs: "4px"
+  sm: "6px"
+  md: "8px"
+  lg: "10px"
+  xl: "12px"
 spacing:
   sm: "8px"
   md: "16px"
-  lg: "28px"
+  lg: "24px"
 components:
   button-primary:
     backgroundColor: "{colors.action}"
     textColor: "{colors.paper}"
     rounded: "{rounded.sm}"
-    padding: "10px 14px"
+    padding: "5px 10px"
   card:
     backgroundColor: "{colors.paper}"
     textColor: "{colors.ink}"
-    rounded: "{rounded.md}"
-    padding: "14px 22px 16px"
+    rounded: "{rounded.lg}"
+    padding: "14px clamp(14px, 2vw, 22px) 16px"
 ---
 
-# Design System: Daily Planboard
+# Daily Planboard
 
-## Overview
+List pages put the work queue first and the selected record beside it. In documents, the title and the next action lead. Navigation, dates and counts stay quieter than the work.
 
-**Creative North Star: "The Review Stack"**
+## Stylesheets
 
-The interface feels like a prepared stack of work under review: structured, quiet, and quick to mark up. The document library is deliberately denser than the reading surface, while each work chunk has enough room to read as a complete thought.
+[styles.css](public/styles.css) orders relative imports. The demo copies the entire public directory and loads its own CSS last. Keep imports one level deep so the browser can request all modules together.
+
+1. [Tokens](public/styles/tokens.css) define shared values. [Base](public/styles/base.css) puts low-priority interaction defaults in the `interaction` layer.
+2. Shared surfaces come next. [Lists](public/styles/lists.css) owns the toolbar, table and inspector primitives used across pages.
+3. Feature modules own their variants, local states and breakpoints. Keep document and application breakpoints in [layout.css](public/styles/layout.css).
+4. [Controls](public/styles/controls.css) handles shared keyboard feedback, reduced motion and forced colors. Normal component rules remain unlayered so they override defaults.
 
 ## Colors
 
-Cool neutral surfaces keep long planning sessions comfortable. One clear blue marks selection and action; amber marks a draft that has been loaded but still awaits the operator's review and submission.
+Use role names in components. The slate ramp separates paper, recessed surfaces, borders and four levels of readable text. Use blue for links, actions and selection. Use the matching ink and field for each task state. Reserve brighter marks for data, branch lanes, logos and charts.
 
-## Typography
+Check normal text at 4.5 to 1 or higher on paper, rail, canvas, hover, selected and tinted fields. Test the actual foreground after opacity or color mixing. Keep the light reading surface under a dark system preference. Let forced colors replace fills.
 
-System sans-serif type keeps the local utility fast and familiar. Monospace appears only for paths and compact metadata.
+## Typography and density
+
+| Role | Size at a 16px root | Use |
+| --- | ---: | --- |
+| Mark | 10px | Chart ticks and bounded glyphs |
+| Metadata and caption | 11px, 12px | Times, counts, keys and supporting text |
+| UI and body | 13px, 14px | Controls, row titles and details |
+| Reading | 15px | Markdown at 1.6 line height |
+| Section and heading | 16px, 18px | Inspector and milestone titles |
+| Title and page | 20px, 23px | Dialog and page headings |
+| Document | 24px to 33.6px | Fluid reading title |
+
+Use 400 for copy, 500 for emphasis, 600 for controls and 700 for headings. Use tabular figures for numbers that change. Selection keeps the same metrics. Use monospace for paths, IDs, code and compact metadata.
+
+Use 2px increments for tight spacing. Start with 4px between related marks, 8px between controls and 12px between groups. Standard controls are 28px high. Compact controls are 24px high. Keep icon geometry, chart coordinates and measured columns local to the feature.
+
+## Interaction
+
+Use a selected fill for keyboard focus on commands. A filled action darkens on focus. A list keeps its own selected row. Make pointer feedback immediate on rows. Keep control fades between 120ms and 140ms. Reduce motion without losing completion events.
+
+Use local stacking indices for sticky cells and resize handles. Shared layer tokens order floating menus, previews, notifications, tips and inspection cards. Native popovers and dialogs use the browser top layer.
 
 ## Layout
 
-A fixed-width document library sits beside the reading surface. On wide viewports, the full milestone cards retain a readable center column while a compact contents rail stays sticky on the right. The contents rail is omitted when a genuine third column cannot fit. Below 820px, the document library becomes a compact picker above the content.
+Tasks gives the inspector 36% of the available width, bounded between 380px and 640px. When the list has 650px or less, each record uses two lines. Status, ID and title stay together. Steps, Activity and Updated share the next line. The sort buttons follow the same columns. The range filter stays visible when the strip loses its axis labels.
+
+A fixed-width document library sits beside the reading surface. On wide viewports, the full milestone cards retain a readable center column while a compact contents rail stays sticky on the right. The contents rail is omitted when a genuine third column cannot fit. At 820px or below, the library moves above the document. At phone widths, the daily Steps filter takes its own line. The task ID sits below the title.
 
 ## Elevation & Depth
 
-Reading cards are flat: a 1px line border on the cool canvas, no shadow. Shadows are reserved for floating layers (popovers, menus, hover cards, dialogs, toasts). Selected or active state is communicated with color and focus outline, not additional layers. Never nest cards or bordered boxes inside a card.
+Reading cards are flat: a 1px line border on the cool canvas, no shadow. Shadows are reserved for floating layers (popovers, menus, hover cards, dialogs, toasts). Selection uses the action tint. Use the system highlight outline when forced colors replace fills. Never nest cards or bordered boxes inside a card.
 
 ## Shapes
 
-Reading cards use 10px corners; controls use 8px corners. Pills are limited to small status and type labels that carry state. One-line content never gets its own border, and nothing gets a side or left accent border.
+Reading cards use 10px corners. Standard controls use 6px corners. Menus and segmented controls use 8px corners. Pills are limited to small status and type labels that carry state. One-line content never gets its own border, and nothing gets a side or left accent border.
 
 ## Components
 

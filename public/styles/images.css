@@ -1,0 +1,154 @@
+.image-viewer {
+  width: calc(100vw - 20px); max-width: none; height: calc(100dvh - 20px); max-height: none;
+  margin: auto; overflow: hidden; border: 0; border-radius: var(--radius-lg);
+  background: transparent; padding: 0; color: var(--ink); box-shadow: var(--elev-modal);
+}
+.image-viewer::backdrop { background: color-mix(in srgb, var(--ink) 72%, transparent); }
+.image-viewer-shell { width: 100%; height: 100%; display: grid; grid-template-rows: auto minmax(0, 1fr); overflow: hidden; border-radius: inherit; background: var(--paper); }
+.image-viewer-header {
+  min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
+  gap: var(--space-12); min-height: 64px;
+  padding: var(--space-5) var(--space-6) var(--space-5) 18px;
+  border-bottom: 1px solid var(--line); background: var(--paper);
+}
+.image-viewer-heading { min-width: 0; display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: baseline; gap: var(--space-5); }
+.image-viewer-heading > span { color: var(--action); font: var(--weight-title) var(--type-meta)/var(--leading-tight) var(--font-mono); letter-spacing: .025em; }
+.image-viewer-heading h2 { min-width: 0; margin: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--type-reading); letter-spacing: -.008em; }
+.image-viewer-heading p { margin: 0; color: var(--muted); font-size: var(--type-meta); white-space: nowrap; }
+.image-viewer-controls { display: flex; align-items: center; gap: 5px; }
+.image-viewer-controls button, .image-viewer-nav {
+  display: grid; place-items: center; min-width: 34px; height: 34px;
+  border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--paper);
+  padding: 0 var(--space-5); color: var(--control-ink); font-size: var(--type-section);
+  font-weight: var(--weight-title);
+}
+.image-viewer-controls button:hover, .image-viewer-nav:hover { border-color: var(--line-hover); background: var(--hover-field); }
+.image-viewer-thumbnail:focus-visible, .image-viewer-stage:focus-visible { outline: 3px solid rgba(49, 87, 213, .32); outline-offset: 2px; }
+.image-viewer-controls .image-viewer-reset { min-width: 82px; display: flex; gap: var(--space-3); font-size: var(--type-meta); }
+.image-viewer-controls .image-viewer-edit { font-size: var(--type-caption); margin-right: 6px; }
+.image-viewer-reset [data-image-zoom] { color: var(--action-ink); font: var(--weight-title) var(--type-meta)/var(--leading-tight) var(--font-mono); }
+.image-viewer-controls .image-viewer-close { margin-left: 5px; border-color: transparent; background: var(--quiet-field); color: var(--ink); font-size: var(--type-section); font-weight: var(--weight-normal); }
+.image-viewer-body { min-width: 0; min-height: 0; display: grid; grid-template-columns: 232px minmax(0, 1fr); overflow: hidden; }
+.image-viewer-body.is-single { grid-template-columns: minmax(0, 1fr); }
+.image-viewer-rail {
+  min-width: 0; min-height: 0; border-right: 1px solid var(--line); background: var(--rail);
+  scrollbar-width: thin; display: grid; grid-template-rows: minmax(0, 1fr);
+  align-content: stretch; gap: 0; overflow: hidden; padding: 0;
+}
+.image-viewer-thumbnail { position: relative; width: 100%; aspect-ratio: 1; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-md); background: var(--paper); padding: 0; }
+.image-viewer-thumbnail:hover { border-color: var(--line-hover); }
+.image-viewer-thumbnail[aria-current="true"] { border-color: var(--action); box-shadow: inset 0 0 0 1px var(--action); }
+.image-viewer-thumbnail img { width: 100%; height: 100%; display: block; object-fit: cover; }
+.image-viewer-stage {
+  --image-fit-inline: 104px; --image-fit-block: 48px; position: relative; min-width: 0;
+  min-height: 0; display: grid; place-items: center; overflow: hidden; background: var(--ink);
+  cursor: grab; touch-action: none; user-select: none; outline: none;
+}
+.image-viewer-stage.is-panning { cursor: grabbing; }
+.image-viewer-main-image { position: absolute; top: 50%; left: 50%; display: block; max-width: none; max-height: none; object-fit: contain; transform-origin: center; will-change: transform; user-select: none; }
+.image-viewer-nav {
+  position: absolute; z-index: 2; top: 50%; width: 42px; height: 42px;
+  border-color: rgba(255, 255, 255, .28); background: rgba(255, 255, 255, .94);
+  color: var(--ink); font-size: var(--type-section); transform: translateY(-50%);
+}
+.image-viewer-previous { left: 12px; }
+.image-viewer-next { right: 12px; }
+
+/* The viewer's rail as a titled list: a small thumbnail and the title per row, task headings when the set has them,
+   a filter once it is long. The list scrolls on its own; the filter stays put above it. */
+
+.image-viewer-rail.has-filter { grid-template-rows: auto minmax(0, 1fr); }
+.image-viewer-rail-filter {
+  margin: var(--space-4) var(--space-4) var(--space-2); height: 30px;
+  border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--paper);
+  padding: 0 9px; color: var(--ink); font: var(--type-ui)/1 var(--font-sans);
+  transition: border-color var(--duration-hover) ease;
+}
+.image-viewer-rail-filter:hover { border-color: var(--line-hover); }
+.image-viewer-rail-filter:focus { outline: 0; border-color: var(--action); background-color: var(--prompt-field); }
+.image-viewer-rail-list { min-height: 0; overflow: auto; padding: var(--space-2) var(--space-3) var(--space-6); scrollbar-width: thin; }
+.image-viewer-rail-group {
+  position: sticky; top: -4px; z-index: 1; margin: 6px -6px 2px; background: var(--rail);
+  padding: var(--space-3) var(--space-5) 3px; overflow: hidden; color: var(--muted);
+  font-size: var(--type-meta); font-weight: var(--weight-strong); text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.image-viewer-rail-group:first-child { margin-top: 0; }
+.image-viewer-rail .image-viewer-thumbnail {
+  width: 100%; aspect-ratio: auto; display: grid; grid-template-columns: 58px minmax(0, 1fr);
+  align-items: center; gap: var(--space-4); overflow: visible; border: 0;
+  border-radius: var(--radius-sm); background: transparent; padding: var(--space-2);
+  text-align: left; transition: var(--transition-fill);
+}
+.image-viewer-rail .image-viewer-thumbnail:hover { border-color: transparent; background: var(--hover-field); }
+.image-viewer-rail .image-viewer-thumbnail[aria-current="true"] { box-shadow: none; background: color-mix(in srgb, var(--action) 11%, transparent); }
+.image-viewer-rail .image-viewer-thumbnail[aria-current="true"] .image-viewer-thumb { border-color: var(--action); }
+.image-viewer-thumb { width: 58px; height: 40px; display: grid; place-items: center; overflow: hidden; border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--paper); }
+.image-viewer-thumbnail.is-diagram .image-viewer-thumb { background: var(--diagram-paper); }
+.image-viewer-rail .image-viewer-thumbnail img, .image-viewer-rail .image-viewer-thumbnail.is-diagram img { width: 100%; height: 100%; object-fit: contain; padding: var(--space-1); }
+.image-viewer-rail .image-viewer-thumbnail .image-viewer-thumb-title {
+  position: static; display: -webkit-box; min-width: 0; height: auto; overflow: hidden;
+  border-radius: 0; background: none; color: var(--ink); font-size: var(--type-caption);
+  font-weight: var(--weight-medium); line-height: var(--leading-ui);
+  -webkit-box-orient: vertical; -webkit-line-clamp: 2;
+}
+.image-viewer-rail .image-viewer-thumbnail[aria-current="true"] .image-viewer-thumb-title { color: var(--action-ink); font-weight: var(--weight-strong); }
+.image-viewer-rail-none { margin: var(--space-5) var(--space-4); color: var(--muted); font-size: var(--type-ui); }
+@media (max-width: 760px) {
+  .image-viewer-rail { display: flex; }
+  .image-viewer-rail-filter, .image-viewer-rail-group { display: none; }
+  .image-viewer-rail-list { display: flex; gap: var(--space-3); overflow-x: auto; overflow-y: hidden; padding: var(--space-3); }
+  .image-viewer-rail .image-viewer-thumbnail { flex: 0 0 72px; grid-template-columns: 1fr; }
+  .image-viewer-thumb { width: 64px; height: 56px; }
+  .image-viewer-rail .image-viewer-thumbnail .image-viewer-thumb-title { display: none; }
+}
+.image-viewer-controls .image-viewer-text[aria-busy="true"] { opacity: .6; cursor: progress; }
+.image-viewer-controls .image-viewer-text.is-copied { animation: diagram-copied 600ms ease; }
+
+/* A diagram with pages (a deck, poster or document): the stage over a strip of its pages, the current one marked, and
+   the page count at the strip's left. The strip's height is fixed, so turning a page or its arrival moves nothing. */
+.image-viewer-deck { min-width: 0; min-height: 0; display: grid; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) 84px; }
+.image-viewer-stage.is-turning .image-viewer-main-image { opacity: .55; transition: opacity var(--control-fade); }
+.deck-strip { min-width: 0; display: grid; grid-template-columns: 112px minmax(0, 1fr) 112px; align-items: center; border-top: 1px solid var(--line); background: var(--rail); }
+.deck-count { display: grid; gap: 1px; padding-left: 14px; color: var(--muted); font-size: var(--type-caption); font-variant-numeric: tabular-nums; line-height: var(--leading-ui); white-space: nowrap; }
+.deck-count-pages strong { color: var(--ink); font-size: var(--type-body); font-weight: var(--weight-strong); }
+.deck-count-step { min-height: 1.3em; }
+.deck-pages { min-width: 0; height: 100%; display: flex; align-items: center; justify-content: safe center; gap: var(--space-4); overflow-x: auto; overflow-y: hidden; padding: 0 var(--space-3); scrollbar-width: thin; }
+.deck-page {
+  position: relative; flex: 0 0 auto; height: 58px; aspect-ratio: var(--deck-aspect, 1.7778);
+  max-width: 120px; overflow: hidden; border: 1px solid var(--line);
+  border-radius: var(--radius-sm); background: var(--paper); padding: 0; cursor: pointer;
+  transition: border-color var(--duration-hover) ease;
+}
+.deck-page.is-placeholder { width: 103px; cursor: default; background: var(--quiet-field); }
+.deck-page img { width: 100%; height: 100%; display: block; object-fit: contain; }
+.deck-page-number {
+  position: absolute; left: 3px; bottom: 3px; min-width: 16px; border-radius: var(--radius-xs);
+  background: rgba(255, 255, 255, .92); padding: 0 3px; color: var(--muted);
+  font-size: var(--type-meta); font-variant-numeric: tabular-nums; line-height: 15px;
+  text-align: center;
+}
+@media (hover: hover) { .deck-page:not(.is-placeholder):hover { border-color: #8f9bb2; } }
+.deck-page:not(.is-placeholder):active { border-color: var(--action-deep); }
+
+.deck-page[aria-current="true"] { border-color: var(--action); box-shadow: inset 0 0 0 1px var(--action); }
+.deck-page[aria-current="true"] .deck-page-number { background: var(--action); color: var(--on-action); }
+@media (max-width: 760px) {
+  .image-viewer-deck { grid-row: 1; grid-template-rows: minmax(0, 1fr) 70px; }
+  .deck-strip { grid-template-columns: 64px minmax(0, 1fr); }
+  .deck-count { padding-left: var(--space-4); }
+  .deck-page { height: 46px; }
+}
+
+/* The stack mark on a diagram with pages: on its Diagrams card and its thumbnail in the viewer's rail. */
+.diagram-thumb-frame, .image-viewer-thumb { position: relative; }
+.deck-badge {
+  position: absolute; top: 6px; right: 6px; display: inline-flex; align-items: center;
+  gap: 3px; border: 1px solid var(--line); border-radius: var(--radius-sm);
+  background: rgba(255, 255, 255, .94); padding: 1px 5px 1px var(--space-2); color: #4a5568;
+  font-size: var(--type-caption); font-weight: var(--weight-strong);
+  font-variant-numeric: tabular-nums; line-height: 16px;
+}
+.deck-badge-icon { width: 12px; height: 12px; flex-shrink: 0; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.image-viewer-thumb .deck-badge { top: 2px; right: 2px; gap: var(--space-1); border: 0; padding: 0 3px; font-size: var(--type-mark); line-height: 13px; }
+.image-viewer-thumb .deck-badge-icon { width: 9px; height: 9px; }

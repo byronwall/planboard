@@ -1,0 +1,271 @@
+/* ---------- Plans tab (public/plans.js) ---------- */
+.plan-status { display: inline-flex; align-items: center; gap: 5px; color: var(--muted); font-size: var(--type-caption); text-transform: capitalize; white-space: nowrap; }
+.plan-mark { width: 14px; height: 14px; flex: none; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; color: var(--muted); }
+.plan-mark.is-inferred circle:first-child { stroke-dasharray: 3.3 2.7; }
+.plan-mark-active { color: var(--action); }
+.plan-mark-paused { color: var(--dirty); }
+.plan-mark-completed { color: var(--pass); }
+.plan-mark-cancelled { color: var(--muted); }
+.plan-mark-invalid { color: var(--fail); }
+.plan-status-active { color: var(--action-ink); }
+.plan-status.is-inferred { font-style: italic; }
+.plan-table .plan-col-status { width: 22px; padding-right: 0; text-align: center; }
+.plan-title { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--space-3); color: var(--ink); font-weight: var(--weight-strong); line-height: var(--leading-ui); }
+.plan-tag-tree { max-width: 28ch; overflow: hidden; text-overflow: ellipsis; vertical-align: bottom; }
+button.plan-pr { border: 0; font: inherit; font-size: var(--type-caption); font-weight: var(--weight-strong); cursor: pointer; }
+.plan-pr-retires { background: var(--danger-field); color: var(--danger); }
+.plan-pr-retires:hover { background: #fadad6; }
+.plan-detail-summary { margin: var(--space-1) 0 var(--space-5); color: var(--body-ink); font-size: var(--type-body); line-height: var(--leading-copy); }
+.plan-next { color: var(--ink); line-height: var(--leading-ui); }
+.plan-pr-list li { display: flex; align-items: baseline; flex-wrap: wrap; gap: var(--space-2) 7px; font-size: var(--type-ui); }
+.plan-pr-title { color: var(--ink); }
+/* Activity is a subway line: a stop per entry, its date above its text, so the text takes the column's whole width. */
+.plan-history li { position: relative; display: grid; gap: 1px; padding: 0 0 9px 15px; font-size: var(--type-ui); line-height: var(--leading-ui); }
+.plan-history li::before { content: ""; position: absolute; top: .32em; left: 1px; width: 7px; height: 7px; border-radius: 50%; background: var(--paper); box-shadow: inset 0 0 0 1.5px #9aa8c4; }
+.plan-history li::after { content: ""; position: absolute; top: calc(.32em + 9px); bottom: 1px; left: 4px; width: 1px; background: var(--line-strong); }
+.plan-history li:first-child::before { background: var(--progress); box-shadow: none; }
+.plan-history li:last-child { padding-bottom: 0; }
+.plan-history li:last-child::after { display: none; }
+.plan-history time { color: var(--muted); font-size: var(--type-caption); font-variant-numeric: tabular-nums; }
+.plan-history b { color: var(--ink); font-weight: var(--weight-strong); }
+.plan-history span { color: var(--muted); }
+
+.plan-overview .code-diff-head > .plan-status .plan-mark { width: 18px; height: 18px; }
+.plan-reader { display: grid; grid-template-rows: auto minmax(0, 1fr); min-width: 0; min-height: 0; }
+.plan-reader-tabs { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); padding: var(--space-4) var(--space-12) var(--space-1); }
+/* Every tab keeps one weight, so picking one never widens it and slides the ones after it. */
+.plan-reader-tabs button {
+  border: 0; border-radius: var(--radius-sm); background: none; padding: var(--space-2) 9px;
+  color: var(--muted); font: inherit; font-size: var(--type-ui);
+  font-weight: var(--weight-medium); cursor: pointer; outline: none;
+  transition: var(--transition-control);
+}
+.plan-reader-tabs button:hover { background: var(--hover-field); color: var(--ink); }
+.plan-reader-tabs button:active { background: var(--selected); }
+.plan-reader-tabs button[aria-pressed="true"] { background: var(--selected); color: var(--action-ink); }
+.plan-reader-state { color: var(--status-waiting-ink); font-size: var(--type-caption); font-style: normal; font-weight: var(--weight-medium); }
+.plan-files-button { display: inline-flex; align-items: baseline; gap: var(--space-2); margin-left: 6px; }
+.plan-files-button .plan-tree-caret { align-self: center; transform: rotate(90deg); border-left-color: currentColor; }
+.plan-files-pop {
+  position: fixed; inset: auto; margin: 0; width: min(340px, calc(100vw - 32px));
+  max-height: min(60vh, 480px); overflow: auto; border: 1px solid var(--line);
+  border-radius: var(--radius-md); background: var(--paper);
+  padding: var(--space-3) var(--space-5); box-shadow: var(--elev-pop);
+}
+.plan-head-path { border: 0; border-radius: var(--radius-xs); background: none; padding: 0 var(--space-1); margin: 0 -2px; color: inherit; font: inherit; cursor: pointer; outline: none; transition: var(--transition-control); }
+.plan-head-path:hover { background: var(--hover-field); color: var(--ink); }
+.plan-head-path:active { background: var(--selected); }
+.plan-history-all {
+  border: 0; border-radius: var(--radius-xs); background: none; padding: 0 3px;
+  color: var(--action-ink); font: inherit; font-weight: var(--weight-medium); cursor: pointer;
+  outline: none; transition: var(--transition-fill);
+}
+.plan-history-all:hover { background: var(--hover-field); }
+.plan-history-all:active { background: var(--selected); }
+.plan-reader-tabs .plan-reader-back { margin-right: 8px; color: var(--action-ink); }
+.plan-reader-body { display: grid; grid-template-columns: minmax(0, 860px) minmax(0, 220px); gap: 28px; align-content: start; overflow: auto; overscroll-behavior: contain; padding: var(--space-2) 28px 60px; }
+.plan-reader-text.markdown { margin: 0; min-width: 0; font-size: var(--type-body); }
+.plan-reader-text[aria-busy="true"] { opacity: .55; transition: opacity var(--duration-hover); }
+.plan-outline { position: sticky; top: 12px; align-self: start; display: grid; gap: 1px; padding-top: 14px; font-size: var(--type-caption); }
+.plan-outline h4 { margin: 0 0 var(--space-2); color: var(--label-text); font-size: var(--type-meta); font-weight: var(--weight-strong); letter-spacing: .05em; text-transform: uppercase; }
+.plan-outline button {
+  border: 0; border-radius: var(--radius-sm); background: none;
+  padding: var(--space-1) var(--space-3); color: var(--muted); font: inherit; text-align: left;
+  line-height: var(--leading-ui); transition: var(--transition-control);
+}
+.plan-outline button:hover { background: var(--hover-field); color: var(--ink); }
+.plan-outline .plan-outline-3 { padding-left: var(--space-8); }
+.plan-outline .plan-outline-4, .plan-outline .plan-outline-5 { padding-left: 26px; }
+@media (max-width: 1180px) { .plan-reader-body { grid-template-columns: minmax(0, 1fr); } .plan-outline { display: none; } }
+.plan-map section { margin-top: 18px; }
+.plan-map h4 { margin: 0 0 var(--space-3); color: var(--label-text); font-size: var(--type-meta); font-weight: var(--weight-strong); letter-spacing: .05em; text-transform: uppercase; }
+.plan-map h4 span, .plan-map h5 span { color: var(--muted); font-weight: var(--weight-medium); text-transform: none; letter-spacing: 0; }
+.plan-map h5 { margin: var(--space-5) 0 var(--space-2); color: var(--ink); font-size: var(--type-ui); }
+.plan-map-facts { display: grid; grid-template-columns: minmax(84px, 9em) minmax(0, 1fr); gap: 3px 14px; margin: 0; font-size: var(--type-body); line-height: var(--leading-copy); }
+.plan-map-facts dt { color: var(--muted); }
+.plan-map-facts dd { margin: 0; min-width: 0; color: var(--ink); overflow-wrap: anywhere; }
+.plan-map-list { margin: 0; padding-left: 18px; }
+.plan-map-items { display: grid; margin: 0; padding: 0; list-style: none; gap: 14px; }
+.plan-map-item-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px var(--space-4); margin-bottom: var(--space-1); color: var(--ink); line-height: var(--leading-ui); }
+.plan-map-item-head code { color: var(--muted); font-size: var(--type-caption); }
+.plan-map-item-head b { font-weight: var(--weight-strong); }
+.plan-map-items .plan-map-facts { font-size: var(--type-ui); }
+
+.plan-milestones { display: grid; gap: var(--space-5); margin: 0; padding: 0; list-style: none; }
+.plan-milestones header { display: flex; align-items: baseline; gap: 7px; font-size: var(--type-body); }
+.plan-milestones header .plan-status { align-self: center; }
+.plan-milestones header code { color: var(--muted); font-size: var(--type-caption); }
+.plan-milestones header b { color: var(--ink); font-weight: var(--weight-strong); }
+.plan-milestones .plan-map-facts { margin: var(--space-2) 0 0 21px; font-size: var(--type-ui); }
+.plan-doc-title { margin: 14px 0 var(--space-3); color: var(--ink); font-size: var(--type-title); line-height: var(--leading-tight); }
+.search-icon.is-initiative.is-active { color: var(--action); } .search-icon.is-initiative.is-completed { color: var(--pass); } .search-icon.is-initiative.is-paused { color: var(--dirty); }
+
+/* Plans list: one fact line per initiative, its next action beneath */
+.plan-table td { vertical-align: top; padding-top: var(--space-3); padding-bottom: var(--space-3); }
+.plan-table .plan-col-status, .plan-table .code-col-repo { padding-top: var(--space-3); }
+.plan-table .plan-col-title { min-width: 540px; max-width: 760px; }
+.plan-next-line { width: 0; min-width: 100%; margin-top: 1px; overflow: hidden; color: var(--muted); font-size: var(--type-caption); line-height: var(--leading-ui); text-overflow: ellipsis; white-space: nowrap; }
+.plan-next-line > span { margin-right: 6px; color: var(--muted); font-size: var(--type-meta); font-weight: var(--weight-strong); letter-spacing: .05em; text-transform: uppercase; }
+.plan-error { color: var(--danger); }
+.plan-table .plan-col-stage { width: 128px; padding-top: 7px; }
+.plan-table .plan-col-progress { width: 88px; padding-top: 7px; }
+.plan-table .plan-col-links { width: 56px; }
+.plan-table td.plan-col-links { padding-top: var(--space-3); color: var(--muted); font-size: var(--type-caption); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.plan-col-links span + span { margin-left: 6px; }
+.plan-table .plan-col-prs { width: 84px; padding-top: 5px; }
+.plan-table .plan-col-prs > * + * { margin-left: 3px; }
+.plan-table .code-col-when { padding-top: var(--space-3); }
+.plan-group-row th { position: sticky; top: calc(var(--code-bar-h, 0px) + 29px); z-index: 3; }
+.plan-group-row th .code-repo-mark { margin-right: 6px; vertical-align: -1px; }
+.plan-group-row th .plan-mark { width: 12px; height: 12px; margin-right: 5px; vertical-align: -2px; }
+.plan-group-label { margin-left: 6px; color: var(--muted); font-size: var(--type-caption); }
+
+.plan-track { display: inline-flex; align-items: center; gap: var(--space-1); white-space: nowrap; }
+.plan-track i { width: 13px; height: 6px; border-radius: 2px; background: var(--progress-track); box-shadow: inset 0 0 0 1px var(--line); }
+.plan-track i.is-full { background: var(--progress); box-shadow: none; }
+.plan-track i.is-partial { background: linear-gradient(90deg, var(--progress) 50%, var(--progress-track) 50%); box-shadow: inset 0 0 0 1px #c9d3ee; }
+.plan-track i.is-cancelled { background: repeating-linear-gradient(135deg, var(--line) 0 2px, transparent 2px 4px); }
+.plan-track i.is-current { outline: 1.5px solid var(--action); outline-offset: 1px; }
+.plan-track i.is-current.is-empty { background: var(--paper); }
+.plan-track b { margin-left: 6px; color: var(--body-ink); font-size: var(--type-caption); font-weight: var(--weight-strong); }
+.plan-progress { display: inline-flex; align-items: center; gap: var(--space-3); color: var(--muted); font-size: var(--type-caption); font-variant-numeric: tabular-nums; }
+.plan-progress-bar { width: 42px; height: 5px; overflow: hidden; border-radius: var(--radius-xs); background: var(--progress-track); }
+.plan-progress-bar > span { display: block; height: 100%; background: var(--pass); }
+
+/* Inspector and reader side column */
+.plan-links { display: grid; gap: 1px; margin: 0 0 var(--space-2); padding: 0; list-style: none; }
+.plan-link {
+  display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center;
+  gap: var(--space-3); width: 100%; border: 0; border-radius: var(--radius-sm);
+  background: none; margin-left: -4px; padding: var(--space-1) var(--space-2);
+  color: var(--ink); font: inherit; font-size: var(--type-ui); text-align: left;
+  transition: var(--transition-fill);
+}
+.plan-link:hover { background: var(--hover-field); }
+.plan-link .plan-track i { width: 8px; height: 5px; }
+.plan-link-missing { color: var(--muted); font-size: var(--type-caption); }
+.plan-deps h5, .code-detail h5, .code-diff-pr h5 { margin: var(--space-3) 0 var(--space-1); color: var(--muted); font-size: var(--type-caption); font-weight: var(--weight-strong); }
+.code-detail h5 span, .code-diff-pr h5 span { color: var(--muted); font-weight: var(--weight-medium); }
+.plan-pr-list, .plan-docs, .plan-ms { display: grid; gap: 3px; margin: 0; padding: 0; list-style: none; }
+.plan-history { display: grid; margin: var(--space-2) 0 0; padding: 0; list-style: none; }
+.plan-doc-link {
+  display: flex; align-items: baseline; gap: 7px; width: 100%; border: 0;
+  border-radius: var(--radius-sm); background: none; margin-left: -4px;
+  padding: var(--space-1) var(--space-2); color: inherit; font: inherit;
+  font-size: var(--type-ui); text-align: left; transition: var(--transition-fill);
+}
+button.plan-doc-link:hover { background: var(--hover-field); }
+.plan-doc-link b { min-width: 3.6em; color: var(--action-ink); font-weight: var(--weight-strong); }
+.plan-doc-link.is-missing b { color: var(--muted); font-weight: var(--weight-medium); }
+.plan-doc-link em { margin-left: auto; color: var(--status-waiting-ink); font-size: var(--type-caption); font-style: normal; }
+.plan-doc-link.is-current, .plan-tree-file.is-current { background: var(--selected); }
+.plan-doc-dot { flex: none; align-self: center; width: 7px; height: 7px; border-radius: 50%; background: var(--progress-track); box-shadow: inset 0 0 0 1px var(--line-strong); }
+.plan-doc-dot.is-full { background: var(--progress); box-shadow: none; }
+.plan-doc-dot.is-partial { background: linear-gradient(90deg, var(--progress) 50%, var(--progress-track) 50%); }
+.plan-doc-dot.is-file { border-radius: 1px; background: none; box-shadow: inset 0 0 0 1px var(--line-hover); }
+.plan-ms li { display: grid; grid-template-columns: 7px auto minmax(0, 1fr) auto; align-items: baseline; gap: var(--space-3); font-size: var(--type-ui); line-height: var(--leading-ui); }
+.plan-ms li .plan-doc-dot { align-self: center; }
+.plan-ms li.is-done .plan-doc-dot { background: var(--pass); }
+.plan-ms li.is-done span { color: var(--muted); }
+.plan-ms code { color: var(--muted); font-size: var(--type-meta); }
+.plan-ms em { color: var(--status-waiting-ink); font-size: var(--type-caption); font-style: normal; }
+/* A milestone with a plan to read is a button that opens the Plan at its section; the row keeps its grid. */
+.plan-ms li:has(> .plan-ms-link) { display: block; }
+.plan-ms-link {
+  display: grid; grid-template-columns: 7px auto minmax(0, 1fr) auto; align-items: baseline;
+  gap: var(--space-3); width: calc(100% + 8px); margin-left: -4px; border: 0;
+  border-radius: var(--radius-sm); background: none; padding: 1px var(--space-2);
+  color: inherit; font: inherit; text-align: left; cursor: pointer;
+  transition: var(--transition-fill);
+}
+.plan-ms-link .plan-doc-dot { align-self: center; }
+.plan-ms-link:hover { background: var(--hover-field); }
+.plan-ms-link:hover span { color: var(--action-ink); }
+.plan-ms-link:active { background: var(--selected); }
+.plan-ms-link:focus-visible { outline: none; background: var(--hover-field); }
+.plan-ms-link.is-reading { background: var(--selected); }
+.plan-ms-link.is-reading span { color: var(--action-ink); }
+.plan-reader-count { color: var(--muted); font-variant-numeric: tabular-nums; font-weight: var(--weight-medium); }
+.plan-figures-folder { margin: 14px 0 var(--space-3); color: var(--muted); font-size: var(--type-caption); font-weight: var(--weight-strong); }
+.plan-figures-folder span { color: var(--muted); font-weight: var(--weight-medium); }
+.plan-reader-text .plan-figures { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 300px), 1fr)); gap: 18px var(--space-8); margin: var(--space-5) 0 18px; }
+.plan-reader-text .markdown-image-trigger.plan-figure.diagram-card { width: auto; grid-template-rows: auto auto; gap: 7px; }
+.plan-reader-text .plan-figure.diagram-card .diagram-thumb-frame { aspect-ratio: 16 / 10; padding: var(--space-5); }
+.plan-figure .diagram-card-text code.diagram-card-meta {
+  overflow: hidden; margin-top: var(--space-1); border: 0; background: none; padding: 0;
+  color: var(--muted); font-size: var(--type-meta); text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.plan-tree, .plan-tree ul { margin: 0; padding: 0; list-style: none; }
+.plan-tree ul { margin-left: 14px; }
+.plan-tree button {
+  display: flex; align-items: baseline; gap: 5px; width: 100%; border: 0;
+  border-radius: var(--radius-sm); background: none; margin-left: -4px;
+  padding: var(--space-1) var(--space-2); color: var(--body-ink); font: inherit;
+  font-size: var(--type-ui); line-height: var(--leading-ui); text-align: left;
+  overflow-wrap: anywhere; transition: var(--transition-fill);
+}
+.plan-tree button:hover { background: var(--hover-field); }
+.plan-tree-file { color: var(--action-ink) !important; }
+.plan-tree-folder em { flex: none; margin-left: auto; padding-left: var(--space-3); white-space: nowrap; color: var(--muted); font-size: var(--type-meta); font-style: normal; }
+.plan-tree-caret {
+  flex: none; width: 0; height: 0; margin-right: 1px; border: 4px solid transparent;
+  border-left: 5px solid var(--muted); border-right-width: 0; transform: translateY(1px);
+  transition: transform var(--duration-hover);
+}
+.plan-tree-folder[aria-expanded="true"] .plan-tree-caret { transform: translateY(2px) rotate(90deg); }
+@media (prefers-reduced-motion: reduce) { .plan-tree-caret { transition: none; } }
+
+/* Reader */
+.plan-front-matter { display: flex; flex-wrap: wrap; gap: var(--space-1) 14px; margin: 0 0 var(--space-6); color: var(--muted); font-size: var(--type-caption); }
+.plan-reader-crumb { display: inline-flex; align-items: baseline; flex-wrap: wrap; gap: 0 var(--space-2); min-width: 0; margin-left: 2px; padding: var(--space-2) var(--space-3); color: var(--muted); font-size: var(--type-ui); }
+.plan-reader-crumb i { color: var(--muted); font-style: normal; }
+.plan-reader-crumb b { color: var(--action-ink); font-weight: var(--weight-strong); }
+.plan-outline button.is-active { background: var(--selected); color: var(--action-ink); }
+@container (max-width: 900px) {
+  .plan-table .plan-col-progress, .plan-table .plan-col-links { display: none; }
+  .plan-table .plan-col-title { min-width: 200px; width: auto; }
+  .plan-table .plan-col-stage { width: 86px; }
+  .plan-table .plan-col-stage .plan-track b { display: none; }
+}
+
+/* No rules in the Plans list: rows read as pairs of lines with air between them, groups as sticky labels. */
+.plan-table :is(td, th) { border-bottom: 0; }
+.plan-table thead th { height: 30px; box-sizing: border-box; border-bottom: 0; }
+
+.plan-table .plan-row td:first-child { border-radius: var(--radius-sm) 0 0 var(--radius-sm); }
+.plan-table .plan-row td:last-child { border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
+.plan-table .plan-group-row th { padding: 18px var(--space-3) var(--space-2); border-bottom: 0; }
+.plan-table tbody:first-of-type .plan-group-row th { padding-top: var(--space-3); }
+
+/* Plans page: an initiative rail beside the overview table or one initiative's reader. Rail and side column stay in
+   view while the page scrolls; each scrolls on its own when taller than the window. */
+.plans-page { max-width: 1680px; }
+/* Plans: the Code view's toolbar, one full-width table, and its inspector beside it on wide screens. */
+.plans-layout { grid-template-columns: minmax(0, 1fr); }
+.plans-split { grid-template-columns: minmax(0, 1fr); }
+@media (min-width: 1600px) { .plans-split, .plans-split:has(> .code-list > .code-empty) { grid-template-columns: minmax(0, 1fr) 440px; } }
+.plans-table { width: 100%; }
+.plans-table thead th { padding: 7px var(--space-4) 5px; }
+.plans-table td { width: 1%; padding: 5px var(--space-4); vertical-align: top; white-space: nowrap; }
+.plans-table td.plans-col-title { width: auto; min-width: 260px; white-space: normal; }
+.plans-table th.plans-col-mark, .plans-table td.plans-col-mark { width: 16px; padding-right: 0; }
+.plans-col-mark .plan-status { display: inline-flex; margin-top: 1px; }
+.plans-col-title a { color: var(--ink); font-weight: var(--weight-strong); text-decoration: none; transition: color var(--duration-hover) ease-out; }
+.plans-row:hover .plans-col-title a { color: var(--action-ink); }
+.plans-next { margin-top: 1px; color: var(--muted); font-size: var(--type-ui); line-height: var(--leading-ui); }
+.plans-where { margin-left: 8px; color: var(--muted); font-size: var(--type-caption); }
+.plans-where.is-local { color: var(--status-waiting-ink); }
+.plans-col-repo { color: var(--muted); }
+.plans-table.is-by-repo .plans-col-repo { display: none; }
+.plans-col-repo .code-repo-mark { margin-right: 6px; vertical-align: -2px; }
+.plans-col-stage .plan-track, .plans-col-ms .plan-progress { margin-top: 3px; }
+.plans-table td.plans-col-prs { white-space: normal; min-width: 50px; }
+.plans-col-prs .code-pr-chip { margin: 0 3px 3px 0; }
+.plans-group th { padding-top: 14px; }
+.plans-group th .code-repo-mark { margin-right: 6px; vertical-align: -3px; }
+.plans-group th b { color: var(--ink); font-weight: var(--weight-strong); }
+.plans-group th span { margin-left: 6px; }
+.plans-detail .code-detail-head .plan-status { flex: none; margin-top: 3px; }
+@container (max-width: 1100px) { .plans-col-ms { display: none; } }
+@container (max-width: 900px) { .plans-col-repo span, .plans-col-stage b { display: none; } }

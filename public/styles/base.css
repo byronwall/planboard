@@ -1,0 +1,44 @@
+/* Keycaps: every <kbd> in the app, sized in em so one rule fits a hint, a button and a dialog. The platform sans, not
+   monospace, and keycaps.js wraps ⌘ ⌥ ⇧ and the arrows in .keycap-glyph so they read as large as the letters beside them.
+   On a filled (primary) control the keycap turns light-on-dark. */
+kbd {
+  display: inline-flex; box-sizing: border-box; align-items: center; justify-content: center;
+  gap: .1em; min-width: 1.85em; height: 1.85em; padding: 0 .45em;
+  border: 1px solid var(--kbd-line); border-bottom-width: 2px; border-radius: .38em;
+  background: var(--paper); color: var(--body-ink);
+  font: var(--weight-strong) max(.8em, 10px)/1 var(--font-sans); vertical-align: .08em;
+  white-space: nowrap;
+}
+kbd.is-glyph { padding: 0 .3em; }
+kbd + kbd { margin-left: .2em; }
+.keycap-glyph { font-size: 1.42em; font-weight: var(--weight-medium); line-height: 1; }
+:is(.is-primary, .global-handoff, .code-note-add) kbd { border-color: rgb(255 255 255 / .38); background: rgb(255 255 255 / .14); color: inherit; }
+
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body { margin: 0; min-width: 320px; background: var(--canvas); }
+button, input, textarea { font: inherit; }
+button { cursor: pointer; }
+.sr-only { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip: rect(0, 0, 0, 0); white-space: nowrap; border: 0; }
+/* A link's hidden label stays at the link; unanchored, it sat at the page's scroll position and stretched the page. */
+.markdown-external-link { position: relative; }
+
+/* Defaults yield to component rules. Scale never affects layout.
+   Rows switch color immediately so the highlight follows the pointer. */
+@layer interaction {
+  :where(a[href], button, summary, label:has(> input), [role="option"]) {
+    transition: color var(--duration-hover) ease, background-color var(--duration-hover) ease, border-color var(--duration-hover) ease, box-shadow var(--duration-hover) ease, text-decoration-color var(--duration-hover) ease, opacity var(--duration-hover) ease, scale 160ms var(--ease-out);
+    -webkit-tap-highlight-color: transparent;
+  }
+  :where(button, summary, [role="option"]):active:not(:disabled) { scale: .97; }
+  /* Preserve the edges and columns of a full-width row during a press. */
+  :where(.action-card, .step-row, .chunk-jump, .outline-jump, .search-result, .dock-link, .document-link, .view-navigation-link, .task-detail .ref-row, .status-menu button):active:not(:disabled) {
+    scale: none; background-color: var(--control-press); opacity: 1;
+  }
+  /* Inline links cannot scale, so they dim instead. */
+  :where(a[href]):active { opacity: .72; }
+  @media (hover: hover) {
+    .task-detail-more:hover { text-decoration: underline; }
+    .task-row-select:hover { color: var(--action-ink); }
+  }
+}

@@ -1,0 +1,169 @@
+.hover-card {
+  position: fixed; z-index: var(--layer-preview); box-sizing: border-box; width: max-content;
+  min-width: 260px; max-width: min(380px, calc(100vw - 24px)); display: grid; gap: 3px;
+  border: 1px solid var(--line); border-radius: var(--radius-sm); background: var(--paper);
+  padding: 7px var(--space-5) var(--space-3); box-shadow: var(--elev-pop);
+  color: var(--body-ink);
+  font: var(--weight-normal) var(--type-ui)/var(--leading-ui) var(--font-sans);
+  pointer-events: none; animation: hover-card-in 120ms ease-out;
+}
+.hover-card[hidden] { display: none; }
+.hover-card-head { display: flex; align-items: center; gap: var(--space-3); min-height: 1.05rem; color: var(--muted); font-size: var(--type-caption); }
+.hover-card-head .service-icon { width: 12px; height: 12px; margin: 0; color: var(--muted); }
+.hover-card-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.hover-card-state { margin-left: auto; padding-left: var(--space-6); color: var(--action-ink); font-weight: var(--weight-strong); white-space: nowrap; }
+.hover-card-state span { color: var(--muted); font-weight: var(--weight-normal); }
+.hover-card-state[data-tone="done"] { color: var(--success-ink); }
+.hover-card-state[data-tone="closed"] { color: var(--danger-ink); }
+.hover-card-state[data-tone="draft"] { color: var(--draft-ink); }
+.hover-card-note { margin-left: auto; padding-left: var(--space-6); color: var(--muted); white-space: nowrap; }
+.hover-card-title { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; color: var(--ink); font-size: var(--type-body); font-weight: var(--weight-strong); line-height: var(--leading-ui); }
+.hover-card-line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hover-card-line.is-wrap { white-space: normal; }
+.hover-card-line code { display: inline-block; overflow: hidden; max-width: 24ch; vertical-align: bottom; color: var(--muted); font-size: var(--type-meta); text-overflow: ellipsis; white-space: nowrap; }
+.hover-card-fact { display: inline-flex; align-items: center; gap: 3px; font-weight: var(--weight-strong); }
+.hover-card-fact + .hover-card-fact { margin-left: 12px; }
+.hover-card-fact .code-icon { width: 12px; height: 12px; stroke-width: 2.2; }
+.hover-card-fact[data-tone="good"] { color: var(--success-ink); }
+.hover-card-fact[data-tone="bad"] { color: var(--danger); }
+.hover-card-fact[data-tone="wait"] { color: var(--status-waiting-ink); }
+.hover-card-diff { font-variant-numeric: tabular-nums; }
+.hover-card-diff b { color: var(--success-ink); font-weight: var(--weight-strong); }
+.hover-card-diff i { color: var(--danger); font-style: normal; font-weight: var(--weight-strong); }
+.hover-card-diff .is-zero { color: var(--muted); font-weight: var(--weight-normal); }
+.hover-card-hint { margin-top: var(--space-1); color: var(--muted); font-size: var(--type-meta); }
+.hover-card-state.is-quiet { color: var(--muted); font-weight: var(--weight-medium); }
+/* The rail's day and page cards. The pointer can move onto them, and each row opens its item. Rows share one label
+   column (status, age) sized to the card's longest label, so a status like "In Development" is never clipped. */
+.rail-card { width: max-content; max-width: min(560px, calc(100vw - 280px)); grid-template-columns: max-content minmax(0, 1fr); column-gap: var(--space-5); padding: 7px var(--space-3) var(--space-3); pointer-events: auto; }
+.rail-card > * { grid-column: 1 / -1; padding-inline: var(--space-2); }
+.tip-row { display: grid; grid-template-columns: subgrid; padding: 3px var(--space-2); }
+button.tip-row { width: 100%; border: 0; border-radius: var(--radius-sm); background: transparent; color: inherit; font: inherit; text-align: left; cursor: pointer; transition: var(--transition-fill); }
+button.tip-row:hover { background: var(--quiet-field); }
+button.tip-row:hover strong { color: var(--action-ink); }
+
+.tip-row strong { display: -webkit-box; overflow: hidden; color: var(--ink); font-weight: var(--weight-strong); -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.tip-row strong + span { display: -webkit-box; overflow: hidden; color: var(--muted); font-size: var(--type-caption); -webkit-box-orient: vertical; -webkit-line-clamp: 3; }
+.tip-label { color: var(--muted); font-size: var(--type-meta); font-weight: var(--weight-strong); line-height: var(--leading-copy); white-space: nowrap; font-variant-numeric: tabular-nums; }
+.tip-label[data-tone="active"] { color: var(--action-ink); }
+.tip-label[data-tone="waiting"], .tip-label[data-tone="attention"] { color: var(--status-waiting-ink); }
+.tip-label[data-tone="completed"] { color: var(--success-ink); }
+.tip-label[data-tone="missing"] { color: var(--muted); font-weight: var(--weight-medium); }
+.tip-empty { color: var(--muted); }
+.rail-card .hover-card-hint button { border: 0; background: none; padding: 0; color: var(--action-ink); font: inherit; cursor: pointer; }
+.rail-card .hover-card-hint button:hover { color: var(--action-deep); }
+@media (prefers-reduced-motion: reduce) { button.tip-row { transition: none; } }
+.hover-card-skeleton { width: 70%; height: .8rem; margin: var(--space-1) 0; border-radius: var(--radius-xs); background: var(--quiet-field); }
+.hover-card-skeleton.is-title { width: 85%; height: .9rem; }
+@keyframes hover-card-in { from { opacity: 0; transform: translateY(-2px); } }
+@keyframes hover-card-fade { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .hover-card { animation-name: hover-card-fade; } }
+
+.viewer-dialog {
+  width: min(640px, calc(100vw - 32px)); max-height: calc(100dvh - 64px);
+  border: 1px solid var(--line); border-radius: var(--radius-xl); background: var(--paper);
+  color: var(--ink); padding: 0; box-shadow: var(--elev-modal);
+}
+.viewer-dialog::backdrop { background: #18212f66; }
+.viewer-dialog-heading { display: flex; align-items: center; justify-content: space-between; gap: var(--space-8); padding: var(--space-8) 20px; border-bottom: 1px solid var(--line); }
+.viewer-dialog-heading h2 { margin: 0; font-size: var(--type-section); }
+.viewer-dialog-heading button { border: 0; border-radius: var(--radius-sm); background: var(--quiet-field); color: var(--muted); width: 30px; height: 30px; font-size: var(--type-title); }
+.viewer-dialog-heading button:hover { background: var(--status-open-field); color: var(--ink); }
+.search-dialog { width: min(760px, calc(100vw - 32px)); height: min(720px, calc(100dvh - 64px)); margin-top: max(32px, 8dvh); overflow: hidden; }
+.search-dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+.search-field { display: flex; align-items: center; gap: var(--space-5); border-bottom: 1px solid var(--line); padding: 0 14px 0 18px; }
+.search-field svg { flex: none; width: 17px; height: 17px; fill: none; stroke: var(--muted); stroke-width: 2; stroke-linecap: round; }
+#document-search { min-width: 0; flex: 1; height: 56px; border: 0; background: none; padding: 0; color: var(--ink); font-size: var(--type-section); outline: none; }
+#document-search::-webkit-search-cancel-button { display: none; }
+.search-field button { flex: none; border: 0; background: none; padding: 0; color: var(--muted); }
+.search-results { overflow-y: auto; overscroll-behavior: contain; padding: var(--space-3); scroll-padding: 6px; }
+.search-result {
+  height: 50px; display: grid; grid-template-columns: 18px minmax(0, 1fr) auto;
+  grid-template-rows: auto auto; align-content: center; column-gap: var(--space-5);
+  row-gap: 1px; border-radius: var(--radius-sm); padding: 0 var(--space-5); cursor: pointer;
+}
+.search-result[aria-selected="true"] { background: var(--selected); }
+/* Quiet glyphs, no tiles: color only where it carries state (PR open / merged / closed) or selection. */
+.search-icon { grid-row: 1; width: 18px; height: 18px; display: grid; place-items: center; color: var(--muted); }
+.search-icon svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.search-result[aria-selected="true"] .search-icon { color: var(--action-ink); }
+.search-result strong, .search-result small { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.search-result strong { font-size: var(--type-body); font-weight: var(--weight-strong); }
+.search-result[aria-selected="true"] strong { color: var(--action-ink); }
+.search-result small { grid-column: 2; color: var(--muted); font-size: var(--type-caption); }
+.search-result small code { font: var(--type-meta) var(--font-mono); }
+.search-result mark { border-radius: 2px; background: #fdf0b8; color: inherit; }
+.search-kind { grid-row: 1 / 3; grid-column: 3; align-self: center; color: var(--muted); font-size: var(--type-meta); font-weight: var(--weight-strong); letter-spacing: .02em; }
+.search-kind::after { content: " ↵"; color: var(--action-ink); visibility: hidden; }
+.search-result[aria-selected="true"] .search-kind::after { visibility: visible; }
+.search-empty { height: 100%; display: grid; place-content: center; gap: var(--space-2); text-align: center; color: var(--muted); font-size: var(--type-ui); }
+.search-empty strong { color: var(--ink); font-size: var(--type-body); }
+.search-footer { display: flex; justify-content: space-between; gap: var(--space-6); padding: 9px var(--space-8); }
+.search-footer kbd { margin-right: 3px; }
+.viewer-dialog-footer { padding: var(--space-6) 20px; border-top: 1px solid var(--line); background: var(--hover-field); color: var(--muted); font-size: var(--type-caption); line-height: var(--leading-copy); }
+/* The keyboard guide: one fixed size, so switching context or filtering never moves the dialog or its columns. A rail
+   of contexts, then the picked context's keys and the app-wide keys, each column scrolling on its own. */
+.shortcuts-dialog { width: min(980px, calc(100vw - 32px)); height: min(760px, calc(100dvh - 48px)); max-height: none; overflow: hidden; }
+.shortcuts-dialog[open] { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; }
+.shortcuts-dialog .viewer-dialog-heading { gap: 14px; padding: var(--space-5) var(--space-6) var(--space-5) 18px; }
+.shortcuts-dialog .viewer-dialog-heading h2 { flex: none; width: 206px; }
+.shortcut-filter {
+  display: flex; flex: 1; align-items: center; gap: 7px; max-width: 420px; height: 32px;
+  margin-right: auto; padding: 0 var(--space-5); border: 1px solid var(--line);
+  border-radius: var(--radius-sm); background: var(--paper); color: var(--muted); cursor: text;
+}
+.shortcut-filter:focus-within { border-color: var(--action); box-shadow: 0 0 0 3px #3157d51f; }
+.shortcut-filter svg { flex: none; width: 15px; height: 15px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.shortcut-filter input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--ink); font: inherit; font-size: var(--type-body); }
+.shortcut-guide { display: grid; grid-template-columns: 236px minmax(0, 1fr); min-height: 0; }
+.shortcut-rail { overflow-y: auto; overflow-x: hidden; scrollbar-gutter: stable; padding: var(--space-4) var(--space-3) var(--space-4) var(--space-5); border-right: 1px solid var(--line); background: var(--hover-field); }
+.shortcut-rail h3, .shortcut-group h4 { margin: 0; color: var(--label-text); font-size: var(--type-meta); font-weight: var(--weight-strong); letter-spacing: .05em; text-transform: uppercase; }
+.shortcut-rail h3 { padding: var(--space-4) var(--space-4) 3px; }
+.shortcut-rail h3:first-child { padding-top: var(--space-1); }
+.shortcut-context {
+  display: flex; align-items: baseline; gap: var(--space-3); width: 100%; min-height: 24px;
+  padding: 3px var(--space-4); border: 0; border-radius: var(--radius-sm); background: none;
+  color: var(--body-ink); font: inherit; font-size: var(--type-ui); text-align: left;
+  cursor: pointer;
+}
+.shortcut-context-title { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.shortcut-here { color: var(--success-ink); font-size: var(--type-meta); font-weight: var(--weight-strong); }
+.shortcut-count { min-width: 2ch; margin-left: auto; color: var(--muted); font-size: var(--type-caption); font-variant-numeric: tabular-nums; text-align: right; }
+.shortcut-context.is-empty { color: var(--muted); }
+.shortcut-context.is-empty .shortcut-count { opacity: .6; }
+.shortcut-context[aria-current] { background: var(--selected); color: var(--action-deep); }
+.shortcut-context[aria-current] .shortcut-count { color: inherit; }
+@media (hover: hover) { .shortcut-context:not([aria-current]):hover { background: var(--quiet-field); color: var(--ink); } }
+.shortcut-context:active { background: var(--line); }
+
+.shortcut-pane { overflow-y: auto; overflow-x: hidden; scrollbar-gutter: stable; padding: 0 18px 14px; }
+.shortcut-pane-head { position: sticky; top: 0; z-index: 1; display: flex; align-items: baseline; gap: var(--space-4); margin: 0 -18px 4px; padding: var(--space-6) 18px var(--space-4); background: var(--paper); }
+.shortcut-pane-head h3 { margin: 0; color: var(--ink); font-size: var(--type-reading); font-weight: var(--weight-strong); }
+.shortcut-pane-head span { color: var(--muted); font-size: var(--type-caption); }
+.shortcut-columns { columns: 2 300px; column-gap: 28px; }
+.shortcut-columns > .shortcut-empty { column-span: all; }
+.shortcut-group { padding-bottom: var(--space-5); }
+.shortcut-row { break-inside: avoid; display: grid; grid-template-columns: 92px minmax(0, 1fr); align-items: baseline; gap: var(--space-6); padding: 5px 0; font-size: var(--type-body); line-height: var(--leading-ui); }
+/* An App-wide row is also a button that runs its action: same grid, a row fill on hover, an inset focus ring. */
+button.shortcut-row {
+  width: calc(100% + 16px); margin: 0 -8px; padding: 5px var(--space-4); border: 0;
+  border-radius: var(--radius-sm); background: none; color: inherit; font: inherit;
+  font-size: var(--type-body); text-align: left; cursor: pointer;
+}
+@media (hover: hover) { button.shortcut-row:hover { background: var(--canvas); } button.shortcut-row:hover .shortcut-label { color: var(--action-deep); } }
+button.shortcut-row:active { background: var(--status-open-field); }
+
+.shortcut-group h4 { padding: var(--space-3) 0 var(--space-1); break-after: avoid; }
+
+.shortcut-keys { display: flex; flex-wrap: wrap; gap: var(--space-2); }
+.shortcut-label { color: var(--ink); }
+.shortcut-label small { display: block; margin-top: 1px; color: var(--muted); font-size: var(--type-caption); line-height: var(--leading-ui); }
+.shortcut-label mark { border-radius: 2px; background: #fde68a; color: inherit; }
+.shortcut-empty { margin: var(--space-3) 0; color: var(--muted); font-size: var(--type-ui); }
+/* Keycaps: the platform's sans at a size where ⌘ and the arrows read as well as the letters beside them. */
+.shortcuts-dialog .shortcut-keys kbd { margin: 0; font-size: var(--type-caption); }
+.shortcuts-dialog .viewer-dialog-footer { padding: var(--space-4) 18px; }
+@media (max-width: 820px) {
+  .shortcut-guide { grid-template-columns: 172px minmax(0, 1fr); }
+  .shortcuts-dialog .viewer-dialog-heading h2 { width: auto; }
+}

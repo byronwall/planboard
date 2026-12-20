@@ -1,0 +1,176 @@
+:root {
+  /* Cool slate surfaces through text. Components use roles below. */
+  --slate-0: #fff;
+  --slate-25: #f8f9fb;
+  --slate-50: #f6f7f9;
+  --slate-100: #eef1f5;
+  --slate-150: #e3e7ed;
+  --slate-200: #d9dee7;
+  --slate-300: #c3cad6;
+  --slate-400: #aeb8ca;
+  --slate-500: #8792a4;
+  --slate-600: #59657a;
+  --slate-700: #465268;
+  --slate-800: #344055;
+  --slate-900: #18212f;
+
+  --blue-50: #eef2fd;
+  --blue-100: #e7ecff;
+  --blue-200: #d7e1ff;
+  --blue-600: #3157d5;
+  --blue-700: #2444ad;
+  --blue-800: #1d3eae;
+  --blue-900: #2c3e69;
+
+  --canvas: var(--slate-100);
+  --rail: var(--slate-25);
+  --desk: var(--slate-50);
+  --paper: var(--slate-0);
+  --line: var(--slate-200);
+  --line-strong: var(--slate-300);
+  --line-hover: var(--slate-400);
+  --kbd-line: var(--line);
+  --ink: var(--slate-900);
+  --body-ink: var(--slate-800);
+  --control-ink: var(--body-ink);
+  --muted: var(--slate-600);
+  --label-text: var(--slate-700);
+  --mark: var(--slate-500);
+  --quiet-text: var(--muted); /* Fallback in Activity's inline lane colors. */
+  --code-ink: var(--blue-900);
+  --code-field: var(--slate-100);
+
+  /* Text must also work on selected rows. Use --mark only for decoration. */
+  --action: var(--blue-600);
+  --action-deep: var(--blue-700);
+  --action-ink: var(--blue-800);
+  --action-muted: #475c9e;
+  --on-action: var(--slate-0);
+  --prompt-field: var(--blue-50);
+  --selected: var(--blue-100);
+  --hover-field: var(--slate-50);
+  --quiet-field: var(--slate-100);
+  --control-hover: var(--quiet-field);
+  --control-press: var(--blue-200);
+
+  /* Status text and its background travel together. */
+  --status-open-field: var(--slate-150);
+  --status-open-ink: var(--slate-700);
+  --status-waiting-field: #f8e9c9;
+  --status-waiting-ink: #754b00;
+  --status-deferred-field: #ece7f5;
+  --status-deferred-ink: #5d477b;
+  --success-field: #dcf1e9;
+  --success: #17725b;
+  --success-ink: #10634d;
+  --danger-field: #fdeceb;
+  --danger: #a23b35;
+  --danger-ink: #8a2f2f;
+
+  /* Small data marks keep their original hues. Text uses the deeper inks. */
+  --pass: #1f9d6b;
+  --fail: #d6453d;
+  --pending: #e0a100;
+  --dirty: #c27803;
+  --dirty-field: #fdf1d8;
+  --requested: #8b4fd8;
+  --requested-field: #f1e8fd;
+  --merged: #7b4fd1;
+  --merged-field: #efe8fb;
+  --review-ink: #663aa1;
+  --draft-ink: #614e77;
+  --family-field: #f1effc;
+  --family-ink: #5a4bb8;
+  --favorite: #d99a06;
+  --highlight: #ffe58f;
+
+  /* The diff, change map and Markdown renderer share these comparisons. */
+  --addition: #e9f8ef;
+  --addition-strong: #d4f1df;
+  --deletion: var(--danger-field);
+  --deletion-strong: #f9d8d6;
+  --diff-add-word: #a8e2bd;
+  --diff-del-word: #f5b8b3;
+  --diff-add-space: #c9eed6;
+  --diff-del-space: #f8cfcb;
+  --diagram-paper: #f6f5f1;
+  --diagram-hover: #f1f0eb;
+  --progress: #6177bf;
+  --score-fill: var(--slate-600);
+  --progress-track: var(--status-open-field);
+  --dock-hover: rgb(24 33 47 / 5.5%);
+  --dock-press: rgb(24 33 47 / 9%);
+
+  /* Brand marks */
+  --claude: #d97757;
+  --codex: #3941ff;
+
+  /* At the default root size the scan scale advances one pixel at a time.
+     Reserve mark for bounded glyphs, including avatar initials and chart ticks. */
+  --font-sans: ui-sans-serif, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, monospace;
+  --type-mark: .625rem;
+  --type-meta: .6875rem;
+  --type-caption: .75rem;
+  --type-ui: .8125rem;
+  --type-body: .875rem;
+  --type-reading: .9375rem;
+  --type-section: 1rem;
+  --type-heading: 1.125rem;
+  --type-title: 1.25rem;
+  --type-page: 1.4375rem;
+  --type-document: clamp(1.5rem, 2.4vw, 2.1rem);
+  --weight-normal: 400;
+  --weight-medium: 500;
+  --weight-strong: 600;
+  --weight-title: 700;
+  --leading-tight: 1.2;
+  --leading-ui: 1.35;
+  --leading-copy: 1.5;
+  --leading-reading: 1.6;
+
+  /* Gaps group related elements. Keep dimensions tied to geometry local. */
+  --space-1: 2px;
+  --space-2: 4px;
+  --space-3: 6px;
+  --space-4: 8px;
+  --space-5: 10px;
+  --space-6: 12px;
+  --space-8: 16px;
+  --space-12: 24px;
+  --sidebar: 256px;
+  --pane-pad: 14px;
+  --control-height: 28px;
+  --control-compact: 24px;
+  --control-gap: var(--space-4);
+  --control-type: var(--type-ui);
+  --radius-xs: 4px;
+  --radius-sm: 6px;
+  --radius-md: 8px;
+  --radius-lg: 10px;
+  --radius-xl: 12px;
+  --radius-pill: 999px;
+
+  /* Paper stays flat. Floating controls, menus, dialogs and scrolled bars. */
+  --elev-raised: 0 1px 2px rgb(24 33 47 / 6%), 0 3px 8px -2px rgb(24 33 47 / 8%);
+  --elev-pop: 0 1px 3px rgb(24 33 47 / 8%), 0 10px 28px rgb(24 33 47 / 14%);
+  --elev-modal: 0 2px 8px rgb(24 33 47 / 8%), 0 24px 72px rgb(24 33 47 / 24%);
+  --elev-stuck: 0 8px 18px -12px rgb(24 33 47 / 35%);
+  --layer-menu: 30;
+  --layer-preview: 50;
+  --layer-floating: 60;
+  --layer-tip: 80;
+  --layer-inspection: 1000;
+  --ease-out: cubic-bezier(.23, 1, .32, 1);
+  --duration-fast: 120ms;
+  --duration-hover: 140ms;
+  --duration-panel: 200ms;
+  --control-fade: var(--duration-fast) ease;
+  --transition-fill: background-color var(--duration-hover) ease;
+  --transition-control: var(--transition-fill), color var(--duration-hover) ease;
+
+  font-family: var(--font-sans);
+  color: var(--ink);
+  background: var(--canvas);
+  font-synthesis: none;
+}
