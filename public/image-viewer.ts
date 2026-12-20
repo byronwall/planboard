@@ -16,6 +16,7 @@ export type ViewerItem = {
   height?: number;
   html?: string;
   diagram?: string;
+  documentPath?: string;
   svg?: string;
   source?: string | null;
   loaded?: boolean;
