@@ -126,7 +126,8 @@ try {
   await page.waitForURL((url) => url.searchParams.get("day") === "2026-12-11");
   await page.locator(".activity-status").getByText("clear day").waitFor();
   for (const selector of [".activity-status", ".activity-day-row th"]) {
-    if (!(await page.locator(selector).first().innerText()).includes("Dec 11")) failures.push("Activity date shifted in " + selector);
+    const label = await page.locator(selector).first().innerText();
+    if (!/Dec 11/i.test(label)) failures.push(`Activity date shifted in ${selector}: ${label}`);
   }
 } finally {
   await browser.close();
