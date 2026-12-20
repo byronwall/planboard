@@ -2718,11 +2718,13 @@ bindOutbound(elements.chunks, {
 // Bumped each time a document starts opening. Work that awaits (an open, a live refresh) draws only if no newer open
 // started and the reader is still on the page it began on, so a slow answer never redraws a page they have left.
 let documentOpens = 0;
+let listRestores = 0;
 const pageMoved = (opens: number, view: string, path: string) => opens !== documentOpens || state.view !== view || state.selectedPath !== path;
 
 async function selectDocument(path: string, { historyMode = "push", anchor = "", scrollY = null }: { historyMode?: string; anchor?: string; scrollY?: number | null } = {}) {
   if (composerVisible() && !requestComposerClose()) return;
   const opens = ++documentOpens;
+  const restores = listRestores;
   const view = state.view;
   const from = state.selectedPath;
   try {
@@ -2730,6 +2732,7 @@ async function selectDocument(path: string, { historyMode = "push", anchor = "",
     // Task pages and plans list steps, so they wait for them rather than gaining pills a moment after they paint.
     const [response] = await Promise.all([fetch(`/api/document?path=${encodeURIComponent(path)}`), !stepsData && /^(tasks|daily)\//.test(path) && loadSteps()]);
     const body = await response.json();
+    if (restores !== listRestores) return;
     if (pageMoved(opens, view, from)) return;
     if (!response.ok) throw new Error(body.error || "Could not open that document.");
     if (state.selectedPath !== path) changeMarks.delete(state.selectedPath); // you've seen what changed there
@@ -4529,7 +4532,8 @@ window.addEventListener("popstate", async () => {
   const page = VIEWS[params.get("view") || ""];
   if (page) {
     // Back can return to the same list before Forward finishes loading a document.
-    ++documentOpens;
+    // Cancel that open without discarding a pending refresh of the list itself.
+    ++listRestores;
     elements.chunks.removeAttribute("aria-busy");
     page.back(params);
     restoreSavedScroll();
