@@ -4,7 +4,7 @@
 import { createOnce } from "./routine-files.ts";
 import { randomUUID } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
-import { link, mkdir, readFile, readdir, stat, unlink, writeFile } from "node:fs/promises";
+import { constants, copyFile, mkdir, readFile, readdir, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, posix, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { CHOICE_KINDS, EDITABLE_KINDS, EDITABLE_STATUSES, OUTBOUND_KINDS, isReadOnlyStatement, isSettled, parseActions, parseStepSuffix, parseWorkBreakdown, STEP_PRS, STEP_SIZES, type WorkNode } from "./public/actions.ts";
@@ -558,7 +558,7 @@ export async function saveNote(root: string, { commentary, prompt: text, source 
   for (const [index, image] of images.entries()) {
     const to = join(root, folder, `${stem}-${index + 1}${extname(image)}`);
     // A rename would replace an existing attachment if the stem collided.
-    await link(image, to);
+    await copyFile(image, to, constants.COPYFILE_EXCL);
     await unlink(image);
     kept.push(to);
   }
