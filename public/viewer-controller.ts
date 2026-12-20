@@ -38,6 +38,7 @@ type ViewerState = {
   items: ViewerItem[];
   index: number;
   trigger: HTMLElement | null;
+  documentPath: string;
   railQuery?: string;
 };
 
@@ -47,7 +48,7 @@ export function createImageViewer(dialog: HTMLDialogElement, chunks: HTMLElement
   // applies. A toggle holds until the width crosses the breakpoint again, and only a wide one is remembered.
   const narrowDiagramViewer = matchMedia("(max-width: 1599px)");
   const defaultShowSource = () => !narrowDiagramViewer.matches && storedFlag("plan-viewer:diagram-source", true);
-  const view: ViewerState = { showSource: defaultShowSource(), panels: storedPanels(), items: [], index: 0, trigger: null };
+  const view: ViewerState = { showSource: defaultShowSource(), panels: storedPanels(), items: [], index: 0, trigger: null, documentPath: "" };
   // What's typed for each diagram stays until it is sent, across closing and reopening the viewer.
   const diagramDrafts = new Map<string, { text: string }>();
   const drawingRequests = new WeakMap<ViewerItem, ReturnType<typeof fetchDiagram>>();
@@ -127,6 +128,9 @@ export function createImageViewer(dialog: HTMLDialogElement, chunks: HTMLElement
     view.items = items;
     view.index = index;
     view.trigger = trigger;
+    // The peek can sit over another task. Keep its source for this entire gallery, even if the opener is redrawn.
+    view.documentPath = trigger?.closest<HTMLDialogElement>("dialog.doc-peek[open]")?.dataset.path
+      || (state.view === "document" ? state.selectedPath : "");
     resetView();
     presentDialog(dialog);
     viewport.fit();
@@ -348,7 +352,7 @@ export function createImageViewer(dialog: HTMLDialogElement, chunks: HTMLElement
     if (!button) return;
     button.disabled = true;
     try {
-      const result = await requestDispatch({ scope: "diagram", diagram: item.diagram, path: state.view === "document" ? state.selectedPath : "", commentary, note: !copy && !open }, copy);
+      const result = await requestDispatch({ scope: "diagram", diagram: item.diagram, path: view.documentPath, commentary, note: !copy && !open }, copy);
       if (copy) {
         await navigator.clipboard.writeText(result.prompt);
         flashCopy(button);
