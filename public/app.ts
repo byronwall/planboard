@@ -525,7 +525,7 @@ async function loadTaskActivity() {
   const [files, chats] = await Promise.all([taskActivity.loadHistory(since, true), taskActivity.loadChats()]);
   if (!files && !chats) return;
   // Skip unchanged polls to keep keyboard focus. Equal counts can hide a revised update.
-  const snapshot = JSON.stringify([taskActivity.extras, taskActivity.threads]);
+  const snapshot = JSON.stringify([since, taskActivity.extras, taskActivity.threads]);
   if (snapshot === lastTaskActivity) return;
   lastTaskActivity = snapshot;
   taskTouches = null;
