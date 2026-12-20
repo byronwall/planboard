@@ -15,7 +15,7 @@ import { metadataKey } from "./public/dock.ts";
 import { CodexDesktopClient, taskTitle, withImages } from "./codex-desktop.ts";
 import { createLinkMetadataStore, slackChannelNames } from "./link-metadata.ts";
 import { createCodeDashboard, githubImage } from "./code-dashboard.ts";
-import { buildStreams, mergeRequest, selectedMergeLayers, resolveArtifacts, draftRows, streamFiles, streamNames, type StreamPlan } from "./streams.ts";
+import { buildStreams, mergeRequest, selectedMergeLayers, resolveArtifacts, draftRows, streamFiles, streamNames, type StreamPlan, type MergeRow } from "./streams.ts";
 import { runMergeCommand } from "./merge-command.ts";
 import { createChatThreads, createStreamThreads, sampleThreads } from "./chat-threads.ts";
 import { createSessionReader, streamScreenshot } from "./agent-session.ts";
@@ -1327,6 +1327,523 @@ const sessionNotes = createSessionNotes(ROOT);
 
 const READ_ONLY_POSTS = new Set(["/api/link-metadata", "/api/diagram/copy", "/api/diagram/open", "/api/diagram/report", "/api/open-slack", "/api/issues/fetch", "/api/session-notes/prompt"]);
 
+type Result = void | ServerResponse;
+type Handler = (request: IncomingMessage, response: ServerResponse, url: URL) => Result | Promise<Result>;
+type Body = Record<string, any>;
+
+// Preserve the wire convention for optional text, including false and zero.
+function fieldText(value: unknown) {
+  return String(value || "");
+}
+
+// Most routes only need the query or the parsed body and return a JSON result.
+function query(read: (params: URLSearchParams) => unknown): Handler {
+  return async (_, response, url) => json(response, 200, await read(url.searchParams));
+}
+
+function post<T = Body>(write: (body: T) => unknown, maxBytes?: number): Handler {
+  return async (request, response) => json(response, 200, await write(await readJson(request, maxBytes)));
+}
+
+function localHost(request: IncomingMessage) {
+  return /^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(request.headers.host || "");
+}
+
+function localViewer(request: IncomingMessage) {
+  const { origin, host } = request.headers;
+  return localHost(request) && (!origin || origin === "http://" + host);
+}
+
+function localOnly(message: string, handle: Handler): Handler {
+  return (request, response, url) => localHost(request)
+    ? handle(request, response, url)
+    : json(response, 403, { error: message });
+}
+
+const threadsError = "Chat Threads requires localhost.";
+const threadsOnly = (handle: Handler) => localOnly(threadsError, handle);
+const sessionsOnly = (handle: Handler) => localOnly("Chat sessions require localhost.", handle);
+
+async function directMerge(response: ServerResponse, row: MergeRow, selection: unknown[], whole: boolean, dryRun: boolean) {
+  if (row.mergeNote && !row.mergeNote.blocked) return json(response, 409, { error: "An agent merge is already queued." });
+  const layers = selectedMergeLayers(row, selection);
+  if (layers.some(l => !l.branch || !l.base)) return json(response, 409, { error: "The merge scope is incomplete. Refresh and review it again." });
+  if (dryRun) return json(response, 200, { dryRun: true });
+  const command = config().streams.mergeCommand;
+  if (!Array.isArray(command) || !command.length || !command.every(arg => typeof arg === "string" && !arg.includes("\0")) || !command[0].trim()) {
+    return json(response, 503, { error: "Set streams.mergeCommand to an executable and its arguments." });
+  }
+  try {
+    const { note, ...result } = await runMergeCommand(ROOT, command, row, layers, whole);
+    const followUp = typeof note === "string" && posix.normalize(note) === note &&
+      !note.includes("\\") && !note.includes("\0") && isViewableDocumentPath(note) ? note : undefined;
+    return json(response, 200, { ...result, note: followUp });
+  } catch (error) {
+    return json(response, 502, { error: (error as Error).message });
+  }
+}
+
+async function mergeStream(request: IncomingMessage, response: ServerResponse) {
+  const direct = directMergeConfigured();
+  const origin = request.headers.origin;
+  if ((direct || origin) && origin !== "http://" + request.headers.host) return json(response, 403, { error: "Merge requests require the local viewer." });
+  if (request.headers["content-type"]?.split(";")[0] !== "application/json") return json(response, 415, { error: "Expected JSON." });
+  const { id, selection, whole, mode } = await readJson(request);
+  if (direct ? mode !== "direct" : mode !== undefined && mode !== "agent") return json(response, 409, { error: "The merge action changed. Reload and review it again." });
+  const ref = typeof id === "string" && /^pr:([\w.-]+\/[\w.-]+)#\d+$/.exec(id);
+  if (!ref) return json(response, 400, { error: "Choose a PR to merge." });
+  // The root PR can change after the bottom layer lands, so lock direct merges by repository.
+  const key = ref[1].toLowerCase();
+  if (merging.has(key)) return json(response, 409, { error: "A merge request is already in progress." });
+  merging.add(key);
+  try {
+    const row = (await readMergeRows()).find(pr => pr.id === id);
+    if (!row) return json(response, 409, { error: "This PR is no longer ready to merge." });
+    if (!Array.isArray(selection) || whole !== (!row.forked && row.layers.length === selection.length)) return json(response, 409, { error: "The stack changed. Review the new scope first." });
+    if (direct !== directMergeConfigured()) return json(response, 409, { error: "The merge action changed. Reload and review it again." });
+    const dryRun = process.env.PLAN_VIEWER_DRY_RUN === "1" || Boolean(process.env.PLAN_VIEWER_SAMPLE_STREAMS);
+    if (direct) return await directMerge(response, row, selection, whole, dryRun);
+    const requestNote = mergeRequest(ROOT, row, selection);
+    if (dryRun) return json(response, 200, { dryRun: true, prompt: requestNote.prompt });
+    const saved = await saveNote(ROOT, requestNote);
+    viewerWrites.add(saved.path);
+    return json(response, 200, { note: saved.path });
+  } finally {
+    merging.delete(key);
+  }
+}
+
+async function replyToStream(request: IncomingMessage, response: ServerResponse, id: string) {
+  if (config().streams.deliver !== "note") return json(response, 403, { error: "Stream replies are disabled." });
+  if (request.headers.origin && request.headers.origin !== "http://" + request.headers.host) return json(response, 403, { error: "Replies require the local viewer." });
+  const { kind, text } = await readJson(request);
+  if (!["button", "comment", "explain", "refresh"].includes(kind) || typeof text !== "string" || !text.trim()) {
+    return json(response, 400, { error: "Choose a reply or enter a comment." });
+  }
+  const prompt = kind === "explain" || kind === "refresh"
+    ? fill(kind === "explain" ? "explain-more" : "refresh-question", { question: text }) : text;
+  if (!prompt.trim() || prompt.length > 60_000) return json(response, 400, { error: "Reply must be between 1 and 60,000 characters." });
+  const dryRun = process.env.PLAN_VIEWER_DRY_RUN === "1";
+  const saved = await saveLaunchNote(ROOT, { title: `Reply to ${id}`, prompt }, config().user, new Date(), { to: id, kind, dryRun });
+  if (dryRun) return json(response, 200, { dryRun, note: saved.content });
+  viewerWrites.add(saved.path);
+  return json(response, 200, { note: saved.path });
+}
+
+async function setupAgent(request: IncomingMessage, response: ServerResponse) {
+  const body = await readJson(request);
+  const id = fieldText(body.id);
+  let title = "", prompt = "";
+  if (body.kind === "routine") {
+    const entry = listPrompts(ROOT).find((row) => row.id === id && row.routine);
+    if (!entry) throw new Error(`No routine named ${id}.`);
+    title = `${entry.title} · ${todayDate()}`; prompt = routinePrompt(ROOT, config(), id, todayDate(), `http://${request.headers.host || `localhost:${config().port}`}`);
+  } else if (body.kind === "prompt") {
+    const entry = listPrompts(ROOT).find((row) => row.id === id);
+    if (!entry) throw new Error(`No prompt named ${id}.`);
+    await customizePrompt(ROOT, id);
+    title = `Edit the ${entry.title} prompt`; prompt = promptEditPrompt(ROOT, entry);
+  } else if (body.kind === "file") {
+    const file = (await listConfigFiles(ROOT, config())).find((row) => row.path === id && !row.secret);
+    if (!file) throw new Error(`${id} is not a config file the page shows.`);
+    title = `${file.exists ? "Update" : "Create"} ${id}`; prompt = filePrompt(ROOT, file);
+  } else if (body.kind === "start" && id === "task") {
+    title = "Write the first task"; prompt = firstTaskPrompt(ROOT);
+  } else if (body.kind === "setting") {
+    const setting = listSettings(await readRawConfig(ROOT).catch(() => ({})), config(), settingMeanings(await readFile(CONFIG_DOC, "utf8").catch(() => ""))).find((row) => row.key === id);
+    if (!setting) throw new Error(`${id} is not a setting.`);
+    title = `Configure ${id}`; prompt = settingPrompt(ROOT, setting);
+  } else {
+    const integration = (await probeIntegrations(ROOT, config())).find((row) => row.id === id);
+    if (!integration) throw new Error(`${id} is not an integration.`);
+    title = `Set up ${integration.label}`; prompt = integrationPrompt(ROOT, integration);
+  }
+  prompt = withNote(prompt, fieldText(body.note), config().user);
+  if (body.copy === true) return json(response, 200, { title, prompt });
+  if (process.env.PLAN_VIEWER_DRY_RUN === "1") return json(response, 200, { opened: true, dryRun: true, prompt });
+  return json(response, 200, { opened: true, ...(await getCodexApp().openDraft(ROOT, title, prompt, String(body.app || "codex"), [])) });
+}
+
+function noteChange(body: Body) {
+  return { op: body.op, id: fieldText(body.id), ids: Array.isArray(body.ids) ? body.ids.map(String) : undefined, note: body.note || {} };
+}
+
+const codeActions: Record<string, (body: Body) => unknown> = {
+  "/api/code/notes": body => codeDashboard.notes.change(...checkedPr(body.slug, body.number), { ...noteChange(body), title: fieldText(body.title) }),
+  "/api/code/stack-notes": body => codeDashboard.notes.stackChange(...checkedStack(body.slug, body.numbers), noteChange(body)),
+  "/api/code/plan-agent": body => plans.launch(fieldText(body.app), fieldText(body.id), fieldText(body.kind), fieldText(body.doc), fieldText(body.note)).then(() => ({ opened: true })),
+  "/api/code/plan-prompt": body => plans.prompt(fieldText(body.app), fieldText(body.id), fieldText(body.kind), fieldText(body.doc), fieldText(body.note)),
+  "/api/code/add-repo": async body => ({ repo: await codeDashboard.addRepo(fieldText(body.path)) }),
+  "/api/code/remove-repo": body => codeDashboard.removeRepo(fieldText(body.path)).then(() => ({ removed: true })),
+  "/api/code/preview": body => codeDashboard.openPreview(fieldText(body.repo), fieldText(body.number)).then(() => ({ opened: true })),
+  "/api/code/run": body => (body.path ? codeDashboard.startRun(String(body.path)) : codeDashboard.runPr(fieldText(body.repo), fieldText(body.branch))),
+  "/api/code/restart-run": body => codeDashboard.restartRun(fieldText(body.path)),
+  "/api/code/stop-run": body => {
+    codeDashboard.stopRun(fieldText(body.path));
+    return { stopped: true };
+  },
+  "/api/code/open": body => codeDashboard.open(fieldText(body.kind), fieldText(body.path)).then(() => ({ opened: true })),
+  "/api/code/checkout": async body => {
+    const result = await codeDashboard.checkoutPr(fieldText(body.repo), fieldText(body.branch));
+    if (body.open) await codeDashboard.open(String(body.open), result.path);
+    return result;
+  },
+};
+
+// The remaining Code actions share path parsing before dispatch, even on unknown actions.
+const batchActions: Record<string, (body: Body, paths: string[]) => unknown> = {
+  "/api/code/line-counts": (body, paths) => codeDashboard.lineCounts(new URLSearchParams(body.params || {}), paths),
+  "/api/code/remove-worktrees": async (body, paths) => ({ results: await codeDashboard.removeWorktrees(paths) }),
+  "/api/code/cleanup-prompt": (body, paths) => codeDashboard.cleanupPrompt(paths),
+  "/api/code/cleanup-agent": (body, paths) => codeDashboard.launchCleanup(fieldText(body.app), paths, body.copy === true, fieldText(body.note)).then((copied) => copied || { opened: true }),
+  "/api/code/session": body => codeDashboard.launchSession(fieldText(body.app), fieldText(body.path), fieldText(body.note)).then(() => ({ opened: true })),
+  "/api/code/agent": body => codeDashboard.launchAgent(fieldText(body.app), fieldText(body.skill), fieldText(body.url), fieldText(body.path), fieldText(body.comment), body.copy === true, fieldText(body.note), Array.isArray(body.stack) && body.stack.length ? checkedNumbers(body.stack) : []).then((copied) => copied || { opened: true }),
+  // The Stacks board's section moves: a prompt the page built from the PRs on screen, drafted in the agent app,
+  // copied, or saved as an Up next note. Like every draft, nothing runs until the user sends it.
+  "/api/code/group-move": async body => {
+    const prompt = fieldText(body.prompt).slice(0, 40_000);
+    const title = String(body.title || "PR group").slice(0, 90);
+    if (!prompt.trim()) throw new Error("Nothing to send.");
+    if (body.copy === true) return { prompt };
+    if (body.note === true) {
+      const saved = await saveNote(ROOT, { commentary: String(body.commentary || title), prompt });
+      viewerWrites.add(saved.path);
+      return { note: saved.path };
+    }
+    if (process.env.PLAN_VIEWER_DRY_RUN === "1") return { opened: true, dryRun: true, prompt };
+    return { opened: true, ...(await getCodexApp().openDraft(ROOT, title, prompt, String(body.app || "codex"), [])) };
+  },
+};
+
+async function codeAction(request: IncomingMessage, response: ServerResponse, url: URL) {
+  const body = await readJson(request);
+  const remove = url.pathname === "/api/code/remove-reviewer";
+  if (remove || (url.pathname === "/api/code/open" && body.file === true)) {
+    if (!localViewer(request)) return json(response, 403, { error: "Use the local viewer." });
+    return json(response, 200, remove ? await removeReviewer(...checkedPr(body.slug, body.number)) : await openEditorFile(fieldText(body.path)));
+  }
+  const run = codeActions[url.pathname];
+  if (run) return json(response, 200, await run(body));
+  const paths = Array.isArray(body.paths) ? body.paths.map(String).slice(0, 500) : [];
+  const batch = batchActions[url.pathname];
+  if (batch) return json(response, 200, await batch(body, paths));
+  // Unknown Code actions still consume their JSON body before the static fallback.
+  return serveStatic(url, response);
+}
+
+async function outboundAction(request: IncomingMessage, response: ServerResponse, url: URL) {
+  const body = await readJson(request);
+  const path = fieldText(body.path);
+  viewerWrites.add(path);
+  const action = url.pathname.slice("/api/outbound/".length);
+  if (action === "ready") return json(response, 200, await readyOutbound(ROOT, path, fieldText(body.sha)));
+  if (action === "approve") {
+    const sent = await approveOutbound(ROOT, path, fieldText(body.sha));
+    const fields = sent.draft?.fields;
+    if (!("followedThrough" in sent && sent.followedThrough) && fields?.status === "sent" && fields.result !== "dry-run") await followThroughDraft(path, fields, `approved and sent the ${fields.outbound} to ${fields.target}`);
+    return json(response, 200, sent);
+  }
+  if (action === "send-back") return json(response, 200, await sendBackOutbound(ROOT, path, fieldText(body.feedback)));
+  if (action === "drop") return json(response, 200, await dropOutbound(ROOT, path, fieldText(body.sha)));
+  if (action === "mark-sent") {
+    const marked = await markOutboundSent(ROOT, path, fieldText(body.result));
+    await followThroughDraft(path, marked.draft.fields, `sent the ${marked.draft.fields.outbound} to ${marked.draft.fields.target} by hand`);
+    return json(response, 200, marked);
+  }
+  return json(response, 404, { error: "Unknown outbound action." });
+}
+
+async function dispatch(request: IncomingMessage, response: ServerResponse) {
+  const requestId = `dispatch-${Date.now()}-${++dispatchSequence}`;
+  const body = await readJson(request, 50_000_000);
+  dispatchLog(requestId, "received", { path: fieldText(body.path), scope: fieldText(body.scope), chunkId: fieldText(body.chunkId) });
+  try {
+    return json(response, 202, await dispatchToCodex(fieldText(body.path), fieldText(body.scope), fieldText(body.chunkId), fieldText(body.commentary), requestId, fieldText(body.actionId), fieldText(body.expectedPrompt), String(body.app || "codex"), await saveHandoffImages(Array.isArray(body.images) ? body.images : []), fieldText(body.workItem), fieldText(body.mode), fieldText(body.selection), fieldText(body.section), body.copy === true, fieldText(body.diagram), body.note === true, body.item));
+  } catch (error) {
+    dispatchLog(requestId, "failed", { error: error instanceof Error ? error.message : String(error) });
+    throw error;
+  }
+}
+
+async function sendDiagramResult(response: ServerResponse, run: () => Promise<unknown>) {
+  try {
+    return json(response, 200, await run());
+  } catch (error: any) {
+    return json(response, error.status || 500, { error: error.message });
+  }
+}
+
+function sendImage(response: ServerResponse, image: Awaited<ReturnType<typeof linearImage>>) {
+  // SVG from a third party could run script if opened directly, so it is sandboxed.
+  response.writeHead(200, { "content-type": image.type, "cache-control": "private, max-age=86400", "x-content-type-options": "nosniff", "content-security-policy": "sandbox" });
+  response.end(image.body);
+}
+
+const routes: Record<string, Handler> = {
+  "POST /api/routines/decision": async (request, response) => {
+    if (!localViewer(request) || request.headers["content-type"]?.split(";")[0] !== "application/json") {
+      return json(response, 403, { error: "Use the local viewer." });
+    }
+    const body = await readJson(request);
+    return json(response, 200, await decideRoutine(ROOT, (await readDocuments()).routines, body));
+  },
+
+  "GET /api/chat-threads": threadsOnly(query(() => chatThreads())),
+  "GET /api/streams": threadsOnly(query(() => streamsIndex())),
+  "GET /api/streams/image": threadsOnly(async (_, response, url) => {
+    const name = url.searchParams.get("name") || "";
+    const bytes = await streamScreenshot(name, (await streamsIndex()).streams);
+    if (!bytes) return json(response, 404, { error: "Screenshot unavailable." });
+    response.writeHead(200, { "Content-Type": "image/png", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "same-origin" });
+    return response.end(bytes);
+  }),
+  "POST /api/streams/merge": threadsOnly(mergeStream),
+  "GET /api/chat-session": sessionsOnly(async (_, response, url) => {
+    const session = await readSession(url.searchParams.get("key") || "");
+    return session ? json(response, 200, session) : json(response, 404, { error: "No log for this session on this computer." });
+  }),
+  // What you asked in a chat, for the Activity page's You asked hover card: the first and the latest of your own
+  // messages in the main thread (subagents' prompts left out), from the same cached log read as /api/chat-session.
+  "GET /api/chat-asks": sessionsOnly(async (_, response, url) => {
+    const session = await readSession(url.searchParams.get("key") || "");
+    if (!session) return json(response, 404, { error: "No log for this session on this computer." });
+    const mine = session.messages.filter((message) => message.agent === 0);
+    return json(response, 200, { count: mine.length, first: mine[0] || null, latest: mine.length > 1 ? mine.at(-1) : null });
+  }),
+  // The user's notes on a session's tool calls (session-notes.ts), and the Review with an agent prompt over them.
+  "GET /api/session-notes": query(q => sessionNotes.list(q.get("key") || "")),
+  "POST /api/session-notes": post(sessionNotes.change),
+  "POST /api/session-notes/prompt": sessionsOnly(async (request, response) => {
+    const body = await readJson(request);
+    const key = fieldText(body.key);
+    const session = await readSession(key);
+    if (!session) return json(response, 404, { error: "No log for this session on this computer." });
+    const { path, notes } = await sessionNotes.list(key);
+    const subagents = session.agents.length - 1;
+    const listed = notes.map((note) => `- ${note.call ? `\`${note.name}\` at ${note.time} (call ${note.call})${note.quote ? `: \`${note.quote.split("\n")[0].slice(0, 160)}\`` : ""}` : "Whole session"}\n  ${note.body.replace(/\n/g, "\n  ")}`).join("\n");
+    return json(response, 200, { prompt: fill("session-review", { title: session.title, log: session.path,
+      agents: subagents ? `, with ${subagents} subagent log${subagents === 1 ? "" : "s"} beside it` : "",
+      findings: fieldText(body.findings).trim() || "The overlay found no problems.",
+      notes: notes.length ? `My notes, also in \`${path}\`:\n\n${listed}` : "I left no notes on this session." }) });
+  }),
+
+  "GET /api/documents": query(async () => ({ documents: await listDocuments(), routines: (await documentIndex()).routines, defaultPath: todayPath() })),
+  "GET /api/document": query(async q => withReferenceMetadata(await loadDocument(q.get("path") || ""))),
+
+  "GET /api/linear-image": async (_, response, { searchParams: q }) =>
+    sendImage(response, await linearImage(ROOT, q.get("url") || "")),
+  "GET /api/github-image": async (_, response, { searchParams: q }) =>
+    sendImage(response, await githubImage(ROOT, q.get("slug") || "", Number(q.get("number")), q.get("id") || "")),
+  "GET /api/asset": async (_, response, url) => {
+    const asset = await diagramAsset(url.searchParams.get("path") || "");
+    const assetStat = await stat(asset.absolute);
+    if (!assetStat.isFile()) return json(response, 404, { error: "Asset not found." });
+    response.writeHead(200, {
+      "content-type": contentTypes[extname(asset.absolute).toLowerCase()] || "application/octet-stream",
+      "cache-control": "no-cache",
+      "x-content-type-options": "nosniff",
+    });
+    response.end(await readFile(asset.absolute));
+  },
+  "GET /api/task-files": query(() => listTaskFiles()),
+  "GET /api/diagrams": query(async () => ({ diagrams: await listDiagrams() })),
+  "GET /api/diagram": async (_, response, url) => {
+    const svg = await renderDiagram(url.searchParams.get("path") || "", url.searchParams.get("panels") || "", url.searchParams.get("page") || "");
+    response.writeHead(200, { "content-type": "image/svg+xml", "cache-control": "no-cache", "x-content-type-options": "nosniff", "content-security-policy": "sandbox" });
+    response.end(svg);
+  },
+  "GET /api/diagram/pages": (_, response, url) =>
+    sendDiagramResult(response, async () => ({ pages: await diagramPages(url.searchParams.get("path") || "") })),
+  "POST /api/diagram/copy": async (request, response) => {
+    const body = await readJson(request);
+    return sendDiagramResult(response, async () => ({ copied: true, ...await copyDiagram(fieldText(body.path), fieldText(body.panels), fieldText(body.page)) }));
+  },
+  "POST /api/diagram/report": async (request, response) => {
+    const body = await readJson(request);
+    return sendDiagramResult(response, async () => ({ url: await diagramReportLink(fieldText(body.path), fieldText(body.panels)) }));
+  },
+  // Opens the draftably editor on the file (it reuses a running one for the folder and opens the browser itself).
+  "POST /api/diagram/open": async (request, response) => {
+    const asset = await diagramAsset(String((await readJson(request)).path || ""));
+    if (extname(asset.relative) !== ".draft") return json(response, 400, { error: "Not a .draft diagram." });
+    if (asset.readOnly) return json(response, 400, { error: "This diagram is read from a commit; edit it in a checkout of its repository." });
+    const [command, ...args] = config().diagrams.command;
+    const child = spawn(command, [...args, "open", asset.absolute], { cwd: dirname(asset.absolute), detached: true, stdio: "ignore" });
+    child.on("error", () => {});
+    child.unref();
+    return json(response, 200, { opened: true });
+  },
+  "GET /api/events": serveLiveEvents,
+
+  "POST /api/open-slack": async (request, response) => {
+    const target = String((await readJson(request)).url || "");
+    if (!/^https:\/\/[a-z0-9-]+\.slack\.com\/archives\/[\w/?=&.%-]+$/i.test(target)) return json(response, 400, { error: "Not a Slack permalink." });
+    await promisify(execFile)("open", await slackDeepLink(target).then((link) => [link], () => ["-a", "Slack", target]));
+    return json(response, 200, { opened: true });
+  },
+  "POST /api/slack/agent": post(async body => {
+    const ref = slackThreadRef(fieldText(body.url));
+    const documents = (await listDocuments()).filter((doc) => doc.slackLinks?.some((link) => link.startsWith(`${ref.key}/`))).map((doc) => doc.path);
+    const copied = await slackThreads.discuss(fieldText(body.app), String(body.url), fieldText(body.request).slice(0, MAX_COMMENT_LENGTH), documents, body.copy === true);
+    return copied || { opened: true };
+  }),
+  "GET /api/slack": query(() => slackIndex()),
+  "POST /api/slack/sync": async (request, response) => {
+    const { threads } = await slackIndex();
+    const all = Boolean((await readJson(request)).all);
+    return json(response, 200, { syncing: slackThreads.sync(threads.filter((entry) => all || !entry.summary)) });
+  },
+  "GET /api/slack/thread": query(q => slackThreads.read(q.get("url") || "", q.has("refresh"))),
+
+  "GET /api/version": query(() => viewerVersion()),
+  "POST /api/version/update": async (_, response) => json(response, 200, await updateViewer()),
+  "GET /api/config": query(() => config()),
+  // The Setup page: live integration checks, every setting, and helper prompts (setup.ts).
+  "GET /api/setup": query(() => setupData(ROOT, config())),
+  "GET /api/setup/file": query(q => readConfigFile(ROOT, config(), q.get("path") || "")),
+  // Customize copies a default prompt into config/prompts/ to edit; Reset deletes the copy.
+  "POST /api/setup/prompt": post(async body => {
+    const id = fieldText(body.id);
+    if (body.action === "reset") await resetPrompt(ROOT, id);
+    else viewerWrites.add(await customizePrompt(ROOT, id));
+    return { prompts: listPrompts(ROOT) };
+  }),
+  "POST /api/setup/config": post(async body => {
+    viewerWrites.add(CONFIG_FILE);
+    await writeSetting(ROOT, fieldText(body.key), body.value, body.reset === true);
+    setConfig(loadConfig(ROOT));
+    return { saved: true, config: config() };
+  }),
+  // A helper's prompt: copied (`copy`), or drafted in the agent app from the note popover's quiet button. Enter in the
+  // popover saves the copied prompt through /api/notes instead.
+  "POST /api/setup/agent": setupAgent,
+
+  "GET /api/code": query(q => codeDashboard.load(q.has("refresh"))),
+  "GET /api/code/plans": query(q => plans.load(q.has("refresh"), q.has("worktrees"))),
+  "GET /api/code/plan-map": query(q => plans.map(q.get("id") || "")),
+  "GET /api/code/plan-doc": query(q => plans.doc(q.get("repo") || "", q.get("ref") || "", q.get("path") || "")),
+  "GET /api/code/pr-index": query(() => codeDashboard.prIndex()),
+  "GET /api/code/local-dir": query(q => codeDashboard.localDir(q.get("path") || "", q.get("dir") || "")),
+  "GET /api/code/worktree": query(q => codeDashboard.worktreeDetail(q.get("path") || "")),
+  "GET /api/code/commits": query(q => codeDashboard.commits(q.get("scope") || "local")),
+  "GET /api/code/commit": query(q => codeDashboard.commitDetail(q.get("repo") || "", q.get("sha") || "")),
+  "GET /api/code/diff": query(q => codeDashboard.diff(q)),
+  "GET /api/code/commit-summary": query(q => codeDashboard.commitSummary(q)),
+  "GET /api/code/sides": query(q => codeDashboard.fileSides(q)),
+  "GET /api/code/file": query(q => codeDashboard.fileContent(q)),
+  "GET /api/code/pr": query(q => codeDashboard.prDetail(q.get("slug") || "", Number(q.get("number")), q.has("refresh"))),
+  "GET /api/code/runs": query(() => ({ runs: codeDashboard.allRuns() })),
+  "GET /api/code/run": query(q => codeDashboard.runLog(q.get("path") || "") || { state: "stopped", log: [] }),
+  "GET /api/code/notes": query(q => codeDashboard.notes.list(...checkedPr(q.get("slug"), q.get("number")))),
+  "GET /api/code/stack-notes": query(q => codeDashboard.notes.stackList(...checkedStack(q.get("slug"), (q.get("numbers") || "").split(",")))),
+
+  "GET /api/issues": query(q => issueTracker.load(q.has("refresh"))),
+  "GET /api/issues/issue": query(q => issueTracker.detail(q.get("key") || "")),
+  "POST /api/issues/fetch": post(body => issueTracker.fetchIssue(fieldText(body.key), Boolean(body.refresh))),
+  "POST /api/issues/agent": post(async body => {
+    const copied = await issueTracker.launchAgent(fieldText(body.app), fieldText(body.skill), Array.isArray(body.keys) ? body.keys.map(String).slice(0, 50) : [], body.copy === true, fieldText(body.note));
+    return copied || { opened: true };
+  }),
+  "POST /api/link-metadata": post(async body => {
+    const keys: string[] = Array.isArray(body.keys) ? body.keys.map(String).slice(0, 1000) : [];
+    // Wait about a second for titles never fetched; the page asks again for the `pending` ones.
+    const metadata = { ...await lookupLinkMetadata(keys, { waitMs: 1000 }), ...issueTracker.aliasMetadata(keys) };
+    return { metadata, pending: lookupLinkMetadata.pending(keys.filter((key) => !metadata[key])) };
+  }),
+  "GET /api/people": query(() => people()),
+  "GET /api/activity": query(q => {
+    const since = Number(q.get("since")) || Date.now() - 86_400_000;
+    activitySince = Math.floor(since / 60_000) * 60_000;
+    return activityMemo();
+  }),
+  "GET /api/changes": query(() => ({ changes: recentChanges })),
+
+  "POST /api/task-status": post(async body => {
+    viewerWrites.add(fieldText(body.path));
+    return { task: await setTaskStatus(fieldText(body.path), fieldText(body.status), ROOT, todayDate(), body.days === undefined ? config().checkInDays : Number(body.days)) };
+  }),
+  "GET /api/steps": query(() => stepsIndex()),
+  "POST /api/steps/pick": post(async body => {
+    viewerWrites.add(fieldText(body.path));
+    const picked = await pickChoice(ROOT, fieldText(body.path), fieldText(body.id), Array.isArray(body.picked) ? body.picked.map(String) : [], config().user, todayDate());
+    await followThrough(fieldText(body.path), fieldText(body.id), `picked ${picked.picked.join(", ") || "none of the options"}`);
+    return picked;
+  }),
+  "POST /api/steps/start": post(async body => {
+    const find = async () => (await stepsIndex()).steps;
+    const step = (await find()).find((candidate) => candidate.key === fieldText(body.key));
+    if (!step) throw new Error("That step isn't open any more.");
+    viewerWrites.add(step.path);
+    const next = async () => (await find()).find((candidate) => candidate.move === "agent" && !candidate.running && candidate.prompt);
+    return startStep(ROOT, step, todayDate(), next, fieldText(body.note));
+  }),
+  "POST /api/steps/run": post(async body => {
+    const ran = await runStatement(ROOT, fieldText(body.path), config().user, todayDate());
+    if (ran.ok) await followThroughAsset(fieldText(body.path), "approved and ran its read-only statement");
+    return ran;
+  }),
+  "POST /api/steps/apply": post(async body => {
+    const applied = await applyRule(ROOT, fieldText(body.path), config().user, todayDate());
+    await followThroughAsset(fieldText(body.path), `applied the allow rule \`${applied.rule}\``);
+    return applied;
+  }),
+  "POST /api/steps/next": post(async body => {
+    viewerWrites.add(fieldText(body.path));
+    await setStepNext(ROOT, fieldText(body.path), fieldText(body.id), Boolean(body.on));
+    return { next: Boolean(body.on) };
+  }),
+  "POST /api/steps/edit": post(async body => {
+    viewerWrites.add(fieldText(body.path));
+    const edit = Object.fromEntries(["title", "status", "kind", "size"].filter((key) => typeof body[key] === "string").map((key) => [key, body[key] as string]));
+    await editStep(ROOT, fieldText(body.path), fieldText(body.id), edit);
+    return { ok: true };
+  }),
+  "POST /api/steps/priority": post(async body => {
+    viewerWrites.add(fieldText(body.path));
+    await setTaskPriority(ROOT, fieldText(body.path), fieldText(body.priority) as "p1" | "p2" | "p3");
+    return { priority: body.priority };
+  }),
+  "POST /api/steps/done": post(async body => {
+    const path = fieldText(body.path);
+    viewerWrites.add(path);
+    if (/\/notes\/[^/]+\.md$/.test(path)) await closeNote(ROOT, path, config().user, todayDate());
+    else {
+      await markStepDone(ROOT, path, fieldText(body.id), config().user, todayDate());
+      await followThrough(path, fieldText(body.id), "marked it done");
+    }
+    return { done: true };
+  }),
+  // Every launch button in the viewer saves its prompt here as an Up next note instead of opening an agent chat.
+  "POST /api/notes": post(async body => {
+    const saved = await saveLaunchNote(ROOT, body, config().user);
+    viewerWrites.add(saved.path);
+    return { note: saved.path };
+  }, 50_000_000),
+  "GET /api/outbound": query(async () => ({ drafts: await listOutbound(ROOT), sendConfigured: Boolean(config().outbound.approve.length || config().outbound.send.length) })),
+  "GET /api/waiting": query(async () => {
+    const tasks = (await listDocuments()).filter((doc) => doc.task?.watch?.length);
+    const keys = tasks.flatMap((doc) => doc.task!.watch!.map(({ key }) => key));
+    // Like link titles: a second on the network at most, then the page asks again while `pending` is true.
+    const metadata = { ...await lookupLinkMetadata(keys, { waitMs: 1000 }), ...issueTracker.aliasMetadata(keys) };
+    return { waiting: Object.fromEntries(tasks.map((doc) => [doc.path, waitingSignals(doc.task!, metadata)])), pending: lookupLinkMetadata.pending(keys).length > 0 };
+  }),
+  "POST /api/dispatch": dispatch,
+};
+
+async function serveStatic(url: URL, response: ServerResponse) {
+  const requested = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
+  const file = resolve(PUBLIC, requested);
+  if (!file.startsWith(PUBLIC + sep)) return json(response, 404, { error: "Not found." });
+  if (requested.endsWith(".js") && requested !== "icons.js" && !requested.includes("/")) {
+    const script = await browserModule(file.slice(0, -3) + ".ts");
+    response.writeHead(200, { "content-type": contentTypes[".js"] });
+    return response.end(script);
+  }
+  await stat(file);
+  response.writeHead(200, { "content-type": contentTypes[extname(file)] || "application/octet-stream" });
+  response.end(await readFile(file));
+}
+
 export async function handleRequest(request: IncomingMessage, response: ServerResponse) {
   // A write may change what the cached indexes hold; drop them before and after it, ahead of the file events. A few
   // POSTs only read (a body too long for a query string), and every page sends one, so they keep the cache.
@@ -1336,473 +1853,18 @@ export async function handleRequest(request: IncomingMessage, response: ServerRe
   }
   try {
     const url = new URL(request.url || "/", "http://localhost");
-    if (request.method === "POST" && url.pathname === "/api/routines/decision") {
-      const host = request.headers.host || "";
-      if (!/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(host) ||
-          request.headers.origin && request.headers.origin !== "http://" + host ||
-          request.headers["content-type"]?.split(";")[0] !== "application/json") return json(response, 403, {error: "Use the local viewer."});
-      const body = await readJson(request);
-      return json(response, 200, await decideRoutine(ROOT, (await readDocuments()).routines, body));
-    }
-    const reply = request.method === "POST" && /^\/api\/streams\/([\w-]+)\/reply$/.exec(url.pathname);
-    const merge = request.method === "POST" && url.pathname === "/api/streams/merge";
-    if (merge || reply || (request.method === "GET" && ["/api/chat-threads", "/api/streams", "/api/streams/image"].includes(url.pathname))) {
-      if (!/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(request.headers.host || "")) return json(response, 403, { error: "Chat Threads requires localhost." });
-      if (url.pathname === "/api/streams/image") {
-        const name = url.searchParams.get("name") || "";
-        const bytes = await streamScreenshot(name, (await streamsIndex()).streams);
-        if (!bytes) return json(response, 404, { error: "Screenshot unavailable." });
-        response.writeHead(200, { "Content-Type": "image/png", "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff", "Cross-Origin-Resource-Policy": "same-origin" });
-        return response.end(bytes);
-      }
-      if (merge) {
-        const direct = directMergeConfigured();
-        const origin = request.headers.origin;
-        if ((direct || origin) && origin !== "http://" + request.headers.host) return json(response, 403, { error: "Merge requests require the local viewer." });
-        if (request.headers["content-type"]?.split(";")[0] !== "application/json") return json(response, 415, { error: "Expected JSON." });
-        const { id, selection, whole, mode } = await readJson(request);
-        if (direct ? mode !== "direct" : mode !== undefined && mode !== "agent") return json(response, 409, { error: "The merge action changed. Reload and review it again." });
-        const ref = typeof id === "string" && /^pr:([\w.-]+\/[\w.-]+)#\d+$/.exec(id);
-        if (!ref) return json(response, 400, { error: "Choose a PR to merge." });
-        // The root PR can change after the bottom layer lands, so lock direct merges by repository.
-        const key = ref[1].toLowerCase();
-        if (merging.has(key)) return json(response, 409, { error: "A merge request is already in progress." });
-        merging.add(key);
-        try {
-          const row = (await readMergeRows()).find(pr => pr.id === id);
-          if (!row) return json(response, 409, { error: "This PR is no longer ready to merge." });
-          if (!Array.isArray(selection) || whole !== (!row.forked && row.layers.length === selection.length)) return json(response, 409, { error: "The stack changed. Review the new scope first." });
-          if (direct !== directMergeConfigured()) return json(response, 409, { error: "The merge action changed. Reload and review it again." });
-          const dryRun = process.env.PLAN_VIEWER_DRY_RUN === "1" || Boolean(process.env.PLAN_VIEWER_SAMPLE_STREAMS);
-          if (direct) {
-            if (row.mergeNote && !row.mergeNote.blocked) return json(response, 409, { error: "An agent merge is already queued." });
-            const layers = selectedMergeLayers(row, selection);
-            if (layers.some(l => !l.branch || !l.base)) return json(response, 409, { error: "The merge scope is incomplete. Refresh and review it again." });
-            if (dryRun) return json(response, 200, { dryRun: true });
-            const command = config().streams.mergeCommand;
-            if (!Array.isArray(command) || !command.length || !command.every(arg => typeof arg === "string" && !arg.includes("\0")) || !command[0].trim()) {
-              return json(response, 503, { error: "Set streams.mergeCommand to an executable and its arguments." });
-            }
-            try {
-              const { note, ...result } = await runMergeCommand(ROOT, command, row, layers, whole);
-              const followUp = typeof note === "string" && posix.normalize(note) === note &&
-                !note.includes("\\") && !note.includes("\0") && isViewableDocumentPath(note) ? note : undefined;
-              return json(response, 200, { ...result, note: followUp });
-            } catch (error) {
-              return json(response, 502, { error: (error as Error).message });
-            }
-          }
-          const requestNote = mergeRequest(ROOT, row, selection);
-          if (dryRun) return json(response, 200, { dryRun: true, prompt: requestNote.prompt });
-          const saved = await saveNote(ROOT, requestNote);
-          viewerWrites.add(saved.path);
-          return json(response, 200, { note: saved.path });
-        } finally {
-          merging.delete(key);
-        }
-      }
+    const handle = routes[`${request.method} ${url.pathname}`];
+    if (handle) return await handle(request, response, url);
+    if (request.method === "POST") {
+      const reply = /^\/api\/streams\/([\w-]+)\/reply$/.exec(url.pathname);
       if (reply) {
-        if (config().streams.deliver !== "note") return json(response, 403, { error: "Stream replies are disabled." });
-        if (request.headers.origin && request.headers.origin !== "http://" + request.headers.host) return json(response, 403, { error: "Replies require the local viewer." });
-        const { kind, text } = await readJson(request);
-        if (!["button", "comment", "explain", "refresh"].includes(kind) || typeof text !== "string" || !text.trim()) {
-          return json(response, 400, { error: "Choose a reply or enter a comment." });
-        }
-        const prompt = kind === "explain" || kind === "refresh"
-          ? fill(kind === "explain" ? "explain-more" : "refresh-question", { question: text }) : text;
-        if (!prompt.trim() || prompt.length > 60_000) return json(response, 400, { error: "Reply must be between 1 and 60,000 characters." });
-        const dryRun = process.env.PLAN_VIEWER_DRY_RUN === "1";
-        const saved = await saveLaunchNote(ROOT, { title: `Reply to ${reply[1]}`, prompt }, config().user, new Date(), { to: reply[1], kind, dryRun });
-        if (dryRun) return json(response, 200, { dryRun, note: saved.content });
-        viewerWrites.add(saved.path);
-        return json(response, 200, { note: saved.path });
+        if (!localHost(request)) return json(response, 403, { error: threadsError });
+        return await replyToStream(request, response, reply[1]);
       }
-      return json(response, 200, url.pathname === "/api/streams" ? await streamsIndex() : await chatThreads());
+      if (url.pathname.startsWith("/api/code/")) return await codeAction(request, response, url);
+      if (url.pathname.startsWith("/api/outbound/")) return await outboundAction(request, response, url);
     }
-    if (request.method === "GET" && url.pathname === "/api/chat-session") {
-      if (!/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(request.headers.host || "")) return json(response, 403, { error: "Chat sessions require localhost." });
-      const session = await readSession(url.searchParams.get("key") || "");
-      return session ? json(response, 200, session) : json(response, 404, { error: "No log for this session on this computer." });
-    }
-    // What you asked in a chat, for the Activity page's You asked hover card: the first and the latest of your own
-    // messages in the main thread (subagents' prompts left out), from the same cached log read as /api/chat-session.
-    if (request.method === "GET" && url.pathname === "/api/chat-asks") {
-      if (!/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(request.headers.host || "")) return json(response, 403, { error: "Chat sessions require localhost." });
-      const session = await readSession(url.searchParams.get("key") || "");
-      if (!session) return json(response, 404, { error: "No log for this session on this computer." });
-      const mine = session.messages.filter((message) => message.agent === 0);
-      return json(response, 200, { count: mine.length, first: mine[0] || null, latest: mine.length > 1 ? mine.at(-1) : null });
-    }
-    // The user's notes on a session's tool calls (session-notes.ts), and the Review with an agent prompt over them.
-    if (request.method === "GET" && url.pathname === "/api/session-notes") return json(response, 200, await sessionNotes.list(url.searchParams.get("key") || ""));
-    if (request.method === "POST" && url.pathname === "/api/session-notes") return json(response, 200, await sessionNotes.change(await readJson(request)));
-    if (request.method === "POST" && url.pathname === "/api/session-notes/prompt") {
-      if (!/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(request.headers.host || "")) return json(response, 403, { error: "Chat sessions require localhost." });
-      const body = await readJson(request);
-      const key = String(body.key || "");
-      const session = await readSession(key);
-      if (!session) return json(response, 404, { error: "No log for this session on this computer." });
-      const { path, notes } = await sessionNotes.list(key);
-      const subagents = session.agents.length - 1;
-      const listed = notes.map((note) => `- ${note.call ? `\`${note.name}\` at ${note.time} (call ${note.call})${note.quote ? `: \`${note.quote.split("\n")[0].slice(0, 160)}\`` : ""}` : "Whole session"}\n  ${note.body.replace(/\n/g, "\n  ")}`).join("\n");
-      return json(response, 200, { prompt: fill("session-review", { title: session.title, log: session.path,
-        agents: subagents ? `, with ${subagents} subagent log${subagents === 1 ? "" : "s"} beside it` : "",
-        findings: String(body.findings || "").trim() || "The overlay found no problems.",
-        notes: notes.length ? `My notes, also in \`${path}\`:\n\n${listed}` : "I left no notes on this session." }) });
-    }
-    if (request.method === "GET" && url.pathname === "/api/documents") return json(response, 200, { documents: await listDocuments(), routines: (await documentIndex()).routines, defaultPath: todayPath() });
-    if (request.method === "GET" && url.pathname === "/api/document") return json(response, 200, await withReferenceMetadata(await loadDocument(url.searchParams.get("path") || "")));
-    if (request.method === "GET" && (url.pathname === "/api/linear-image" || url.pathname === "/api/github-image")) {
-      const image = url.pathname === "/api/linear-image" ? await linearImage(ROOT, url.searchParams.get("url") || "")
-        : await githubImage(ROOT, url.searchParams.get("slug") || "", Number(url.searchParams.get("number")), url.searchParams.get("id") || "");
-      // SVG from a third party could run script if opened directly, so it is sandboxed.
-      response.writeHead(200, { "content-type": image.type, "cache-control": "private, max-age=86400", "x-content-type-options": "nosniff", "content-security-policy": "sandbox" });
-      response.end(image.body);
-      return;
-    }
-    if (request.method === "GET" && url.pathname === "/api/asset") {
-      const asset = await diagramAsset(url.searchParams.get("path") || "");
-      const assetStat = await stat(asset.absolute);
-      if (!assetStat.isFile()) return json(response, 404, { error: "Asset not found." });
-      response.writeHead(200, {
-        "content-type": contentTypes[extname(asset.absolute).toLowerCase()] || "application/octet-stream",
-        "cache-control": "no-cache",
-        "x-content-type-options": "nosniff",
-      });
-      response.end(await readFile(asset.absolute));
-      return;
-    }
-    if (request.method === "GET" && url.pathname === "/api/task-files") return json(response, 200, await listTaskFiles());
-    if (request.method === "GET" && url.pathname === "/api/diagrams") return json(response, 200, { diagrams: await listDiagrams() });
-    if (request.method === "GET" && url.pathname === "/api/diagram") {
-      const svg = await renderDiagram(url.searchParams.get("path") || "", url.searchParams.get("panels") || "", url.searchParams.get("page") || "");
-      response.writeHead(200, { "content-type": "image/svg+xml", "cache-control": "no-cache", "x-content-type-options": "nosniff", "content-security-policy": "sandbox" });
-      response.end(svg);
-      return;
-    }
-    if (request.method === "GET" && url.pathname === "/api/diagram/pages") {
-      try {
-        return json(response, 200, { pages: await diagramPages(url.searchParams.get("path") || "") });
-      } catch (error: any) {
-        return json(response, error.status || 500, { error: error.message });
-      }
-    }
-    if (request.method === "POST" && url.pathname === "/api/diagram/copy") {
-      const body = await readJson(request);
-      try {
-        return json(response, 200, { copied: true, ...await copyDiagram(String(body.path || ""), String(body.panels || ""), String(body.page || "")) });
-      } catch (error: any) {
-        return json(response, error.status || 500, { error: error.message });
-      }
-    }
-    if (request.method === "POST" && url.pathname === "/api/diagram/report") {
-      const body = await readJson(request);
-      try {
-        return json(response, 200, { url: await diagramReportLink(String(body.path || ""), String(body.panels || "")) });
-      } catch (error: any) {
-        return json(response, error.status || 500, { error: error.message });
-      }
-    }
-    // Opens the draftably editor on the file (it reuses a running one for the folder and opens the browser itself).
-    if (request.method === "POST" && url.pathname === "/api/diagram/open") {
-      const asset = await diagramAsset(String((await readJson(request)).path || ""));
-      if (extname(asset.relative) !== ".draft") return json(response, 400, { error: "Not a .draft diagram." });
-      if (asset.readOnly) return json(response, 400, { error: "This diagram is read from a commit; edit it in a checkout of its repository." });
-      const [command, ...args] = config().diagrams.command;
-      const child = spawn(command, [...args, "open", asset.absolute], { cwd: dirname(asset.absolute), detached: true, stdio: "ignore" });
-      child.on("error", () => {});
-      child.unref();
-      return json(response, 200, { opened: true });
-    }
-    if (request.method === "GET" && url.pathname === "/api/events") return serveLiveEvents(request, response);
-    if (request.method === "POST" && url.pathname === "/api/open-slack") {
-      const target = String((await readJson(request)).url || "");
-      if (!/^https:\/\/[a-z0-9-]+\.slack\.com\/archives\/[\w/?=&.%-]+$/i.test(target)) return json(response, 400, { error: "Not a Slack permalink." });
-      await promisify(execFile)("open", await slackDeepLink(target).then((link) => [link], () => ["-a", "Slack", target]));
-      return json(response, 200, { opened: true });
-    }
-    if (request.method === "POST" && url.pathname === "/api/slack/agent") {
-      const body = await readJson(request);
-      const ref = slackThreadRef(String(body.url || ""));
-      const documents = (await listDocuments()).filter((doc) => doc.slackLinks?.some((link) => link.startsWith(`${ref.key}/`))).map((doc) => doc.path);
-      const copied = await slackThreads.discuss(String(body.app || ""), String(body.url), String(body.request || "").slice(0, MAX_COMMENT_LENGTH), documents, body.copy === true);
-      return json(response, 200, copied || { opened: true });
-    }
-    if (request.method === "GET" && url.pathname === "/api/slack") return json(response, 200, await slackIndex());
-    if (request.method === "POST" && url.pathname === "/api/slack/sync") {
-      const { threads } = await slackIndex();
-      const all = Boolean((await readJson(request)).all);
-      return json(response, 200, { syncing: slackThreads.sync(threads.filter((entry) => all || !entry.summary)) });
-    }
-    if (request.method === "GET" && url.pathname === "/api/slack/thread") return json(response, 200, await slackThreads.read(url.searchParams.get("url") || "", url.searchParams.has("refresh")));
-    if (request.method === "GET" && url.pathname === "/api/version") return json(response, 200, await viewerVersion());
-    if (request.method === "POST" && url.pathname === "/api/version/update") return json(response, 200, await updateViewer());
-    if (request.method === "GET" && url.pathname === "/api/config") return json(response, 200, config());
-    // The Setup page: live integration checks, every setting, and helper prompts (setup.ts).
-    if (request.method === "GET" && url.pathname === "/api/setup") return json(response, 200, await setupData(ROOT, config()));
-    if (request.method === "GET" && url.pathname === "/api/setup/file") return json(response, 200, await readConfigFile(ROOT, config(), url.searchParams.get("path") || ""));
-    // Customize copies a default prompt into config/prompts/ to edit; Reset deletes the copy.
-    if (request.method === "POST" && url.pathname === "/api/setup/prompt") {
-      const body = await readJson(request);
-      const id = String(body.id || "");
-      if (body.action === "reset") await resetPrompt(ROOT, id);
-      else viewerWrites.add(await customizePrompt(ROOT, id));
-      return json(response, 200, { prompts: listPrompts(ROOT) });
-    }
-    if (request.method === "POST" && url.pathname === "/api/setup/config") {
-      const body = await readJson(request);
-      viewerWrites.add(CONFIG_FILE);
-      await writeSetting(ROOT, String(body.key || ""), body.value, body.reset === true);
-      setConfig(loadConfig(ROOT));
-      return json(response, 200, { saved: true, config: config() });
-    }
-    // A helper's prompt: copied (`copy`), or drafted in the agent app from the note popover's quiet button. Enter in the
-    // popover saves the copied prompt through /api/notes instead.
-    if (request.method === "POST" && url.pathname === "/api/setup/agent") {
-      const body = await readJson(request);
-      const id = String(body.id || "");
-      let title = "", prompt = "";
-      if (body.kind === "routine") {
-        const entry = listPrompts(ROOT).find((row) => row.id === id && row.routine);
-        if (!entry) throw new Error(`No routine named ${id}.`);
-        title = `${entry.title} · ${todayDate()}`; prompt = routinePrompt(ROOT, config(), id, todayDate(), `http://${request.headers.host || `localhost:${config().port}`}`);
-      } else if (body.kind === "prompt") {
-        const entry = listPrompts(ROOT).find((row) => row.id === id);
-        if (!entry) throw new Error(`No prompt named ${id}.`);
-        await customizePrompt(ROOT, id);
-        title = `Edit the ${entry.title} prompt`; prompt = promptEditPrompt(ROOT, entry);
-      } else if (body.kind === "file") {
-        const file = (await listConfigFiles(ROOT, config())).find((row) => row.path === id && !row.secret);
-        if (!file) throw new Error(`${id} is not a config file the page shows.`);
-        title = `${file.exists ? "Update" : "Create"} ${id}`; prompt = filePrompt(ROOT, file);
-      } else if (body.kind === "start" && id === "task") {
-        title = "Write the first task"; prompt = firstTaskPrompt(ROOT);
-      } else if (body.kind === "setting") {
-        const setting = listSettings(await readRawConfig(ROOT).catch(() => ({})), config(), settingMeanings(await readFile(CONFIG_DOC, "utf8").catch(() => ""))).find((row) => row.key === id);
-        if (!setting) throw new Error(`${id} is not a setting.`);
-        title = `Configure ${id}`; prompt = settingPrompt(ROOT, setting);
-      } else {
-        const integration = (await probeIntegrations(ROOT, config())).find((row) => row.id === id);
-        if (!integration) throw new Error(`${id} is not an integration.`);
-        title = `Set up ${integration.label}`; prompt = integrationPrompt(ROOT, integration);
-      }
-      prompt = withNote(prompt, String(body.note || ""), config().user);
-      if (body.copy === true) return json(response, 200, { title, prompt });
-      if (process.env.PLAN_VIEWER_DRY_RUN === "1") return json(response, 200, { opened: true, dryRun: true, prompt });
-      return json(response, 200, { opened: true, ...(await getCodexApp().openDraft(ROOT, title, prompt, String(body.app || "codex"), [])) });
-    }
-    if (request.method === "GET" && url.pathname === "/api/code") return json(response, 200, await codeDashboard.load(url.searchParams.has("refresh")));
-    if (request.method === "GET" && url.pathname === "/api/code/plans") return json(response, 200, await plans.load(url.searchParams.has("refresh"), url.searchParams.has("worktrees")));
-    if (request.method === "GET" && url.pathname === "/api/code/plan-map") return json(response, 200, await plans.map(url.searchParams.get("id") || ""));
-    if (request.method === "GET" && url.pathname === "/api/code/plan-doc") return json(response, 200, await plans.doc(url.searchParams.get("repo") || "", url.searchParams.get("ref") || "", url.searchParams.get("path") || ""));
-    if (request.method === "GET" && url.pathname === "/api/code/pr-index") return json(response, 200, await codeDashboard.prIndex());
-    if (request.method === "GET" && url.pathname === "/api/code/local-dir") return json(response, 200, await codeDashboard.localDir(url.searchParams.get("path") || "", url.searchParams.get("dir") || ""));
-    if (request.method === "GET" && url.pathname === "/api/code/worktree") return json(response, 200, await codeDashboard.worktreeDetail(url.searchParams.get("path") || ""));
-    if (request.method === "GET" && url.pathname === "/api/code/commits") return json(response, 200, await codeDashboard.commits(url.searchParams.get("scope") || "local"));
-    if (request.method === "GET" && url.pathname === "/api/code/commit") return json(response, 200, await codeDashboard.commitDetail(url.searchParams.get("repo") || "", url.searchParams.get("sha") || ""));
-    if (request.method === "GET" && url.pathname === "/api/code/diff") return json(response, 200, await codeDashboard.diff(url.searchParams));
-    if (request.method === "GET" && url.pathname === "/api/code/commit-summary") return json(response, 200, await codeDashboard.commitSummary(url.searchParams));
-    if (request.method === "GET" && url.pathname === "/api/code/sides") return json(response, 200, await codeDashboard.fileSides(url.searchParams));
-    if (request.method === "GET" && url.pathname === "/api/code/file") return json(response, 200, await codeDashboard.fileContent(url.searchParams));
-    if (request.method === "GET" && url.pathname === "/api/code/pr") return json(response, 200, await codeDashboard.prDetail(url.searchParams.get("slug") || "", Number(url.searchParams.get("number")), url.searchParams.has("refresh")));
-    if (request.method === "GET" && url.pathname === "/api/code/runs") return json(response, 200, { runs: codeDashboard.allRuns() });
-    if (request.method === "GET" && url.pathname === "/api/code/run") return json(response, 200, codeDashboard.runLog(url.searchParams.get("path") || "") || { state: "stopped", log: [] });
-    if (request.method === "GET" && url.pathname === "/api/code/notes") return json(response, 200, await codeDashboard.notes.list(...checkedPr(url.searchParams.get("slug"), url.searchParams.get("number"))));
-    if (request.method === "GET" && url.pathname === "/api/code/stack-notes") return json(response, 200, await codeDashboard.notes.stackList(...checkedStack(url.searchParams.get("slug"), (url.searchParams.get("numbers") || "").split(","))));
-    if (request.method === "POST" && url.pathname.startsWith("/api/code/")) {
-      const body = await readJson(request);
-      const action = url.pathname.slice("/api/code/".length);
-      if (action === "remove-reviewer" || (action === "open" && body.file === true)) {
-        if (!/^(?:localhost|127\.0\.0\.1|\[::1\])(?::\d+)?$/i.test(request.headers.host || "") ||
-            (request.headers.origin && request.headers.origin !== "http://" + request.headers.host)) return json(response, 403, { error: "Use the local viewer." });
-        return json(response, 200, action === "remove-reviewer" ? await removeReviewer(...checkedPr(body.slug, body.number)) : await openEditorFile(String(body.path || "")));
-      }
-      if (action === "notes") return json(response, 200, await codeDashboard.notes.change(...checkedPr(body.slug, body.number), { op: body.op, id: String(body.id || ""), ids: Array.isArray(body.ids) ? body.ids.map(String) : undefined, title: String(body.title || ""), note: body.note || {} }));
-      if (action === "stack-notes") return json(response, 200, await codeDashboard.notes.stackChange(...checkedStack(body.slug, body.numbers), { op: body.op, id: String(body.id || ""), ids: Array.isArray(body.ids) ? body.ids.map(String) : undefined, note: body.note || {} }));
-      if (action === "plan-agent") return json(response, 200, await plans.launch(String(body.app || ""), String(body.id || ""), String(body.kind || ""), String(body.doc || ""), String(body.note || "")).then(() => ({ opened: true })));
-      if (action === "plan-prompt") return json(response, 200, await plans.prompt(String(body.app || ""), String(body.id || ""), String(body.kind || ""), String(body.doc || ""), String(body.note || "")));
-      if (action === "add-repo") return json(response, 200, { repo: await codeDashboard.addRepo(String(body.path || "")) });
-      if (action === "remove-repo") return json(response, 200, await codeDashboard.removeRepo(String(body.path || "")).then(() => ({ removed: true })));
-      if (action === "preview") return json(response, 200, await codeDashboard.openPreview(String(body.repo || ""), String(body.number || "")).then(() => ({ opened: true })));
-      if (action === "run") return json(response, 200, await (body.path ? codeDashboard.startRun(String(body.path)) : codeDashboard.runPr(String(body.repo || ""), String(body.branch || ""))));
-      if (action === "restart-run") return json(response, 200, await codeDashboard.restartRun(String(body.path || "")));
-      if (action === "checkout") {
-        const result = await codeDashboard.checkoutPr(String(body.repo || ""), String(body.branch || ""));
-        if (body.open) await codeDashboard.open(String(body.open), result.path);
-        return json(response, 200, result);
-      }
-      if (action === "stop-run") return json(response, 200, (codeDashboard.stopRun(String(body.path || "")), { stopped: true }));
-      if (action === "open") return json(response, 200, await codeDashboard.open(String(body.kind || ""), String(body.path || "")).then(() => ({ opened: true })));
-      const paths = Array.isArray(body.paths) ? body.paths.map(String).slice(0, 500) : [];
-      if (action === "line-counts") return json(response, 200, await codeDashboard.lineCounts(new URLSearchParams(body.params || {}), paths));
-      if (action === "remove-worktrees") return json(response, 200, { results: await codeDashboard.removeWorktrees(paths) });
-      if (action === "cleanup-prompt") return json(response, 200, codeDashboard.cleanupPrompt(paths));
-      if (action === "cleanup-agent") return json(response, 200, await codeDashboard.launchCleanup(String(body.app || ""), paths, body.copy === true, String(body.note || "")).then((copied) => copied || { opened: true }));
-      if (action === "session") return json(response, 200, await codeDashboard.launchSession(String(body.app || ""), String(body.path || ""), String(body.note || "")).then(() => ({ opened: true })));
-      // The Stacks board's section moves: a prompt the page built from the PRs on screen, drafted in the agent app,
-      // copied, or saved as an Up next note. Like every draft, nothing runs until the user sends it.
-      if (action === "group-move") {
-        const prompt = String(body.prompt || "").slice(0, 40_000);
-        const title = String(body.title || "PR group").slice(0, 90);
-        if (!prompt.trim()) throw new Error("Nothing to send.");
-        if (body.copy === true) return json(response, 200, { prompt });
-        if (body.note === true) {
-          const saved = await saveNote(ROOT, { commentary: String(body.commentary || title), prompt });
-          viewerWrites.add(saved.path);
-          return json(response, 200, { note: saved.path });
-        }
-        if (process.env.PLAN_VIEWER_DRY_RUN === "1") return json(response, 200, { opened: true, dryRun: true, prompt });
-        return json(response, 200, { opened: true, ...(await getCodexApp().openDraft(ROOT, title, prompt, String(body.app || "codex"), [])) });
-      }
-      if (action === "agent") return json(response, 200, await codeDashboard.launchAgent(String(body.app || ""), String(body.skill || ""), String(body.url || ""), String(body.path || ""), String(body.comment || ""), body.copy === true, String(body.note || ""), Array.isArray(body.stack) && body.stack.length ? checkedNumbers(body.stack) : []).then((copied) => copied || { opened: true }));
-    }
-    if (request.method === "GET" && url.pathname === "/api/issues") return json(response, 200, await issueTracker.load(url.searchParams.has("refresh")));
-    if (request.method === "GET" && url.pathname === "/api/issues/issue") return json(response, 200, issueTracker.detail(url.searchParams.get("key") || ""));
-    if (request.method === "POST" && url.pathname === "/api/issues/fetch") {
-      const body = await readJson(request);
-      return json(response, 200, await issueTracker.fetchIssue(String(body.key || ""), Boolean(body.refresh)));
-    }
-    if (request.method === "POST" && url.pathname === "/api/issues/agent") {
-      const body = await readJson(request);
-      const copied = await issueTracker.launchAgent(String(body.app || ""), String(body.skill || ""), Array.isArray(body.keys) ? body.keys.map(String).slice(0, 50) : [], body.copy === true, String(body.note || ""));
-      return json(response, 200, copied || { opened: true });
-    }
-    if (request.method === "POST" && url.pathname === "/api/link-metadata") {
-      const body = await readJson(request);
-      const keys: string[] = Array.isArray(body.keys) ? body.keys.map(String).slice(0, 1000) : [];
-      // Wait about a second for titles never fetched; the page asks again for the `pending` ones.
-      const metadata = { ...await lookupLinkMetadata(keys, { waitMs: 1000 }), ...issueTracker.aliasMetadata(keys) };
-      return json(response, 200, { metadata, pending: lookupLinkMetadata.pending(keys.filter((key) => !metadata[key])) });
-    }
-    if (request.method === "GET" && url.pathname === "/api/people") return json(response, 200, await people());
-    if (request.method === "GET" && url.pathname === "/api/activity") {
-      const since = Number(url.searchParams.get("since")) || Date.now() - 86_400_000;
-      activitySince = Math.floor(since / 60_000) * 60_000;
-      return json(response, 200, await activityMemo());
-    }
-    if (request.method === "GET" && url.pathname === "/api/changes") return json(response, 200, { changes: recentChanges });
-    if (request.method === "POST" && url.pathname === "/api/task-status") {
-      const body = await readJson(request);
-      viewerWrites.add(String(body.path || ""));
-      return json(response, 200, { task: await setTaskStatus(String(body.path || ""), String(body.status || ""), ROOT, todayDate(), body.days === undefined ? config().checkInDays : Number(body.days)) });
-    }
-    if (request.method === "GET" && url.pathname === "/api/steps") return json(response, 200, await stepsIndex());
-    if (request.method === "POST" && url.pathname === "/api/steps/pick") {
-      const body = await readJson(request);
-      viewerWrites.add(String(body.path || ""));
-      const picked = await pickChoice(ROOT, String(body.path || ""), String(body.id || ""), Array.isArray(body.picked) ? body.picked.map(String) : [], config().user, todayDate());
-      await followThrough(String(body.path || ""), String(body.id || ""), `picked ${picked.picked.join(", ") || "none of the options"}`);
-      return json(response, 200, picked);
-    }
-    if (request.method === "POST" && url.pathname === "/api/steps/start") {
-      const body = await readJson(request);
-      const find = async () => (await stepsIndex()).steps;
-      const step = (await find()).find((candidate) => candidate.key === String(body.key || ""));
-      if (!step) throw new Error("That step isn't open any more.");
-      viewerWrites.add(step.path);
-      const next = async () => (await find()).find((candidate) => candidate.move === "agent" && !candidate.running && candidate.prompt);
-      return json(response, 200, await startStep(ROOT, step, todayDate(), next, String(body.note || "")));
-    }
-    if (request.method === "POST" && url.pathname === "/api/steps/run") {
-      const body = await readJson(request);
-      const ran = await runStatement(ROOT, String(body.path || ""), config().user, todayDate());
-      if (ran.ok) await followThroughAsset(String(body.path || ""), "approved and ran its read-only statement");
-      return json(response, 200, ran);
-    }
-    if (request.method === "POST" && url.pathname === "/api/steps/apply") {
-      const body = await readJson(request);
-      const applied = await applyRule(ROOT, String(body.path || ""), config().user, todayDate());
-      await followThroughAsset(String(body.path || ""), `applied the allow rule \`${applied.rule}\``);
-      return json(response, 200, applied);
-    }
-    if (request.method === "POST" && url.pathname === "/api/steps/next") {
-      const body = await readJson(request);
-      viewerWrites.add(String(body.path || ""));
-      await setStepNext(ROOT, String(body.path || ""), String(body.id || ""), Boolean(body.on));
-      return json(response, 200, { next: Boolean(body.on) });
-    }
-    if (request.method === "POST" && url.pathname === "/api/steps/edit") {
-      const body = await readJson(request);
-      viewerWrites.add(String(body.path || ""));
-      const edit = Object.fromEntries(["title", "status", "kind", "size"].filter((key) => typeof body[key] === "string").map((key) => [key, body[key] as string]));
-      await editStep(ROOT, String(body.path || ""), String(body.id || ""), edit);
-      return json(response, 200, { ok: true });
-    }
-    if (request.method === "POST" && url.pathname === "/api/steps/priority") {
-      const body = await readJson(request);
-      viewerWrites.add(String(body.path || ""));
-      await setTaskPriority(ROOT, String(body.path || ""), String(body.priority || "") as "p1" | "p2" | "p3");
-      return json(response, 200, { priority: body.priority });
-    }
-    // Every launch button in the viewer saves its prompt here as an Up next note instead of opening an agent chat.
-    if (request.method === "POST" && url.pathname === "/api/notes") {
-      const saved = await saveLaunchNote(ROOT, await readJson(request, 50_000_000), config().user);
-      viewerWrites.add(saved.path);
-      return json(response, 200, { note: saved.path });
-    }
-    if (request.method === "POST" && url.pathname === "/api/steps/done") {
-      const body = await readJson(request);
-      viewerWrites.add(String(body.path || ""));
-      const path = String(body.path || "");
-      if (/\/notes\/[^/]+\.md$/.test(path)) await closeNote(ROOT, path, config().user, todayDate());
-      else {
-        await markStepDone(ROOT, path, String(body.id || ""), config().user, todayDate());
-        await followThrough(path, String(body.id || ""), "marked it done");
-      }
-      return json(response, 200, { done: true });
-    }
-    if (request.method === "GET" && url.pathname === "/api/outbound") return json(response, 200, { drafts: await listOutbound(ROOT), sendConfigured: Boolean(config().outbound.approve.length || config().outbound.send.length) });
-    if (request.method === "POST" && url.pathname.startsWith("/api/outbound/")) {
-      const body = await readJson(request);
-      const path = String(body.path || "");
-      viewerWrites.add(path);
-      const action = url.pathname.slice("/api/outbound/".length);
-      if (action === "ready") return json(response, 200, await readyOutbound(ROOT, path, String(body.sha || "")));
-      if (action === "approve") {
-        const sent = await approveOutbound(ROOT, path, String(body.sha || ""));
-        const fields = sent.draft?.fields;
-        if (!("followedThrough" in sent && sent.followedThrough) && fields?.status === "sent" && fields.result !== "dry-run") await followThroughDraft(path, fields, `approved and sent the ${fields.outbound} to ${fields.target}`);
-        return json(response, 200, sent);
-      }
-      if (action === "send-back") return json(response, 200, await sendBackOutbound(ROOT, path, String(body.feedback || "")));
-      if (action === "drop") return json(response, 200, await dropOutbound(ROOT, path, String(body.sha || "")));
-      if (action === "mark-sent") {
-        const marked = await markOutboundSent(ROOT, path, String(body.result || ""));
-        await followThroughDraft(path, marked.draft.fields, `sent the ${marked.draft.fields.outbound} to ${marked.draft.fields.target} by hand`);
-        return json(response, 200, marked);
-      }
-      return json(response, 404, { error: "Unknown outbound action." });
-    }
-    if (request.method === "GET" && url.pathname === "/api/waiting") {
-      const tasks = (await listDocuments()).filter((doc) => doc.task?.watch?.length);
-      const keys = tasks.flatMap((doc) => doc.task!.watch!.map(({ key }) => key));
-      // Like link titles: a second on the network at most, then the page asks again while `pending` is true.
-      const metadata = { ...await lookupLinkMetadata(keys, { waitMs: 1000 }), ...issueTracker.aliasMetadata(keys) };
-      return json(response, 200, { waiting: Object.fromEntries(tasks.map((doc) => [doc.path, waitingSignals(doc.task!, metadata)])), pending: lookupLinkMetadata.pending(keys).length > 0 });
-    }
-    if (request.method === "POST" && url.pathname === "/api/dispatch") {
-      const requestId = `dispatch-${Date.now()}-${++dispatchSequence}`;
-      const body = await readJson(request, 50_000_000);
-      dispatchLog(requestId, "received", { path: String(body.path || ""), scope: String(body.scope || ""), chunkId: String(body.chunkId || "") });
-      try {
-        return json(response, 202, await dispatchToCodex(String(body.path || ""), String(body.scope || ""), String(body.chunkId || ""), String(body.commentary || ""), requestId, String(body.actionId || ""), String(body.expectedPrompt || ""), String(body.app || "codex"), await saveHandoffImages(Array.isArray(body.images) ? body.images : []), String(body.workItem || ""), String(body.mode || ""), String(body.selection || ""), String(body.section || ""), body.copy === true, String(body.diagram || ""), body.note === true, body.item));
-      } catch (error) {
-        dispatchLog(requestId, "failed", { error: error instanceof Error ? error.message : String(error) });
-        throw error;
-      }
-    }
-
-    const requested = url.pathname === "/" ? "index.html" : url.pathname.slice(1);
-    const file = resolve(PUBLIC, requested);
-    if (!file.startsWith(PUBLIC + sep)) return json(response, 404, { error: "Not found." });
-    if (requested.endsWith(".js") && requested !== "icons.js" && !requested.includes("/")) {
-      const script = await browserModule(file.slice(0, -3) + ".ts");
-      response.writeHead(200, { "content-type": contentTypes[".js"] });
-      return response.end(script);
-    }
-    await stat(file);
-    response.writeHead(200, { "content-type": contentTypes[extname(file)] || "application/octet-stream" });
-    response.end(await readFile(file));
+    return await serveStatic(url, response);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unexpected error.";
     json(response, message.includes("ENOENT") ? 404 : 400, { error: message });
