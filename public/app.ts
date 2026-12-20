@@ -2147,9 +2147,14 @@ const PAGE_CHAT_ITEMS: Record<string, () => ChatItem | "" | null | undefined> = 
 const pointedAt = (selector: string) => (cursorPosition && document.elementFromPoint(cursorPosition.x, cursorPosition.y)?.closest<HTMLElement>(selector)) || document.activeElement?.closest<HTMLElement>(selector);
 
 // The open overview's item, from its URL parameter (`OVERLAYS`); the image viewer and table have their own keys.
-function overlayChatItem(dialog: Element) {
+function dialogOverlay(dialog: Element) {
   const name = overlayFor(dialog);
-  const entry = OVERLAYS.find((overlay) => overlay.param === (name === "pr" && !params().get("pr") ? "wt" : name));
+  const param = name === "pr" && !params().get("pr") ? "wt" : name;
+  return OVERLAYS.find(overlay => overlay.param === param);
+}
+
+function overlayChatItem(dialog: Element) {
+  const entry = dialogOverlay(dialog);
   const value = entry && params().get(entry.param);
   return value ? entry.chat?.(value) || null : null;
 }
@@ -4711,7 +4716,22 @@ const FAVORITES_KEY = "viewer-favorites";
 let favorites: Visit[] = [];
 try { favorites = JSON.parse(localStorage.getItem(FAVORITES_KEY) || "[]"); } catch {}
 const isFavorite = (href: string) => favorites.some((favorite) => favorite.key === visitKey(new URL(href, location.href)));
-function toggleFavorite(href = location.href) {
+// A reused dialog can be above a peek even though the URL opens the peek last.
+// Omit any layers that would cover the saved subject when the favorite reopens.
+function favoriteHref() {
+  const dialog = topDialog();
+  const target = dialog && dialogOverlay(dialog);
+  const url = new URL(location.href);
+  if (!target || !url.searchParams.has(target.param)) return url.href;
+  for (const layer of OVERLAYS) {
+    if (layer === target) break;
+    url.searchParams.delete(layer.param);
+    for (const extra of layer.extra || []) url.searchParams.delete(extra);
+  }
+  return url.href;
+}
+
+function toggleFavorite(href = favoriteHref()) {
   const url = new URL(href, location.href);
   const key = visitKey(url);
   const removing = isFavorite(href);
@@ -4726,7 +4746,6 @@ const favoritesNav = required<HTMLElement>("#favorites");
 const favoriteStar = required<HTMLButtonElement>("#favorite-star");
 favoriteStar.addEventListener("click", () => toggleFavorite());
 function renderFavorites() {
-  const current = visitKey(new URL(location.href));
   favoritesNav.hidden = !favorites.length;
   favoritesNav.innerHTML = `<h2 class="group-label">Favorites</h2>${favorites.map((favorite) => {
     const { icon, tone, title } = visitResult(favorite.href);
@@ -4734,11 +4753,14 @@ function renderFavorites() {
   }).join("")}`;
   for (const link of favoritesNav.querySelectorAll("strong")) if (link.parentElement) link.parentElement.title = link.textContent;
   syncRailCurrent();
-  const on = favorites.some((favorite) => favorite.key === current);
-  favoriteStar.setAttribute("aria-pressed", String(on));
-  favoriteStar.setAttribute("aria-label", `${on ? "Remove from favorites" : "Favorite"} (${modKey}D)`);
+  refreshFavoriteStar();
   refreshSlackPage();
   refreshSlackStars();
+}
+function refreshFavoriteStar() {
+  const on = isFavorite(favoriteHref());
+  favoriteStar.setAttribute("aria-pressed", String(on));
+  favoriteStar.setAttribute("aria-label", `${on ? "Remove from favorites" : "Favorite"} (${modKey}D)`);
 }
 favoritesNav.addEventListener("click", (event) => {
   const link = closest<HTMLAnchorElement>(event, "[data-visit-href]");
@@ -4763,7 +4785,10 @@ function placeOverviewActions() {
     (head.querySelector("[data-peek-open], #favorite-star") || close).before(button);
   }
   const close = topDialog()?.querySelector(".code-diff-head:not(.session-head) [data-dialog-close]");
-  if (close && close.previousElementSibling !== favoriteStar) close.before(favoriteStar);
+  if (close && close.previousElementSibling !== favoriteStar) {
+    close.before(favoriteStar);
+    refreshFavoriteStar();
+  }
   else if (!close && favoriteStar.parentElement !== elements.count.parentElement) elements.count.before(favoriteStar);
 }
 // Hovering a link that opens an overlay mustn't leave its tooltip floating over the overlay.

@@ -200,11 +200,12 @@ export async function openIssue(key: string, list?: string[]) {
     if (response?.ok) await load().catch(() => {});
     if (overview.key !== key || !dialog?.open) return true;
     if (!byKey().has(key)) { overview.key = ""; dialog.close(); return false; }
+    return showCachedIssue(key, list, false); // Update the loading dialog below any newer modal.
   }
   return showCachedIssue(key, list);
 }
 
-function showCachedIssue(key: string, list?: string[]) {
+function showCachedIssue(key: string, list?: string[], raise = true) {
   if (!byKey().has(key)) return notify(`${key} isn't in the cached issues.`, true), false;
   ensureDialog();
   overview.key = key;
@@ -212,7 +213,7 @@ function showCachedIssue(key: string, list?: string[]) {
   else if (!overview.list.includes(key)) overview.list = [key];
   syncIssueUrl(key);
   renderOverview();
-  presentDialog(ensureDialog());
+  if (raise) presentDialog(ensureDialog());
   overviewPart("main").scrollTop = 0;
   loadDetail(key);
   if (host?.isConnected && ui.sel !== key && host.querySelector(`[data-issue-row="${CSS.escape(key)}"]`)) select(key, true);

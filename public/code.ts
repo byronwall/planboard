@@ -1103,11 +1103,7 @@ function ensureDiffDialog() {
     });
   }, { passive: true });
   onDialogClose(dialog, () => { if (subject()) { announceClosed(); syncOverviewUrl(); } diff.pr = diff.wt = null; part<Composer>(dialog, ".code-note-composer").hidden = part<HTMLButtonElement>(dialog, "[data-note-new]").hidden = true; });
-  dialog.addEventListener("cancel", (event) => { // Esc keeps a typed note, and first shrinks an expanded map
-    if (event.defaultPrevented) return;
-    if (composerDirty()) event.preventDefault();
-    else if (mapFull && fileListMode === "map") { event.preventDefault(); toggleMapFull(); }
-  });
+  dialog.addEventListener("cancel", (event) => { if (composerDirty()) event.preventDefault(); });
   const fileRegion = part<HTMLElement>(dialog, '[data-d="files"]');
   fileRegion.addEventListener("pointerover", mapHover);
   fileRegion.addEventListener("pointerleave", mapHover);
@@ -1315,6 +1311,7 @@ function diffKeyActions() {
   if (fileListMode === "map") {
     actions.e = toggleEdges;
     actions.f = toggleMapFull;
+    if (mapFull) actions.escape = toggleMapFull;
     if (diff.zoom) actions.backspace = zoomOut;
   }
   return actions;
@@ -1442,7 +1439,7 @@ const prInfo = (slug: string, number: number): PrInfo => ({
 
 // Opens the PR overview from anywhere (⌘K, the Code page, a ?pr= URL). A fresh open starts on the Description; moving
 // to another PR while it's open (the stack, a linked PR) keeps the view, with a commit becoming Changes.
-export async function openPrOverlay(slug: string, number: number, file = "", scope = "") {
+export async function openPrOverlay(slug: string, number: number, file = "", scope = "", raise = true) {
   if (!/^[\w.-]+\/[\w.-]+$/.test(slug) || !Number.isInteger(number)) return;
   scope ||= diffDialog?.open && diff.pr ? (["description", "stack"].includes(diff.scope) ? diff.scope : "all") : "description";
   if (scope === "stack" && !openPrList().length) await loadPrIndex().catch(noop); // the stack comes from the open PR list
@@ -1456,7 +1453,7 @@ export async function openPrOverlay(slug: string, number: number, file = "", sco
   diff.wt = null;
   Object.assign(diff, { scope, mode: "diff", params: scopeParams(scope), files: null, index: 0, texts: new Map() });
   syncOverviewUrl("pr", key);
-  showDiffDialog();
+  if (raise) showDiffDialog(); else renderDiff();
   loadDetail(`pr:${key}`);
   loadNotes();
   return loadPatch(file);
@@ -1607,7 +1604,7 @@ async function refreshOverview() {
   diff.refreshing = false;
   if (diff.pr !== pr || diff.wt !== wt || !diffDialog?.open) return; // moved on while it ran
   patches.clear();
-  if (pr) { ui.prDetails.delete(`pr:${pr.key}`); await openPrOverlay(pr.slug, pr.number, file, diff.scope); }
+  if (pr) { ui.prDetails.delete(`pr:${pr.key}`); await openPrOverlay(pr.slug, pr.number, file, diff.scope, false); }
   else if (wt) await openWorktreeOverlay(wt.path, file, diff.scope);
 }
 
