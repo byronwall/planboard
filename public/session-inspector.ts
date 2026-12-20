@@ -1,9 +1,10 @@
+import { plural } from "./labels.ts";
 import type { Session, Tool, Request } from "../agent-session.ts";
 import type { SessionNote } from "../session-notes.ts";
 import { command, isToolArgs, parseArgs, toolFiles, type Finding, type ToolArgs } from "./session-findings.ts";
 import { escapeHtml, renderMarkdown } from "./markdown.ts";
 import { shellHtml, shellLines } from "./shell.ts";
-import { agentName, clock, exact, glyph, home, modelName, num, pct, plural, relative, SEVERITY_ICON,
+import { agentName, clock, exact, glyph, home, modelName, num, pct, relative, SEVERITY_ICON,
   span, toolChip, toolSummary, turnFacts, turnStats, usd, type View } from "./session-format.ts";
 
 type Inspector = {

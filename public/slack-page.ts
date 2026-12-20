@@ -1,6 +1,6 @@
 import { rowIndex } from "./row-navigation.ts";
 import type { DocumentSummary, slackIndex } from "../server.ts";
-import { filterField, listToolbar, segments, toolbarKey, updateToolbar } from "./toolbar.ts";
+import { filterField, listToolbar, segments, updateToolbar } from "./toolbar.ts";
 import { escapeHtml, renderMarkdown, SERVICE_ICONS } from "./markdown.ts";
 import { avatar, icon, iconButton, when } from "./list-ui.ts";
 import { fadeIn, hideTip, onTipPointerOver } from "./feedback.ts";
@@ -203,12 +203,13 @@ function star(node: HTMLTableRowElement | null) {
   render();
 }
 
-function filterKey(event: KeyboardEvent, target: HTMLElement, key: string) {
+export function slackFieldKey(event: KeyboardEvent, target: HTMLElement, key: string) {
   if (key === "escape" && target.matches("[data-slack-filter]")) { event.preventDefault(); if (ui.filter) { ui.filter = ""; render(); } else target.blur(); }
   else if (key === "enter" && target.matches("[data-slack-filter]")) { event.preventDefault(); target.blur(); select(rows()[0]?.dataset.slackRow || "", true); }
 }
 
-function threadListKey(event: KeyboardEvent, key: string) {
+export function slackKey(event: KeyboardEvent, key: string) {
+  if (!host?.isConnected || !host.querySelector(".slack-surface")) return;
   const list = rows();
   const at = list.findIndex((node) => node.dataset.slackRow === ui.sel);
   const next = rowIndex(key, at, list.length);
@@ -221,16 +222,6 @@ function threadListKey(event: KeyboardEvent, key: string) {
   else if (key === "escape" && ui.filter) { ui.filter = ""; render(); }
   else return;
   event.preventDefault();
-  event.stopPropagation();
-}
-
-function handleKey(event: KeyboardEvent) {
-  if (!(event.target instanceof HTMLElement)) return;
-  if (!host?.querySelector(".slack-surface") || !host.isConnected || document.querySelector("dialog[open]") || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
-  if (toolbarKey(event)) return;
-  const key = event.key.toLowerCase();
-  if (event.target.closest("input, textarea")) return filterKey(event, event.target, key);
-  threadListKey(event, key);
 }
 
 export function renderSlackPage(container: HTMLElement, nextHelpers: Helpers) {
@@ -262,7 +253,6 @@ export function renderSlackPage(container: HTMLElement, nextHelpers: Helpers) {
     });
     container.addEventListener("input", (event) => { if (event.target instanceof HTMLInputElement && event.target.matches("[data-slack-filter]")) { ui.filter = event.target.value; render(); } });
     container.addEventListener("pointerover", (event) => { if (container.querySelector(".slack-surface")) onTipPointerOver(event); });
-    window.addEventListener("keydown", handleKey, true);
     document.addEventListener("overview-closed", refreshSlackPage); // the thread just read loses its New replies mark
   }
   container.innerHTML = `<p class="code-muted slack-loading">Loading Slack threads…</p>`;

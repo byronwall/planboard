@@ -1,3 +1,4 @@
+import { hasShortcutModifier } from "./shell-dom.ts";
 import { readInventory } from "./activity-data.ts";
 import { groupThreads, STATES, live, folder } from "./thread-groups.ts";
 import { hueOf, modelCell, modelInfo } from "./model-cell.ts";
@@ -265,7 +266,7 @@ export function renderChatThreads(root: HTMLElement) {
 
   // Down from the search field, then Up and Down between conversations; Right and Left open and close a family.
   page.addEventListener("keydown", (event) => {
-    if (event.altKey || event.metaKey || event.ctrlKey) return;
+    if (hasShortcutModifier(event)) return;
     if (event.key === "Escape" && event.target === search && search.value) {
       event.preventDefault();
       search.value = "";

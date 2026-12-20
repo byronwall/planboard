@@ -1,4 +1,5 @@
-import { filterField, listToolbar, segments, toolbarKey, updateToolbar } from "./toolbar.ts";
+import { plural } from "./labels.ts";
+import { filterField, listToolbar, segments, updateToolbar } from "./toolbar.ts";
 import { isRowKey, rowIndex } from "./row-navigation.ts";
 // The Setup page (`?view=setup&tab=…&item=…`): integrations and whether they work, every setting in config/viewer.json,
 // every prompt the viewer sends, and the config files. Each tab is one list in the shared row grid (status rail, name
@@ -9,6 +10,7 @@ import { isRowKey, rowIndex } from "./row-navigation.ts";
 import { escapeHtml, inlineMarkdown, renderMarkdown } from "./markdown.ts";
 import { AGENTS, agentApp, agentName, setAgentApp } from "./config.ts";
 import { openNotePopover } from "./note-popover.ts";
+import { presentDialog } from "./overlay.ts";
 import { glyph } from "./icons.js";
 import { formatDateTime } from "./dates.ts";
 
@@ -85,7 +87,6 @@ async function load() {
 const onPage = () => host?.isConnected && host.classList.contains("setup-page");
 const json = (value: unknown) => JSON.stringify(value);
 const pretty = (value: unknown) => JSON.stringify(value, null, 2);
-const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 // The docs table is Markdown: `code`, **bold** and [links](url) render; the row shows its first sentence.
 const inline = (text: string) => inlineMarkdown(text || "");
 const firstSentence = (text = "") => text.match(/^.*?[.!?](?=\s|$)/)?.[0] || text;
@@ -454,13 +455,12 @@ function openViewer() {
   let dialog = document.querySelector<HTMLDialogElement>("dialog.setup-viewer");
   if (!dialog) {
     dialog = Object.assign(document.createElement("dialog"), { className: "setup-viewer" });
-    dialog.innerHTML = `<header><button type="button" class="code-icon-button" data-setup-close aria-label="Close" data-tip="Close  (Esc)">${glyph("x", "code-icon")}</button></header><div class="setup-viewer-body code-detail"></div>`;
-    dialog.addEventListener("click", (event) => { if (event.target === dialog || event.target instanceof Element && event.target.closest("[data-setup-close]")) dialog?.close(); });
+    dialog.innerHTML = `<header><button type="button" class="code-icon-button" data-dialog-close aria-label="Close" data-tip="Close  (Esc)">${glyph("x", "code-icon")}</button></header><div class="setup-viewer-body code-detail"></div>`;
     document.body.append(dialog);
   }
   const body = dialog.querySelector(".setup-viewer-body");
   if (body) body.innerHTML = inspectorHtml();
-  if (!dialog.open) dialog.showModal();
+  presentDialog(dialog);
 }
 
 async function promptReset(id: string) {
@@ -493,7 +493,9 @@ function help(button: HTMLElement) {
 
 // One set of listeners on document, scoped to the page (and its narrow-screen inspector dialog) by class, so redraws
 // never stack handlers.
-function filterKey(event: KeyboardEvent, filter: HTMLInputElement) {
+export function setupFieldKey(event: KeyboardEvent, filter: HTMLElement) {
+  if (filter.matches(".setup-page input.setup-input") && event.key === "Enter") filter.blur();
+  if (!(filter instanceof HTMLInputElement) || !filter.matches("[data-setup-filter]")) return;
   const key = event.key;
   if (key === "Escape") { event.stopPropagation(); if (filter.value) { filter.value = ""; filter.dispatchEvent(new Event("input", { bubbles: true })); } else filter.blur(); }
   else if (key === "Enter" || key === "ArrowDown") { event.preventDefault(); filter.blur(); }
@@ -554,21 +556,16 @@ function install() {
     syncUrl();
     drawList();
   });
-  document.addEventListener("keydown", (event) => {
-    if (!(event.target instanceof Element)) return;
-    if (!onPage() || event.metaKey || event.ctrlKey || event.altKey) return;
-    const key = event.key;
-    if (event.target instanceof HTMLInputElement && event.target.matches(".setup-page input.setup-input") && key === "Enter") { event.target.blur(); return; }
-    const filter = event.target.closest<HTMLInputElement>("[data-setup-filter]");
-    if (filter) return filterKey(event, filter);
-    if (document.querySelector("dialog[open]") || event.target.closest?.("input, textarea, select, [contenteditable]")) return;
-    if (key === "f" || key === "/") { event.preventDefault(); host.querySelector<HTMLInputElement>("[data-setup-filter]")?.select(); return; }
-    if (!snapshot || !isRowKey(key)) return;
-    const ids = visible().map((item) => item.id);
-    const next = rowIndex(key, ids.indexOf(ui.item), ids.length);
-    if (next < 0) return;
-    toolbarKey(event);
-    event.preventDefault();
-    select(ids[next], { reveal: true });
-  });
+}
+
+export function setupKey(event: KeyboardEvent) {
+  if (!onPage()) return;
+  const key = event.key;
+  if (key === "f" || key === "/") { event.preventDefault(); host.querySelector<HTMLInputElement>("[data-setup-filter]")?.select(); return; }
+  if (!snapshot || !isRowKey(key)) return;
+  const ids = visible().map((item) => item.id);
+  const next = rowIndex(key, ids.indexOf(ui.item), ids.length);
+  if (next < 0) return;
+  event.preventDefault();
+  select(ids[next], { reveal: true });
 }

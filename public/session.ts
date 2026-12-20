@@ -1,15 +1,16 @@
+import { plural } from "./labels.ts";
 import type { Agent, Request, Session, Tool } from "../agent-session.ts";
 import type { SessionNote } from "../session-notes.ts";
 import { escapeHtml, plainInline } from "./markdown.ts";
 import { hideTip, onTipPointerOver } from "./feedback.ts";
 import { brandMark } from "./icons.js";
-import { announceClosed, createOverlay, setOverlayParams } from "./overlay.ts";
+import { announceClosed, createOverlay, onDialogClose, presentDialog, setOverlayParams } from "./overlay.ts";
 import { formatDateTime } from "./dates.ts";
 import { withNote } from "./config.ts";
 import { openNotePopover } from "./note-popover.ts";
 import { command, findings, findingsMarkdown, parseArgs, toolFiles, type Finding } from "./session-findings.ts";
 import { commandNames } from "./shell.ts";
-import { agentColor, agentName, clock, exact, glyph, home, IDLE, messagePreview, minute, modelName, num, pct, plural,
+import { agentColor, agentName, clock, exact, glyph, home, IDLE, messagePreview, minute, modelName, num, pct,
   relative, SEVERITY_ICON, span, toolChip, toolSummary, turnFacts, turnStats, usd, type View } from "./session-format.ts";
 import { chartLayers } from "./session-chart.ts";
 import { inspector } from "./session-inspector.ts";
@@ -80,7 +81,7 @@ export function openSession(key: string | null | undefined, { tab = "", agent = 
   part('[data-s="head"]').innerHTML = `<div class="session-title"><h3>Loading session…</h3></div><span class="code-spacer"></span>${closeButton()}`;
   part('[data-s="main"]').innerHTML = `<p class="code-muted session-note">Reading the log…</p>`;
   dialog.dataset.sessionState = "loading";
-  if (!dialog.open) { dialog.showModal(); dialog.focus({ preventScroll: true }); }
+  presentDialog(dialog);
   Promise.all([fetch(`/api/chat-session?key=${encodeURIComponent(key)}`).then(async (response): Promise<Session> => {
     const body: Session & { error?: string } = await response.json();
     if (!response.ok) throw new Error(body.error || "Could not read this session.");
@@ -137,13 +138,12 @@ async function changeNote(change: NoteChange): Promise<string> {
   return body.path;
 }
 
-const closeButton = () => `<button type="button" class="code-icon-button" data-s-close aria-label="Close (Esc)">${glyph("x")}</button>`;
+const closeButton = () => `<button type="button" class="code-icon-button" data-dialog-close aria-label="Close (Esc)">${glyph("x")}</button>`;
 
 function build() {
   const dialog = createOverlay("session-overview");
   dialog.innerHTML = `<header class="code-diff-head session-head" data-s="head"></header><div class="session-main" data-s="main"></div>`;
-  dialog.addEventListener("close", () => {
-    if (dialog.open) return;
+  onDialogClose(dialog, () => {
     announceClosed();
     setOverlayParams({ session: "", "session-tab": "", "session-agent": "", "session-pick": "" });
     dialog.dataset.key = "";
@@ -557,7 +557,6 @@ function renderInspector(view: View, resetScroll = false) {
 function onClick(event: MouseEvent) {
   const dialog = overlay;
   if (!dialog || !(event.target instanceof Element) || event.target === dialog) return;
-  if (event.target.closest("[data-s-close]")) return dialog.close();
   const more = event.target.closest("[data-s-more]");
   if (more) {
     const box = more.closest(".session-clamp");

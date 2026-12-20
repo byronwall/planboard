@@ -1,3 +1,4 @@
+import { hasShortcutModifier } from "./shell-dom.ts";
 import type { createCodeDashboard } from "../code-dashboard.ts";
 import type { Note } from "../pr-notes.ts";
 import { reviewActions } from "./review-actions.ts";
@@ -12,7 +13,7 @@ import {
 } from "./code-actions.ts";
 import { clearFilters, codeFilters, codeQuery, restoreFilters, textFilter } from "./code-filters.ts";
 import { installMentionCards, prPlanning } from "./code-mentions.ts";
-import { count, filterField, listToolbar, segments, toolbarKey, updateToolbar } from "./toolbar.ts";
+import { count, filterField, listToolbar, segments, updateToolbar } from "./toolbar.ts";
 import { documentHref, escapeHtml, renderMarkdown, renderMarkdownInRepo, SERVICE_ICONS } from "./markdown.ts";
 import { brandMark, glyph } from "./icons.js";
 import { commitItem, prItem, worktreeItem } from "./chat-item.ts";
@@ -31,7 +32,7 @@ import { anchorNote } from "./note-anchor.ts";
 import { draftsKeepingMyRequest, myReview, reviewBackToMe, waitsOnMyReview } from "./review-scope.ts";
 import { keepSavedNotes, post, queuedReviewButton, reviewAsk, reviewMove, startReview } from "./pr-review.ts";
 import { openNotePopover } from "./note-popover.ts";
-import { announceClosed, createOverlay, setOverlayParams } from "./overlay.ts";
+import { announceClosed, createOverlay, onDialogClose, presentDialog, setOverlayParams } from "./overlay.ts";
 import { avatar, displayName, icon, iconButton, nameHue, sideFacts, sideHead, sideStatus, when } from "./list-ui.ts";
 import { copied, copyPrompt, fadeIn, hideTip, onTipPointerOver, showTip } from "./feedback.ts";
 import {
@@ -1068,7 +1069,7 @@ function syncViewUrl() {
 
 function ensureDiffDialog() {
   if (diffDialog) return;
-  const dialog = createOverlay("", { keepOpen: () => composerDirty() });
+  const dialog = createOverlay("");
   diffDialog = dialog;
   dialog.innerHTML = `<header class="code-diff-head" data-d="head"></header><div class="code-diff-split"><aside class="code-diff-pr" data-d="pr"></aside><div class="code-diff-pr-resize" data-pr-resize title="Drag to resize · double-click to reset"></div><div class="code-diff-files"><div class="code-diff-filter-row"><label class="code-filter code-diff-filter">${glyph("search")}<input type="search" data-diff-filter placeholder="Filter files  /" spellcheck="false" autocomplete="off"></label><button type="button" class="code-diff-hide" data-diff-hide></button><span data-d="listmode"></span></div><div data-d="files"></div><div class="code-diff-resize" data-diff-resize title="Drag to resize · double-click to reset"></div></div><div class="code-diff-main"><div data-d="filehead"></div><div class="code-diff-body" data-d="body"></div></div></div><button type="button" class="code-note-add" data-note-new hidden>${icon("comment")}Comment <kbd>C</kbd></button><div class="code-note-composer" hidden><div class="code-note-where"><b data-composer-where></b><span class="code-muted">saved to plans/pr-notes</span></div><blockquote></blockquote><textarea rows="2" placeholder="Note for this PR" spellcheck="true"></textarea><div class="code-note-buttons"><button type="button" class="code-bar-button" data-note-cancel>Cancel</button><button type="button" class="code-bar-button is-primary" data-note-save>Save <kbd>↵</kbd></button></div></div>`;
   const body = part<HTMLElement>(dialog, '[data-d="body"]');
@@ -1101,9 +1102,9 @@ function ensureDiffDialog() {
       if (current !== diff.index) { diff.index = current; renderDiffFiles(); }
     });
   }, { passive: true });
-  // The close event is queued, so a quick close-and-reopen (⌘K, a stack row) must not clear the PR that just opened.
-  dialog.addEventListener("close", () => { if (dialog.open) return; if (subject()) { announceClosed(); syncOverviewUrl(); } diff.pr = diff.wt = null; part<Composer>(dialog, ".code-note-composer").hidden = part<HTMLButtonElement>(dialog, "[data-note-new]").hidden = true; });
+  onDialogClose(dialog, () => { if (subject()) { announceClosed(); syncOverviewUrl(); } diff.pr = diff.wt = null; part<Composer>(dialog, ".code-note-composer").hidden = part<HTMLButtonElement>(dialog, "[data-note-new]").hidden = true; });
   dialog.addEventListener("cancel", (event) => { // Esc keeps a typed note, and first shrinks an expanded map
+    if (event.defaultPrevented) return;
     if (composerDirty()) event.preventDefault();
     else if (mapFull && fileListMode === "map") { event.preventDefault(); toggleMapFull(); }
   });
@@ -1213,7 +1214,6 @@ function diffFileAction(button: HTMLElement) {
     return renderDiff();
   }
   if (dataset.codeCopy !== undefined) return copy(button, dataset.codeCopy);
-  if ("diffClose" in dataset) return diffDialog?.close();
   if (dataset.diffPr) return openLinkedPr(dataset.diffPr);
   if (dataset.diffWt) return openWorktreeOverlay(dataset.diffWt);
   if (dataset.diffLocal !== undefined) return openLocalFile(dataset.diffLocal, dataset.kind ?? "");
@@ -1252,7 +1252,7 @@ function handleDiffClick(event: MouseEvent) {
   const noteButton = event.target.closest<HTMLElement>("[data-note-file], [data-note-new], [data-note-save], [data-note-cancel], [data-note-edit], [data-note-delete], [data-note-jump], [data-note-filter], [data-note-clear]");
   if (noteButton) return noteAction(noteButton);
   if (event.target.closest("[data-code-skill], [data-code-open], [data-code-checkout], [data-code-session], [data-code-preview], [data-code-run], [data-code-stop-run]")) return handleClick(event);
-  const button = event.target.closest<HTMLElement>("[data-diff-hide], [data-diff-list], [data-map-zoom], [data-map-move], [data-map-edges], [data-map-export], [data-map-full], [data-diff-viewed], [data-diff-collapse], [data-diff-local-dir], [data-diff-file], [data-diff-mode], [data-diff-layout], [data-diff-view], [data-diff-scope], [data-diff-pr], [data-diff-wt], [data-diff-local], [data-diff-load], [data-diff-close], [data-diff-wide], [data-diff-bots], [data-diff-refresh], [data-code-copy]");
+  const button = event.target.closest<HTMLElement>("[data-diff-hide], [data-diff-list], [data-map-zoom], [data-map-move], [data-map-edges], [data-map-export], [data-map-full], [data-diff-viewed], [data-diff-collapse], [data-diff-local-dir], [data-diff-file], [data-diff-mode], [data-diff-layout], [data-diff-view], [data-diff-scope], [data-diff-pr], [data-diff-wt], [data-diff-local], [data-diff-load], [data-diff-wide], [data-diff-bots], [data-diff-refresh], [data-code-copy]");
   if (!button) return;
   const { dataset } = button;
   if ("diffWide" in dataset) return toggleDiffWide();
@@ -1324,7 +1324,7 @@ function handleDiffKey(event: KeyboardEvent) {
   if (isSummonKey(event)) return; // H, ⌘K and ⌘D open Recently viewed, search and favorite above the overlay
   event.stopPropagation(); // keep the page's J/K and other global shortcuts out of the overlay
   if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !part<Composer>(dialogElement(), ".code-note-composer").hidden) { event.preventDefault(); return saveComposer(); }
-  if (event.metaKey || event.ctrlKey || event.altKey || !(event.target instanceof Element) || event.target.closest("input, textarea")) return;
+  if (hasShortcutModifier(event) || !(event.target instanceof Element) || event.target.closest("input, textarea")) return;
   const key = event.key.toLowerCase();
   const button = diffShortcutButton(key);
   if (button) button.click();
@@ -1338,9 +1338,7 @@ function handleDiffKey(event: KeyboardEvent) {
 
 function showDiffDialog() {
   renderDiff();
-  if (diffDialog?.open) return;
-  dialogElement().showModal();
-  dialogElement().focus({ preventScroll: true }); // showModal focuses the first link, which draws a focus ring on the title
+  presentDialog(dialogElement());
 }
 
 function resetDiffView() {
@@ -2713,20 +2711,25 @@ function cleanupCandidate(tree: Worktree): tree is Worktree & { cleanup: NonNull
   return !!tree.cleanup && !tree.main;
 }
 
-function cleanupSearch() {
+function cleanupRows() {
   const { matches } = textFilter(ui.filter);
-  return dashboard().worktrees.filter(cleanupCandidate)
+  return dashboard().worktrees.filter(cleanupCandidate).filter(repoFilter)
     .filter((tree) => matches(`${tree.branch} ${tree.path} ${tree.cleanup.reason}`));
 }
 
 function cleanupBody() {
   const groups = Object.keys(CLEANUP_LEVELS).filter((name) => name !== "keep" || ui.showKeep);
-  const candidates = cleanupSearch().filter(repoFilter);
+  const candidates = cleanupRows();
+  // Filters and refreshes can hide or protect a previously selected worktree.
+  const selected = new Set<string>();
   const body = groups.map((group) => {
     const rows = candidates.filter((tree) => level(tree) === group).sort((a, b) => a.activity - b.activity);
     if (!rows.length) return "";
     const selectable = group === "safe" || group === "review";
     const live = rows.filter((tree) => !ui.removed.has(tree.path));
+    if (selectable) for (const tree of live) {
+      if (ui.selected.has(tree.path)) selected.add(tree.path);
+    }
     const allSelected = selectable && live.length && live.every((tree) => ui.selected.has(tree.path));
     return `<tbody><tr class="code-group-row"><th colspan="${7 + repoHead().length}">${selectable ? `<label class="code-group-toggle"><input type="checkbox" data-code-select-group="${group}" ${allSelected ? "checked" : ""}>${CLEANUP_LEVELS[group]} <span>${live.length}</span></label>` : `${CLEANUP_LEVELS[group]}${group === "fresh" ? ` <em>created or touched within ${cleanupGuard === "week" ? "a week" : "a day"}</em>` : ""} <span>${live.length}</span>`}</th></tr>${rows.map((tree) => {
       const removed = ui.removed.has(tree.path);
@@ -2740,6 +2743,7 @@ function cleanupBody() {
         <td class="code-col-actions">${removed ? "" : treeActions(tree)}</td></tr>`;
     }).join("")}</tbody>`;
   }).join("");
+  ui.selected = selected;
   return `${body ? `<table class="code-table">${tableHead([["code-col-check", ""], ...repoHead(), ["code-col-main", "Branch"], ["code-col-reason", "Why"], ["code-col-ab", "vs main"], ["code-col-when", "Changed"], ["code-col-path", "Folder"], ["code-col-actions", "Open"]])}${body}</table>` : `<p class="code-empty">Nothing to clean up.</p>`}`;
 }
 
@@ -3078,7 +3082,7 @@ const selectedServer = () => servers.list?.find((run) => run.path === servers.se
 export function openServers(showNotice?: Notice) {
   if (showNotice) notify = showNotice;
   const dialog = ensureServersDialog();
-  if (!dialog.open) dialog.showModal();
+  presentDialog(dialog);
   dialog.focus();
   pollServers();
 }
@@ -3091,10 +3095,9 @@ function ensureServersDialog() {
   dialog.innerHTML = `<header class="viewer-dialog-heading"><h2>Local servers <span data-s="count"></span></h2><button type="button" data-dialog-close aria-label="Close local servers">${glyph("x", "control-glyph")}</button></header>
     <div class="servers-split"><ul class="servers-list" data-s="list" role="listbox" aria-label="Local servers"></ul><section class="servers-detail" data-s="detail" aria-live="polite"></section></div>
     <footer class="viewer-dialog-footer"><kbd>↑</kbd><kbd>↓</kbd> select · <kbd>↵</kbd> open in browser · <kbd>R</kbd> restart · <kbd>S</kbd> stop · <kbd>W</kbd> worktree overview · <kbd>Esc</kbd> close</footer>`;
-  dialog.addEventListener("close", () => { window.clearTimeout(servers.timer); servers.shown = ""; });
+  onDialogClose(dialog, () => { window.clearTimeout(servers.timer); servers.shown = ""; });
   dialog.addEventListener("click", (event) => {
     if (!(event.target instanceof Element)) return;
-    if (event.target === dialog || event.target.closest("[data-dialog-close]")) return dialog.close();
     const row = event.target.closest<HTMLElement>("[data-server]");
     if (row?.dataset.server) { servers.sel = row.dataset.server; return renderServers(); }
     const button = event.target.closest("button");
@@ -3103,7 +3106,7 @@ function ensureServersDialog() {
     if (button?.dataset.serverAct) serverAction(button.dataset.serverAct);
   });
   dialog.addEventListener("keydown", (event) => {
-    if (event.metaKey || event.ctrlKey || event.altKey || !(event.target instanceof Element) || event.target.matches("input, textarea")) return;
+    if (hasShortcutModifier(event) || !(event.target instanceof Element) || event.target.matches("input, textarea")) return;
     const list = servers.list || [];
     const index = list.findIndex((run) => run.path === servers.sel);
     const key = event.key.toLowerCase();
@@ -3274,10 +3277,6 @@ function clickRow(target: Element) {
 function changeGuard(guard: string) {
   cleanupGuard = guard;
   storage.set("code-cleanup-guard", guard);
-  for (const path of ui.selected) {
-    const tree = ui.data?.worktrees.find((candidate) => candidate.path === path);
-    if (tree && level(tree) === "fresh") ui.selected.delete(path);
-  }
 }
 
 function changeView(changes: Partial<typeof ui>) {
@@ -3382,7 +3381,7 @@ function selectionAction(target: CodeControl) {
   if (data.codeSelectGroup || data.codeSelectLevel) {
     const name = data.codeSelectGroup || data.codeSelectLevel;
     const on = data.codeSelectLevel || checked;
-    const group = cleanupSearch().filter((tree) => level(tree) === name && !ui.removed.has(tree.path));
+    const group = cleanupRows().filter((tree) => level(tree) === name && !ui.removed.has(tree.path));
     for (const tree of group) on ? ui.selected.add(tree.path) : ui.selected.delete(tree.path);
     return render();
   }
@@ -3493,7 +3492,7 @@ function move(step: number) {
 }
 
 // Page keys run before the global shortcuts (which skip prevented events), so J/K move rows here instead of sections.
-function filterKey(event: KeyboardEvent) {
+export function codeFieldKey(event: KeyboardEvent) {
   const filter = event.target;
   if (!(filter instanceof HTMLInputElement) || !filter.matches("[data-code-filter]")) return;
   // On an empty list Esc also clears filters, as the empty state's button says.
@@ -3544,13 +3543,8 @@ function rowKeyActions(item: ReturnType<typeof selectedItem>, container: HTMLEle
   };
 }
 
-function handleKey(event: KeyboardEvent) {
-  if (!(event.target instanceof Element)) return;
-  if (!host?.querySelector("[data-code-dashboard]") || event.metaKey || event.ctrlKey || event.altKey || event.isComposing) return;
-  if (toolbarKey(event)) return;
-  if (document.querySelector("dialog[open], :popover-open:not(.code-tip):not(.tab-brief)")) return;
-  if (event.target.closest?.("input, textarea, select, [contenteditable]")) return filterKey(event);
-  const key = event.key.toLowerCase();
+export function codeKey(event: KeyboardEvent, key: string) {
+  if (!host?.querySelector("[data-code-dashboard]")) return;
   const actions: Record<string, () => unknown> = {
     arrowdown: () => move(1), j: () => move(1), arrowup: () => move(-1), k: () => move(-1),
     f: () => host?.querySelector<HTMLInputElement>("[data-code-filter]")?.focus(),
@@ -3809,7 +3803,6 @@ export function renderCodePage(container: HTMLElement, { tab, showNotice }: { ta
         notify(error.message, true);
       }
     });
-    window.addEventListener("keydown", handleKey, true);
     container.addEventListener("toggle", (event) => {
       const panel = event.target;
       if (!(panel instanceof HTMLElement) || panel.id !== "code-settings" || event.newState !== "open") return;

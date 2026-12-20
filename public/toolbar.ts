@@ -40,11 +40,3 @@ export function updateToolbar(host: HTMLElement, paint: () => void) {
   next?.focus({ preventScroll: true });
   if (next instanceof HTMLInputElement && next.type === "search" && start != null) next.setSelectionRange(start, end ?? start, direction ?? undefined);
 }
-
-// Native activation wins over the page's "open row" and "select row" shortcuts.
-// Moving into the list hands Enter back to the row.
-export function toolbarKey(event: KeyboardEvent) {
-  if (!(event.target instanceof HTMLElement) || !event.target.closest(".list-toolbar button, .activity-toolbar button")) return false;
-  if (["j", "k", "ArrowDown", "ArrowUp"].includes(event.key)) event.target.blur();
-  return event.key === "Enter" || event.key === " ";
-}

@@ -1,3 +1,4 @@
+import { hasShortcutModifier } from "./shell-dom.ts";
 import type { DocumentSummary } from "../server.ts";
 import type { SlackForward, SlackMessage, createSlackThreads } from "../slack-thread.ts";
 import { escapeHtml, renderMarkdown, SERVICE_ICONS } from "./markdown.ts";
@@ -10,7 +11,7 @@ const normalName = (name = "") => name.toLowerCase().replace(/[._-]+/g, " ").tri
 import { applyLinkMetadata, collectLinks, linkBrowser, metadataKey, selectDockSource } from "./dock.ts";
 import { emojiFor, emojify } from "./emoji.ts";
 import { glyph } from "./icons.js";
-import { announceClosed, createOverlay, setOverlayParams } from "./overlay.ts";
+import { announceClosed, createOverlay, onDialogClose, presentDialog, setOverlayParams } from "./overlay.ts";
 import { saveUpNextNote } from "./note-popover.ts";
 
 const HINT = "<kbd>Enter</kbd> save note · <kbd>⌘</kbd><kbd>Enter</kbd> open draft · <kbd>Shift</kbd>+<kbd>Enter</kbd> new line";
@@ -129,7 +130,7 @@ function threadName({ thread, channelHint, channel }: ThreadView) {
 }
 
 function createThreadDialog() {
-  const dialog: HTMLDialogElement = createOverlay("issue-overview slack-overview", { keepOpen: () => !!dialog.querySelector<HTMLTextAreaElement>(".slack-composer textarea")?.value.trim() });
+  const dialog = createOverlay("issue-overview slack-overview");
   dialog.innerHTML = `<header class="code-diff-head slack-head" data-o="head"></header><div class="slack-body"><div class="slack-planning" data-o="planning" hidden></div><div class="slack-scroll" data-o="main"></div><form class="slack-composer" data-o="composer"></form></div><div class="doc-dock-panel doc-dock-panel-links slack-links" id="slack-links" popover style="position-anchor: --slack-links" role="dialog" aria-label="Links in this thread"></div>`;
   const head = dialog.querySelector('[data-o="head"]');
   const main = dialog.querySelector('[data-o="main"]');
@@ -137,8 +138,7 @@ function createThreadDialog() {
   const form = dialog.querySelector('[data-o="composer"]');
   const links = dialog.querySelector<HTMLElement>("#slack-links");
   if (!head || !main || !planningStrip || !form || !links) throw new Error("Incomplete Slack dialog.");
-  dialog.addEventListener("close", () => {
-    if (dialog.open) return;
+  onDialogClose(dialog, () => {
     links.hidePopover?.();
     if (current) announceClosed();
     syncSlackUrl("");
@@ -146,6 +146,7 @@ function createThreadDialog() {
   });
   // Typed text survives Esc and backdrop clicks; clear it to close.
   dialog.addEventListener("cancel", (event) => {
+    if (event.defaultPrevented) return;
     if (links.matches(":popover-open")) { event.preventDefault(); links.hidePopover(); return; }
     const box = dialog.querySelector<HTMLTextAreaElement>(".slack-composer textarea");
     if (box?.value.trim()) { event.preventDefault(); box.focus(); hint("Draft kept — clear the box to close."); }
@@ -160,7 +161,6 @@ function createThreadDialog() {
       if (data.slackThread) { event.preventDefault(); return openSlackThread(data.slackThread); }
     }
     if ("dockSource" in data) selectDockSource(control);
-    else if ("slackClose" in data) dialog.close();
     else if ("slackOpen" in data) openInSlack(data.slackOpen);
     else if ("slackRefresh" in data || "slackRetry" in data) load(true);
     else if ("slackCopyPrompt" in data) copyDiscussPrompt(control);
@@ -178,7 +178,7 @@ function createThreadDialog() {
   dialog.addEventListener("keydown", (event) => {
     if (!(event.target instanceof Element)) return;
     if ((event.metaKey || event.ctrlKey) && event.key === "Enter" && event.target.closest?.(".slack-composer textarea")) { event.preventDefault(); discuss(true); return; }
-    if (event.metaKey || event.ctrlKey || event.altKey) return;
+    if (hasShortcutModifier(event)) return;
     const key = event.key.toLowerCase();
     const field = event.target.closest<HTMLInputElement | HTMLTextAreaElement>("input, textarea");
     if (field) return threadFieldKey(event, field, key);
@@ -262,7 +262,7 @@ function renderHead(state: "loading" | "ready" | "error", detail = "") {
   const faces = people.length > 1 ? `<span class="slack-people">${people.slice(0, 8).map((person) => `<span data-tip="${escapeHtml(`${person.author} · ${person.count} message${person.count === 1 ? "" : "s"}`)}">${avatar("", person.author, person.email)}</span>`).join("")}${people.length > 8 ? `<span class="code-muted" data-tip="${escapeHtml(people.slice(8).map((person) => person.author).join(", "))}">+${people.length - 8}</span>` : ""}</span>` : "";
   const links = `<button type="button" class="doc-dock-button slack-links-button" popovertarget="slack-links" style="anchor-name: --slack-links" data-tip="Links in this thread (L)"><span class="doc-dock-icon">${glyph("link", "dock-glyph")}</span><span class="doc-dock-label">Links</span><span class="doc-dock-badge" data-slack-link-count>0</span></button>`;
   const find = `<label class="code-filter slack-find">${glyph("search")}<input type="search" data-slack-find placeholder="Find in thread" spellcheck="false" autocomplete="off"><span class="code-muted" data-slack-find-count></span><kbd>F</kbd></label>`;
-  overlay.head.innerHTML = `<span class="slack-overview-mark${loading ? " issue-reading" : ""}">${loading ? icon("refresh") : SERVICE_ICONS.slack}</span><div class="issue-overview-title"><h3>${escapeHtml(name)}</h3><p class="code-muted">${facts}${walkPosition(current.href)}</p></div>${faces}<span class="code-spacer"></span>${state === "ready" ? find + links : ""}${iconButton("external", "Open in Slack (O)", "data-slack-open")}${iconButton("refresh", "Read again (R)", "data-slack-refresh")}${iconButton("fail", "Close (Esc)", "data-slack-close")}`;
+  overlay.head.innerHTML = `<span class="slack-overview-mark${loading ? " issue-reading" : ""}">${loading ? icon("refresh") : SERVICE_ICONS.slack}</span><div class="issue-overview-title"><h3>${escapeHtml(name)}</h3><p class="code-muted">${facts}${walkPosition(current.href)}</p></div>${faces}<span class="code-spacer"></span>${state === "ready" ? find + links : ""}${iconButton("external", "Open in Slack (O)", "data-slack-open")}${iconButton("refresh", "Read again (R)", "data-slack-refresh")}${iconButton("fail", "Close (Esc)", "data-dialog-close")}`;
 }
 
 function renderThread(thread: Thread, href: string, scrollToLinked = true) {
@@ -523,7 +523,7 @@ export function openSlackThread(href: string, channelHint = "", list?: Walk) {
   syncSlackUrl(href);
   renderComposer(form);
   planningStrip.hidden = true;
-  if (!dialog.open) { dialog.showModal(); dialog.focus({ preventScroll: true }); }
+  presentDialog(dialog);
   main.scrollTop = 0;
   load();
 }

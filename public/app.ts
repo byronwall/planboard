@@ -1,13 +1,14 @@
+import { cleanChatTitle, plural } from "./labels.ts";
 import { rowIndex } from "./row-navigation.ts";
 import { reconcileParts, enhanceTaskReferences, type Part, type DrawnPart } from "./document-parts.ts";
 import { composerTemplate, COMPOSER_HINT } from "./composer-template.ts";
-import { cleanChatTitle, stripCardHtml } from "./task-strip-card.ts";
+import { stripCardHtml } from "./task-strip-card.ts";
 import { workUpdates, workItemTree, workRail, workItemHeader, workItemDetails } from "./work-item.ts";
 import * as cards from "./navigation-cards.ts";
-import { tipHead, tipRow, tipEmpty, plural } from "./navigation-cards.ts";
+import { tipHead, tipRow, tipEmpty } from "./navigation-cards.ts";
 import { createImageViewer } from "./viewer-controller.ts";
-import { closest, hasKey, hasShortcutModifier, isPlainClick, required } from "./shell-dom.ts";
-import { setRoutines, routineOwner, sectionDecision, reportHeader, currentRoutine, renderRoutines, inReference, installRoutineActions, taskOrigins } from "./routines.ts";
+import { closest, hasKey, hasLinkModifier, hasShortcutModifier, isPlainClick, required } from "./shell-dom.ts";
+import { routinesKey, setRoutines, routineOwner, sectionDecision, reportHeader, currentRoutine, renderRoutines, inReference, installRoutineActions, taskOrigins } from "./routines.ts";
 import { waitsOnMyReview } from "./review-scope.ts";
 import { contextScore, fuzzyChunks, searchDocuments, searchPrs, termMatch, textScore } from "./search.ts";
 import { isSettled, renderActions, renderWorkGraph, workDiagnostics } from "./actions.ts";
@@ -21,29 +22,31 @@ import "./code-highlight.ts";
 import "./keycaps.ts";
 import { whenNotSelecting } from "./selection-hold.ts";
 import { delimitedTable, documentHref, escapeHtml, inlineMarkdown, isSlackLink, markdownOutline, renderChatLinks, renderMarkdown as renderMarkdownSource, renderUpdates, SERVICE_ICONS, sessionKey } from "./markdown.ts";
-import { GLOBAL_SHORTCUTS, OVERLAY_SHORTCUTS, PAGE_SHORTCUTS, keyName, overlayFor, pageClaim, isSummonKey, modKey } from "./shortcuts.ts";
+import { GLOBAL_SHORTCUTS, OVERLAY_SHORTCUTS, PAGE_SHORTCUTS, editableField, overlayFor, modKey } from "./shortcuts.ts";
+import { routeKey, type PageKeys } from "./keyboard.ts";
 import { icon, setPeople } from "./list-ui.ts";
 import { copyPrompt, hideTip, onTipPointerOver, showTip } from "./feedback.ts";
 import { connectPlanning } from "./planning.ts";
-import { TABS as CODE_TABS, cachedPrIndex, commitLinkMatch, diffSize, installCommitCards, codeChatItem, prChatItem, loadPrIndex, openCommit, openPrOverlay, openWorktreeOverlay, openServers, prefetchPr, reloadCode, renderCodePage } from "./code.ts";
-import { TABS as ISSUE_TABS, cachedIssues, isMyIssue, issueChatItem, loadIssues, openIssue, renderIssuesPage } from "./issues.ts";
-import { needsAttention, needsChatItem, needsOutboundBody, refreshNeeds, renderNeeds, watchNeeds } from "./needs-you.ts";
+import { codeKey, codeFieldKey, TABS as CODE_TABS, cachedPrIndex, commitLinkMatch, diffSize, installCommitCards, codeChatItem, prChatItem, loadPrIndex, openCommit, openPrOverlay, openWorktreeOverlay, openServers, prefetchPr, reloadCode, renderCodePage } from "./code.ts";
+import { issuesKey, issuesFieldKey, TABS as ISSUE_TABS, cachedIssues, isMyIssue, issueChatItem, loadIssues, openIssue, renderIssuesPage } from "./issues.ts";
+import { needsKey, needsAttention, needsChatItem, needsOutboundBody, refreshNeeds, renderNeeds, watchNeeds } from "./needs-you.ts";
 import { renderChatThreads } from "./chat-threads.ts";
 import { openSession, setSessionNotice } from "./session.ts";
-import { activityChatItem, renderActivityPage } from "./activity.ts";
+import { activityKey, activityFieldKey, activityChatItem, renderActivityPage } from "./activity.ts";
 import { openSlackThread, refreshSlackStars, setSlackFavorites, setSlackNotice, slackThreadTitle } from "./slack.ts";
-import { channelLabel, fresh as freshThread, lastActive, opener, permalink, refreshSlackPage, renderSlackPage, slackChatItem } from "./slack-page.ts";
+import { slackKey, slackFieldKey, channelLabel, fresh as freshThread, lastActive, opener, permalink, refreshSlackPage, renderSlackPage, slackChatItem } from "./slack-page.ts";
 import { chatThreadItem, diagramItem, docItem, focusTarget, issueItem, sessionItem, slackItem, stepItem, worktreeItem } from "./chat-item.ts";
-import { announceClosed, createOverlay, setOverlayParams } from "./overlay.ts";
+import { announceClosed, createOverlay, onDialogClose, pendingDialog, presentDialog, setOverlayParams, topDialog } from "./overlay.ts";
 import { installBrief } from "./brief.ts";
 import { bindComposerImages } from "./composer-images.ts";
+import { bindMenu, sharedTrigger, syncExpanded, toggleExpanded } from "./disclosure.ts";
 import { openNewItem, openNotePopover } from "./note-popover.ts";
 import { diagramsPageHtml, filterDiagrams } from "./diagrams-page.ts";
-import { renderSetupPage } from "./setup-page.ts";
+import { setupKey, setupFieldKey, renderSetupPage } from "./setup-page.ts";
 import { bindOutbound, outboundPanel } from "./outbound.ts";
 import { MOVE_FILTERS, SORTS, GROUPS, FACETS, isFacet, facetMenuHtml, presetKinds, attachScorePopover, moveCounts, showStepLayer, stepActionsHtml, stepInspectorHtml, noteLike, stepKey, workItemKey, scheduledTasks, stepListHtml, stepRowHtml, stepTitleText, stepsTableHtml, stepsToolbarHtml, taskStepsHtml, visibleSteps } from "./steps-page.ts";
 import { type TaskEvent, isChatRequest, TASK_DEFAULT_RANGE as DEFAULT_RANGE, TASK_RANGES, axisOf, blocksHtml, eventBlocks, rangeWindow, rangeWords, stripHtml, taskEvents, taskFileCounts, windowLabels } from "./task-activity.ts";
-import { cachedPlans, loadPlans, openPlan, planChatItem, planForLink, planTitle, plansSummary, renderPlansPage, searchPlans, setPlanNotice, setPlanViewer } from "./plans.ts";
+import { plansKey, plansFieldKey, cachedPlans, loadPlans, openPlan, planChatItem, planForLink, planTitle, plansSummary, renderPlansPage, searchPlans, setPlanNotice, setPlanViewer } from "./plans.ts";
 import { agentApp, agentName, config, issuesOn, referenceConfig, setConfig, startView } from "./config.ts";
 import { addDays, dateKey, localTodayKey, parseDateKey, startOfWeek, formatDateTime, relativeTime, ago } from "./dates.ts";
 import { dailyFile, dateOfPath, isTaskAsset, isTaskFile, taskFile, taskOfPath } from "./layout.ts";
@@ -84,7 +87,6 @@ const elements = {
   library: required<HTMLElement>(".library"),
   documents: required<HTMLElement>("#documents"),
   // Where focus goes when a dialog closes and what opened it is gone.
-  dialogFallback: required<HTMLButtonElement>("#new-item"),
   searchDialog: required<HTMLDialogElement>("#search-dialog"),
   searchInput: required<HTMLInputElement>("#document-search"),
   searchResults: required<HTMLElement>("#search-results"),
@@ -103,6 +105,7 @@ const elements = {
   issuesButton: required<HTMLButtonElement>("#open-issues"),
   slackButton: required<HTMLButtonElement>("#open-slack"),
   chatThreadsButton: required<HTMLButtonElement>("#open-chat-threads"),
+  libraryToggle: required<HTMLButtonElement>("#chat-library-toggle"),
   globalHandoff: required<HTMLButtonElement>("#global-handoff"),
   railMore: required<HTMLButtonElement>("#rail-more"),
   railMorePop: required<HTMLElement>("#rail-more-pop"),
@@ -121,7 +124,7 @@ const elements = {
   imageViewer: required<HTMLDialogElement>("#image-viewer"),
 };
 
-let handoffTrigger: HTMLElement | null = null;
+const handoffTrigger = sharedTrigger(elements.handoffPopover);
 let navigationScrollLock: { target: Element; retries: number } | null = null;
 let navigationScrollTimer = 0;
 type Chunk = ViewerDocument["chunks"][number];
@@ -198,6 +201,8 @@ function dailyDocumentLabel(doc: Pick<DocumentSummary, "title"> & { kind?: strin
 }
 
 function resetPageNavigation() {
+  elements.libraryToggle.ariaExpanded = "false";
+  if (state.view !== "steps" && facetPop.matches(":popover-open")) facetPop.hidePopover();
   elements.taskDocumentPath.hidden = true;
   elements.meta.replaceChildren();
   elements.taskPathValue.textContent = "";
@@ -616,11 +621,26 @@ function updatedCell(doc: TaskDoc) {
   return at ? `<time datetime="${new Date(at).toISOString()}" data-task-ago="${Math.round(at)}" data-tip="${escapeHtml(formatDateTime(at, "en-US", { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }))}">${escapeHtml(relativeTime(at))}</time>` : "";
 }
 
-// Read the selection before replacing a filter with its freshly rendered input.
-function filterSelection(selector: string): [number, number] | null {
-  const input = document.activeElement;
-  if (!(input instanceof HTMLInputElement) || !input.matches(selector)) return null;
-  return input.selectionStart === null || input.selectionEnd === null ? null : [input.selectionStart, input.selectionEnd];
+// A live refresh can replace the focused search field. Preserve the whole selection, including its direction.
+function keepFilter(selector: string) {
+  const field = document.activeElement;
+  if (!(field instanceof HTMLInputElement) || !field.matches(selector)) return;
+  const { selectionStart, selectionEnd, selectionDirection } = field;
+  return () => {
+    const input = document.querySelector<HTMLInputElement>(selector);
+    input?.focus();
+    input?.setSelectionRange(selectionStart, selectionEnd, selectionDirection ?? undefined);
+  };
+}
+
+// Do not replace the input under an IME. Redraw once it commits the composed text.
+function onFilter(root: HTMLElement, update: (input: HTMLInputElement) => void) {
+  function commit(event: Event) {
+    if (event instanceof InputEvent && event.isComposing) return;
+    if (event.target instanceof HTMLInputElement) update(event.target);
+  }
+  root.addEventListener("input", commit);
+  root.addEventListener("compositionend", commit);
 }
 
 function taskIndexHtml({ tasks, settled, quiet }: ReturnType<typeof taskDocuments>, filtering: boolean) {
@@ -665,8 +685,7 @@ function renderTasksPage() {
   elements.chunks.classList.add("tasks-page");
   if (!tasks.some((doc) => doc.path === selectedTaskPath)) selectedTaskPath = taskPaneVisible() ? taskGroups(tasks)[0]?.[1][0]?.path || "" : "";
   // The filter keeps focus and caret across the redraw each keystroke makes.
-  const focused = filterSelection("[data-task-filter]");
-  const caret = focused?.[0];
+  const restoreFilter = keepFilter("[data-task-filter]");
   // The inspector stays the same element across redraws (a live update, a sort, a filter), so it keeps its scroll;
   // only the list is drawn again.
   const index = taskIndexHtml(list, filtering);
@@ -674,7 +693,7 @@ function renderTasksPage() {
   if (browser) required(".task-index", browser).outerHTML = index;
   else elements.chunks.innerHTML = `<section class="task-browser" data-tasks-browser aria-label="Unfinished tasks">${index}<aside class="task-detail" id="task-detail"></aside></section>`;
   markCutTitles();
-  if (caret !== undefined) { const input = required<HTMLInputElement>("[data-task-filter]", elements.chunks); input.focus(); input.setSelectionRange(caret, caret); }
+  restoreFilter?.();
   renderTaskDetail();
   if (!contentCountsAsked) loadContentCounts();
   if (taskActivity.history.state === "idle") loadTaskActivity();
@@ -945,13 +964,6 @@ elements.chunks.addEventListener("change", (event) => {
   renderTasksPage();
 });
 
-elements.chunks.addEventListener("input", (event) => {
-  if (!(event.target instanceof HTMLInputElement)) return;
-  if (state.view !== "tasks" || !event.target.matches("[data-task-filter]")) return;
-  taskQuery = event.target.value;
-  updateTasksUrl("replace");
-  renderTasksPage();
-});
 elements.chunks.addEventListener("click", (event) => {
   if (state.view !== "tasks") return;
   const range = closest(event, "[data-task-range]");
@@ -974,7 +986,8 @@ function selectTaskRow(path: string, rows: Iterable<HTMLElement>, scrollTo?: HTM
 }
 
 // F focuses the filter; in it, Esc clears it (then leaves it) and Enter or ↓ selects the first listed task.
-function taskFilterKey(event: KeyboardEvent, filter: HTMLInputElement) {
+function taskFilterKey(event: KeyboardEvent, filter: HTMLElement) {
+  if (!(filter instanceof HTMLInputElement) || !filter.matches("[data-task-filter]")) return;
   if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); if (filter.value) { taskQuery = ""; updateTasksUrl("replace"); renderTasksPage(); } else filter.blur(); }
   else if (event.key === "Enter" || event.key === "ArrowDown") {
     event.preventDefault();
@@ -988,25 +1001,18 @@ function taskFilterKey(event: KeyboardEvent, filter: HTMLInputElement) {
   }
 }
 
-document.addEventListener("keydown", (event) => {
-  if (state.view !== "tasks" || hasShortcutModifier(event) || document.querySelector("dialog[open]")) return;
-  const filter = closest<HTMLInputElement>(event, "[data-task-filter]");
-  if (filter) return taskFilterKey(event, filter);
-  if (event.shiftKey || closest(event, "input, textarea, select, [contenteditable]")) return;
-  // J/K and the arrows walk the rows; Enter or O opens the selected task.
-  const key = event.key.toLowerCase();
+function tasksKey(event: KeyboardEvent, key: string) {
+  if (event.shiftKey) return;
   const rows = [...elements.chunks.querySelectorAll<HTMLTableRowElement>("tr[data-select-task]")];
   const at = rows.findIndex((row) => row.dataset.selectTask === selectedTaskPath);
   const next = rows[rowIndex(key, at, rows.length)];
   if (next?.dataset.selectTask) {
     event.preventDefault();
-    event.stopPropagation();
     selectTaskRow(next.dataset.selectTask, rows, next);
     return;
   }
   if ((key === "enter" || key === "o") && selectedTaskPath && !closest(event, "button, a")) {
     event.preventDefault();
-    event.stopPropagation();
     selectDocument(selectedTaskPath);
     return;
   }
@@ -1014,10 +1020,9 @@ document.addEventListener("keydown", (event) => {
   const input = elements.chunks.querySelector<HTMLInputElement>("[data-task-filter]");
   if (!input) return;
   event.preventDefault();
-  event.stopPropagation();
   input.focus();
   input.select();
-}, true);
+}
 
 // A visible composer can refuse to close when it holds a draft.
 function composerVisible() {
@@ -1106,6 +1111,7 @@ async function loadDiagrams() {
   if (state.view === "document" && state.document && dock && !dock.querySelector(".doc-dock-panel:popover-open")) {
     dock.remove();
     renderDocumentDock(state.document);
+    restoreComposerTrigger();
   }
   if (state.view !== "diagrams" || elements.imageViewer.open) return;
   const y = scrollY;
@@ -1160,23 +1166,18 @@ elements.chunks.addEventListener("input", (event) => {
   filterDiagrams(elements.chunks, filter.value);
   setOverlayParams({ q: filter.value.trim() });
 });
-elements.chunks.addEventListener("keydown", (event) => {
-  const filter = closest<HTMLInputElement>(event, ".diagram-filter");
-  if (!filter) return;
+function diagramFieldKey(event: KeyboardEvent, filter: HTMLElement) {
+  if (!(filter instanceof HTMLInputElement) || !filter.matches(".diagram-filter")) return;
   if (event.key === "Escape" && filter.value) { event.stopPropagation(); filter.value = ""; filter.dispatchEvent(new Event("input", { bubbles: true })); }
   else if (event.key === "Escape") filter.blur();
   else if (event.key === "Enter") [...elements.chunks.querySelectorAll<HTMLElement>(".diagram-card")].find((card) => !card.closest("[hidden]"))?.click();
-});
+}
 
-document.addEventListener("keydown", (event) => {
-  if (event.key !== "/" || state.view !== "diagrams" || hasShortcutModifier(event)) return;
-  if (closest(event, "input, textarea, [contenteditable]") || document.querySelector("dialog[open]")) return;
-  const filter = elements.chunks.querySelector<HTMLInputElement>(".diagram-filter");
-  if (!filter) return;
+function diagramsKey(event: KeyboardEvent) {
+  if (event.key !== "/") return;
   event.preventDefault();
-  filter.focus();
-  filter.select();
-});
+  elements.chunks.querySelector<HTMLInputElement>(".diagram-filter")?.select();
+}
 
 function pageHeader(title: string) {
   resetPageNavigation();
@@ -1219,14 +1220,12 @@ function renderSlack() {
 function renderNeedsPage() {
   state.view = "needs";
   pageHeader("Needs you");
-  required("#chat-library-toggle").setAttribute("aria-expanded", "false");
   renderNeeds(elements.chunks, { updateCounts: updateNeedsCount, notify: showNotice, openIssue, openPlan, documentArticle, peek: peekDocument, openDiagram: viewer.openDiagram });
 }
 
 function renderChatThreadsPage() {
   state.view = "chat-threads";
   pageHeader("Chat Threads");
-  required("#chat-library-toggle").setAttribute("aria-expanded", "false");
   renderChatThreads(elements.chunks);
 }
 
@@ -1289,19 +1288,14 @@ function requestComposerClose(returnFocus = false) {
 }
 
 function closeComposer(returnFocus = false) {
-  const trigger = handoffTrigger;
+  const trigger = handoffTrigger.current;
   // Backing out of a work item draft (Cancel, Esc, ×) returns to that item's dialog; sending it does not.
   const workItem = returnFocus && state.openComposer?.startsWith("work:") ? state.openComposer.split(":").slice(2).join(":") : "";
   if (elements.handoffPopover.matches(":popover-open")) elements.handoffPopover.hidePopover();
   state.openComposer = null;
-  handoffTrigger = null;
   elements.handoffPopover.replaceChildren();
-  trigger?.setAttribute("aria-expanded", "false");
-  elements.globalHandoff.setAttribute("aria-expanded", "false");
-  elements.documentHandoff?.setAttribute("aria-expanded", "false");
-  for (const button of elements.chunks.querySelectorAll(".handoff-button, [data-action-key]")) button.setAttribute("aria-expanded", "false");
   if (workItem) openWorkItem(workItem, dialogDoc || state.document);
-  else if (returnFocus) trigger?.focus();
+  else if (returnFocus) (trigger ?? topDialog())?.focus({ preventScroll: true });
 }
 
 function openComposer(target: Parameters<typeof composerTemplate>[0], trigger: HTMLElement | null) {
@@ -1310,15 +1304,13 @@ function openComposer(target: Parameters<typeof composerTemplate>[0], trigger: H
     return;
   }
   if (composerVisible() && !requestComposerClose()) return;
-  handoffTrigger?.setAttribute("aria-expanded", "false");
   state.openComposer = target.key;
-  handoffTrigger = trigger;
   // Over an overview the composer lives inside its <dialog>: anything outside a modal dialog is inert.
-  const host = trigger?.closest("dialog[open]") || [...document.querySelectorAll("dialog[open]")].pop() || document.body;
+  const host = topDialog() ?? document.body;
   if (elements.handoffPopover.parentElement !== host) host.append(elements.handoffPopover);
   elements.handoffPopover.innerHTML = composerTemplate(target, state.selectedPath, state.view, agentName());
-  trigger?.setAttribute("aria-expanded", "true");
   if (!elements.handoffPopover.matches(":popover-open")) elements.handoffPopover.showPopover();
+  handoffTrigger.set(trigger);
   const textarea = elements.handoffPopover.querySelector("textarea");
   resizeComposerTextarea(textarea);
   syncComposerDraftState();
@@ -1506,8 +1498,11 @@ async function openStep(key: string) {
   const [task, id = ""] = key.split(":");
   if (!task && id) return openWorkItem(id, state.document); // a work breakdown in a document that is not a task
   if (!/^TASK-\d{4}$/.test(task)) return;
+  const current = pendingDialog();
+  const from = location.href;
   try {
     const [doc] = await Promise.all([fetchTaskDocument(taskFile(task)), stepsData || loadSteps()]);
+    if ((!current() || location.href !== from) && params().get("step") !== key) return;
     const steps = stepsData?.steps.filter((step) => step.path === doc.path) || [];
     const leaves = doc.work.nodes.filter((n) => !doc.work.nodes.some((child) => child.parent === n.id));
     const first = id || steps.find((step) => MOVE_FILTERS.you.includes(step.move))?.id
@@ -1518,7 +1513,7 @@ async function openStep(key: string) {
     railMove = mover(steps.find((step) => step.id === first));
     if (first) openWorkItem(first, doc);
     else showNotice(`${task} has no work breakdown yet.`);
-  } catch (error) { showNotice(error.message, true); }
+  } catch (error) { if (current()) showNotice(error.message, true); }
 }
 // After an action changes the task, read it and the steps again and show the same item.
 async function reloadStepDialog() {
@@ -1526,14 +1521,15 @@ async function reloadStepDialog() {
   if (!doc) return;
   const [fresh] = await Promise.all([fetchTaskDocument(doc.path, true).catch(() => doc), loadSteps(true)]);
   if (state.document?.path === fresh.path) state.document = fresh;
-  if (workItemDialog.open && workItemDialog.dataset.item === id) openWorkItem(id, fresh);
+  if (workItemDialog.open && dialogDoc === doc && workItemDialog.dataset.item === id) openWorkItem(id, fresh);
 }
 
 function openWorkItem(id: string | undefined, doc = state.document) {
   const nodes = doc?.work?.nodes || [];
   const node = nodes.find(n => n.id === id);
   if (!node || !doc || !id) return void (workItemDialog.open && workItemDialog.close());
-  if (!openViewerDialog(workItemDialog, { stack: true })) return;
+  if (!openViewerDialog(workItemDialog)) return;
+  quietClose = false;
   if (!stepsData) loadSteps().then((data) => { if (data && workItemDialog.open && workItemDialog.dataset.item === id && dialogDoc === doc) openWorkItem(id, doc); });
   dialogDoc = doc;
   const tree = workItemTree(doc, node);
@@ -1754,12 +1750,7 @@ async function pickStep(step: Step, form: HTMLFormElement) {
   } catch (error) { showNotice(error.message, true); }
 }
 
-// A press that starts and ends on the backdrop closes the dialog, like the other overlays; a graph drag that ends
-// outside does not. The dialog itself has no padding, so only the backdrop targets it.
-let workItemBackdropPress = false;
-workItemDialog.addEventListener("pointerdown", (event) => { workItemBackdropPress = event.target === workItemDialog; });
 workItemDialog.addEventListener("click", async (event) => {
-  if (event.target === workItemDialog) { if (workItemBackdropPress) workItemDialog.close(); return; }
   const agent = closest(event, "[data-work-agent]");
   if (agent) {
     event.stopPropagation(); // the document's outside-click handler would close the composer this click opens
@@ -1799,9 +1790,9 @@ function followWorkItemLink(event: MouseEvent) {
   const jump = closest(event, "[data-work-jump]");
   const documentLink = closest(event, ".markdown-document-link");
   // A link that opens a new tab leaves the dialog where it was; one that navigates here closes it.
-  if (!jump && !documentLink && !closest(event, "[data-dialog-close], a[href]:not([target=_blank])")) return;
+  if (!jump && !documentLink && !closest(event, "a[href]:not([target=_blank])")) return;
   const doc = dialogDoc;
-  if (closest(event, "[data-dialog-close]")) workItemDialog.close(); else closeQuietly();
+  closeQuietly();
   if (jump?.dataset.workJump && doc) {
     if (doc.path === state.selectedPath && state.view === "document") document.getElementById(jump.dataset.workJump)?.scrollIntoView({ block: "start", behavior: "instant" });
     else { closeOverview(); selectDocument(doc.path, { historyMode: "push", anchor: doc.chunks.find((chunk) => chunk.id === jump.dataset.workJump)?.anchor || "" }); }
@@ -1821,7 +1812,7 @@ workItemDialog.addEventListener("submit", async (event) => {
 });
 bindOutbound(workItemDialog, { notice: (message, error = false) => showNotice(message, error), refresh: reloadStepDialog, bodyOf: (path) => stepsOutboundBody(path) });
 workItemDialog.addEventListener("keydown", (event) => {
-  if (hasShortcutModifier(event) || closest(event, "input, textarea, select")) return;
+  if (hasShortcutModifier(event) || closest(event, editableField)) return;
   if (["ArrowLeft", "ArrowRight"].includes(event.key)) {
     event.preventDefault();
     const target = workItemDialog.dataset[event.key === "ArrowLeft" ? "prev" : "next"];
@@ -1845,7 +1836,7 @@ workItemDialog.addEventListener("keydown", (event) => {
   const next = rows[rows.findIndex(row => row.dataset.workItem === workItemDialog.dataset.item) + walk] || (walk > 0 && !rows.some(row => row.dataset.workItem === workItemDialog.dataset.item) ? rows[0] : null);
   if (next) openWorkItem(next.dataset.workItem, dialogDoc);
 });
-workItemDialog.addEventListener("close", () => {
+onDialogClose(workItemDialog, () => {
   if (!quietClose && new URLSearchParams(location.search).get("step")) announceClosed();
   quietClose = false;
   const url = new URL(location.href);
@@ -1853,8 +1844,6 @@ workItemDialog.addEventListener("close", () => {
   url.searchParams.delete("step");
   url.searchParams.delete("graph");
   history.replaceState(null, "", url);
-  const previous = dialogReturnFocus.get(workItemDialog);
-  if (previous?.isConnected && previous.getClientRects().length) previous.focus();
 });
 
 function chunkBody(doc: ViewerDocument, chunk: Chunk) {
@@ -2035,22 +2024,18 @@ function renderDocumentHeader(doc: ViewerDocument) {
   elements.count.textContent = doc.format === "text" ? "Plain text" : "";
 }
 
+// Keep a draft if its section disappears. Only the trigger goes away.
 function restoreComposerTrigger() {
-  if (state.openComposer === "global") {
-    handoffTrigger = elements.globalHandoff;
-    handoffTrigger.setAttribute("aria-expanded", "true");
-  } else if (state.openComposer === "document") {
-    handoffTrigger = elements.documentHandoff;
-    handoffTrigger?.setAttribute("aria-expanded", "true");
-  } else if (state.openComposer?.startsWith("action:")) {
-    const [, key, index] = state.openComposer.split(":");
-    handoffTrigger = elements.chunks.querySelector<HTMLElement>(`[data-action-key="${key}"][data-action-index="${index}"]`);
-    handoffTrigger?.setAttribute("aria-expanded", "true");
-  } else if (state.openComposer?.startsWith("chunk:")) {
-    const chunkId = state.openComposer.slice("chunk:".length);
-    handoffTrigger = elements.chunks.querySelector<HTMLElement>(`.handoff-button[data-chunk-id="${chunkId}"]`);
-    handoffTrigger?.setAttribute("aria-expanded", "true");
+  const key = state.openComposer;
+  if (!key || handoffTrigger.current?.isConnected) return;
+  let button: HTMLElement | null = null;
+  if (key === "document" || key === "selection") button = elements.documentHandoff;
+  if (key.startsWith("action:")) {
+    const [, id, index] = key.split(":");
+    button = elements.chunks.querySelector(`[data-action-key="${id}"][data-action-index="${index}"]`);
   }
+  if (key.startsWith("chunk:")) button = elements.chunks.querySelector(`.handoff-button[data-chunk-id="${key.slice("chunk:".length)}"]`);
+  handoffTrigger.set(button);
 }
 
 function renderDocument() {
@@ -2075,7 +2060,7 @@ function renderDocument() {
     <div class="chunk-heading">
       <span class="chunk-index">${String(index + 1).padStart(2, "0")}</span>
       <h2>${escapeHtml(chunkTitle(doc, chunk))}</h2>
-      <span class="chunk-actions"><button class="handoff-button" type="button" data-chunk-copy="${chunk.id}" aria-label="Copy section as Markdown">Copy</button><button class="handoff-button" type="button" data-chunk-copy="${chunk.id}" data-copy-as="prompt" aria-label="Copy the ${escapeHtml(agentName())} prompt for this section">Copy prompt</button><button class="handoff-button" type="button" data-chunk-id="${chunk.id}" aria-haspopup="dialog" aria-controls="handoff-popover" aria-expanded="${state.openComposer === `chunk:${chunk.id}`}">Open in ${agentName()}</button></span>
+      <span class="chunk-actions"><button class="handoff-button" type="button" data-chunk-copy="${chunk.id}" aria-label="Copy section as Markdown">Copy</button><button class="handoff-button" type="button" data-chunk-copy="${chunk.id}" data-copy-as="prompt" aria-label="Copy the ${escapeHtml(agentName())} prompt for this section">Copy prompt</button><button class="handoff-button" type="button" data-chunk-id="${chunk.id}" aria-haspopup="dialog" aria-controls="handoff-popover" aria-expanded="false">Open in ${agentName()}</button></span>
     </div>
     ${sectionDecision(doc.path, chunk.anchor)}${chunkBody(doc, chunk)}
   </article>` })),
@@ -2171,7 +2156,7 @@ function overlayChatItem(dialog: Element) {
 const params = () => new URLSearchParams(location.search);
 
 function focusChatItem() {
-  const dialog = [...document.querySelectorAll("dialog[open]")].pop();
+  const dialog = topDialog();
   return dialog ? overlayChatItem(dialog) : PAGE_CHAT_ITEMS[state.view]?.() || null;
 }
 
@@ -2194,7 +2179,7 @@ function openOverlayNote(event: Event) {
 }
 
 function openFocusComposer(item: ChatItem) {
-  const trigger = document.querySelector("dialog[open]") ? null : elements.globalHandoff;
+  const trigger = topDialog() ? null : elements.globalHandoff;
   if (item.diagram) return openComposer({ key: `diagram:${item.diagram}`, scope: "diagram", title: item.title, item: { ...item, diagram: item.diagram }, path: item.path || "" }, trigger);
   const target = focusTarget(item);
   const key = item.ref ? `item:${item.kind}:${item.ref}` : `document:${item.path}`;
@@ -2457,12 +2442,12 @@ function renderStepsPage() {
   if (!shown.some((step: Step) => stepKey(step) === selectedStep)) selectedStep = stepsRoomForBoth() && !stepsDetailClosed && shown[0] ? stepKey(shown[0]) : "";
   const step = stepByKey(selectedStep);
   // Typing in the filter box redraws the page; keep the caret where it was.
-  const typing = filterSelection("[data-step-query]");
+  const restoreFilter = keepFilter("[data-step-query]");
   elements.chunks.innerHTML = `<section class="task-browser${step ? " has-detail" : ""}" aria-label="Open steps">
     <div class="task-index">${stepsToolbarHtml(steps, stepsFilters, stepsData.slots, stepsData.runs?.length || 0)}${stepsTableHtml(steps, stepsFilters, selectedStep)}</div>
     <aside class="task-detail step-detail" id="task-detail" aria-live="polite">${stepDetailHtml(step)}</aside>
   </section>`;
-  if (typing) { const input = elements.chunks.querySelector<HTMLInputElement>("[data-step-query]"); input?.focus(); input?.setSelectionRange(...typing); }
+  restoreFilter?.();
   if (facetPop.matches(":popover-open")) renderFacetPop();
 }
 
@@ -2509,6 +2494,7 @@ function editStepTitle(cell: HTMLElement) {
     else refreshSteps();
   };
   input.addEventListener("keydown", (event) => {
+    if (event.isComposing) return;
     if (event.key === "Enter") { event.preventDefault(); finish(true); }
     if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); finish(false); }
   });
@@ -2518,85 +2504,77 @@ elements.chunks.addEventListener("dblclick", (event) => {
   const cell = state.view === "steps" && closest(event, "[data-step-title-edit]");
   if (cell) { event.preventDefault(); editStepTitle(cell); }
 });
-elements.chunks.addEventListener("keydown", (event) => {
-  if (!(event.target instanceof HTMLTableRowElement)) return;
-  // A focused row: Enter opens it, F2 edits its title like a spreadsheet cell.
-  if (state.view !== "steps" || !event.target.matches?.("tr[data-select-step]")) return;
-  if (event.key === "Enter" && event.target.dataset.selectStep) { event.preventDefault(); return selectStepRow(event.target.dataset.selectStep); }
-  if (event.key !== "F2") return;
-  const cell = event.target.querySelector<HTMLElement>("[data-step-title-edit]");
-  if (cell) { event.preventDefault(); editStepTitle(cell); }
-});
-document.addEventListener("keydown", (event) => {
-  if (event.key !== "Escape" || state.view !== "steps" || !selectedStep || event.defaultPrevented || document.querySelector("dialog[open], :popover-open:not(.score-pop)")) return;
-  if (closest(event, "input, textarea, select")) return;
-  selectStepRow("");
-});
-
 // The filter box narrows as you type; Esc clears it, then leaves it. `/` focuses it from anywhere on the page.
-elements.chunks.addEventListener("input", (event) => {
-  if (!(event.target instanceof HTMLInputElement)) return;
-  if (state.view !== "steps" || !event.target.matches("[data-step-query]")) return;
-  stepsFilters.q = event.target.value;
+onFilter(elements.chunks, input => {
+  if (input.matches("[data-task-filter]")) {
+    taskQuery = input.value;
+    updateTasksUrl("replace");
+    return renderTasksPage();
+  }
+  if (!input.matches("[data-step-query]")) return;
+  stepsFilters.q = input.value;
   updateStepsUrl("replace");
   renderStepsPage();
 });
-elements.chunks.addEventListener("keydown", (event) => {
-  if (!(event.target instanceof HTMLInputElement)) return;
-  if (state.view !== "steps" || !event.target.matches("[data-step-query]")) return;
-  if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); if (event.target.value) { event.target.value = ""; event.target.dispatchEvent(new Event("input", { bubbles: true })); } else event.target.blur(); }
+function stepsFieldKey(event: KeyboardEvent, field: HTMLElement) {
+  if (!(field instanceof HTMLInputElement) || !field.matches("[data-step-query]")) return;
+  if (event.key === "Escape") {
+    event.preventDefault();
+    if (field.value) { field.value = ""; field.dispatchEvent(new Event("input", { bubbles: true })); }
+    else field.blur();
+  }
   if (event.key === "ArrowDown") { event.preventDefault(); elements.chunks.querySelector<HTMLTableRowElement>("tr[data-select-step]")?.focus(); }
-});
-document.addEventListener("keydown", (event) => {
-  if (state.view !== "steps" || event.key !== "/" || hasShortcutModifier(event) || document.querySelector("dialog[open], :popover-open:not(.score-pop)")) return;
-  if (closest(event, "input, textarea, select, [contenteditable]:not([contenteditable='false'])")) return;
-  event.preventDefault();
-  elements.chunks.querySelector<HTMLInputElement>("[data-step-query]")?.select();
-}, true);
-// ↑ ↓ move between table rows, so the filter box, the rows and the inspector work from the keyboard.
-elements.chunks.addEventListener("keydown", (event) => {
-  if (!(event.target instanceof HTMLTableRowElement)) return;
-  if (state.view !== "steps" || !event.target.matches?.("tr[data-select-step]") || !["ArrowDown", "ArrowUp"].includes(event.key)) return;
+}
+
+function stepsKey(event: KeyboardEvent) {
+  if (event.key === "Escape" && selectedStep) return selectStepRow("");
+  if (event.key === "/") { event.preventDefault(); return elements.chunks.querySelector<HTMLInputElement>("[data-step-query]")?.select(); }
+  if (!(event.target instanceof HTMLTableRowElement) || !event.target.matches("tr[data-select-step]")) return;
+  if (event.key === "Enter" && event.target.dataset.selectStep) { event.preventDefault(); return selectStepRow(event.target.dataset.selectStep); }
+  if (event.key === "F2") {
+    const cell = event.target.querySelector<HTMLElement>("[data-step-title-edit]");
+    if (cell) { event.preventDefault(); editStepTitle(cell); }
+    return;
+  }
+  if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
   event.preventDefault();
   const rows = [...elements.chunks.querySelectorAll<HTMLTableRowElement>("tr[data-select-step]")];
   const at = rows.indexOf(event.target) + (event.key === "ArrowDown" ? 1 : -1);
   if (at < 0) return elements.chunks.querySelector<HTMLInputElement>("[data-step-query]")?.focus();
   rows[Math.min(at, rows.length - 1)].focus();
-});
+}
 
 // One popover for every facet menu. Ticking redraws the table behind it at once, so the counts and rows stay live; it
 // stays open until Esc, a click outside, or its button again.
 const facetPop = Object.assign(document.createElement("div"), { className: "code-settings step-facet-pop", popover: "auto", ariaLabel: "Filter" });
 document.body.append(facetPop);
+const facetTrigger = sharedTrigger(facetPop);
 let facetState: { name: Facet; find: string; active: number } = { name: "task", find: "", active: 0 };
 function placeFacetPop() {
-  const button = elements.chunks.querySelector(`[data-step-facet="${facetState.name}"]`);
+  const button = elements.chunks.querySelector<HTMLButtonElement>(`[data-step-facet="${facetState.name}"]`);
   if (!button) return facetPop.hidePopover();
-  for (const other of elements.chunks.querySelectorAll("[data-step-facet]")) other.setAttribute("aria-expanded", String(other === button));
+  facetTrigger.set(button);
   const r = button.getBoundingClientRect();
   facetPop.style.left = `${Math.max(8, Math.min(r.left, innerWidth - facetPop.offsetWidth - 8))}px`;
   facetPop.style.top = `${r.bottom + 6}px`;
 }
 function renderFacetPop() {
-  const typing = filterSelection("[data-facet-find]");
+  const restoreFilter = keepFilter("[data-facet-find]");
   if (!stepsData) return;
   facetPop.innerHTML = facetMenuHtml(facetState.name, stepsData.steps, stepsFilters, facetState);
-  if (typing) { const input = facetPop.querySelector<HTMLInputElement>("[data-facet-find]"); input?.focus(); input?.setSelectionRange(...typing); }
+  restoreFilter?.();
   facetPop.querySelector("li.is-active")?.scrollIntoView({ block: "nearest" });
   placeFacetPop();
 }
-function openFacetPop(name: Facet) {
-  if (facetPop.matches(":popover-open") && facetState.name === name) return facetPop.hidePopover();
+function openFacetPop(event: MouseEvent, name: Facet) {
+  if (facetTrigger.current?.dataset.stepFacet === name) return;
+  event.preventDefault();
   facetState = { name, find: "", active: 0 };
   facetPop.showPopover();
   renderFacetPop();
   (facetPop.querySelector<HTMLInputElement>("[data-facet-find]") || facetPop).focus();
 }
 facetPop.tabIndex = -1;
-facetPop.addEventListener("toggle", (event) => {
-  if (event.newState !== "closed") return;
-  for (const button of elements.chunks.querySelectorAll("[data-step-facet]")) button.setAttribute("aria-expanded", "false");
-});
 function tickFacet(value: string, only = false) {
   const list = stepsFilters[facetState.name];
   stepsFilters[facetState.name] = only ? [value] : list.includes(value) ? list.filter((v) => v !== value) : [...list, value];
@@ -2610,31 +2588,31 @@ facetPop.addEventListener("click", (event) => {
   if (preset && hasKey(presetKinds, preset.dataset.facetPreset)) { stepsFilters.kinds = [...presetKinds[preset.dataset.facetPreset]]; updateStepsUrl("replace"); return renderStepsPage(); }
   if (closest(event, "[data-facet-clear]")) { stepsFilters[facetState.name] = []; updateStepsUrl("replace"); renderStepsPage(); }
 });
-facetPop.addEventListener("input", (event) => {
-  if (!(event.target instanceof HTMLInputElement)) return;
-  if (!event.target.matches("[data-facet-find]")) return;
-  facetState.find = event.target.value;
+onFilter(facetPop, input => {
+  if (!input.matches("[data-facet-find]")) return;
+  facetState.find = input.value;
   facetState.active = 0;
   renderFacetPop();
 });
 facetPop.addEventListener("keydown", (event) => {
+  if (event.isComposing || hasShortcutModifier(event)) return;
   const rows = [...facetPop.querySelectorAll<HTMLLIElement>("[data-facet-value]")];
   if (event.key === "ArrowDown" || event.key === "ArrowUp") {
     event.preventDefault();
     facetState.active = Math.max(0, Math.min(rows.length - 1, facetState.active + (event.key === "ArrowDown" ? 1 : -1)));
     rows.forEach((row, i) => row.classList.toggle("is-active", i === facetState.active));
     rows[facetState.active]?.scrollIntoView({ block: "nearest" });
-  } else if (event.key === "Enter" && rows[facetState.active]) {
+  } else if (event.key === "Enter" && !(event.target instanceof HTMLButtonElement) && rows[facetState.active]) {
     event.preventDefault();
     const value = rows[facetState.active].dataset.facetValue;
     if (value !== undefined) tickFacet(value === "none" ? "" : value, event.shiftKey);
   } else if (event.key === "Escape") {
     event.preventDefault();
+    const trigger = facetTrigger.current;
     facetPop.hidePopover();
-    elements.chunks.querySelector<HTMLElement>(`[data-step-facet="${facetState.name}"]`)?.focus();
+    trigger?.focus();
   }
 });
-addEventListener("resize", () => facetPop.matches(":popover-open") && placeFacetPop());
 
 function showSteps({ historyMode = "push", kind }: { historyMode?: string; kind?: string } = {}) {
   if (!leavePage()) return;
@@ -2675,7 +2653,7 @@ elements.chunks.addEventListener("click", (event) => {
   if (move?.dataset.stepMove) { stepsFilters.move = move.dataset.stepMove; updateStepsUrl("replace"); renderStepsPage(); return; }
   if (closest(event, "[data-step-clear]")) { clearStepFilters(); updateStepsUrl("replace"); return renderStepsPage(); }
   const facet = closest(event, "[data-step-facet]");
-  if (facet?.dataset.stepFacet && isFacet(facet.dataset.stepFacet)) return openFacetPop(facet.dataset.stepFacet);
+  if (facet?.dataset.stepFacet && isFacet(facet.dataset.stepFacet)) return openFacetPop(event, facet.dataset.stepFacet);
   const only = closest(event, "[data-step-only]");
   if (only?.dataset.stepOnly && isFacet(only.dataset.stepOnly) && only.dataset.value !== undefined) { stepsFilters[only.dataset.stepOnly] = [only.dataset.value === "none" ? "" : only.dataset.value]; stepsFilters.group = "none"; updateStepsUrl("replace"); renderStepsPage(); window.scrollTo({ top: 0, behavior: "instant" }); return; }
   if (closest(event, "[data-step-close]")) return selectStepRow("");
@@ -2846,7 +2824,6 @@ async function refreshFromMarkdown(changedPaths: Set<string>) {
     }
 
     state.document = documentBody;
-    if (state.openComposer?.startsWith("chunk:") && !documentBody.chunks.some((chunk) => `chunk:${chunk.id}` === state.openComposer)) state.openComposer = null;
     renderLibrary();
     elements.chunks.classList.add("is-live-refresh");
     renderDocument();
@@ -2975,7 +2952,7 @@ const LIVE_HANDLERS: Record<string, (update: LiveUpdate) => void> = {
     routineTimer = window.setTimeout(() => whenNotSelecting("routine", async () => {
       await refreshFromMarkdown(new Set([state.selectedPath || ""]));
       await refreshNeeds(updateNeedsCount);
-      if (peekDialog?.open && peekDialog.dataset.path) peekDocument(peekDialog.dataset.path, peekDialog.dataset.anchor);
+      if (peekDialog?.open && peekDialog.dataset.path) peekDocument(peekDialog.dataset.path, peekDialog.dataset.anchor, true);
     }), 180);
   },
   asset: (update) => viewer.refreshDiagram(update.path),
@@ -3025,7 +3002,7 @@ async function composerRequest(form: HTMLFormElement) {
 async function copyComposerPrompt(form: HTMLFormElement) {
   try {
     await copyPrompt(composerRequest(form).then(body => requestDispatch(body, true)));
-    closeComposer();
+    if (form.isConnected) closeComposer();
     showNotice(`Copied the ${agentName()} prompt. Paste it into an open chat.`);
   } catch (error) {
     showNotice(error.message, true);
@@ -3039,7 +3016,7 @@ async function saveComposerNote(form: HTMLFormElement) {
   button.disabled = true;
   try {
     const { note } = await requestDispatch({ ...await composerRequest(form), note: true });
-    closeComposer();
+    if (form.isConnected) closeComposer();
     showNotice(`Saved a note for ${agentName()}; it waits under Up next.`, false, { action: { label: "Open", run: () => selectDocument(note, { historyMode: "push" }) } });
   } catch (error) {
     button.disabled = false;
@@ -3056,9 +3033,11 @@ async function dispatch(form: HTMLFormElement) {
     await requestDispatch(await composerRequest(form));
     const chunkId = form.dataset.chunkId;
     const scope = form.dataset.scope;
-    closeComposer();
-    if (state.view === "document") renderDocument();
-    if (scope === "chunk") document.querySelector(`#${chunkId}`)?.classList.add("card-drafted");
+    if (form.isConnected) {
+      closeComposer();
+      if (state.view === "document") renderDocument();
+      if (scope === "chunk") document.querySelector(`#${chunkId}`)?.classList.add("card-drafted");
+    }
     showNotice(`Draft loaded in ${agentName()}. Review or edit it there, then send it.`);
   } catch (error) {
     button.disabled = false;
@@ -3106,14 +3085,12 @@ function placeRailMore() {
   pop.style.left = `${beside ? rail.right + 6 : Math.max(8, Math.min(box.left, innerWidth - width - 8))}px`;
   pop.style.top = `${beside ? Math.max(8, Math.min(box.top - 4, innerHeight - height - 8)) : box.bottom + height + 4 <= innerHeight - 8 ? box.bottom + 4 : Math.max(8, box.top - height - 4)}px`;
 }
-elements.railMore.addEventListener("click", () => {
-  if (elements.railMorePop.matches(":popover-open")) return elements.railMorePop.hidePopover();
+bindMenu(elements.railMore, elements.railMorePop, () => {
   hideLinkTip();
   elements.railMorePop.showPopover();
   placeRailMore();
   (elements.railMorePop.querySelector<HTMLButtonElement>('[aria-current="page"]') || elements.railMorePop.querySelector<HTMLButtonElement>(".view-navigation-link:not([hidden])"))?.focus();
 });
-elements.railMorePop.addEventListener("toggle", (event) => elements.railMore.setAttribute("aria-expanded", String(event.newState === "open")));
 elements.railMorePop.addEventListener("click", (event) => { if (closest(event, ".view-navigation-link")) elements.railMorePop.hidePopover(); });
 elements.railMorePop.addEventListener("keydown", (event) => {
   if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
@@ -3123,7 +3100,6 @@ elements.railMorePop.addEventListener("keydown", (event) => {
   const at = rows.findIndex(item => item === document.activeElement);
   rows[(at + (event.key === "ArrowDown" ? 1 : rows.length - 1)) % rows.length]?.focus();
 });
-addEventListener("resize", () => elements.railMorePop.matches(":popover-open") && placeRailMore());
 elements.copyTaskPath.addEventListener("click", async () => {
   const path = elements.copyTaskPath.dataset.copyPath;
   if (!path) return;
@@ -3150,7 +3126,7 @@ elements.tasksButton.addEventListener("click", () => showTasks());
 required("#open-routines").addEventListener("click", () => showPage("routines"));
 installRoutineActions(showNotice, async () => {
   await Promise.all([refreshFromMarkdown(new Set([state.selectedPath || ""])), refreshNeeds(updateNeedsCount), loadSteps(true)]);
-  if (peekDialog?.open && peekDialog.dataset.path) peekDocument(peekDialog.dataset.path, peekDialog.dataset.anchor);
+  if (peekDialog?.open && peekDialog.dataset.path) peekDocument(peekDialog.dataset.path, peekDialog.dataset.anchor, true);
 }, { show: showTip, hide: hideTip });
 // A routine's waiting decision opens in Needs you without a reload.
 document.addEventListener("click", (event) => {
@@ -3166,11 +3142,7 @@ elements.activityButton.addEventListener("click", () => showPage("activity"));
 elements.codeButton.addEventListener("click", () => showPage("code"));
 required("#open-needs").addEventListener("click", () => showPage("needs"));
 elements.chatThreadsButton.addEventListener("click", () => showPage("chat-threads"));
-required("#chat-library-toggle").addEventListener("click", event => {
-  const button = event.currentTarget;
-  if (!(button instanceof HTMLButtonElement)) return;
-  button.setAttribute("aria-expanded", String(button.getAttribute("aria-expanded") !== "true"));
-});
+elements.libraryToggle.addEventListener("click", () => toggleExpanded(elements.libraryToggle));
 elements.plansButton.addEventListener("click", () => showPage("plans"));
 elements.issuesButton.addEventListener("click", () => showPage("issues"));
 elements.slackButton.addEventListener("click", () => showPage("slack"));
@@ -3178,7 +3150,7 @@ connectPlanning({ documents: () => state.documents, open: (path, anchor = "") =>
 
 // A document read in place over whatever opened it (the Slack page and thread overlay), so a click on a task or plan
 // doesn't leave that context. Links to other documents peek those; Enter or Open goes to the document itself.
-type PeekDialog = HTMLDialogElement & { raising?: boolean; outbound?: ViewerDocument["outbound"] };
+type PeekDialog = HTMLDialogElement & { outbound?: ViewerDocument["outbound"] };
 let peekDialog: PeekDialog | null = null;
 // `anchor` scrolls the peek to that section; Open then opens the document at whichever section is in view.
 function documentArticle(doc: ViewerDocument, path: string, prefix = "peek") {
@@ -3186,32 +3158,29 @@ function documentArticle(doc: ViewerDocument, path: string, prefix = "peek") {
       : `${index || chunk.kind !== "overview" ? `<h${Math.min(chunk.level + 1, 4)} id="${prefix}-${escapeHtml(chunk.anchor)}">${escapeHtml(chunk.title)}</h${Math.min(chunk.level + 1, 4)}>` : ""}${sectionDecision(path, chunk.anchor)}<div class="markdown">${renderMarkdownSource(chunk.markdown, path)}</div>`).join("")}</article>`;
 }
 
-async function peekDocument(path: string, anchor = "") {
+async function peekDocument(path: string, anchor = "", refresh = false) {
   if (!peekDialog) {
     const dialog: PeekDialog = createOverlay("issue-overview doc-peek");
     peekDialog = dialog;
     peekDialog.innerHTML = `<header class="code-diff-head" data-o="head"></header><div class="issue-overview-main" data-o="main"></div>`;
-    peekDialog.addEventListener("close", () => {
-      if (dialog.raising) { dialog.raising = false; return; } // "close" fires a task later, after the reopen
-      if (dialog.open) return;
+    onDialogClose(dialog, () => {
       if (dialog.dataset.path) announceClosed(); // not when Open took you to the document
       setOverlayParams({ peek: "" });
     });
     peekDialog.addEventListener("click", (event) => {
       if (event.target === peekDialog) return;
-      const plain = !(event.metaKey || event.ctrlKey || event.shiftKey);
+      const plain = !hasLinkModifier(event);
       const other = closest<HTMLAnchorElement>(event, "a[data-document-path], a[data-planning-path]");
       const otherPath = other?.dataset.documentPath || other?.dataset.planningPath;
       if (otherPath && plain) { event.preventDefault(); return peekDocument(otherPath, other?.dataset.documentAnchor); }
-      if (closest(event, "[data-peek-close]")) dialog.close();
-      else if (closest(event, "[data-peek-open]") && plain) { event.preventDefault(); openPeeked(); }
+      if (closest(event, "[data-peek-open]") && plain) { event.preventDefault(); openPeeked(); }
     });
     // A peeked outbound draft (a PR review from the Code page) shows its outgoing text with Approve and send, Send back
     // and Drop, so a review can be read and dispatched without leaving the list.
     bindOutbound(peekDialog, {
       notice: (message, error = false) => showNotice(message, error),
       refresh: () => {
-        if (dialog.open && dialog.dataset.path) peekDocument(dialog.dataset.path, dialog.dataset.anchor);
+        if (dialog.open && dialog.dataset.path) peekDocument(dialog.dataset.path, dialog.dataset.anchor, true);
         if (state.view === "needs") refreshNeeds(updateNeedsCount);
         reloadCode();
       },
@@ -3225,25 +3194,24 @@ async function peekDocument(path: string, anchor = "") {
   peekDialog.dataset.path = path;
   peekDialog.dataset.anchor = anchor;
   setOverlayParams({ peek: path });
-  required('[data-o="head"]', peekDialog).innerHTML = `<span class="slack-overview-mark">${summary.task ? SERVICE_ICONS.task : icon("doc")}</span><div class="issue-overview-title"><h3>${summary.task ? `<code>${escapeHtml(summary.task.id)}</code>` : ""}${escapeHtml(summary.task?.title || summary.title)}</h3><p class="code-muted">${[summary.task?.status, summary.date && formatDate(summary.date), path].filter(Boolean).map(escapeHtml).join(" · ")}</p></div><span class="code-spacer"></span><a class="code-bar-button is-primary" href="${escapeHtml(documentHref(path, ""))}" data-peek-open>Open <kbd>Enter</kbd></a><button type="button" class="code-icon-button" data-peek-close aria-label="Close (Esc)">${icon("fail")}</button>`;
+  required('[data-o="head"]', peekDialog).innerHTML = `<span class="slack-overview-mark">${summary.task ? SERVICE_ICONS.task : icon("doc")}</span><div class="issue-overview-title"><h3>${summary.task ? `<code>${escapeHtml(summary.task.id)}</code>` : ""}${escapeHtml(summary.task?.title || summary.title)}</h3><p class="code-muted">${[summary.task?.status, summary.date && formatDate(summary.date), path].filter(Boolean).map(escapeHtml).join(" · ")}</p></div><span class="code-spacer"></span><a class="code-bar-button is-primary" href="${escapeHtml(documentHref(path, ""))}" data-peek-open>Open <kbd>Enter</kbd></a><button type="button" class="code-icon-button" data-dialog-close aria-label="Close (Esc)">${icon("fail")}</button>`;
   const main = required('[data-o="main"]', peekDialog);
   main.innerHTML = `<p class="code-muted doc-peek-loading">Loading…</p>`;
-  // Asked for while open under a later overlay (a review peeked, then the PR overview opened over it, then the review
-  // clicked again): reopen it so it comes back to the top instead of updating out of sight.
-  // Document order says nothing about the top layer, so ask what sits at the peek's center.
-  const box = peekDialog.open && peekDialog.getBoundingClientRect();
-  if (box && !peekDialog.contains(document.elementFromPoint(box.left + box.width / 2, box.top + box.height / 2))) { peekDialog.raising = true; peekDialog.close(); }
-  if (!peekDialog.open) { peekDialog.showModal(); peekDialog.focus({ preventScroll: true }); }
+  if (!refresh) presentDialog(peekDialog);
+  // Even two reads of the same path have distinct loading nodes.
+  const loading = main.firstElementChild;
+  const current = () => peekDialog?.open && main.firstElementChild === loading;
   try {
     const response = await fetch(`/api/document?path=${encodeURIComponent(path)}`);
     const doc = await response.json();
     if (!response.ok) throw new Error(doc.error || "Could not open that document.");
-    if (peekDialog.dataset.path !== path) return;
+    if (!current()) return;
     peekDialog.outbound = doc.outbound || null;
     main.innerHTML = `${doc.outbound ? `<div class="doc-peek-outbound">${outboundPanel(doc.outbound, { showBody: true })}</div>` : ""}${documentArticle(doc, path)}`;
     const target = anchor && main.querySelector(`#peek-${CSS.escape(anchor)}`);
     main.scrollTop = target ? target.getBoundingClientRect().top - main.getBoundingClientRect().top - 8 : 0;
   } catch (error) {
+    if (!current()) return;
     main.innerHTML = `<p class="work-warning doc-peek-loading">${escapeHtml(error.message)}</p>`;
   }
 }
@@ -3642,13 +3610,13 @@ elements.chunks.addEventListener("click", (event) => {
   }
 });
 elements.chunks.addEventListener("toggle", (event) => {
-  if (!(event.target instanceof HTMLElement)) return;
-  if (!event.target.matches?.(".doc-dock-panel")) return;
-  elements.chunks.querySelector(`[popovertarget="${event.target.id}"]`)?.setAttribute("aria-expanded", String(event.newState === "open"));
+  const panel = event.target;
+  if (!(panel instanceof HTMLElement) || !panel.matches(".doc-dock-panel, .step-graph")) return;
+  for (const button of elements.chunks.querySelectorAll(`[popovertarget="${CSS.escape(panel.id)}"]`)) syncExpanded(button, panel);
   // A panel holds its height while open so a shorter list never pulls it up; closing lets it fit its content again.
-  if (event.newState === "closed") event.target.style.minHeight = "";
+  if (event.newState === "closed") panel.style.minHeight = "";
   // The Documents panel opens with its filter focused, so typing narrows the list at once.
-  if (event.newState === "open") event.target.querySelector<HTMLInputElement>("[data-doc-filter]")?.focus({ preventScroll: true });
+  if (event.newState === "open") panel.querySelector<HTMLInputElement>("[data-doc-filter]")?.focus({ preventScroll: true });
 }, true);
 // The Documents filter narrows the list as you type; ↓ moves into the rows and Enter opens the first match.
 elements.chunks.addEventListener("input", (event) => {
@@ -3687,8 +3655,7 @@ elements.handoffPopover.addEventListener("click", (event) => {
   const form = closest<HTMLFormElement>(event, "form");
   const toggle = closest(event, ".context-toggle");
   if (toggle) {
-    const expanded = toggle.getAttribute("aria-expanded") !== "true";
-    toggle.setAttribute("aria-expanded", String(expanded));
+    const expanded = toggleExpanded(toggle);
     toggle.textContent = expanded ? "Show less" : "Show full chunk";
     toggle.closest(".composer-context")?.classList.toggle("is-expanded", expanded);
   } else if (closest(event, ".cancel-button")) closeComposer(true);
@@ -3725,6 +3692,8 @@ const SHORTCUT_RUNS: Record<string, () => void> = {
   "draft-hovered": openCursorComposer,
   "draft-document": openDocumentComposer,
   guide: openShortcutGuide,
+  history: () => { if (!historyMenu.matches(":popover-open")) openHistoryMenu(); },
+  favorite: () => toggleFavorite(),
 };
 const shortcuts = GLOBAL_SHORTCUTS.map((shortcut) => ({ ...shortcut, run: shortcut.context || !shortcut.id ? undefined : SHORTCUT_RUNS[shortcut.id] }));
 
@@ -3803,18 +3772,11 @@ function jumpSection(direction: number) {
   links[Math.max(0, Math.min(links.length - 1, current + direction))]?.click();
 }
 
-const dialogReturnFocus = new WeakMap();
-// `stack` opens over whatever dialog is already open (⌘K over the PR overview) instead of refusing.
-function openViewerDialog(dialog: HTMLDialogElement, { stack = false } = {}) {
-  if (!stack && document.querySelector("dialog[open]") && !dialog.open) return false;
+function openViewerDialog(dialog: HTMLDialogElement) {
   if (state.openComposer && !requestComposerClose()) return false;
   if (statusMenu.matches(":popover-open")) statusMenu.hidePopover();
-  if (!dialog.open) {
-    const focused = document.activeElement;
-    const fallback = elements.dialogFallback;
-    dialogReturnFocus.set(dialog, focused !== document.body && focused?.isConnected && focused.getClientRects().length ? focused : fallback);
-    dialog.showModal();
-  }
+  // A step refresh redraws its open dialog without raising it above Search.
+  if (dialog !== workItemDialog || !dialog.open) presentDialog(dialog);
   return true;
 }
 
@@ -3869,8 +3831,7 @@ function markMatch(text: string, query: string) {
   return at < 0 ? escapeHtml(text) : `${escapeHtml(text.slice(0, at))}<mark>${escapeHtml(text.slice(at, at + query.length))}</mark>${escapeHtml(text.slice(at + query.length))}`;
 }
 // App-wide rows a click can run, so the guide doubles as a menu for someone who doesn't know the key yet.
-const GUIDE_RUNS: Record<string, () => void> = { history: () => openHistoryMenu(), favorite: () => toggleFavorite() };
-const guideRun = (row: GuideRow) => row.id && row.id !== "guide" ? row.run || GUIDE_RUNS[row.id] : undefined;
+const guideRun = (row: GuideRow) => row.id !== "guide" ? row.run : undefined;
 function shortcutGroupsHtml(rows: GuideRow[], query: string, empty: string, runnable = false) {
   const shown = rows.filter((row) => shortcutMatches(row, query));
   if (!shown.length) return `<p class="shortcut-empty">${escapeHtml(empty)}</p>`;
@@ -3879,7 +3840,8 @@ function shortcutGroupsHtml(rows: GuideRow[], query: string, empty: string, runn
 }
 // `open` names the overview the guide was summoned from, when focus can't tell (the image viewer leaves it on <body>).
 function openShortcutGuide(context = "", open = "") {
-  const overlay = open.replace(/^overlay:/, "") || overlayFor(document.activeElement);
+  const overlay = open.replace(/^overlay:/, "") || overlayFor(topDialog());
+  if (!openViewerDialog(elements.shortcutsDialog)) return;
   const known = (id: string) => shortcutContexts().contexts.some((entry) => entry.id === id);
   const fromView = PAGE_SHORTCUTS[state.view] ? `page:${state.view}` : "page:document";
   const here = overlay ? `overlay:${overlay}` : fromView; // what the "open" mark names
@@ -3892,7 +3854,6 @@ function openShortcutGuide(context = "", open = "") {
   list.innerHTML = `<nav class="shortcut-rail" aria-label="Where the keys work">${sections.map((section) => `${section ? `<h3>${escapeHtml(section)}</h3>` : ""}${contexts.filter((entry) => entry.section === section).map((entry) => `<button type="button" class="shortcut-context" data-shortcut-context="${escapeHtml(entry.id)}"><span class="shortcut-context-title">${escapeHtml(entry.title)}</span>${entry.id === here ? `<span class="shortcut-here">open</span>` : ""}<span class="shortcut-count"></span></button>`).join("")}`).join("")}</nav><section class="shortcut-pane" data-shortcut-pane="context"></section>`;
   required<HTMLInputElement>("[data-shortcut-filter]", elements.shortcutsDialog).value = "";
   renderShortcutGuide();
-  if (!elements.shortcutsDialog.open) openViewerDialog(elements.shortcutsDialog, { stack: true }); // over an open overview too
   required<HTMLInputElement>("[data-shortcut-filter]", elements.shortcutsDialog).focus();
   list.querySelector(".shortcut-context[aria-current]")?.scrollIntoView({ block: "nearest" });
 }
@@ -3914,7 +3875,7 @@ function renderShortcutGuide() {
   for (const pane of list.querySelectorAll(".shortcut-pane")) pane.scrollTop = 0;
   setOverlayParams({ keys: current.id });
 }
-elements.shortcutsDialog.addEventListener("close", () => setOverlayParams({ keys: "" }));
+onDialogClose(elements.shortcutsDialog, () => setOverlayParams({ keys: "" }));
 function stepShortcutContext(step: number) {
   const buttons = [...document.querySelectorAll<HTMLElement>("#shortcut-list [data-shortcut-context]")].filter((button) => !button.classList.contains("is-empty") || button.hasAttribute("aria-current"));
   const at = buttons.findIndex((button) => button.hasAttribute("aria-current"));
@@ -4227,7 +4188,7 @@ function syncSearchSelection() {
 }
 
 function openSearch() {
-  if (!openViewerDialog(elements.searchDialog, { stack: true })) return;
+  if (!openViewerDialog(elements.searchDialog)) return;
   renderSearchResults();
   elements.searchInput.focus();
   elements.searchInput.select();
@@ -4249,14 +4210,24 @@ function openSearchResult(index: number, external = false) {
   else if ("pr" in doc) openPrOverlay(doc.pr.slug, doc.pr.number);
   else if ("issue" in doc) openIssue(doc.issue.key);
   else if ("plan" in doc) openPlan(doc.plan.id);
-  else if ("work" in doc) { closeOverview(); selectDocument(doc.doc.path).then(() => openWorkItem(doc.work.id)); }
+  else if ("work" in doc) {
+    closeOverview();
+    const current = pendingDialog();
+    selectDocument(doc.doc.path).then(() => {
+      if (current() && state.document?.path === doc.doc.path) openWorkItem(doc.work.id);
+    });
+  }
   else { closeOverview(); selectDocument(doc.doc.path); }
 }
 
 elements.searchInput.addEventListener("input", renderSearchResults);
 elements.searchInput.addEventListener("keydown", event => {
   if (event.isComposing) return;
-  if (["ArrowDown", "ArrowUp"].includes(event.key)) {
+  // A search input consumes Escape to clear its text. The palette closes on the first Escape.
+  if (event.key === "Escape" && elements.searchInput.value) {
+    event.preventDefault();
+    elements.searchDialog.close();
+  } else if (["ArrowDown", "ArrowUp"].includes(event.key)) {
     event.preventDefault();
     if (searchMatches.length) searchIndex = (searchIndex + (event.key === "ArrowDown" ? 1 : -1) + searchMatches.length) % searchMatches.length;
     syncSearchSelection();
@@ -4364,7 +4335,7 @@ function showTableViewer(wrapper: HTMLElement | null, size = "", fill: boolean |
   dialog.dataset.tableSource = wrapper.dataset.tableSource;
   dialog.dataset.tableName = tableName(wrapper);
   dialog.innerHTML = `<header class="viewer-dialog-heading"><h2 id="table-viewer-title">${escapeHtml(tableTitle(wrapper))} <span>${table.tBodies[0].rows.length} rows × ${table.tHead.rows[0].cells.length} columns</span></h2>${tools.outerHTML}<button type="button" data-dialog-close aria-label="Close table">${glyph("x", "control-glyph")}</button></header><div class="table-viewer-body markdown" tabindex="0">${copy.outerHTML}</div>`;
-  if (!openViewerDialog(dialog, { stack: true })) return;
+  if (!openViewerDialog(dialog)) return;
   const columns = enhanceTable(dialog, tableCellText);
   const mode = validTableSize(size) ? size : savedTableSize();
   const filled = fill ?? savedTableFill();
@@ -4374,8 +4345,7 @@ function showTableViewer(wrapper: HTMLElement | null, size = "", fill: boolean |
   required(".table-viewer-body", dialog).focus();
 }
 elements.tableViewer.addEventListener("pointerover", onTipPointerOver);
-elements.tableViewer.addEventListener("close", hideTip);
-elements.tableViewer.addEventListener("close", () => setOverlayParams({ table: "", "table-size": "", "table-fill": "" }));
+onDialogClose(elements.tableViewer, () => { hideTip(); setOverlayParams({ table: "", "table-size": "", "table-fill": "" }); });
 // Code blocks copy and download their fenced source verbatim; the file extension follows the fence's language.
 const CODE_EXTENSIONS: Record<string, string> = { javascript: "js", typescript: "ts", python: "py", bash: "sh", shell: "sh", zsh: "sh", markdown: "md", text: "txt", yaml: "yml" };
 async function copyCode(button: HTMLElement) {
@@ -4435,97 +4405,26 @@ document.addEventListener("click", (event) => {
   if (closest(event, ".table-viewer a[href]:not([data-image-link])")) elements.tableViewer.close();
 });
 
-for (const dialog of [elements.searchDialog, elements.shortcutsDialog, elements.tableViewer]) {
-  dialog.addEventListener("keydown", event => {
-    if (event.key === "Escape" && !event.isComposing) {
-      event.preventDefault();
-      dialog.close();
-    }
-  });
-  dialog.addEventListener("close", () => {
-    const previous = dialogReturnFocus.get(dialog);
-    const fallback = elements.dialogFallback;
-    (previous?.isConnected && previous.getClientRects().length ? previous : fallback).focus();
-  });
-  dialog.addEventListener("click", event => {
-    if (closest(event, "[data-dialog-close]")) dialog.close();
-    if (event.target === dialog) {
-      const rect = dialog.getBoundingClientRect();
-      if (event.clientX < rect.left || event.clientX > rect.right || event.clientY < rect.top || event.clientY > rect.bottom) dialog.close();
-    }
-  });
-}
-
 // C over an overview drafts about what it shows. Overviews keep their keys to themselves (they stop propagation), so C
 // is caught on the way down and acted on once the overview has had it: one that takes C itself (the PR diff's line
 // note, the step graph, the image viewer's copy) has prevented its default by then.
 window.addEventListener("keydown", (event) => {
   if (event.key.toLowerCase() !== "c" || event.repeat || event.isComposing || hasShortcutModifier(event) || event.shiftKey || state.openComposer) return;
-  const dialog = closest<HTMLDialogElement>(event, "dialog[open]") || [...document.querySelectorAll<HTMLDialogElement>("dialog[open]")].pop();
-  if (!dialog || !overlayFor(dialog) || closest(event, "input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox']")) return;
+  const dialog = topDialog();
+  if (!dialog || !overlayFor(dialog) || closest(event, editableField) || closest(event, ":popover-open")) return;
+  const href = location.href;
   setTimeout(() => {
-    if (event.defaultPrevented || state.openComposer || !dialog.open) return;
+    if (event.defaultPrevented || state.openComposer || topDialog() !== dialog || location.href !== href) return;
     const item = overlayChatItem(dialog);
     if (item) openFocusComposer(item);
   });
 }, true);
 
-const editableField = "input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox']";
-
-function dockKey(event: KeyboardEvent, key: string) {
-  // In the open links panel, 1–9 pick a tab and ← → cycle through them.
-  const linkTabs = [...document.querySelectorAll<HTMLElement>(".doc-dock-panel-links:popover-open [data-dock-source]")];
-  const current = linkTabs.findIndex((tab) => tab.getAttribute("aria-selected") === "true");
-  const linkTab = linkTabs.length && (/^[1-9]$/.test(key) ? linkTabs[Number(key) - 1]
-    : key === "arrowright" ? linkTabs[(current + 1) % linkTabs.length]
-    : key === "arrowleft" ? linkTabs[(current - 1 + linkTabs.length) % linkTabs.length] : null);
-  if (linkTab) { event.preventDefault(); linkTab.click(); return true; }
-  // ↑ ↓ step through the rows of an open dock list.
-  const rows = (key === "arrowdown" || key === "arrowup") && [...document.querySelectorAll<HTMLElement>(".doc-dock-panel:popover-open .dock-source-list:not([hidden]) .dock-link")];
-  if (rows && rows.length) {
-    event.preventDefault();
-    const at = rows.findIndex(item => item === document.activeElement);
-    rows[at < 0 ? (key === "arrowdown" ? 0 : rows.length - 1) : Math.max(0, Math.min(rows.length - 1, at + (key === "arrowdown" ? 1 : -1)))].focus();
-    return true;
-  }
-  return false;
-}
-
-function globalShortcut(event: KeyboardEvent, key: string, modal: Element | null) {
-  if ((event.metaKey || event.ctrlKey) && key === "d") {
-    event.preventDefault();
-    toggleFavorite();
-    return true;
-  }
-  if (!isSummonKey(event)) return false;
-  if (key === "?") {
-    if (event.metaKey || event.ctrlKey || elements.shortcutsDialog.open || closest(event, editableField)) return false;
-    const overlay = overlayFor(event.target instanceof Element ? event.target : null) || overlayFor(modal);
-    if (modal && !overlay) return true;
-    event.preventDefault();
-    openShortcutGuide("", overlay ? `overlay:${overlay}` : "");
-  } else if (key === "k") {
-    event.preventDefault();
-    openSearch();
-  } else {
-    if (historyMenu.matches(":popover-open")) return false;
-    event.preventDefault();
-    openHistoryMenu();
-  }
-  return true;
-}
-
 document.addEventListener("keydown", (event) => {
-  if (event.defaultPrevented || event.isComposing || event.repeat) return;
-  const key = event.key.toLowerCase();
-  const modal = document.querySelector("dialog[open]");
-  if (globalShortcut(event, key, modal) || modal) return;
-  if (hasShortcutModifier(event) || (event.shiftKey && event.key !== "?")) return;
-  if (closest(event, editableField) || dockKey(event, key)) return;
-  if (state.openComposer || document.querySelector(":popover-open:not(.code-tip):not(.tab-brief)")) return;
-  if (pageClaim(state.view, key)) return; // the open page's own key (public/shortcuts.js); its handler acts on it
-  const shortcut = shortcuts.find(shortcut => shortcut.run && shortcut.keys.some(binding => keyName(binding) === key));
-  if (shortcut?.run) { event.preventDefault(); shortcut.run(); }
+  const id = routeKey(event, state.view, VIEWS[state.view], Boolean(state.openComposer));
+  if (!id) return;
+  event.preventDefault();
+  SHORTCUT_RUNS[id]();
 });
 window.addEventListener("scroll", () => {
   syncDockStuck();
@@ -4541,38 +4440,44 @@ window.addEventListener("scroll", () => {
 window.addEventListener("resize", () => {
   syncActiveChunk();
   alignProgressiveColumns();
+  if (facetPop.matches(":popover-open")) placeFacetPop();
+  if (elements.railMorePop.matches(":popover-open")) placeRailMore();
   resizeComposerTextarea(elements.handoffPopover.querySelector("textarea"));
 });
+// The active view owns its shortcuts (key) and filter controls (fieldKey).
 // Every page except a document, in one place: how it opens from its URL (boot), how it comes back on Back/Forward
 // (back), and how it redraws when Markdown changes on disk (refresh; none when the page keeps its own data). Boot,
 // popstate and the live refresh all route through this table, so a page can't be left out of one and fall through to
 // opening the daily plan. A page that sets `state.view` must be listed here (pages.test.js checks).
-type PageView = { boot: () => void; back: (params: URLSearchParams) => void; refresh?: () => void };
+type PageView = PageKeys & { boot: () => void; back: (params: URLSearchParams) => void; refresh?: () => void };
 const VIEWS: Record<string, PageView> = Object.assign(Object.create(null), {
   tasks: {
+    key: tasksKey, fieldKey: taskFilterKey,
     boot: () => { selectedTaskPath = taskFromUrl(); readTasksUrl(); renderTasksPage(); },
     back: () => { selectedTaskPath = taskFromUrl() || selectedTaskPath; readTasksUrl(); showTasks({ historyMode: "none" }); },
     refresh: () => keepScroll(renderTasksPage),
   },
   steps: {
+    key: stepsKey, fieldKey: stepsFieldKey,
     boot: () => { readStepsUrl(); renderStepsPage(); },
     back: () => { readStepsUrl(); showSteps({ historyMode: "none" }); },
     refresh: refreshSteps,
   },
   ...Object.fromEntries(Object.keys(LIBRARY_VIEWS).map((view) => [view, {
+    key: view === "routines" ? routinesKey : undefined,
     boot: () => renderLibraryPage(view),
     back: () => showPage(view, { historyMode: "none" }),
     refresh: () => keepScroll(() => renderLibraryPage(view)),
   }])),
-  diagrams: { boot: () => renderDiagramsPage(), back: () => showPage("diagrams", { historyMode: "none" }), refresh: loadDiagrams }, // task titles label the groups
-  code: { boot: () => renderCode(), back: () => showPage("code", { historyMode: "none" }) },
-  plans: { boot: () => renderPlans(), back: () => showPage("plans", { historyMode: "none" }) },
-  issues: { boot: () => renderIssues(), back: () => showPage("issues", { historyMode: "none" }) },
-  needs: { boot: renderNeedsPage, back: renderNeedsPage },
+  diagrams: { key: diagramsKey, fieldKey: diagramFieldKey, boot: () => renderDiagramsPage(), back: () => showPage("diagrams", { historyMode: "none" }), refresh: loadDiagrams }, // task titles label the groups
+  code: { key: codeKey, fieldKey: codeFieldKey, boot: () => renderCode(), back: () => showPage("code", { historyMode: "none" }) },
+  plans: { key: plansKey, fieldKey: plansFieldKey, boot: () => renderPlans(), back: () => showPage("plans", { historyMode: "none" }) },
+  issues: { key: issuesKey, fieldKey: issuesFieldKey, boot: () => renderIssues(), back: () => showPage("issues", { historyMode: "none" }) },
+  needs: { key: needsKey, boot: renderNeedsPage, back: renderNeedsPage },
   "chat-threads": { boot: renderChatThreadsPage, back: renderChatThreadsPage },
-  setup: { boot: renderSetup, back: renderSetup },
-  slack: { boot: () => renderSlack(), back: () => showPage("slack", { historyMode: "none" }) },
-  activity: { boot: () => renderActivity(), back: () => showPage("activity", { historyMode: "none" }), refresh: () => renderActivity() },
+  setup: { key: setupKey, fieldKey: setupFieldKey, boot: renderSetup, back: renderSetup },
+  slack: { key: slackKey, fieldKey: slackFieldKey, boot: () => renderSlack(), back: () => showPage("slack", { historyMode: "none" }) },
+  activity: { key: activityKey, fieldKey: activityFieldKey, boot: () => renderActivity(), back: () => showPage("activity", { historyMode: "none" }), refresh: () => renderActivity() },
 });
 
 // Redraw in place: a live update never moves the reader.
@@ -4605,6 +4510,7 @@ elements.handoffPopover.addEventListener("keydown", (event) => {
   if (!(event.target instanceof Element)) return;
   // Inside an overview the composer's keys are its own, not the overview's (the Slack overview sends on Enter).
   if (elements.handoffPopover.parentElement?.matches("dialog")) event.stopPropagation();
+  if (event.isComposing) return;
   if (event.key === "Escape") {
     event.preventDefault();
     requestComposerClose(true);
@@ -4747,7 +4653,7 @@ OVERLAYS.push({ param: "session", extra: ["session-tab", "session-agent", "sessi
 // A chart button beside a Codex or Claude chat (a link in a document, a Chat Threads row) opens its session analysis.
 document.addEventListener("click", (event) => {
   const button = closest(event, "[data-session-key]");
-  if (!button || event.metaKey || event.ctrlKey || event.shiftKey) return;
+  if (!button || hasLinkModifier(event)) return;
   event.preventDefault();
   event.stopPropagation();
   openSession(button.dataset.sessionKey);
@@ -4836,7 +4742,7 @@ function renderFavorites() {
 }
 favoritesNav.addEventListener("click", (event) => {
   const link = closest<HTMLAnchorElement>(event, "[data-visit-href]");
-  if (!link?.dataset.visitHref || event.metaKey || event.ctrlKey || event.shiftKey) return; // modified clicks open a new tab
+  if (!link?.dataset.visitHref || hasLinkModifier(event)) return; // modified clicks open a new tab
   event.preventDefault();
   resumeVisit(link.dataset.visitHref);
 });
@@ -4844,8 +4750,8 @@ favoritesNav.addEventListener("click", (event) => {
 // Overview headers re-render often, so an observer puts it back before their close button.
 // ponytail: observes the whole body; scope it to the dialogs if it ever shows in a profile.
 function placeOverviewActions() {
-  const heads = document.querySelectorAll("dialog.code-diff[open] .code-diff-head");
-  const closeSelector = "[data-diff-close], [data-issue-close], [data-plan-close], [data-slack-close], [data-peek-close]";
+  const heads = document.querySelectorAll("dialog.code-diff[open] .code-diff-head:not(.session-head)");
+  const closeSelector = "[data-dialog-close]";
   // A peek can be raised above a newer dialog. Give each header its own trigger.
   for (const head of heads) {
     if (head.querySelector("[data-overlay-note]")) continue;
@@ -4856,7 +4762,7 @@ function placeOverviewActions() {
     button.addEventListener("click", openOverlayNote);
     (head.querySelector("[data-peek-open], #favorite-star") || close).before(button);
   }
-  const close = heads[heads.length - 1]?.querySelector(closeSelector);
+  const close = topDialog()?.querySelector(".code-diff-head:not(.session-head) [data-dialog-close]");
   if (close && close.previousElementSibling !== favoriteStar) close.before(favoriteStar);
   else if (!close && favoriteStar.parentElement !== elements.count.parentElement) elements.count.before(favoriteStar);
 }
@@ -5000,26 +4906,23 @@ historyMenu.addEventListener("mousemove", (event) => {
   const row = closest(event, "[data-visit-href]");
   if (row && row.getAttribute("aria-selected") !== "true") selectHistoryRow(row);
 });
-// However it opens (H or the button), the filter has focus and the newest row is selected, so typing, arrows and Enter work at once. Only Esc closes, so H stays searchable.
+// However it opens (H or the button), the filter has focus and the newest row is selected, so typing, arrows and Enter work at once. H stays searchable.
 const historyButton = required<HTMLButtonElement>("#open-history");
-historyButton.addEventListener("click", () => (historyMenu.matches(":popover-open") ? historyMenu.hidePopover() : openHistoryMenu()));
-historyMenu.addEventListener("toggle", (event) => historyButton.setAttribute("aria-expanded", String(event.newState === "open")));
-historyMenu.addEventListener("toggle", (event) => { if (event.newState === "open" && !historyMenu.contains(document.activeElement)) { historyFilter().focus(); selectHistoryRow(historyRows()[0]); } });
+bindMenu(historyButton, historyMenu, openHistoryMenu);
 // A modal dialog makes everything outside it inert, so the menu moves into the top open dialog to stay usable above it.
 function openHistoryMenu() {
-  const host = [...document.querySelectorAll("dialog[open]")].at(-1) || document.body;
+  const host = topDialog() ?? document.body;
   if (historyMenu.parentElement !== host) host.append(historyMenu);
   historyMenu.showPopover();
   // Sized to the taller tab, so flipping between them doesn't resize the menu.
   const lists = [...historyMenu.querySelectorAll<HTMLElement>("[data-history-list]")];
   const heights = lists.map((shown) => { for (const list of lists) list.hidden = list !== shown; return historyMenu.offsetHeight; });
-  lists.forEach((list, index) => { list.hidden = index > 0; });
   historyMenu.style.height = `${Math.max(...heights)}px`;
-  historyFilter().focus(); // now, not on the async toggle event, so typing right after H lands in the filter
-  filterHistory(); // fills the tab counts and selects the newest row
+  showHistoryTab("viewed"); // Focus now so typing right after H lands in the filter.
 }
 historyMenu.addEventListener("keydown", (event) => {
   event.stopPropagation(); // inside the PR overview, its J/K/arrow keys must not also fire
+  if (event.isComposing) return;
   const rows = historyRows();
   const filter = historyFilter();
   const typing = !hasShortcutModifier(event);

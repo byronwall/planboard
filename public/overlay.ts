@@ -1,15 +1,65 @@
-// What every overlay (PR and worktree overview, issue overview, initiative reader, Slack thread, document peek) shares:
-// a `dialog.code-diff` that closes on a press that starts and ends on the backdrop, keeps what it shows in URL
-// parameters, and announces its close so app.js can offer Reopen. app.js's OVERLAYS table maps each parameter back
-// to its opener, title and toast for refreshes, Recently viewed, Favorites and that Reopen toast.
+// Native modals make the page and earlier dialogs inert. Track showModal order, including
+// reused dialogs. The browser queues "close", so skip closed entries immediately.
+const dialogs = new Set<HTMLDialogElement>();
+let opening = 0;
 
-// `keepOpen` returns true while the overlay holds typed text, so a stray backdrop click can't lose it.
-export function createOverlay(className: string, { keepOpen = () => false }: { keepOpen?: () => boolean } = {}) {
-  const dialog = Object.assign(document.body.appendChild(document.createElement("dialog")), { className: `code-diff ${className}`.trim(), tabIndex: -1 });
-  let pressedBackdrop = false;
-  dialog.addEventListener("pointerdown", (event) => { pressedBackdrop = event.target === dialog; });
-  dialog.addEventListener("click", (event) => { if (event.target === dialog && pressedBackdrop && !keepOpen() && !dialog.querySelector<HTMLTextAreaElement>(".note-pop:popover-open textarea")?.value.trim()) dialog.close(); });
-  return dialog;
+// A delayed open must yield to a newer request, even if that dialog has closed again.
+export function pendingDialog() {
+  const request = ++opening;
+  return () => request === opening;
+}
+
+export function topDialog(): HTMLDialogElement | null {
+  return [...dialogs].findLast(dialog => dialog.matches(":modal")) ?? null;
+}
+
+function restoreFocus(this: HTMLDialogElement) {
+  if (this.open) return;
+  dialogs.delete(this);
+  // The browser normally returns focus itself. The opener may have been redrawn,
+  // or a new editor may already have focus by the time "close" arrives.
+  if (document.activeElement === document.body) {
+    (topDialog() ?? document.getElementById("new-item"))?.focus({ preventScroll: true });
+  }
+}
+
+// A manual editor owns its cancellation. Never leave it in a closed dialog.
+function editorActive(dialog: HTMLDialogElement) {
+  const input = dialog.querySelector<HTMLTextAreaElement>(".note-pop:popover-open textarea, #handoff-popover:popover-open textarea");
+  input?.focus({ preventScroll: true });
+  return !!input;
+}
+
+function cancelDialog(this: HTMLDialogElement, event: Event) {
+  if (editorActive(this)) event.preventDefault();
+}
+
+function closeButton(this: HTMLDialogElement, event: MouseEvent) {
+  if (event.target instanceof Element && event.target.closest("[data-dialog-close]") && !editorActive(this)) this.close();
+}
+
+export function presentDialog(dialog: HTMLDialogElement) {
+  opening++;
+  if (dialog === topDialog()) return;
+  if (dialog.open) dialog.close(); // An explicit open raises an existing, covered dialog.
+  dialogs.delete(dialog);
+  dialogs.add(dialog);
+  // Let the browser pair a backdrop press and release, route Escape and manage Tab.
+  if (!dialog.hasAttribute("closedby")) dialog.setAttribute("closedby", "any");
+  dialog.addEventListener("cancel", cancelDialog, true);
+  dialog.addEventListener("click", closeButton);
+  dialog.addEventListener("close", restoreFocus);
+  dialog.showModal();
+  if (dialog.matches(".code-diff")) dialog.focus({ preventScroll: true });
+}
+
+// Ignore a queued close from an earlier opening of this same dialog.
+export function onDialogClose(dialog: HTMLDialogElement, closed: () => void) {
+  dialog.addEventListener("close", () => { if (!dialog.open) closed(); });
+}
+
+export function createOverlay(className: string) {
+  return Object.assign(document.body.appendChild(document.createElement("dialog")), { className: `code-diff ${className}`.trim(), tabIndex: -1 });
 }
 
 // Sets the given URL parameters (an empty value removes one) without adding a history entry.

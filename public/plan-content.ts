@@ -1,3 +1,4 @@
+import { plural } from "./labels.ts";
 import type { Figure, Initiative } from "../plans.ts";
 import { glyph } from "./icons.js";
 import { assetHref, diagramHref, escapeHtml, renderMarkdown } from "./markdown.ts";
@@ -31,7 +32,6 @@ export function historySection(item: Initiative, full: Initiative["history"] | n
 // diagram; at a commit it is read-only.
 export const figureKey = (item: Initiative, figure: Figure) => gitFileKey(item.ref, figure.path);
 export const figureSrc = (item: Initiative, figure: Figure) => (figure.kind === "diagram" ? diagramHref(figureKey(item, figure)) : assetHref(figureKey(item, figure)));
-const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 export function figureCount(item: Initiative) {
   const diagrams = item.figures.filter((figure) => figure.kind === "diagram").length;
   const images = item.figures.length - diagrams;

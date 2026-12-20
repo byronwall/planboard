@@ -1,3 +1,4 @@
+import { cleanChatTitle } from "./labels.ts";
 import { glyph } from "./icons.js";
 import { formatDateTime } from "./dates.ts";
 import { escapeHtml, sessionKey } from "./markdown.ts";
@@ -7,7 +8,6 @@ type Group = { event: Touch; count: number; last: number };
 type Slice = { id: string; axis: { multiDay: boolean }; list: Touch[]; lo: number; hi: number; at: number | null };
 type Docs = { path: string; title: string }[];
 
-export const cleanChatTitle = (title: string) => title.replace(/^[^\p{L}\p{N}#]+/u, "").replace(/^[a-z]+\s·\s/, "").trim() || title;
 const localDayKey = (time: number) => new Date(time).toDateString();
 
 function stripTimes(near: Touch[], axis: Slice["axis"], at: number | null) {

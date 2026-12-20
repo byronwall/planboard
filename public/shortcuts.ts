@@ -1,10 +1,8 @@
-// Every keyboard shortcut in one place: the app-wide keys and each page's own keys. The app-wide handler in
-// `app.js` steps aside for a key the open page claims here, so the order listeners happen to run in never decides
-// which one wins, and the ? guide lists the open page's keys from the same table. `shortcuts.test.js` fails when a
-// page key collides with an app-wide key without saying why in `shadows`, so adding a key starts here.
-// Data only: the server imports nothing from here, but keep top-level code free of `document` and `window` anyway.
+import { closest, hasShortcutModifier } from "./shell-dom.ts";
 
-// App-wide keys. `id` names the function `app.js` runs; an entry with `context` works only inside that overlay or
+// The guide and dispatcher share this registry. A page that takes an app-wide key must say why in shadows.
+
+// App-wide keys. `id` names the function `app.ts` runs; an entry with `context` works only inside that overlay or
 // draft and is listed in the guide but never dispatched app-wide. Entries sharing a `row` share one guide line.
 export const GLOBAL_SHORTCUTS = [
   { id: "today", group: "Go to", keys: ["T"], label: "Today’s plan" },
@@ -285,11 +283,20 @@ const apple = /Mac|iPhone|iPad/.test(globalThis.navigator?.platform);
 export const altKey = apple ? "⌥" : "Alt";
 export const modKey = apple ? "⌘" : "Ctrl";
 
-// The keys that reach the page from inside any overlay: ⌘K (search), ⌘D (favorite what's open), a bare H
-// (Recently viewed) and ? (the shortcut guide, with this overlay's keys first).
-export function isSummonKey(event: KeyboardEvent) {
+export const editableField = "input, textarea, select, [contenteditable]:not([contenteditable='false']), [role='textbox']";
+
+// Overview handlers let these through. Only search and favorite work while typing.
+export function summonKey(event: KeyboardEvent) {
   const key = event.key.toLowerCase();
-  if ((event.metaKey || event.ctrlKey) && !event.altKey && !event.shiftKey) return key === "k" || key === "d";
-  if (event.altKey || event.target instanceof Element && event.target.closest("input, textarea, select, [contenteditable]:not([contenteditable='false'])")) return false;
-  return key === "?" || (key === "h" && !event.shiftKey);
+  if (hasShortcutModifier(event)) {
+    if (event.altKey || event.shiftKey) return;
+    if (key === "k") return "search";
+    if (key === "d") return "favorite";
+    return;
+  }
+  if (closest(event, editableField)) return;
+  if (key === "?") return "guide";
+  if (key === "h" && !event.shiftKey) return "history";
 }
+
+export const isSummonKey = (event: KeyboardEvent) => Boolean(summonKey(event));
