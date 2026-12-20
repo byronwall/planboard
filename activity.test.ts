@@ -81,4 +81,12 @@ test("a late week read and a failed refresh cannot replace the selected month", 
   await activity.loadHistory(0);
   assert.deepEqual(activity.extras?.files, []);
   assert.equal(activity.unavailable, "");
+
+  const old = Promise.withResolvers<Response>();
+  answers.push(old.promise, Response.json(month));
+  const late = activity.loadHistory(200, true);
+  await activity.loadHistory(0, true);
+  old.resolve(Response.json({ error: "offline" }, { status: 400 }));
+  await late;
+  assert.equal(activity.unavailable, "");
 });
