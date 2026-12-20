@@ -19,6 +19,12 @@ test("HTTP routes distinguish methods, exact paths and action families", async (
   const get = (url: string) => requestJson(handleRequest, url, headers);
   const post = (url: string) => requestJson(handleRequest, url, headers, {});
   assert.equal((await get("/api/config?fresh")).body.title, config().title);
+  for (const action of ["ready", "approve"]) {
+    const result = await requestJson(handleRequest, "/api/outbound/" + action, headers, { path: "tasks/TASK-0101/TASK-0101.md" });
+    assert.equal(result.status, 400);
+    assert.match(String(result.body.error), /outbound draft/);
+  }
+  assert.deepEqual(await post("/api/code/notes"), { status: 400, body: { error: "Bad pull request." } });
   assert.equal((await post("/api/config")).status, 404);
   assert.equal((await get("/api/config/")).status, 404);
   assert.deepEqual(await post("/api/outbound/unknown"), { status: 404, body: { error: "Unknown outbound action." } });
