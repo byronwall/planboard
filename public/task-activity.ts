@@ -4,12 +4,13 @@
 // faint line at each midnight on a multi-day window, so both pages read the same way.
 // The server imports nothing from here, but keep top-level code free of `document` and `window` anyway.
 import { taskOfPath } from "./layout.ts";
-import { formatDateTime } from "./dates.ts";
+import { DAY_MS, formatDateTime, localDayStart } from "./dates.ts";
 
 import type { ActivityExtras } from "../activity.ts";
 import type { Thread } from "../chat-threads.ts";
 
-type Span = number[] & { segments?: number[][] };
+type Segment = [start: number, until: number];
+type Span = [start: number, end: number, segments?: Segment[]];
 export type TaskEvent = {
   at: number; kind: "work" | "doc" | "ask"; what: "save" | "asked" | "run"; label: string; ref: string;
 };
@@ -24,60 +25,71 @@ export const DEFAULT_RANGE = "week";
 export const TASK_RANGES = { day: "Today", work: "3d", week: "7d", month: "30d" };
 export const TASK_DEFAULT_RANGE = "work";
 export const rangeWords = (range: string) => range === "day" ? "today" : range === "work" ? "in the last 3 working days" : `in ${range === "month" ? TASK_RANGES.month : TASK_RANGES.week}`;
-const DAY = 86_400_000;
 const HOUR = 3_600_000;
 const SLOTS = 240; // ticks closer than 1/SLOTS of the strip merge into one, so a busy task draws at most this many
 
-export const localDay = (time: number) => { const date = new Date(time); return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`; };
-export const dayStart = (key: string) => new Date(`${key}T00:00:00`).getTime();
-const nextMidnight = (time: number) => dayStart(localDay(dayStart(localDay(time)) + DAY + 2 * HOUR));
+// A date selection ends just before the next local midnight. The other feed filters set only a lower bound.
+export function activityWindow(range: string, day = "", now = Date.now()): Segment {
+  if (day) {
+    const start = localDayStart(day);
+    return [start, localDayStart(start, 1)];
+  }
+  if (range === "day") return [localDayStart(now), Infinity];
+  return [now - (range === "month" ? 30 : 7) * DAY_MS, Infinity];
+}
 
-// The strip's [start, end] for a range. Today runs from 7am (from midnight until 8am, so the first hour is not a blank
-// strip) to now; 7d and 30d reach back from now; a picked day (`YYYY-MM-DD`) covers that day, up to now if it is today.
+// A strip stops at now, inclusive. Its calendar segments exclude the following midnight.
 export function rangeWindow(range: string, day = "", now = Date.now()): Span {
-  if (day) return [dayStart(day), Math.min(now, nextMidnight(dayStart(day)))];
-  if (range === "day") {
-    const midnight = dayStart(localDay(now));
-    const morning = midnight + 7 * HOUR;
-    return [now > morning + HOUR ? morning : midnight, now];
+  if (day) {
+    const bounds = activityWindow(range, day, now);
+    return [bounds[0], Math.min(now, bounds[1]), [bounds]];
   }
   if (range === "work") {
-    // Today (when a weekday) and the working days before it, three in all; Saturday and Sunday are left out of the strip.
-    const days: number[] = [];
-    for (let day = dayStart(localDay(now)); days.length < 3; day = dayStart(localDay(day - HOUR))) if (![0, 6].includes(new Date(day).getDay())) days.unshift(day);
-    return Object.assign([days[0], now], { segments: days.map((day) => [day, Math.min(now, nextMidnight(day))]) });
+    const segments: Segment[] = [];
+    // The instant before midnight belongs to the previous local day, even across a skipped date.
+    for (let start = localDayStart(now); segments.length < 3; start = localDayStart(start - 1)) {
+      if (![0, 6].includes(new Date(start).getDay())) segments.unshift([start, localDayStart(start, 1)]);
+    }
+    return [segments[0][0], now, segments];
   }
-  return [now - (range === "month" ? 30 : 7) * DAY, now];
+  // Keep the first hour visible until 8am, then show the strip from 7am.
+  if (range === "day" && now > new Date(now).setHours(8, 0, 0, 0)) return [new Date(now).setHours(7, 0, 0, 0), now];
+  return [activityWindow(range, day, now)[0], now];
 }
 
 // Where a time sits across a strip (0 to 1, or null when it falls in a gap such as a weekend), the time at a point,
 // and the day lines: one at each midnight on a window of two to ten days, none on a longer one (30 lines are noise).
-export function axisOf(span: Span) {
-  const [start, end] = span;
-  const segments = span.segments || [[start, end]];
-  const offsets: number[] = [];
+export function axisOf([start, end, days]: Span) {
   let total = 0;
-  for (const [from, to] of segments) { offsets.push(total); total += Math.max(0, to - from); }
+  const segments = (days || [[start, Infinity]]).map(([from, until]) => {
+    const offset = total;
+    const length = Math.max(0, Math.min(until, end) - from);
+    total += length;
+    return { from, until, offset, length };
+  });
   total = Math.max(1, total);
   const at = (time: number) => {
-    for (let i = 0; i < segments.length; i += 1) if (time >= segments[i][0] && time <= segments[i][1]) return (offsets[i] + time - segments[i][0]) / total;
+    if (time > end) return null;
+    for (const { from, until, offset } of segments) if (time >= from && time < until) return (offset + time - from) / total;
     return null;
   };
   const timeAt = (fraction: number) => {
-    let left = fraction * total;
-    for (const [from, to] of segments) { if (left <= to - from) return from + left; left -= to - from; }
+    const position = fraction * total;
+    for (const { from, offset, length } of segments) if (position <= offset + length) return from + (position - offset);
     return end;
   };
-  const lines = [];
-  if (span.segments) for (let i = 1; i < segments.length; i += 1) lines.push(offsets[i] / total);
-  else if (end - start > DAY + HOUR && end - start <= 10 * DAY + HOUR) for (let time = nextMidnight(start); time < end; time = nextMidnight(time)) lines.push((time - start) / total);
-  return { at, timeAt, lines, multiDay: end - start > DAY + HOUR };
+  const lines = segments.slice(1).map(({ offset }) => offset / total);
+  const multiDay = end - start > DAY_MS + HOUR;
+  if (!days && multiDay && end - start <= 10 * DAY_MS + HOUR) {
+    for (let time = localDayStart(start, 1); time < end; time = localDayStart(time, 1)) lines.push((time - start) / total);
+  }
+  return { at, timeAt, lines, multiDay };
 }
 
 // The labels under a strip: where it starts and where it ends.
-export function windowLabels([start, end]: number[], now = Date.now()) {
+export function windowLabels([start, end]: Span, now = Date.now()) {
   const hour = (time: number) => { const h = new Date(time).getHours(); return h === 0 ? "12a" : h < 12 ? `${h}a` : h === 12 ? "12p" : `${h - 12}p`; };
-  const sameDay = localDay(start) === localDay(Math.max(start, end - 1));
+  const sameDay = localDayStart(start) === localDayStart(Math.max(start, end - 1));
   const from = sameDay ? hour(start) : formatDateTime(start, "en-US", { month: "short", day: "numeric" });
   return [from, end >= now - 60_000 ? "now" : sameDay ? hour(end) : formatDateTime(end, "en-US", { month: "short", day: "numeric" })];
 }
@@ -108,15 +120,14 @@ function addFileEvents(extras: EventSources["extras"], add: (id: string, at: num
   }
 }
 
-// Map of task ID → [{ at, kind }] oldest first, for every event in [start, end]. `taskOf` names the task a chat title
+// Map of task ID → [{ at, kind }] oldest first, for every event on the strip. `taskOf` names the task a chat title
 // belongs to (the Activity page also matches PR and issue keys); by default, a TASK-NNNN in the title.
 export function taskEvents({ extras, threads = [], taskOf = (title) => title.match(/TASK-\d{4}/)?.[0] || "" }: EventSources, span: Span) {
-  const [start, end] = span;
   const out = new Map<string, TaskEvent[]>();
   const axis = axisOf(span);
   // Each event says what it was (a save of a file, a chat) for the strip's hover card.
   const add = (id: string, at: number, kind: TaskEvent["kind"], what: TaskEvent["what"], label: string, ref = "") => {
-    if (!id || !(at >= start && at <= end) || axis.at(at) === null) return;
+    if (!id || axis.at(at) === null) return;
     const events = out.get(id) ?? [];
     events.push({ at, kind, what, label, ref });
     out.set(id, events);

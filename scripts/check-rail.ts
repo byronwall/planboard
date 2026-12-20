@@ -115,6 +115,20 @@ try {
   await (await poll).finished();
   await settle();
   if (!await groupButton.evaluate((button) => document.activeElement === button)) failures.push("Tasks poll dropped keyboard focus");
+
+  // A tab can stay open while the computer changes zones. Keep the chosen date and heading together.
+  const session = await page.context().newCDPSession(page);
+  await session.send("Emulation.setTimezoneOverride", { timezoneId: "America/Los_Angeles" });
+  await page.goto(new URL("/?view=activity&day=2026-12-12", base).href);
+  await page.locator(".activity-status").getByText("clear day").waitFor();
+  await session.send("Emulation.setTimezoneOverride", { timezoneId: "America/New_York" });
+  await page.keyboard.press("ArrowLeft");
+  await page.waitForURL((url) => url.searchParams.get("day") === "2026-12-11");
+  await page.locator(".activity-status").getByText("clear day").waitFor();
+  for (const selector of [".activity-status", ".activity-day-row th"]) {
+    const label = await page.locator(selector).first().innerText();
+    if (!/Dec 11/i.test(label)) failures.push(`Activity date shifted in ${selector}: ${label}`);
+  }
 } finally {
   await browser.close();
   server.kill();

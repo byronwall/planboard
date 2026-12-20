@@ -16,11 +16,11 @@ import { openSession } from "./session.ts";
 import { avatar, icon, iconButton, sideFacts, sideHead, sideStatus, when } from "./list-ui.ts";
 import { copied, fadeIn, hideTip, showTip } from "./feedback.ts";
 import { ciBadge, commitOpen, diffSize, inspectorTrail, loadPrIndex, openPrOverlay, prBodyHtml, prefetchPr, reviewTag } from "./code.ts";
-import { formatDateTime, ago, groupByDay } from "./dates.ts";
+import { formatDateTime, ago, dayLabels, groupByDay, localDayStart, localTodayKey } from "./dates.ts";
 import { chatThreadItem, diagramItem, docItem, issueItem, prItem, slackItem } from "./chat-item.ts";
 import { keyFor, pageAction } from "./shortcuts.ts";
 import { whenNotSelecting } from "./selection-hold.ts";
-import { DEFAULT_RANGE, RANGES, dayStart, isChatRequest, localDay, rangeWindow, stripHtml, taskEvents, windowLabels } from "./task-activity.ts";
+import { DEFAULT_RANGE, RANGES, activityWindow, isChatRequest, rangeWindow, stripHtml, taskEvents, windowLabels } from "./task-activity.ts";
 
 import type { DocumentSummary, DocumentChange, listDiagrams, slackIndex, TaskSummary } from "../server.ts";
 import { ActivityData } from "./activity-data.ts";
@@ -62,7 +62,6 @@ type ActivityState = {
   openDocument: (path: string, anchor: string) => void; openDiagram: (path: string) => void;
 };
 
-const DAY = 86_400_000;
 export const SOURCES = { all: "All", docs: "Docs", diagrams: "Diagrams", asked: "You asked", tasks: "Tasks", prs: "PRs", notes: "Notes", issues: "Issues", slack: "Slack" };
 const stroke = (name: string) => glyph(name, "service-icon is-stroke");
 const TYPE_ICONS = { docs: stroke("file-text"), diagrams: stroke("workflow"), asked: stroke("message-square"), tasks: SERVICE_ICONS.task, prs: SERVICE_ICONS.github, notes: stroke("flag"), fold: stroke("folder"), jira: SERVICE_ICONS.jira, linear: SERVICE_ICONS.linear, github: SERVICE_ICONS.github, slack: SERVICE_ICONS.slack };
@@ -83,14 +82,14 @@ const ui: ActivityState = {
   pickerList: [], holdUntil: 0, inspected: "", pickerFresh: false, taskPanelOpen: "",
   host: null, done: false, documents: [], changes: [], diagrams: null, openDiagram: (_path: string) => {}, issues: null, prs: null, slack: null, type: "all", task: "", range: DEFAULT_RANGE, day: "", query: "", sel: "", visible: [], limit: 0, picker: false, pickerQuery: "", pickerAt: 0, model: null, docCache: new Map(), prCache: new Map(), openDocument: (_path: string, _anchor: string) => {}, timer: 0 };
 
-const dayLabel = (time: number) => {
-  const diff = Math.round((dayStart(localDay(Date.now())) - dayStart(localDay(time))) / DAY);
-  return diff === 0 ? "Today" : diff === 1 ? "Yesterday" : formatDateTime(time, "en-US", { weekday: "short", month: "short", day: "numeric" });
-};
+// Format the local calendar key in UTC so a cached formatter never shifts it to another date.
+function shortDate(value: number | string) {
+  const day = typeof value === "string" ? value : localTodayKey(new Date(value));
+  return formatDateTime(day, "en-US", { timeZone: "UTC", weekday: "short", month: "short", day: "numeric" });
+}
 const clock = (time: number) => formatDateTime(time, "en-US", { hour: "numeric", minute: "2-digit" }).replace(/\s?([AP])M/, (_, half) => half.toLowerCase());
 const plural = (count: number, word: string) => `${count} ${word}${count === 1 ? "" : "s"}`;
 const stateHtml = (label: string, tone: string, tip = "") => label ? `<span class="activity-state is-${tone}"${tip ? ` data-tip="${escapeHtml(tip)}"` : ""}>${escapeHtml(label)}</span>` : "";
-const window_ = (): [number, number] => ui.day ? [dayStart(ui.day), dayStart(ui.day) + DAY] : [ui.range === "day" ? dayStart(localDay(Date.now())) : Date.now() - (ui.range === "week" ? 7 : 30) * DAY, Infinity];
 const cleanTitle = (title: string) => title.replace(/^[^\p{L}\p{N}#]+/u, "").replace(/^[a-z]+\s·\s/, "").trim() || title;
 const threadStage = (thread: Thread) => {
   const marks = [...thread.title.matchAll(/(🙋|👉|⏳|✅|🛠️|🛠|🧪|🔍|🚧|💤)/gu)].map((match) => match[1]);
@@ -125,8 +124,7 @@ function taskUpdate(id: string) {
   return ` · <b class="activity-kind is-${kind.replace(" ", "-")}">${kind}</b> ${escapeHtml(update)}`;
 }
 
-function appendDocuments(out: Row[], tasks: Links["tasks"]) {
-  const range = window_();
+function appendDocuments(out: Row[], tasks: Links["tasks"], range: [number, number]) {
   const changeOf = new Map<string, DocumentChange>();
   for (const change of ui.changes) if (change.kind !== "deleted" && !changeOf.has(change.path)) changeOf.set(change.path, change);
   for (const doc of ui.documents) {
@@ -249,10 +247,10 @@ function appendSlack(out: Row[]) {
 }
 
 // The final sort is stable. Append sources in the order they should appear at the same timestamp.
-function buildRows() {
+function buildRows(range: [number, number]) {
   const out: Row[] = [];
   const { tasks, pick, taskOfText } = taskLinks(ui.documents);
-  appendDocuments(out, tasks);
+  appendDocuments(out, tasks, range);
   appendDiagrams(out);
   const runs = appendChats(out, taskOfText);
   appendPullRequests(out, taskOfText);
@@ -278,7 +276,8 @@ const issueEvent = (row: IssueEvent) => row.kind === "comment" ? `<b>${escapeHtm
   : `${escapeHtml(row.kind)} <s>${escapeHtml(row.from || "none")}</s> → <b>${escapeHtml(row.to || "none")}</b>${row.by ? ` · ${escapeHtml(row.by)}` : ""}`;
 
 function model() {
-  return activityModel(buildRows(), window_(), ui);
+  const range = activityWindow(ui.range, ui.day);
+  return activityModel(buildRows(range), range, ui);
 }
 
 // ---------- rendering ----------
@@ -357,10 +356,10 @@ function activityToolbar(m: Model, loading: ReturnType<typeof loadingSources>, h
   const failed = activity.unavailable;
   const warning = failed ? `<span role="status">${failed} unavailable. Retrying soon.</span> ` : "";
   const ranges = segments("Activity range", "data-activity-range", ui.day ? "" : ui.range, RANGES);
-  return `<div class="activity-toolbar" data-region="toolbar">${tabs}${taskButton(m)}<div class="code-segment activity-done" role="group" aria-label="Completed tasks"><button type="button" data-activity-done aria-pressed="${ui.done}" data-tip="${ui.done ? "Hide" : "Show"} completed tasks (${keyFor("activity", "toggle-done")})">Done <span class="code-count">${holding ? "" : m.doneCount}</span></button></div>${filterField("data-activity-filter", "Filter activity", ui.query)}${ranges}<span class="code-muted activity-status">${warning}${loading.length ? `Loading ${loading.join(", ")}…` : ui.day ? `${new Date(`${ui.day}T12:00:00`).toLocaleDateString("en-US", { weekday: "short", month: "short", day: "numeric" })} · <button type="button" class="activity-clear-day" data-activity-day-clear>clear day</button>` : ""}</span></div>`;
+  return `<div class="activity-toolbar" data-region="toolbar">${tabs}${taskButton(m)}<div class="code-segment activity-done" role="group" aria-label="Completed tasks"><button type="button" data-activity-done aria-pressed="${ui.done}" data-tip="${ui.done ? "Hide" : "Show"} completed tasks (${keyFor("activity", "toggle-done")})">Done <span class="code-count">${holding ? "" : m.doneCount}</span></button></div>${filterField("data-activity-filter", "Filter activity", ui.query)}${ranges}<span class="code-muted activity-status">${warning}${loading.length ? `Loading ${loading.join(", ")}…` : ui.day ? `${shortDate(ui.day)} · <button type="button" class="activity-clear-day" data-activity-day-clear>clear day</button>` : ""}</span></div>`;
 }
 
-function dayRows(lanes: Model["lanes"]) {
+function dayRows(lanes: Model["lanes"], dayLabel: (time: number) => string) {
   // Each lane's line runs between its task's newest and oldest rows on screen.
   const spans = lanes.map<Span>((lane, slot) => [slot, { id: lane.id, color: lane.color, first: ui.visible.findIndex((row) => row.task === lane.id), last: ui.visible.findLastIndex((row) => row.task === lane.id) }]);
   const colors = new Map(lanes.map((lane) => [lane.id, lane.color]));
@@ -399,13 +398,14 @@ function activityTable(m: Model, holding: boolean) {
   ui.limit = Math.max(ui.limit || PAGE, at >= 0 ? Math.ceil((at + 1) / PAGE) * PAGE : 0);
   ui.visible = shown.slice(0, ui.limit);
   const head = `<thead><tr><th>When</th><th></th><th>Task</th><th></th><th>What happened</th><th>State</th></tr></thead>`;
+  const dayLabel = dayLabels(shortDate);
   let rows;
   if (ui.visible.length && !holding) {
-    rows = dayRows(lanes);
+    rows = dayRows(lanes, dayLabel);
   } else {
     const message = activity.unavailable ? "Some activity is unavailable. Retrying soon." : emptyMessage(m);
     const empty = holding || activity.history.waiting ? "Loading…" : message;
-    const label = ui.day ? escapeHtml(dayLabel(dayStart(ui.day) + DAY / 2)) : RANGES[ui.range];
+    const label = ui.day ? escapeHtml(dayLabel(localDayStart(ui.day))) : RANGES[ui.range];
     rows = `<tbody><tr class="code-group-row activity-day-row"><th colspan="6">${label} <span>${holding ? "" : 0}</span></th></tr><tr><td colspan="6" class="activity-empty">${empty}</td></tr></tbody>`;
   }
   const table = `<table class="code-table activity-table">${head}${rows}</table>`;
@@ -515,9 +515,12 @@ function loadPanel(row: Row, again: () => void) {
 
 // A task as a work stream: what it is, what you asked for, its updates, and the documents worth reading.
 function updatesInRange(id: string) {
-  const [start] = window_();
-  const firstDay = dayStart(localDay(start));
-  return (activity.extras?.updates?.[id] || []).filter(update => dayStart(update.date) >= firstDay);
+  const [start, end] = activityWindow(ui.range, ui.day);
+  const firstDay = localDayStart(start);
+  return (activity.extras?.updates?.[id] || []).filter(update => {
+    const at = localDayStart(update.date);
+    return at >= firstDay && at < end;
+  });
 }
 
 function taskPanel(id: string, m: Model | null, from?: Row) {
@@ -671,9 +674,8 @@ function togglePicker(open = !ui.picker) {
 }
 
 function stepDay(step: number) {
-  const today = localDay(Date.now());
-  const current = ui.day || today;
-  const next = localDay(dayStart(current) + step * DAY + DAY / 2);
+  const today = localTodayKey();
+  const next = localTodayKey(new Date(localDayStart(ui.day || today, step)));
   ui.day = next >= today ? "" : next;
   if (!ui.day) ui.range = "day";
   loadExtras();
@@ -702,7 +704,7 @@ export function renderActivityPage(container: HTMLElement, documents: DocumentSu
 
 // Working files, save counts and updates reach back to the start of the range: 30 days at most.
 function loadExtras(refresh = false) {
-  const [since] = window_();
+  const [since] = activityWindow(ui.range, ui.day);
   const minute = Math.floor(since / 60_000) * 60_000;
   activity.loadHistory(minute, refresh).then(redrawIfCurrent);
 }

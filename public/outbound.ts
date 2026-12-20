@@ -55,41 +55,50 @@ function stepHtml(step = "", path = "") {
   return task ? `${inlineMarkdown(task, path)} <span class="outbound-step-id">${escapeHtml(item)}</span>` : escapeHtml(step);
 }
 
-function buttons(draft: OutboundDraft, verdict: ReturnType<typeof reviewVerdict>) {
-  const { status } = draft.fields;
-  const send = (label: string, title = "") => {
-    const enabled = config().outbound.approve.length > 0 || config().outbound.send.length > 0;
-    const tooltip = enabled ? title : ["Set outbound.approve or outbound.send in config/viewer.json", title].filter(Boolean).join(". ");
-    return `<button type="button" class="outbound-primary" ${enabled ? 'data-outbound-action="approve"' : "disabled"}${tooltip ? ` title="${escapeHtml(tooltip)}"` : ""}>${escapeHtml(label)}</button>`;
-  };
-  const back = `<button type="button" class="outbound-secondary" data-outbound-action="open-feedback">Send back</button>`;
-  const drop = `<button type="button" class="outbound-quiet" data-outbound-action="drop">Drop</button>`;
-  if (status === "draft") {
-    const finish = config().outbound.revise.length && draft.fields.dry_run !== "true" ? "Finish with agent" : "Send back";
-    return `<button type="button" class="outbound-primary" data-outbound-action="ready">Mark ready</button><button type="button" class="outbound-secondary" data-outbound-action="open-feedback">${finish}</button>${drop}`;
-  }
-  if (status === "ready" && isManual(draft)) return `<button type="button" class="outbound-primary" data-outbound-action="copy">Copy text</button><button type="button" class="outbound-secondary" data-outbound-action="open-mark">Mark sent</button>${back}${drop}`;
-  if (status === "ready") return send(verdict ? `Approve and post as ${verdict.actionLabel}` : "Approve and send") + back + drop;
-  if (status === "failed") return send("Retry", verdict && !isManual(draft) ? `${verdict.label}. ${verdict.title}` : "") + back + drop;
+function readyNote(f: OutboundDraft["fields"], manual: boolean) {
+  if (f.outbound === "it-ticket") return `<p class="outbound-note">To the RAI Help Desk (ITSM). Next: file it with the create-it-ticket skill in a Codex desktop app task (terminal codex has no browser host), then mark it sent.</p>`;
+  if (!manual) return "";
+  if (f.outbound === "slack") return `<p class="outbound-note is-friction">You send this by hand. Fix: add a Slack user token with chat:write so it can send on approval.</p>`;
+  return `<p class="outbound-note">You send this by hand: copy the text, send it, then mark it sent.</p>`;
+}
+
+function statusNote(f: OutboundDraft["fields"]) {
+  if (f.status === "revise") return `<p class="outbound-note">Sent back with your feedback; an agent is revising it and it comes back here.</p>`;
+  if (f.status === "approved") return `<p class="outbound-note">Approved ${escapeHtml((f.approved || "").split(" ")[0].replace("T", " "))}; sending.</p>`;
+  const result = f.result || "";
+  if (f.status === "sent") return `<p class="outbound-note">Sent ${escapeHtml((f.sent || "").replace("T", " ").slice(0, 16))}${/^https?:/.test(result) ? ` · <a href="${escapeHtml(result)}" target="_blank" rel="noreferrer">${escapeHtml(result.replace(/^https?:\/\//, "").slice(0, 60))}</a>` : result ? ` · ${escapeHtml(result)}` : ""}</p>`;
   return "";
 }
 
-function note(draft: OutboundDraft) {
+// Keep each draft's instructions with the buttons it offers.
+function controls(draft: OutboundDraft, verdict: ReturnType<typeof reviewVerdict>) {
   const f = draft.fields;
-  if (f.error && (f.status === "failed" || f.status === "ready")) return `<p class="outbound-note is-error">${escapeHtml(f.error)}</p>`;
-  if (f.status === "ready") {
-    if (draft.fields.outbound === "it-ticket") return `<p class="outbound-note">To the RAI Help Desk (ITSM). Next: file it with the create-it-ticket skill in a Codex desktop app task (terminal codex has no browser host), then mark it sent.</p>`;
-    if (isManual(draft) && f.outbound === "slack") return `<p class="outbound-note is-friction">You send this by hand. Fix: add a Slack user token with chat:write so it can send on approval.</p>`;
-    if (isManual(draft)) return `<p class="outbound-note">You send this by hand: copy the text, send it, then mark it sent.</p>`;
-  }
+  const { outbound } = config();
+  const drop = `<button type="button" class="outbound-quiet" data-outbound-action="drop">Drop</button>`;
+  const back = (label = "Send back") => `<button type="button" class="outbound-secondary" data-outbound-action="open-feedback">${label}</button>`;
   if (f.status === "draft") {
-    const hint = f.waits ? "Waits on " + f.waits : config().outbound.check.length ? "Mark ready runs the workspace checks. Sending requires a separate approval." : "Mark ready moves this draft to approval without sending it.";
-    return `<p class="outbound-note" data-ready-hint role="status">${escapeHtml(hint)}</p>`;
+    const finish = outbound.revise.length && f.dry_run !== "true" ? "Finish with agent" : "Send back";
+    const actions = `<button type="button" class="outbound-primary" data-outbound-action="ready">Mark ready</button>` + back(finish) + drop;
+    const hint = f.waits ? "Waits on " + f.waits : outbound.check.length ? "Mark ready runs the workspace checks. Sending requires a separate approval." : "Mark ready moves this draft to approval without sending it.";
+    return { actions, note: `<p class="outbound-note" data-ready-hint role="status">${escapeHtml(hint)}</p>` };
   }
-  if (f.status === "revise") return `<p class="outbound-note">Sent back with your feedback; an agent is revising it and it comes back here.</p>`;
-  if (f.status === "approved") return `<p class="outbound-note">Approved ${escapeHtml((f.approved || "").split(" ")[0].replace("T", " "))}; sending.</p>`;
-  if (f.status === "sent") return `<p class="outbound-note">Sent ${escapeHtml((f.sent || "").replace("T", " ").slice(0, 16))}${/^https?:/.test(f.result || "") ? ` · <a href="${escapeHtml(f.result)}" target="_blank" rel="noreferrer">${escapeHtml(f.result.replace(/^https?:\/\//, "").slice(0, 60))}</a>` : f.result ? ` · ${escapeHtml(f.result)}` : ""}</p>`;
-  return "";
+  if (f.status !== "ready" && f.status !== "failed") return { actions: "", note: statusNote(f) };
+
+  const send = (label: string, title = "") => {
+    const enabled = outbound.approve.length > 0 || outbound.send.length > 0;
+    const tooltip = enabled ? title : ["Set outbound.approve or outbound.send in config/viewer.json", title].filter(Boolean).join(". ");
+    return `<button type="button" class="outbound-primary" ${enabled ? 'data-outbound-action="approve"' : "disabled"}${tooltip ? ` title="${escapeHtml(tooltip)}"` : ""}>${escapeHtml(label)}</button>`;
+  };
+  const manual = isManual(draft);
+  const error = f.error ? `<p class="outbound-note is-error">${escapeHtml(f.error)}</p>` : "";
+  if (f.status === "failed") {
+    const title = verdict && !manual ? `${verdict.label}. ${verdict.title}` : "";
+    return { actions: send("Retry", title) + back() + drop, note: error };
+  }
+  const primary = manual
+    ? `<button type="button" class="outbound-primary" data-outbound-action="copy">Copy text</button><button type="button" class="outbound-secondary" data-outbound-action="open-mark">Mark sent</button>`
+    : send(verdict ? `Approve and post as ${verdict.actionLabel}` : "Approve and send");
+  return { actions: primary + back() + drop, note: error || readyNote(f, manual) };
 }
 
 // Needs you gets just the display fields, without send commands, forms or approval actions.
@@ -115,7 +124,7 @@ export function outboundPanel(draft: OutboundDraft, { showBody = false, showStep
   const f = draft.fields;
   const [label, tone] = STATUS[f.status] || [f.status || "No status", "open"];
   const verdict = reviewVerdict(draft);
-  const actions = buttons(draft, verdict);
+  const { actions, note } = controls(draft, verdict);
   const busy = pending.get(draft.path);
   return `<section class="outbound-panel" aria-busy="${!!busy}" data-outbound-path="${escapeHtml(draft.path)}" data-outbound-sha="${escapeHtml(draft.sha)}" data-outbound-status="${escapeHtml(f.status || "")}">
     <div class="outbound-head">
@@ -129,7 +138,7 @@ export function outboundPanel(draft: OutboundDraft, { showBody = false, showStep
     </div>
     <div class="outbound-progress" role="status"><button type="button" class="outbound-primary" disabled>${busy || ""}</button></div>
     ${actions ? `<div class="outbound-actions">${actions}</div>` : ""}
-    ${note(draft)}
+    ${note}
     <form class="outbound-form" data-outbound-form="feedback" hidden>
       <textarea rows="3" placeholder="What should change? An agent revises the draft and it comes back here."></textarea>
       <div class="outbound-actions"><button type="submit" class="outbound-primary" aria-keyshortcuts="Meta+Enter Control+Enter">Send back <kbd>⌘Enter</kbd></button><button type="button" class="outbound-quiet" data-outbound-action="cancel">Cancel</button></div>
@@ -153,26 +162,56 @@ async function post(action: Action, body: Record<string, string>): Promise<Resul
 
 function outcome(action: Action, result: Result) {
   const { status, result: receipt, error } = result.draft.fields;
-  const failed = Boolean(result.changed || (action === "approve" && status !== "sent"));
+  const changed = !!result.changed;
+  if (action === "approve") {
+    const failed = changed || status !== "sent";
+    const message = changed ? "The draft changed. Read it again before approving."
+      : failed ? error || "It didn't send." : receipt === "dry-run" ? "Sent as a dry run. Nothing left the machine." : "Sent.";
+    return { label: message, failed, message };
+  }
   const message = {
     ready: "Ready for approval. Nothing sent.",
-    approve: result.changed ? "The draft changed. Read it again before approving."
-      : failed ? error || "It didn't send." : receipt === "dry-run" ? "Sent as a dry run. Nothing left the machine." : "Sent.",
     drop: "Dropped.",
     "mark-sent": "Marked sent.",
     "send-back": result.started ? "Sent back. An agent is revising it." : "Sent back. No revision run started (dry run or no outbound.revise).",
   }[action];
-  return { status, failed, message };
+  const label = action === "mark-sent" ? message : STATUS[status]?.[0] || message;
+  return { label, failed: changed, message };
+}
+
+function availableDraft(panel: HTMLElement) {
+  const path = panel.dataset.outboundPath;
+  if (!path || pending.has(path) || panel.hasAttribute("data-outbound-complete")) return;
+  return { panel, path };
+}
+
+type Field = HTMLInputElement | HTMLTextAreaElement;
+const inputOf = (form: HTMLFormElement) => form.querySelector<Field>("input, textarea");
+
+function showForm(panel: HTMLElement, name: "feedback" | "mark" | "") {
+  for (const form of panel.querySelectorAll<HTMLFormElement>("[data-outbound-form]")) {
+    form.hidden = form.dataset.outboundForm !== name;
+    if (form.hidden) continue;
+    const field = inputOf(form);
+    if (!field) continue;
+    // A draft's check can change while the form is closed. Keep any feedback the user wrote.
+    const hint = panel.querySelector("[data-ready-hint]");
+    if (name === "feedback" && hint && (!field.value.trim() || field.value === field.defaultValue)) {
+      const reason = hint.classList.contains("is-error") ? " Resolve this check: " + hint.textContent : "";
+      field.defaultValue = field.value = "Finish this draft and verify it against the current evidence. Mark it ready for my approval when the checks pass. Do not send it." + reason;
+    }
+    field.focus();
+  }
 }
 
 // A redraw can replace the form during a failed request. Never put feedback on a different draft revision.
-function restoreInput(root: Element, panels: NodeListOf<HTMLElement>, original: HTMLElement, form: HTMLFormElement, field: HTMLInputElement | HTMLTextAreaElement) {
+function restoreInput(root: Element, panels: NodeListOf<HTMLElement>, original: HTMLElement, form: HTMLFormElement, field: Field) {
   if (original.isConnected) return field.focus();
   const current = [...panels].find(view => root.contains(view) && view.dataset.outboundSha === original.dataset.outboundSha);
   const retry = current?.querySelector<HTMLFormElement>(`[data-outbound-form="${form.dataset.outboundForm}"]`);
   if (!retry) return;
   retry.hidden = false;
-  const input = retry.querySelector<HTMLInputElement | HTMLTextAreaElement>("input, textarea");
+  const input = inputOf(retry);
   if (input) input.value = field.value;
 }
 
@@ -182,11 +221,9 @@ export function bindOutbound(root: HTMLElement, { notice, refresh, bodyOf }: {
   refresh: () => unknown;
   bodyOf: (path: string) => string | undefined;
 }) {
-  async function submit(panel: HTMLElement, action: Action, fields: Record<string, string>, form?: HTMLFormElement) {
-    const path = panel.dataset.outboundPath;
-    if (!path || pending.has(path)) return;
+  async function submit({ panel, path }: { panel: HTMLElement; path: string }, action: Action,
+    fields: Record<string, string>, retry?: { form: HTMLFormElement; field: Field }) {
     const panels = () => document.querySelectorAll<HTMLElement>(`.outbound-panel[data-outbound-path="${CSS.escape(path)}"]`);
-    const field = form?.querySelector<HTMLInputElement | HTMLTextAreaElement>("input, textarea");
     pending.set(path, progress[action]);
     for (const view of panels()) {
       const button = view.querySelector(".outbound-progress button");
@@ -205,21 +242,21 @@ export function bindOutbound(root: HTMLElement, { notice, refresh, bodyOf }: {
           hint.classList.add("is-error");
         }
       }
-      if (field && form) restoreInput(root, panels(), panel, form, field);
+      if (retry) restoreInput(root, panels(), panel, retry.form, retry.field);
       if (action !== "ready" || !panel.isConnected) notice(error.message, true);
       return;
     } finally {
       pending.delete(path);
     }
 
-    const { status, failed, message } = outcome(action, result);
+    const { label, failed, message } = outcome(action, result);
     // The write finished. Keep stale controls out of reach while the list reloads.
     for (const view of panels()) {
       view.setAttribute("aria-busy", "false");
       if (failed) continue;
       view.dataset.outboundComplete = "";
       const button = view.querySelector(".outbound-progress button");
-      if (button) button.textContent = action === "approve" || action === "mark-sent" ? message : STATUS[status]?.[0] || message;
+      if (button) button.textContent = label;
     }
     notice(message, failed);
     await refresh();
@@ -231,24 +268,13 @@ export function bindOutbound(root: HTMLElement, { notice, refresh, bodyOf }: {
     const panel = button?.closest<HTMLElement>(".outbound-panel");
     if (!panel || !button) return;
     const action = button.dataset.outboundAction;
-    const path = panel.dataset.outboundPath;
-    if (!path || pending.has(path) || panel.hasAttribute("data-outbound-complete")) return;
-    const show = (name: string) => {
-      for (const form of panel.querySelectorAll<HTMLFormElement>("[data-outbound-form]")) form.hidden = form.dataset.outboundForm !== name;
-      panel.querySelector<HTMLElement>(`[data-outbound-form="${name}"] textarea, [data-outbound-form="${name}"] input`)?.focus();
-    };
-    if (action === "open-feedback") {
-      const hint = panel.querySelector("[data-ready-hint]");
-      const field = panel.querySelector<HTMLTextAreaElement>('[data-outbound-form="feedback"] textarea');
-      if (hint && field && (!field.value.trim() || field.value === field.defaultValue)) {
-        const reason = hint.classList.contains("is-error") ? " Resolve this check: " + hint.textContent : "";
-        field.defaultValue = field.value = "Finish this draft and verify it against the current evidence. Mark it ready for my approval when the checks pass. Do not send it." + reason;
-      }
-      return show("feedback");
-    }
-    if (action === "open-mark") return show("mark");
-    if (action === "cancel") return show("");
+    const draft = availableDraft(panel);
+    if (!draft) return;
+    if (action === "open-feedback") return showForm(panel, "feedback");
+    if (action === "open-mark") return showForm(panel, "mark");
+    if (action === "cancel") return showForm(panel, "");
     if (action === "copy") {
+      const { path } = draft;
       const markdown = bodyOf(path) || "";
       const html = renderMarkdown(markdown, path);
       try { await navigator.clipboard.write([new ClipboardItem({ "text/html": new Blob([html], { type: "text/html" }), "text/plain": new Blob([markdown], { type: "text/plain" }) })]); }
@@ -257,7 +283,7 @@ export function bindOutbound(root: HTMLElement, { notice, refresh, bodyOf }: {
       setTimeout(() => button.classList.remove("is-copied"), 900);
       return notice("Copied the message; paste it, then Mark sent.");
     }
-    if ((action === "ready" || action === "approve" || action === "drop") && panel.dataset.outboundSha) return submit(panel, action, { sha: panel.dataset.outboundSha });
+    if ((action === "ready" || action === "approve" || action === "drop") && panel.dataset.outboundSha) return submit(draft, action, { sha: panel.dataset.outboundSha });
   });
   root.addEventListener("keydown", event => {
     if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey) || event.altKey || event.shiftKey || event.isComposing) return;
@@ -272,10 +298,10 @@ export function bindOutbound(root: HTMLElement, { notice, refresh, bodyOf }: {
     const panel = form.closest<HTMLElement>(".outbound-panel");
     if (!form.dataset.outboundForm || !panel) return;
     event.preventDefault();
-    if (panel.hasAttribute("data-outbound-complete")) return;
-    const field = form.querySelector<HTMLInputElement | HTMLTextAreaElement>("input, textarea");
-    if (!field) return;
-    if (form.dataset.outboundForm === "feedback") return submit(panel, "send-back", { feedback: field.value }, form);
-    return submit(panel, "mark-sent", { result: field.value }, form);
+    const draft = availableDraft(panel);
+    const field = inputOf(form);
+    if (!draft || !field) return;
+    if (form.dataset.outboundForm === "feedback") return submit(draft, "send-back", { feedback: field.value }, { form, field });
+    return submit(draft, "mark-sent", { result: field.value }, { form, field });
   });
 }

@@ -21,7 +21,13 @@ const valid = (value: string) => Number.isFinite(Date.parse(value));
 const short = (value: string) => valid(value) ? formatDateTime(value, "en-US", {month:"short", day:"numeric", timeZone:value.length === 10 ? "UTC" : undefined}) : "Date unknown";
 const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
 const link = (path: string, title: string, anchor = "") => `<a class="rt-link markdown-document-link" href="${esc(documentHref(path,anchor))}" data-document-path="${esc(path)}" data-document-anchor="${esc(anchor)}">${esc(title)}</a>`;
-const open = (a: Item) => !a.receipt || a.receipt.broken || ("retry" in a.receipt && a.receipt.retry);
+const claim = ({ receipt }: Item) => receipt && "decision" in receipt ? receipt : undefined;
+const pending = (a: Item) => !a.receipt || claim(a)?.retry;
+const open = (a: Item) => pending(a) || a.receipt?.broken;
+const queuedClaim = (a: Item) => {
+  const c = claim(a);
+  return c?.decision === "queue" && !c.retry ? c : undefined;
+};
 const actions = (r: Routine) => [...r.runs.flatMap(run => run.items), ...r.edits];
 const routineFor = (id: string | null | undefined) => catalog.find(r => r.id === id);
 const reportFor = (path?: string) => path ? reports.get(path) : undefined;
@@ -51,9 +57,9 @@ export function totals(list: Routine[]) {
   const items = runs.flatMap(r => r.items);
   return {
     published: runs.reduce((n,r) => n + r.expected.length, 0),
-    pending: items.filter(a => !a.receipt || ("retry" in a.receipt && a.receipt.retry)).length,
-    queued: items.filter(a => a.receipt && "decision" in a.receipt && a.receipt.decision === "queue" && !a.receipt.retry).length,
-    dismissed: items.filter(a => a.receipt && "decision" in a.receipt && a.receipt.decision === "disregard").length,
+    pending: items.filter(pending).length,
+    queued: items.filter(queuedClaim).length,
+    dismissed: items.filter(a => claim(a)?.decision === "disregard").length,
     errors: runs.filter(r => r.error).length + list.flatMap(r => r.errors).length + items.filter(a => a.receipt?.broken).length,
   };
 }
@@ -121,7 +127,7 @@ const stateMark = (s: ReturnType<typeof itemState>, text = s.label) => `<span cl
 // Approval, application and first use are three separate facts; show which ones are proven.
 function editProgress(a: Item) {
   if (!a.edit) return "";
-  const c = a.receipt, e = a.edit, approved = !!c && "decision" in c && c.decision === "queue" && !c.retry && !c.broken;
+  const c = queuedClaim(a), e = a.edit, approved = !!c && !c.broken;
   const step = (done: boolean, label: string, detail: string) => `<li data-done="${done}">${glyph(done ? "circle-check" : "circle-dashed", "rt-glyph")}<span><b>${label}</b>${detail ? ` · ${detail}` : ""}</span></li>`;
   return `<ol class="rt-progress" aria-label="Instruction change progress">
     ${step(approved, "Approved", approved ? esc(date(c.at)) : "")}
@@ -131,23 +137,31 @@ function editProgress(a: Item) {
 }
 
 // Queue all takes the recommendations still waiting for a first decision; a retry, a repair or an instruction edit stays one at a time.
-const queueable = (run: Run) => run.items.filter(a => !a.receipt && !a.edit);
+const queueable = (a: Item) => !a.receipt && !a.edit;
+const commentable = (a: Item) => !a.edit;
+const button = (action: "queue" | "disregard" | "feedback", label: string, primary = false) => `<button type="button" class="rt-btn${primary ? " is-primary" : ""}" data-rt-action="${action}">${label}</button>`;
+
+function decisionActions(a: Item) {
+  if (a.receipt) {
+    // A queued note can acquire a task later, when an agent picks it up.
+    const c = claim(a);
+    const task = c?.task;
+    const assigned = task ? link(taskFile(task), tasks.find(t => t.id === task)?.title ?? task) : "";
+    const note = c?.note ? link(c.note, "Open note") : "";
+    const retry = c?.retry ? button("queue", "Retry", true) : "";
+    return stateMark(itemState(a)) + assigned + note + retry;
+  }
+  if (!a.edit) return button("queue", "Queue work", true) + button("disregard", "Disregard");
+  const review = a.edit.stale ? stateMark(itemState(a), "Base changed · request a fresh proposal") : button("queue", "Approve edit", true);
+  return review + button("disregard", "Decline");
+}
 
 export function decisionPanel(a: Item, {hint = false} = {}) {
-  const c = a.receipt;
-  const button = (action: string, label: string, primary = false) => `<button type="button" class="rt-btn${primary ? " is-primary" : ""}" data-rt-action="${action}">${label}</button>`;
-  // Queue work saves an Up next note in no task; the agent that picks it up files it under a task or starts one, and the
-  // decided line names that task once the note says.
-  const task = c && "task" in c ? c.task : "";
-  const assigned = task && tasks.find(t => t.id === task);
-  const edit = a.edit;
-  const decided = c ? `${stateMark(itemState(a))}${task ? link(taskFile(task), assigned ? assigned.title : task) : ""}${"note" in c && c.note ? link(c.note,"Open note") : ""}${"retry" in c && c.retry ? button("queue","Retry",true) : ""}` : "";
-  const open = c ? "" : edit?.stale ? `${stateMark(itemState(a), "Base changed · request a fresh proposal")}${button("disregard","Decline")}` :
-    `${button("queue", edit ? "Approve edit" : "Queue work", true)}${button("disregard", edit ? "Decline" : "Disregard")}`;
+  const { edit } = a;
   const feedback = edit ? "" : `<span class="rt-feedback-slot">${button("feedback","Give feedback")}</span>`;
-  const note = !hint || c || edit ? "" : `<p class="rt-hint">Reading and feedback leave this open. Disregard closes only this occurrence.</p>`;
+  const note = !hint || !queueable(a) ? "" : `<p class="rt-hint">Reading and feedback leave this open. Disregard closes only this occurrence.</p>`;
   return `<div class="rt-controls" data-rt-key="${esc(a.key)}" data-digest="${esc(a.digest)}">
-    <div class="rt-actions">${decided || open}${feedback}</div>${note}
+    <div class="rt-actions">${decisionActions(a)}${feedback}</div>${note}
     ${edit ? editProgress(a) : a.feedback.length ? `<details class="rt-feedback"><summary>Feedback <span>${a.feedback.length}</span></summary>${a.feedback.map(t => `<p>${esc(t)}</p>`).join("")}</details>` : ""}
   </div>`;
 }
@@ -165,7 +179,7 @@ export function sectionDecision(path: string, anchor: string) {
 }
 
 export function taskOrigins(id: string) {
-  const items = catalog.flatMap(actions).filter(a => a.receipt && "task" in a.receipt && a.receipt.task === id);
+  const items = catalog.flatMap(actions).filter(a => claim(a)?.task === id);
   return items.length ? `<section class="rt-origins"><h3 class="rt-label">From routines <span>${items.length}</span></h3>${items.map(a => `<div class="rt-origin">${stateMark(itemState(a))}${link(a.path,a.title,a.anchor)}<small>${esc(sourceLabel(a))}</small></div>`).join("")}</section>` : "";
 }
 
@@ -190,9 +204,8 @@ const ROLLUP_SHOWN = 8;
 // row is a decision panel of its own), shown on hover or focus in space kept for them. A decided one names the task its
 // note was filed under, if any, and how it stands.
 function rollupRow(path: string, a: Item) {
-  const s = itemState(a), decide = !a.receipt && !a.edit, task = a.receipt && "task" in a.receipt ? a.receipt.task : "";
+  const s = itemState(a), decide = queueable(a), task = claim(a)?.task;
   const panel = decide ? ` data-rt-key="${esc(a.key)}" data-digest="${esc(a.digest)}"` : "";
-  const button = (action: string, label: string, primary = false) => `<button type="button" class="rt-btn${primary ? " is-primary" : ""}" data-rt-action="${action}">${label}</button>`;
   const dest = `<span class="rt-rollup-task">${task ? link(taskFile(task), task) : ""}</span>`;
   const tail = decide ? `<span class="rt-rollup-acts">${button("queue", "Queue", true)}${button("disregard", "Disregard")}</span>` : `<span class="rt-rollup-detail">${esc(s.label)}</span>`;
   return `<li class="rt-rollup-row${decide ? " is-open" : ""}" data-state="${s.key}"${panel}><span class="rt-state" data-state="${s.key}">${glyph(s.icon, "rt-glyph")}</span>${link(path, a.title, a.anchor)}${dest}${tail}</li>`;
@@ -206,10 +219,10 @@ function reportRollup(path: string, run: Run) {
 }
 // Report-wide actions sit at the right of the report's meta line, when there are two or more to act on.
 function bulkActions(path: string, run: Run) {
-  const ready = queueable(run), commentable = run.items.filter(a => !a.edit);
-  if (commentable.length < 2) return "";
+  const ready = run.items.filter(queueable), feedbackCount = run.items.filter(commentable).length;
+  if (feedbackCount < 2) return "";
   const bulk = (action: string, label: string, tip: string, primary = false) => `<button type="button" class="rt-btn${primary ? " is-primary" : ""}" data-rt-all="${action}" data-rt-report="${esc(path)}" title="${esc(tip)}">${label}</button>`;
-  return `<span class="rt-bulk">${ready.length > 1 ? bulk("queue", `Queue all ${ready.length}`, "Queue every waiting recommendation as an Up next note", true) + bulk("disregard", `Disregard all ${ready.length}`, "Close every waiting recommendation in this report") : ""}${bulk("feedback", `Feedback on all ${commentable.length}`, "One comment saved on every recommendation in this report; decisions stay open")}</span>`;
+  return `<span class="rt-bulk">${ready.length > 1 ? bulk("queue", `Queue all ${ready.length}`, "Queue every waiting recommendation as an Up next note", true) + bulk("disregard", `Disregard all ${ready.length}`, "Close every waiting recommendation in this report") : ""}${bulk("feedback", `Feedback on all ${feedbackCount}`, "One comment saved on every recommendation in this report; decisions stay open")}</span>`;
 }
 
 export function reportHeader(path: string, {rollup = false} = {}) {
@@ -220,6 +233,15 @@ export function reportHeader(path: string, {rollup = false} = {}) {
   const change = owner.edits.find(a => a.edit?.firstRun === path);
   const revision = run.revision ? `<span data-tip="${esc(run.revision)}">Revision ${esc(run.revision.slice(0, 7))}</span>` : "";
   return `<div class="rt-report-head${rollup ? " is-page" : ""}"><div class="rt-meta"><a class="rt-link" href="?view=routines&routine=${esc(owner.id)}">${esc(owner.title)}</a><span>${esc(date(run.published))}</span>${stateMark(runState(run))}${revision}${change ? `<a class="rt-link" href="?view=routines&routine=${esc(owner.id)}&edit=${change.digest}">First report after an approved edit</a>` : ""}${rollup ? bulkActions(path, run) : ""}</div>${rollup ? reportRollup(path, run) : ""}</div>`;
+}
+
+async function postDecision(item: Partial<Pick<Item, "key" | "digest" | "title">>, action: string | undefined, text?: string) {
+  const { key, digest, title } = item;
+  const response = await fetch("/api/routines/decision", {method:"POST", headers:{"Content-Type":"application/json"},
+    body:JSON.stringify({key, digest, action, text})});
+  const result = await response.json();
+  if (!response.ok) throw new Error(title === undefined ? result.error : `${title}: ${result.error}`);
+  return result.status;
 }
 
 export function installRoutineActions(notify: (message: string, error?: boolean) => void, refresh: () => Promise<unknown>, tips: { show?: (target: Element) => void, hide?: () => void } = {}) {
@@ -260,16 +282,13 @@ export function installRoutineActions(notify: (message: string, error?: boolean)
     const all = e.target.closest<HTMLButtonElement>("[data-rt-all]");
     if (all) {
       const run = reportFor(all.dataset.rtReport), action = all.dataset.rtAll;
-      const items = !run ? [] : action === "feedback" ? run.items.filter(a => !a.edit) : queueable(run);
+      const items = !run ? [] : run.items.filter(action === "feedback" ? commentable : queueable);
       // One request per recommendation, in report order; a failure stops there and says how far it got.
       async function each(text?: string) {
         let done = 0;
         try {
           for (const a of items) {
-            const response = await fetch("/api/routines/decision", {method:"POST", headers:{"Content-Type":"application/json"},
-              body:JSON.stringify({key:a.key, digest:a.digest, action, text})});
-            const result = await response.json();
-            if (!response.ok) throw new Error(`${a.title}: ${result.error}`);
+            await postDecision(a, action, text);
             done++;
           }
         } catch (error) {
@@ -292,11 +311,7 @@ export function installRoutineActions(notify: (message: string, error?: boolean)
     const submit = async (text?: string) => {
       for (const b of panel.querySelectorAll("button")) b.disabled = true;
       try {
-        const response = await fetch("/api/routines/decision", {method:"POST", headers:{"Content-Type":"application/json"},
-          body:JSON.stringify({key:panel.dataset.rtKey,digest:panel.dataset.digest,action,text})});
-        const result = await response.json();
-        if (!response.ok) throw new Error(result.error);
-        notify(result.status);
+        notify(await postDecision({key:panel.dataset.rtKey, digest:panel.dataset.digest}, action, text));
         await refresh();
       } finally { for (const b of panel.querySelectorAll("button")) b.disabled = false; }
     };
