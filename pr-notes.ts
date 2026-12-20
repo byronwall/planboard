@@ -25,8 +25,10 @@ export function parseNotes(text: string) {
     while (lines[index] === "") index++;
     const quote: string[] = [];
     while (lines[index]?.startsWith(">")) quote.push(lines[index++].replace(/^> ?/, ""));
-    const line = Number(head[3] || 0);
-    return { id: meta[1], file: head[1], side: (head[2] || "new") as Note["side"], line, end: head[4] ? Number(head[4]) : line, commit: meta[4] || "", sig: meta[5] || "", status: meta[2], at: meta[3], quote: quote.join("\n"), body: lines.slice(index).join("\n").trim() };
+    const [, file, side = "new", start = "0", end = start] = head;
+    const [, id, status, at, commit = "", sig = ""] = meta;
+    return { id, file, side: side as Note["side"], line: Number(start), end: Number(end), commit, sig, status, at,
+      quote: quote.join("\n"), body: lines.slice(index).join("\n").trim() };
   });
   return { preamble, entries };
 }
@@ -45,6 +47,23 @@ const localStamp = (date = new Date()) => `${date.getFullYear()}-${String(date.g
 const STACK_LINE = /^Stack PRs[^:\n]*:(.*)$/m;
 export const stackPrs = (preamble: string) => [...(STACK_LINE.exec(preamble)?.[1] || "").matchAll(/#(\d+)/g)].map((match) => Number(match[1]));
 const stackLine = (slug: string, numbers: number[]) => `Stack PRs, bottom first: ${numbers.map((number) => `[#${number}](https://github.com/${slug}/pull/${number})`).join(", ")}`;
+
+const noteBody = (note: Partial<Note>) => String(note.body || "").replace(/\r/g, "").trim();
+
+function draftNote(note: Partial<Note>): Note {
+  const file = String(note.file || "");
+  const line = Number(note.line);
+  if (!file || file.includes("`") || !Number.isInteger(line) || line < 0) throw new Error("A note needs a file and a line (0 for the whole file).");
+  const body = noteBody(note);
+  if (!body) throw new Error("A note needs some text.");
+  const commit = String(note.commit || ""), sig = String(note.sig || "");
+  return {
+    id: Math.random().toString(36).slice(2, 8), file, side: note.side === "old" ? "old" : "new",
+    line, end: Math.max(line, Number(note.end) || line),
+    commit: /^[0-9a-f]{7,40}$/.test(commit) ? commit : "", sig: /^[0-9a-z]{1,16}$/.test(sig) ? sig : "",
+    status: "draft", at: localStamp(), quote: String(note.quote || "").replace(/\r/g, "").slice(0, 600), body,
+  };
+}
 
 export function createPrNotes(root: string, dir = "reference/pr-notes") {
   const relative = (slug: string, number: number) => `${dir}/${slug.replace("/", "-")}-${number}.md`;
@@ -69,24 +88,16 @@ export function createPrNotes(root: string, dir = "reference/pr-notes") {
   async function changeAt(path: string, header: (preamble: string) => string, { op, id, ids, note = {} }: Change) {
     let { preamble, entries } = await loadAt(path);
     if (op === "add") {
-      const file = String(note.file || "");
-      const line = Number(note.line);
-      if (!file || file.includes("`") || !Number.isInteger(line) || line < 0) throw new Error("A note needs a file and a line (0 for the whole file).");
-      if (!String(note.body || "").trim()) throw new Error("A note needs some text.");
+      entries.push(draftNote(note));
       preamble = header(preamble);
-      entries.push({
-        id: Math.random().toString(36).slice(2, 8), file, side: note.side === "old" ? "old" : "new", line, end: Math.max(line, Number(note.end) || line),
-        commit: /^[0-9a-f]{7,40}$/.test(String(note.commit || "")) ? String(note.commit) : "", sig: /^[0-9a-z]{1,16}$/.test(String(note.sig || "")) ? String(note.sig) : "", status: "draft",
-        at: localStamp(), quote: String(note.quote || "").replace(/\r/g, "").slice(0, 600), body: String(note.body).replace(/\r/g, "").trim(),
-      });
     } else if (op === "delete" && ids) {
       const gone = new Set(ids);
       entries = entries.filter((entry) => !(isNote(entry) && gone.has(entry.id)));
     } else {
-      const target = entries.find((entry) => isNote(entry) && entry.id === id) as Note | undefined;
+      const target = entries.find((entry): entry is Note => isNote(entry) && entry.id === id);
       if (!target) throw new Error("That note is gone; reload the overlay.");
       if (op === "delete") entries = entries.filter((entry) => entry !== target);
-      else if (String(note.body || "").trim()) target.body = String(note.body).replace(/\r/g, "").trim();
+      else target.body = noteBody(note) || target.body;
     }
     await mkdir(dirname(join(root, path)), { recursive: true });
     await writeFile(join(root, path), format(preamble, entries));

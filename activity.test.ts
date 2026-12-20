@@ -7,6 +7,34 @@ import test from "node:test";
 import { activityExtras } from "./activity.ts";
 import { ActivityData } from "./public/activity-data.ts";
 import { workBursts } from "./public/activity-model.ts";
+import { activityWindow, axisOf, rangeWindow } from "./public/task-activity.ts";
+import { groupThreads } from "./public/thread-groups.ts";
+import type { Thread } from "./chat-threads.ts";
+
+test("Chat Threads, Activity and the task strip agree across short and long local days", (t) => {
+  const zone = process.env.TZ;
+  t.after(() => {
+    if (zone === undefined) delete process.env.TZ;
+    else process.env.TZ = zone;
+  });
+  process.env.TZ = "America/New_York";
+  for (const [day, next] of [["2026-03-08", "2026-03-09"], ["2026-11-01", "2026-11-02"]]) {
+    const start = Date.parse(day + "T00:00:00");
+    const end = Date.parse(next + "T00:00:00");
+    const now = Date.parse(next + "T12:00:00");
+    t.mock.method(Date, "now", () => now);
+    const threads: Thread[] = [start - 1, start, end - 1, end].map(updatedAt => ({
+      id: String(updatedAt), updatedAt, state: "completed", provider: "Codex", source: "Desktop", cwd: "/acme", title: "Check dates", url: null,
+    }));
+    const groups = groupThreads(threads, new Map(), thread => [thread], "state", "recent");
+    assert.deepEqual(groups.get("Yesterday")?.threads.map(thread => thread.updatedAt), [end - 1, start]);
+    assert.deepEqual(activityWindow("week", day), [start, end]);
+    const strip = axisOf(rangeWindow("week", day));
+    assert.deepEqual(threads.filter(thread => strip.at(thread.updatedAt) !== null).map(thread => thread.updatedAt), [start, end - 1]);
+    assert.equal(rangeWindow("day", "", Date.parse(day + "T12:00:00"))[0], Date.parse(day + "T07:00:00"));
+    assert.equal(rangeWindow("week")[0], now - 168 * 3_600_000);
+  }
+});
 
 test("An agent run can bridge two file saves, but a gap of 45 minutes starts a new burst", () => {
   const task = "TASK-0001";

@@ -1,4 +1,5 @@
 import type { Thread } from "../chat-threads.ts";
+import { dayLabels, formatDateTime, groupByDay, localDayStart } from "./dates.ts";
 
 export const STATES = {
   waiting: { label: "Waiting for you", glyph: "circle-dot" },
@@ -10,13 +11,11 @@ export const STATES = {
 export const live = (thread: Thread) => thread.state === "active" || thread.state === "waiting" || thread.state === "background";
 export const folder = (thread: Thread) => thread.cwd.split(/[\\/]/).filter(Boolean).at(-1) || "";
 
-const DAY = 86_400_000;
-function dayLabel(time: number) {
-  const start = new Date().setHours(0, 0, 0, 0);
-  if (time >= start) return "Today";
-  if (time >= start - DAY) return "Yesterday";
-  if (time >= start - 6 * DAY) return new Date(time).toLocaleDateString("en", { weekday: "long" });
-  return "Earlier";
+function historyDayLabel(now = Date.now()) {
+  const week = localDayStart(now, -6);
+  const label = dayLabels(time => time >= week ? formatDateTime(time, "en", { weekday: "long" }) : "Earlier", now);
+  // A thread ahead of this machine's clock still goes under Today.
+  return (thread: Thread) => label(Math.min(thread.updatedAt, now));
 }
 
 export function groupThreads(roots: Thread[], children: Map<string, Thread[]>, family: (thread: Thread) => Thread[], group: string, order: string) {
@@ -27,22 +26,26 @@ export function groupThreads(roots: Thread[], children: Map<string, Thread[]>, f
   const section = (thread: Thread) => thread.state === "waiting" || thread.state === "background" ? thread.state : live(thread) || (children.get(thread.id) || []).some(live) ? "active" : "done";
 
   const groups = new Map<string, { label: string; threads: Thread[] }>();
-  const add = (key: string, label: string, thread: Thread) => {
-    const existing = groups.get(key);
-    if (existing) existing.threads.push(thread);
-    else groups.set(key, { label, threads: [thread] });
-  };
   if (group === "workspace") {
-    const recent = new Map<string, number>();
-    for (const thread of roots) recent.set(thread.cwd, Math.max(recent.get(thread.cwd) || 0, thread.updatedAt));
-    for (const thread of [...roots].sort((a, b) => (recent.get(b.cwd) ?? 0) - (recent.get(a.cwd) ?? 0) || a.cwd.localeCompare(b.cwd))) add(thread.cwd, folder(thread) || "Unknown folder", thread);
-    for (const { threads } of groups.values()) threads.sort((a, b) => byOrder(a, b) || Number(section(a) === "done") - Number(section(b) === "done") || b.updatedAt - a.updatedAt);
+    const workspaces = Array.from(Map.groupBy(roots, thread => thread.cwd), ([cwd, threads]) => ({
+      cwd, threads, recent: threads.reduce((latest, thread) => Math.max(latest, thread.updatedAt), 0),
+    }));
+    for (const { cwd, threads } of workspaces.sort((a, b) => b.recent - a.recent || a.cwd.localeCompare(b.cwd))) {
+      threads.sort((a, b) => byOrder(a, b) || Number(section(a) === "done") - Number(section(b) === "done") || b.updatedAt - a.updatedAt);
+      groups.set(cwd, { label: folder(threads[0]) || "Unknown folder", threads });
+    }
   } else {
-    const sections: Thread["state"][] = ["waiting", "active", "background"];
-    for (const key of sections) for (const thread of roots.filter((candidate) => section(candidate) === key).sort((a, b) => byOrder(a, b) || started(b) - started(a))) add(key, STATES[key].label, thread);
-    const done = roots.filter((thread) => section(thread) === "done").sort((a, b) => b.updatedAt - a.updatedAt);
-    if (order === "tokens") for (const thread of done.sort(byOrder)) add("done", "Finished", thread);
-    else for (const thread of done) add(dayLabel(thread.updatedAt), dayLabel(thread.updatedAt), thread);
+    const sections = Map.groupBy(roots, section);
+    const liveOrder = ["waiting", "active", "background"] satisfies Thread["state"][];
+    for (const key of liveOrder) {
+      const threads = sections.get(key);
+      if (threads) groups.set(key, { label: STATES[key].label, threads: threads.sort((a, b) => byOrder(a, b) || started(b) - started(a)) });
+    }
+    const done = sections.get("done");
+    if (!done) return groups;
+    done.sort((a, b) => b.updatedAt - a.updatedAt);
+    if (order === "tokens") groups.set("done", { label: "Finished", threads: done.sort(byOrder) });
+    else for (const [label, threads] of groupByDay(done, historyDayLabel())) groups.set(label, { label, threads });
   }
   return groups;
 }

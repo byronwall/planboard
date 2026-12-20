@@ -151,30 +151,22 @@ function createThreadDialog() {
     if (box?.value.trim()) { event.preventDefault(); box.focus(); hint("Draft kept — clear the box to close."); }
   });
   dialog.addEventListener("click", (event) => {
-    if (!(event.target instanceof Element) || event.target === dialog) return;
-    const doc = event.target.closest<HTMLAnchorElement>("a[data-planning-path]");
-    if (doc?.dataset.planningPath && !event.metaKey && !event.ctrlKey) { event.preventDefault(); return planning.peek(doc.dataset.planningPath); }
-    const source = event.target.closest<HTMLElement>("[data-dock-source]");
-    if (source) return selectDockSource(source);
-    const linkedThread = event.target.closest<HTMLElement>("[data-slack-thread]")?.dataset.slackThread;
-    const open = event.target.closest<HTMLElement>("[data-slack-open]");
-    const copy = event.target.closest<HTMLElement>("[data-slack-copy-prompt]");
-    if (event.target.closest("[data-slack-close]")) dialog.close();
-    else if (linkedThread && !event.metaKey && !event.ctrlKey) { event.preventDefault(); openSlackThread(linkedThread); }
-    else if (open) openInSlack(open.dataset.slackOpen);
-    else if (event.target.closest("[data-slack-refresh]")) load(true);
-    else if (copy) copyDiscussPrompt(copy);
-    else if (event.target.closest("[data-slack-discuss]")) discuss(true);
-    else if (event.target.closest("[data-slack-new]")) jumpToNew();
-    else if (event.target.closest("[data-slack-retry]")) load(true);
-    else if (event.target.closest("[data-slack-star]")) {
-      const button = event.target.closest<HTMLButtonElement>("[data-slack-star]");
-      if (!current?.thread || !button?.dataset.slackStar) return;
-      const { href, thread } = current;
-      const message = thread.messages.find(candidate => permalink(href, thread, candidate.ts) === button.dataset.slackStar);
-      rememberSlackTitle(button.dataset.slackStar, `${current.thread.channelName || "Slack"} · ${message?.author}: ${(message?.text || "").replace(/<[^>|]*\|([^>]*)>/g, "$1").replace(/<([^>]*)>/g, "$1").replace(/\s+/g, " ").slice(0, 50)}`);
-      favorites.toggle(favoriteHref(button.dataset.slackStar));
+    if (!(event.target instanceof Element)) return;
+    const control = event.target.closest<HTMLElement>("a, button");
+    if (!control) return;
+    const data = control.dataset;
+    if (!event.metaKey && !event.ctrlKey) {
+      if (data.planningPath) { event.preventDefault(); return planning.peek(data.planningPath); }
+      if (data.slackThread) { event.preventDefault(); return openSlackThread(data.slackThread); }
     }
+    if ("dockSource" in data) selectDockSource(control);
+    else if ("slackClose" in data) dialog.close();
+    else if ("slackOpen" in data) openInSlack(data.slackOpen);
+    else if ("slackRefresh" in data || "slackRetry" in data) load(true);
+    else if ("slackCopyPrompt" in data) copyDiscussPrompt(control);
+    else if ("slackDiscuss" in data) discuss(true);
+    else if ("slackNew" in data) jumpToNew();
+    else if (data.slackStar) toggleMessageStar(data.slackStar);
   });
   dialog.addEventListener("pointerover", onTipPointerOver);
   dialog.addEventListener("pointerleave", hideTip);
@@ -210,6 +202,16 @@ const permalink = (href: string, thread: Thread, ts: string) => {
   return `${href.replace(/\/p\d{16}.*$/, "")}/p${ts.replace(".", "")}${ts === parent ? "" : `?thread_ts=${parent}`}`;
 };
 
+const titleText = (text = "") => text.replace(/<[^>|]*\|([^>]*)>/g, "$1").replace(/<([^>]*)>/g, "$1").replace(/\s+/g, " ");
+
+function toggleMessageStar(url: string) {
+  if (!current?.thread) return;
+  const { href, thread } = current;
+  const message = thread.messages.find(candidate => permalink(href, thread, candidate.ts) === url);
+  rememberSlackTitle(url, `${thread.channelName || "Slack"} · ${message?.author}: ${titleText(message?.text).slice(0, 50)}`);
+  favorites.toggle(favoriteHref(url));
+}
+
 // A forwarded or shared message as the message it is: who wrote it, where and when, its text, and a header that
 // opens its own thread in this overlay (the ↗ opens it in Slack).
 function forwardCard(forward: SlackForward, channel: string, mentions: (html: string) => string) {
@@ -234,20 +236,33 @@ function citations(thread: Thread) {
 const docLabel = (doc: DocumentSummary) => doc.task?.id || doc.date || doc.kind;
 const docLink = (doc: DocumentSummary, title = true) => `<a href="?${new URLSearchParams({ path: doc.path })}" data-planning-path="${escapeHtml(doc.path)}" data-tip="${escapeHtml(`${doc.task?.title || doc.title} · ${doc.path}`)}">${doc.task ? SERVICE_ICONS.task : icon("doc")}<code>${escapeHtml(docLabel(doc))}</code>${title ? `<span>${escapeHtml(doc.task?.title || doc.title)}</span>` : ""}</a>`;
 
+function replyCount(n: number) {
+  return `${n} ${n === 1 ? "reply" : "replies"}`;
+}
+
+function threadFacts({ messages, fetchedAt }: Thread) {
+  const parent = messages[0], replies = messages.length - 1;
+  const started = `Started by <b>${escapeHtml(parent.author)}</b> on ${day(Number(parent.ts))}`;
+  const activity = replies ? `${replyCount(replies)} · last ${when(Number(messages[messages.length - 1].ts) * 1000)} ago` : "no replies";
+  const synced = Date.now() - Date.parse(fetchedAt) < 60_000 ? "just now" : `${when(fetchedAt)} ago`;
+  return `${started} · ${activity} · synced ${synced}`;
+}
+
 function renderHead(state: "loading" | "ready" | "error", detail = "") {
   if (!current || !overlay) return;
   const thread = current.thread;
   const name = threadName(current);
-  const parent = thread?.messages[0];
-  const replies = thread ? thread.messages.length - 1 : 0;
-  const people = thread ? [...thread.messages.reduce((all, message) => all.set(message.author, { ...message, count: (all.get(message.author)?.count || 0) + 1 }), new Map<string, SlackMessage & { count: number }>()).values()].sort((a, b) => b.count - a.count) : [];
-  const fresh = thread && Date.now() - Date.parse(thread.fetchedAt) < 60_000;
-  const facts = state === "loading" ? "Reading the thread…" : state === "error" || !thread || !parent ? escapeHtml(detail)
-    : [`Started by <b>${escapeHtml(parent.author)}</b> on ${day(Number(parent.ts))}`, replies ? `${replies} ${replies === 1 ? "reply" : "replies"}` : "no replies", replies ? `last ${when(Number(thread.messages[thread.messages.length - 1].ts) * 1000)} ago` : "", `synced ${fresh ? "just now" : `${when(thread.fetchedAt)} ago`}`].filter(Boolean).join(" · ");
+  const peopleByName = new Map<string, Pick<SlackMessage, "author" | "email"> & { count: number }>();
+  for (const { author, email } of thread?.messages ?? []) {
+    peopleByName.set(author, { author, email, count: (peopleByName.get(author)?.count ?? 0) + 1 });
+  }
+  const people = [...peopleByName.values()].sort((a, b) => b.count - a.count);
+  const loading = state === "loading";
+  const facts = loading ? "Reading the thread…" : state === "ready" && thread ? threadFacts(thread) : escapeHtml(detail);
   const faces = people.length > 1 ? `<span class="slack-people">${people.slice(0, 8).map((person) => `<span data-tip="${escapeHtml(`${person.author} · ${person.count} message${person.count === 1 ? "" : "s"}`)}">${avatar("", person.author, person.email)}</span>`).join("")}${people.length > 8 ? `<span class="code-muted" data-tip="${escapeHtml(people.slice(8).map((person) => person.author).join(", "))}">+${people.length - 8}</span>` : ""}</span>` : "";
-  const links = state === "ready" ? `<button type="button" class="doc-dock-button slack-links-button" popovertarget="slack-links" style="anchor-name: --slack-links" data-tip="Links in this thread (L)"><span class="doc-dock-icon">${glyph("link", "dock-glyph")}</span><span class="doc-dock-label">Links</span><span class="doc-dock-badge" data-slack-link-count>0</span></button>` : "";
-  const find = state === "ready" ? `<label class="code-filter slack-find">${glyph("search")}<input type="search" data-slack-find placeholder="Find in thread" spellcheck="false" autocomplete="off"><span class="code-muted" data-slack-find-count></span><kbd>F</kbd></label>` : "";
-  overlay.head.innerHTML = `<span class="slack-overview-mark${state === "loading" ? " issue-reading" : ""}">${state === "loading" ? icon("refresh") : SERVICE_ICONS.slack}</span><div class="issue-overview-title"><h3>${escapeHtml(name)}</h3><p class="code-muted">${facts}${walkPosition(current.href)}</p></div>${faces}<span class="code-spacer"></span>${find}${links}${iconButton("external", "Open in Slack (O)", "data-slack-open")}${iconButton("refresh", "Read again (R)", "data-slack-refresh")}${iconButton("fail", "Close (Esc)", "data-slack-close")}`;
+  const links = `<button type="button" class="doc-dock-button slack-links-button" popovertarget="slack-links" style="anchor-name: --slack-links" data-tip="Links in this thread (L)"><span class="doc-dock-icon">${glyph("link", "dock-glyph")}</span><span class="doc-dock-label">Links</span><span class="doc-dock-badge" data-slack-link-count>0</span></button>`;
+  const find = `<label class="code-filter slack-find">${glyph("search")}<input type="search" data-slack-find placeholder="Find in thread" spellcheck="false" autocomplete="off"><span class="code-muted" data-slack-find-count></span><kbd>F</kbd></label>`;
+  overlay.head.innerHTML = `<span class="slack-overview-mark${loading ? " issue-reading" : ""}">${loading ? icon("refresh") : SERVICE_ICONS.slack}</span><div class="issue-overview-title"><h3>${escapeHtml(name)}</h3><p class="code-muted">${facts}${walkPosition(current.href)}</p></div>${faces}<span class="code-spacer"></span>${state === "ready" ? find + links : ""}${iconButton("external", "Open in Slack (O)", "data-slack-open")}${iconButton("refresh", "Read again (R)", "data-slack-refresh")}${iconButton("fail", "Close (Esc)", "data-slack-close")}`;
 }
 
 function renderThread(thread: Thread, href: string, scrollToLinked = true) {
@@ -263,31 +278,31 @@ function renderThread(thread: Thread, href: string, scrollToLinked = true) {
   const mentions = (html: string) => names.reduce((out, name) => out.replaceAll(`@${escapeHtml(name)}`, `<span class="slack-mention">@${escapeHtml(name)}</span>`), html);
   function messageRow(message: SlackMessage, index: number, continued: boolean, unread: boolean) {
     const seconds = Number(message.ts);
+    const url = escapeHtml(permalink(href, thread, message.ts));
     const marks = index ? (cited.get(message.ts) || []).map((doc) => docLink(doc, false)).join("") : ""; // the parent's citers are the strip
     const reactions = slackReactions(message.reactions).map((reaction) => `<span data-tip="${escapeHtml(`:${reaction.name}: · ${reaction.count}`)}">${escapeHtml(reaction.emoji)}<small>${reaction.count}</small></span>`).join("");
     const cites = marks ? `<span class="slack-cites">${marks}</span>` : "";
     const head = continued ? `<span class="slack-gutter-time">${clock(seconds)}</span>${cites}` : `${avatar("", message.author, message.email)}<header><b>${escapeHtml(message.author || "Unknown")}</b>${stamp(seconds)}${cites}</header>`;
     const classes = [index === 0 && "is-parent", continued && "is-continued", message.ts === linked && "is-linked", unread && "is-new"].filter(Boolean).join(" ");
-    return `<li class="slack-message ${classes}" data-ts="${message.ts}">${head}<div class="slack-message-body">${message.text ? `<div class="markdown issue-markdown">${mentions(renderMarkdown(slackMarkdown(message.text), ""))}</div>` : ""}${message.files?.length ? `<div class="slack-files">${message.files.map((file) => `<span data-tip="Attached in Slack; open the message to see it">${icon("doc")}${escapeHtml(file)}</span>`).join("")}</div>` : ""}${(message.forwards || []).map((forward) => forwardCard(forward, thread.channel, mentions)).join("")}${reactions ? `<div class="slack-reactions">${reactions}</div>` : ""}</div><span class="slack-message-actions"><button type="button" class="code-icon-button slack-star" data-slack-star="${escapeHtml(permalink(href, thread, message.ts))}" aria-pressed="false" data-tip="Add this message to favorites">${glyph("star")}</button>${iconButton("external", "Open this message in Slack", `data-slack-open="${escapeHtml(permalink(href, thread, message.ts))}"`)}</span></li>`;
+    return `<li class="slack-message ${classes}" data-ts="${message.ts}">${head}<div class="slack-message-body">${message.text ? `<div class="markdown issue-markdown">${mentions(renderMarkdown(slackMarkdown(message.text), ""))}</div>` : ""}${message.files?.length ? `<div class="slack-files">${message.files.map((file) => `<span data-tip="Attached in Slack; open the message to see it">${icon("doc")}${escapeHtml(file)}</span>`).join("")}</div>` : ""}${(message.forwards || []).map((forward) => forwardCard(forward, thread.channel, mentions)).join("")}${reactions ? `<div class="slack-reactions">${reactions}</div>` : ""}</div><span class="slack-message-actions"><button type="button" class="code-icon-button slack-star" data-slack-star="${url}" aria-pressed="false" data-tip="Add this message to favorites">${glyph("star")}</button>${iconButton("external", "Open this message in Slack", `data-slack-open="${url}"`)}</span></li>`;
   }
 
-  let previous: SlackMessage | null = null;
   let newShown = false;
   const rows = thread.messages.map((message, index) => {
     const seconds = Number(message.ts);
+    const previous = thread.messages[index - 1];
     const out = [];
     if (!previous || day(Number(previous.ts)) !== day(seconds)) out.push(`<li class="slack-day" role="separator"><span>${day(seconds)}</span></li>`);
-    if (index === 1) out.push(`<li class="slack-replies-rule" role="separator"><span>${thread.messages.length - 1} ${thread.messages.length === 2 ? "reply" : "replies"}</span></li>`);
+    if (index === 1) out.push(`<li class="slack-replies-rule" role="separator"><span>${replyCount(thread.messages.length - 1)}</span></li>`);
     const unread = Boolean(lastRead && index > 0 && message.ts > lastRead);
     if (unread && !newShown) { newShown = true; out.push(`<li class="slack-new" role="separator" data-slack-new-rule><span>New since you last read</span></li>`); }
-    const continued = !!previous && index > 1 && previous.author === message.author && seconds - Number(previous.ts) < GROUP_GAP && !out.length;
+    const continued = index > 1 && previous.author === message.author && seconds - Number(previous.ts) < GROUP_GAP && !out.length;
     out.push(messageRow(message, index, continued, unread));
-    previous = message;
     return out.join("");
   }).join("");
   main.innerHTML = `<ol class="slack-thread">${rows}</ol>`;
   store.set(thread.key, thread.messages[thread.messages.length - 1].ts);
-  titles.set(href, `${thread.channelName || "Slack"} · ${thread.messages[0].text.replace(/<[^>|]*\|([^>]*)>/g, "$1").replace(/<([^>]*)>/g, "$1").replace(/\s+/g, " ").slice(0, 60)}`);
+  titles.set(href, `${thread.channelName || "Slack"} · ${titleText(thread.messages[0].text).slice(0, 60)}`);
   renderLinks();
   refreshSlackStars();
   const target = main.querySelector(".slack-message.is-linked:not(.is-parent)") || (lastRead && main.querySelector("[data-slack-new-rule]"));
@@ -454,24 +469,28 @@ function jumpToNew() {
   overlay?.dialog.querySelector("[data-slack-new-rule]")?.scrollIntoView({ block: "start", behavior: "instant" });
 }
 
+async function readThread(url: string, refresh: boolean): Promise<Thread> {
+  const query = new URLSearchParams({ url });
+  if (refresh) query.set("refresh", "1");
+  const response = await fetch(`/api/slack/thread?${query}`);
+  const body = await response.json();
+  if (!response.ok) throw new Error(body.error || "Could not read the thread.");
+  if (!body?.key || !body.channel || !Array.isArray(body.messages) || !body.messages.length) {
+    throw new Error("Could not read the Slack thread messages.");
+  }
+  return body;
+}
+
 async function load(refresh = false) {
   if (!current || !overlay) return;
   const { main } = overlay;
   const opened = current;
-  if (!opened.thread || refresh) renderHead("loading");
+  renderHead("loading");
   const skeleton = (width: number) => `<li class="slack-message slack-skeleton" aria-hidden="true"><span class="code-avatar"></span><header><i style="width: 110px"></i></header><div class="slack-message-body"><i style="width: ${width}%"></i></div></li>`;
   if (!opened.thread) main.innerHTML = `<ol class="slack-thread" aria-busy="true">${[78, 52, 66, 40].map(skeleton).join("")}</ol>`;
   try {
-    const response = await fetch(`/api/slack/thread?${new URLSearchParams({ url: opened.href, ...(refresh ? { refresh: "1" } : {}) })}`);
-    if (!response.ok) {
-      const error: { error?: string } = await response.json();
-      throw new Error(error.error || "Could not read the thread.");
-    }
-    const body: Thread = await response.json();
+    const body = await readThread(opened.href, refresh);
     if (current !== opened) return;
-    if (!body?.key || !body.channel || !Array.isArray(body.messages) || !body.messages.length) {
-      throw new Error("Could not read the Slack thread messages.");
-    }
     const keep = refresh && opened.thread ? main.scrollTop : null;
     opened.thread = body;
     opened.channel = body.channel;

@@ -24,6 +24,24 @@ export function localTodayKey(now = new Date()) {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 }
 
+// Move by local calendar dates. Adjacent midnights can be more or less than 24 hours apart.
+// A string is a YYYY-MM-DD key, which Date would otherwise read as UTC.
+export function localDayStart(time: number | string, offset = 0) {
+  const date = typeof time === "string" ? new Date(`${time}T00:00:00`) : new Date(time);
+  date.setDate(date.getDate() + offset);
+  return date.setHours(0, 0, 0, 0);
+}
+
+// Take one snapshot per list so a refresh across midnight cannot split a day.
+export function dayLabels(other: (time: number) => string, now = Date.now()) {
+  const today = localDayStart(now);
+  const yesterday = localDayStart(now, -1);
+  return (time: number) => {
+    const day = localDayStart(time);
+    return day === today ? "Today" : day === yesterday ? "Yesterday" : other(time);
+  };
+}
+
 // `new Date(t).toLocaleDateString(locale, options)` builds a formatter on every call, which dominates long lists (the
 // Activity page formats thousands of times). This keeps one Intl.DateTimeFormat per locale and option set.
 const formatters = new Map<string, Intl.DateTimeFormat>();
@@ -63,12 +81,5 @@ export function heat(time: string | number | Date) {
 }
 
 export function groupByDay<T>(rows: Iterable<T>, dayLabel: (row: T) => string) {
-  const days = new Map<string, T[]>();
-  for (const row of rows) {
-    const label = dayLabel(row);
-    const day = days.get(label);
-    if (day) day.push(row);
-    else days.set(label, [row]);
-  }
-  return days;
+  return Map.groupBy(rows, dayLabel);
 }
