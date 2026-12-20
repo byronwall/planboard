@@ -1491,7 +1491,7 @@ async function setupAgent(request: IncomingMessage, response: ServerResponse) {
   } else if (body.kind === "start" && id === "task") {
     title = "Write the first task"; prompt = firstTaskPrompt(ROOT);
   } else if (body.kind === "setting") {
-    const setting = listSettings(await readRawConfig(ROOT).catch(() => ({})), config(), settingMeanings(await readFile(CONFIG_DOC, "utf8").catch(() => ""))).find((row) => row.key === id);
+    const setting = listSettings(await readRawConfig(ROOT), config(), settingMeanings(await readFile(CONFIG_DOC, "utf8").catch(() => ""))).find((row) => row.key === id);
     if (!setting) throw new Error(`${id} is not a setting.`);
     title = `Configure ${id}`; prompt = settingPrompt(ROOT, setting);
   } else {

@@ -153,7 +153,9 @@ export async function readRawConfig(root: string) {
     if (error.code === "ENOENT") return "{}";
     throw error;
   });
-  return checked(JSON.parse(source), isRecord, CONFIG_FILE);
+  const raw = checked(JSON.parse(source), isRecord, CONFIG_FILE);
+  validateConfig(raw);
+  return raw;
 }
 
 function scalar(key: string, kind: string, value: unknown) {
@@ -171,7 +173,6 @@ export async function writeSetting(root: string, key: string, value: unknown, re
   const kind = kindOf(setting(DEFAULT_CONFIG, key).value);
   if (!SCALAR.has(kind)) throw new Error(`${key} is a ${kind}; edit it in ${CONFIG_FILE} or with its helper.`);
   const raw = await readRawConfig(root);
-  validateConfig(raw);
   const { parent, group, name } = setting(raw, key);
   if (reset) {
     if (isRecord(parent)) {
@@ -285,8 +286,8 @@ ${docLine} Ask the user what should change before you edit it, and keep the form
 }
 
 export async function setupData(root: string, cfg: typeof DEFAULT_CONFIG, deps: Deps = DEPS) {
-  const [integrations, raw, doc, files, start] = await Promise.all([probeIntegrations(root, cfg, deps), readRawConfig(root).catch(() => ({})), readFile(CONFIG_DOC, "utf8").catch(() => ""), listConfigFiles(root, cfg), gettingStarted(root)]);
-  return { file: CONFIG_FILE, integrations, settings: listSettings(raw, cfg, settingMeanings(doc)), files, prompts: listPrompts(root), configured: configuredPrompts(cfg), start };
+  const [integrations, raw, doc, files, start] = await Promise.all([probeIntegrations(root, cfg, deps), readRawConfig(root).catch(() => null), readFile(CONFIG_DOC, "utf8").catch(() => ""), listConfigFiles(root, cfg), gettingStarted(root)]);
+  return { file: CONFIG_FILE, integrations, settingsError: !raw, settings: raw ? listSettings(raw, cfg, settingMeanings(doc)) : [], files, prompts: listPrompts(root), configured: configuredPrompts(cfg), start };
 }
 
 // Getting started on the Setup page: whether the workspace has any daily plan and any task yet.
