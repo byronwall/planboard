@@ -49,14 +49,28 @@ test("a scalar edit changes only its key in config/viewer.json, and Reset remove
   assert.deepEqual(await read(), { title: "Acme", github: { owner: "acme", defaultRepo: "atlas" }, issues: { github: true } });
   await assert.rejects(writeSetting(root, "github.repos", "x"), /is a array/);
   await assert.rejects(writeSetting(root, "nope", "x"), /not a setting/);
+  // A file edit can reach disk before the server's next poll.
+  const file = join(root, "config/viewer.json");
+  const raw = { user: DEFAULT_CONFIG.user, github: { owner: "atlas" } };
+  await writeFile(file, JSON.stringify(raw));
+  const pending = await setupData(root, { raw: {}, cfg: DEFAULT_CONFIG }, deps({}));
+  assert.equal(pending.start.nameSet, false);
+  assert.deepEqual(pending.settings.filter(row => row.set), []);
+  const accepted = { raw, cfg: setConfig(raw) };
+  const applied = await setupData(root, accepted, deps({}));
+  assert.equal(applied.start.nameSet, true);
+  assert.deepEqual(applied.settings.filter(row => row.set).map(row => row.key).sort(), ["github.owner", "user"]);
+  assert.equal(applied.settings.find(row => row.key === "github.owner")?.value, raw.github.owner);
   for (const source of ["", '{"outbound":{"approve":null}}']) {
     await writeFile(join(root, "config/viewer.json"), source);
-    const rejected = await setupData(root, DEFAULT_CONFIG, false, deps({}));
+    const rejected = await setupData(root, accepted, deps({}));
+    assert.equal(rejected.start.nameSet, true);
     assert.equal(rejected.settingsError, true);
     assert.deepEqual(rejected.settings, []);
     await assert.rejects(writeSetting(root, "title", "Edited"));
-    assert.equal(await readFile(join(root, "config/viewer.json"), "utf8"), source);
+    assert.equal(await readFile(file, "utf8"), source);
   }
+  setConfig({});
   await rm(root, { recursive: true });
 });
 

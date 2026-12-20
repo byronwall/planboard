@@ -140,7 +140,12 @@ export function settingMeanings(doc: string) {
   return out;
 }
 
-export function listSettings(raw: unknown, cfg: typeof DEFAULT_CONFIG, meanings: Record<string, string>): Setting[] {
+type AcceptedSettings = { raw: Record<string, unknown>; cfg: typeof DEFAULT_CONFIG };
+
+export async function readSettings(root: string, { raw, cfg }: AcceptedSettings): Promise<Setting[]> {
+  // A pending edit can block editing, but only an accepted edit supplies values and source markers.
+  await readRawConfig(root);
+  const meanings = settingMeanings(await readFile(CONFIG_DOC, "utf8").catch(() => ""));
   return settingKeys().map((key) => {
     const fallback = setting(DEFAULT_CONFIG, key).value;
     const meaning = meanings[key] || Object.entries(meanings).find(([name]) => name.startsWith(`${key}.`))?.[1] || "";
@@ -148,7 +153,7 @@ export function listSettings(raw: unknown, cfg: typeof DEFAULT_CONFIG, meanings:
   });
 }
 
-export async function readRawConfig(root: string) {
+async function readRawConfig(root: string) {
   const source = await readFile(join(root, CONFIG_FILE), "utf8").catch(error => {
     if (error.code === "ENOENT") return "{}";
     throw error;
@@ -285,9 +290,12 @@ What it is for: ${file.purpose}${file.key ? `\nThe \`${file.key}\` setting names
 ${docLine} Ask the user what should change before you edit it, and keep the format the viewer reads.`;
 }
 
-export async function setupData(root: string, cfg: typeof DEFAULT_CONFIG, nameSet: boolean, deps: Deps = DEPS) {
-  const [integrations, raw, doc, files, start] = await Promise.all([probeIntegrations(root, cfg, deps), readRawConfig(root).catch(() => null), readFile(CONFIG_DOC, "utf8").catch(() => ""), listConfigFiles(root, cfg), gettingStarted(root)]);
-  return { file: CONFIG_FILE, integrations, settingsError: !raw, settings: raw ? listSettings(raw, cfg, settingMeanings(doc)) : [], files, prompts: listPrompts(root), configured: configuredPrompts(cfg), start: { ...start, nameSet } };
+export async function setupData(root: string, accepted: AcceptedSettings, deps: Deps = DEPS) {
+  const { raw, cfg } = accepted;
+  const [integrations, settings, files, start] = await Promise.all([
+    probeIntegrations(root, cfg, deps), readSettings(root, accepted).catch(() => null), listConfigFiles(root, cfg), gettingStarted(root),
+  ]);
+  return { file: CONFIG_FILE, integrations, settingsError: !settings, settings: settings ?? [], files, prompts: listPrompts(root), configured: configuredPrompts(cfg), start: { ...start, nameSet: setting(raw, "user").set } };
 }
 
 // Getting started on the Setup page: whether the workspace has any daily plan and any task yet.

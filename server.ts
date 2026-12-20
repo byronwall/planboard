@@ -28,7 +28,7 @@ import { createSlackThreads, slackThreadRef } from "./slack-thread.ts";
 import { linearImage } from "./linear.ts";
 import { config, setConfig, withNote } from "./public/config.ts";
 import { customizePrompt, fillPrompt, listPrompts, resetPrompt } from "./prompts.ts";
-import { filePrompt, firstTaskPrompt, integrationPrompt, promptEditPrompt, routinePrompt, listConfigFiles, probeIntegrations, readConfigFile, readRawConfig, setupData, settingMeanings, listSettings, settingPrompt, writeSetting, CONFIG_DOC } from "./setup.ts";
+import { filePrompt, firstTaskPrompt, integrationPrompt, promptEditPrompt, routinePrompt, listConfigFiles, probeIntegrations, readConfigFile, readSettings, setupData, settingPrompt, writeSetting } from "./setup.ts";
 import { CONFIG_FILE, DOC_ROOTS, dailyFile, isTaskAsset, isTaskFile, taskDir, taskFile, taskOfPath } from "./public/layout.ts";
 import { applyRule, closeNote, followUpNote, stageHandoffImages, saveLaunchNote, loadSteps, markStepDone, pickChoice, planMentions, runStatement, saveNote, setStepNext, setTaskPriority, startStep } from "./steps.ts";
 import { editStep } from "./steps.ts"; // the Steps table's inline edits
@@ -41,14 +41,12 @@ import { activityExtras } from "./activity.ts";
 // The planning workspace is the current directory (npm scripts run from the content repository); PLANNING_ROOT
 // overrides it, and points tests at fixtures/planning so they never read live planning files.
 export const ROOT = resolve(process.env.PLANNING_ROOT || process.cwd());
-// The merged config always has a user. Getting started needs to know whether the accepted file set it.
-let nameSet = false;
+// Publish explicit keys and merged values together, only after validation succeeds.
 function applySettings() {
   const raw = loadConfig(ROOT);
-  setConfig(raw);
-  nameSet = Object.hasOwn(raw, "user");
+  return { raw, cfg: setConfig(raw) };
 }
-applySettings();
+let accepted = applySettings();
 const WORKSPACE = basename(ROOT);
 
 // A missing config/viewer.json means defaults; a broken one stops the viewer rather than silently dropping preferences.
@@ -1498,7 +1496,7 @@ async function setupAgent(request: IncomingMessage, response: ServerResponse) {
   } else if (body.kind === "start" && id === "task") {
     title = "Write the first task"; prompt = firstTaskPrompt(ROOT);
   } else if (body.kind === "setting") {
-    const setting = listSettings(await readRawConfig(ROOT), config(), settingMeanings(await readFile(CONFIG_DOC, "utf8").catch(() => ""))).find((row) => row.key === id);
+    const setting = (await readSettings(ROOT, accepted)).find((row) => row.key === id);
     if (!setting) throw new Error(`${id} is not a setting.`);
     title = `Configure ${id}`; prompt = settingPrompt(ROOT, setting);
   } else {
@@ -1754,7 +1752,7 @@ const routes: Record<string, Handler> = {
   "POST /api/version/update": async (_, response) => json(response, 200, await updateViewer()),
   "GET /api/config": query(() => config()),
   // The Setup page: live integration checks, every setting, and helper prompts (setup.ts).
-  "GET /api/setup": query(() => setupData(ROOT, config(), nameSet)),
+  "GET /api/setup": query(() => setupData(ROOT, accepted)),
   "GET /api/setup/file": query(q => readConfigFile(ROOT, config(), q.get("path") || "")),
   // Customize copies a default prompt into config/prompts/ to edit; Reset deletes the copy.
   "POST /api/setup/prompt": post(async body => {
@@ -1766,7 +1764,7 @@ const routes: Record<string, Handler> = {
   "POST /api/setup/config": post(async body => {
     viewerWrites.add(CONFIG_FILE);
     await writeSetting(ROOT, fieldText(body.key), body.value, body.reset === true);
-    applySettings();
+    accepted = applySettings();
     return { saved: true, config: config() };
   }),
   // A helper's prompt: copied (`copy`), or drafted in the agent app from the note popover's quiet button. Enter in the
@@ -1946,7 +1944,7 @@ export function startServer(port = PORT) {
   const configPath = join(ROOT, CONFIG_FILE);
   watchFile(configPath, { interval: 1000 }, () => {
     try {
-      applySettings();
+      accepted = applySettings();
       invalidateMemo();
       console.log(`Reloaded ${CONFIG_FILE}`);
     } catch (error) {
