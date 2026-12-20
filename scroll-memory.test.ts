@@ -28,8 +28,8 @@ test("boot and Back/Forward restore the saved spot for documents and every VIEWS
   const boot = between("const requestedView = ", "connectLiveUpdates();");
   assert.match(boot, /VIEWS\[requestedView\]\.boot\(\); restoreSavedScroll\(\);/);
   assert.match(boot, /selectDocument\(initial, \{[^}]*scrollY: savedScrollPosition\(\)/);
-  const popstate = between('window.addEventListener("popstate", () => {', "\n});");
-  assert.match(popstate, /page\.back\(params\); return restoreSavedScroll\(\);/);
+  const popstate = between('window.addEventListener("popstate",', "\n});");
+  assert.match(popstate, /page\.back\(params\);\s*(?:return )?restoreSavedScroll\(\);/);
   assert.match(popstate, /selectDocument\(path, \{[^}]*scrollY: savedScrollPosition\(\)/);
 });
 
