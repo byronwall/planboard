@@ -4528,6 +4528,9 @@ window.addEventListener("popstate", async () => {
   if (params.get("view") === "code" && params.get("tab") === "plans") return showPage("plans", { historyMode: "replace" });
   const page = VIEWS[params.get("view") || ""];
   if (page) {
+    // Back can return to the same list before Forward finishes loading a document.
+    ++documentOpens;
+    elements.chunks.removeAttribute("aria-busy");
     page.back(params);
     restoreSavedScroll();
   } else {
