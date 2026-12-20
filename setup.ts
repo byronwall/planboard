@@ -13,7 +13,7 @@ import { configValue } from "./link-metadata.ts";
 import { checked, fields, isRecord, str } from "./json-guards.ts";
 import { linearClient } from "./linear.ts";
 import { fillPrompt, listPrompts } from "./prompts.ts";
-import { DEFAULT_CONFIG } from "./public/config.ts";
+import { DEFAULT_CONFIG, validateConfig } from "./public/config.ts";
 import { CONFIG_DIR, CONFIG_FILE, configPath, taskFile } from "./public/layout.ts";
 
 const VIEWER = fileURLToPath(new URL(".", import.meta.url));
@@ -140,7 +140,12 @@ export function settingMeanings(doc: string) {
   return out;
 }
 
-export function listSettings(raw: unknown, cfg: typeof DEFAULT_CONFIG, meanings: Record<string, string>): Setting[] {
+type AcceptedSettings = { raw: Record<string, unknown>; cfg: typeof DEFAULT_CONFIG };
+
+export async function readSettings(root: string, { raw, cfg }: AcceptedSettings): Promise<Setting[]> {
+  // A pending edit can block editing, but only an accepted edit supplies values and source markers.
+  await readRawConfig(root);
+  const meanings = settingMeanings(await readFile(CONFIG_DOC, "utf8").catch(() => ""));
   return settingKeys().map((key) => {
     const fallback = setting(DEFAULT_CONFIG, key).value;
     const meaning = meanings[key] || Object.entries(meanings).find(([name]) => name.startsWith(`${key}.`))?.[1] || "";
@@ -148,8 +153,15 @@ export function listSettings(raw: unknown, cfg: typeof DEFAULT_CONFIG, meanings:
   });
 }
 
-export const readRawConfig = async (root: string) =>
-  checked(JSON.parse(await readFile(join(root, CONFIG_FILE), "utf8").catch(() => "{}") || "{}"), isRecord, CONFIG_FILE);
+async function readRawConfig(root: string) {
+  const source = await readFile(join(root, CONFIG_FILE), "utf8").catch(error => {
+    if (error.code === "ENOENT") return "{}";
+    throw error;
+  });
+  const raw = checked(JSON.parse(source), isRecord, CONFIG_FILE);
+  validateConfig(raw);
+  return raw;
+}
 
 function scalar(key: string, kind: string, value: unknown) {
   if (kind === "boolean") return value === true || value === "true";
@@ -199,7 +211,7 @@ export function settingPrompt(root: string, setting: Setting) {
   return `Configure \`${setting.key}\` in ${join(root, CONFIG_FILE)} for the Planboard workspace at ${root}.
 
 Meaning: ${setting.meaning || "see the docs"}
-Current value: ${JSON.stringify(setting.value)}${setting.set ? "" : " (the default; the key is not in the file)"}
+Current value: ${JSON.stringify(setting.value)}${setting.set ? "" : " (default in the last accepted settings)"}
 
 ${docLine} Ask the user what they want this setting to do before you change it. Keep the file valid JSON and leave the other keys as they are.${setting.restart ? " This key is read at startup, so the viewer needs a restart afterwards." : " The viewer reloads the file by itself."}`;
 }
@@ -278,9 +290,12 @@ What it is for: ${file.purpose}${file.key ? `\nThe \`${file.key}\` setting names
 ${docLine} Ask the user what should change before you edit it, and keep the format the viewer reads.`;
 }
 
-export async function setupData(root: string, cfg: typeof DEFAULT_CONFIG, deps: Deps = DEPS) {
-  const [integrations, raw, doc, files, start] = await Promise.all([probeIntegrations(root, cfg, deps), readRawConfig(root).catch(() => ({})), readFile(CONFIG_DOC, "utf8").catch(() => ""), listConfigFiles(root, cfg), gettingStarted(root)]);
-  return { file: CONFIG_FILE, integrations, settings: listSettings(raw, cfg, settingMeanings(doc)), files, prompts: listPrompts(root), configured: configuredPrompts(cfg), start };
+export async function setupData(root: string, accepted: AcceptedSettings, deps: Deps = DEPS) {
+  const { raw, cfg } = accepted;
+  const [integrations, settings, files, start] = await Promise.all([
+    probeIntegrations(root, cfg, deps), readSettings(root, accepted).catch(() => null), listConfigFiles(root, cfg), gettingStarted(root),
+  ]);
+  return { file: CONFIG_FILE, integrations, settingsError: !settings, settings: settings ?? [], files, prompts: listPrompts(root), configured: configuredPrompts(cfg), start: { ...start, nameSet: setting(raw, "user").set } };
 }
 
 // Getting started on the Setup page: whether the workspace has any daily plan and any task yet.

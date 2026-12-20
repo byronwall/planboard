@@ -109,7 +109,7 @@ async function refreshed(root: string, path: string) {
 }
 
 async function checkOutbound(root: string, path: string, sha: string, absolute: string, text: string) {
-  const check = config().outbound?.check || [];
+  const check = config().outbound.check;
   if (check.length) {
     const [file, ...args] = fill(check, { file: path, sha });
     try {
@@ -142,9 +142,9 @@ export async function approveOutbound(root: string, path: string, sha: string) {
   const fields = outboundFields(text);
   if (!["ready", "failed"].includes(fields.status)) throw new Error(`This draft is ${fields.status || "not ready"}, so it can't be approved.`);
   if (fields.send === "manual") throw new Error("This draft is sent by hand: copy it, send it, then mark it sent.");
-  const approve = config().outbound?.approve || [];
+  const approve = config().outbound.approve;
   if (approve.length) return { ...await approveWithCommand(root, path, sha, approve), followedThrough: true };
-  const command = config().outbound?.send || [];
+  const command = config().outbound.send;
   if (!command.length) throw new Error("No sender is configured: set outbound.send in config/viewer.json.");
   const current = outboundHash(text);
   if (current !== sha) {
@@ -189,7 +189,7 @@ export async function sendBackOutbound(root: string, path: string, feedback: str
   const when = stamp().replace("T", " ").slice(0, 16);
   const next = setOutboundFields(draft.text, { status: "revise", approved: null, error: null }).replace(/\n*$/, "\n") + `\n## ${config().user}'s feedback, ${when}\n\n${text}\n`;
   await writeFile(draft.absolute, next);
-  const command = config().outbound?.revise || [];
+  const command = config().outbound.revise;
   const dryRun = outboundFields(next).dry_run === "true";
   let started = false;
   if (command.length && !dryRun) {
@@ -210,7 +210,7 @@ export async function dropOutbound(root: string, path: string, sha: string) {
 
 // For drafts sent by hand (`send: manual`): the user says it went, optionally with its link.
 export async function markOutboundSent(root: string, path: string, result: string) {
-  const command = config().outbound?.mark || [];
+  const command = config().outbound.mark;
   if (command.length) {
     const [file, ...args] = fill(command, { file: path, result: result || "sent by hand" });
     await promisify(execFile)(file, args, { cwd: root, timeout: 60_000 });

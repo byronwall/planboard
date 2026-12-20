@@ -129,8 +129,8 @@ export function statusOf(value: unknown): { status: string; inferred: boolean; e
 // Maps name a history entry's headline "event", "action" or "change", and its detail "reason", "summary" or "notes".
 const historyEntry = (value: unknown) => {
   const entry = recordOrEmpty(value);
-  const event = text(entry?.event) || text(entry?.action) || text(entry?.change);
-  return { date: text(entry?.date), event, reason: text(entry?.reason) || [entry?.summary, entry?.notes].map(text).find((value) => value && value !== event) || "" };
+  const event = text(entry.event) || text(entry.action) || text(entry.change);
+  return { date: text(entry.date), event, reason: text(entry.reason) || [entry.summary, entry.notes].map(text).find((value) => value && value !== event) || "" };
 };
 
 // The lifecycle briefs' recorded states ("current", "not-created", "stale", …), keyed by artifact role.

@@ -1,6 +1,6 @@
 // Every page the client can show must be routed through the one VIEWS table in public/app.ts, so boot, Back/Forward
 // and live refreshes all know it. A page missing from a hand-written chain used to fall through to the daily plan.
-import { setConfig, startView } from "./public/config.ts";
+import { config, referenceConfig, setConfig, startView } from "./public/config.ts";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -35,6 +35,28 @@ test("boot, Back/Forward and the live refresh route pages only through VIEWS", (
   const start = source.indexOf("async function refreshFromMarkdown");
   const refresh = source.slice(start, source.indexOf("\n}", start));
   assert.match(refresh, /if \(state\.view !== "document"\) \{[^}]*VIEWS\[state\.view\]/);
+});
+
+test("a bad settings reload preserves the previous commands and document links", async t => {
+  const saved = config();
+  const root = await mkdtemp(join(tmpdir(), "planboard-reload-"));
+  t.after(() => setConfig(saved));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const file = join(root, CONFIG_FILE);
+  await mkdir(dirname(file), { recursive: true });
+  const reload = () => setConfig(loadConfig(root));
+  await writeFile(file, JSON.stringify({ github: { owner: "acme", defaultRepo: "atlas" }, outbound: { check: ["verify"] } }));
+  const previous = reload();
+  for (const invalid of [{ outbound: null }, { outbound: { check: ["verify", null] } }, { slack: { codex: null } },
+    { steps: { run: "runner" } }, { steps: { start: [""] } }, { issues: { linear: { teams: {} } } }]) {
+    await writeFile(file, JSON.stringify(invalid));
+    assert.throws(reload, /config\/viewer\.json/);
+    assert.equal(config(), previous);
+    assert.equal(referenceConfig().defaultSlug, "acme/atlas");
+  }
+  await writeFile(file, JSON.stringify({ outbound: {}, slack: { codex: [] }, issues: { linear: {} } }));
+  assert.deepEqual(reload().outbound.check, []);
+  assert.equal(referenceConfig().defaultSlug, "");
 });
 
 test("startPage uses a registered view only on a bare opening", async t => {

@@ -431,7 +431,7 @@ export async function runStatement(root: string, path: string, user: string, tod
   const fields = outboundFields(text);
   if (!fields.run) throw new Error("This step has no statement to run.");
   if (!isReadOnlyStatement(fields.run)) throw new Error("Only a single read-only statement runs from the viewer; copy this one and run it yourself.");
-  const command = config().steps.run || [];
+  const command = config().steps.run;
   if (!command.length) throw new Error("No runner is configured: set steps.run in config/viewer.json.");
   const [file, ...args] = command.map((part: string) => part.replace(/\{(\w+)\}/g, (all, key) => ({ statement: fields.run, target: fields.target || "" } as Record<string, string>)[key] ?? all));
   let output = "", ok = true;
@@ -470,7 +470,7 @@ const runs = new Map<string, { started: number; pid: number }>();
 export const activeRuns = () => [...runs].map(([key, run]) => ({ key, ...run }));
 
 export async function startStep(root: string, step: Step, today: string, next?: () => Promise<Step | undefined>, note = ""): Promise<{ started: boolean; key: string; pid?: number }> {
-  const command = config().steps.start || [];
+  const command = config().steps.start;
   if (!command.length) throw new Error("No agent command is configured: set steps.start in config/viewer.json.");
   if (step.move !== "agent" || step.running) throw new Error(`${step.task} ${step.id} isn't ready for an agent.`);
   if (runs.has(step.key)) throw new Error(`${step.key} is already running.`);

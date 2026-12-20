@@ -199,6 +199,7 @@ function rowHtml(item: Row) {
 }
 
 function listHtml(items: Item[]) {
+  if (ui.tab === "settings" && setup().settingsError) return `<p class="setup-empty" role="alert">Planboard kept the last valid settings. Check <code>${escapeHtml(setup().file)}</code> in Files. Correct the file and reload this page.</p>`;
   if (!items.length) return `<p class="setup-empty">${ui.query ? `Nothing on this tab matches “${escapeHtml(ui.query)}”.` : ui.only === "set" ? `${setup().file} sets no keys yet.` : "Nothing here."}</p>`;
   let group: string | undefined;
   return items.map((item) => {
@@ -321,7 +322,7 @@ async function readFile(path: string) {
 function startHtml() {
   const data = setup();
   if (!data.start || (data.start.plan && data.start.task)) return "";
-  const named = data.settings.find((row) => row.key === "user")?.set;
+  const named = data.start.nameSet;
   const done = [data.start.plan, data.start.task, named].filter(Boolean).length;
   const lead = !data.start.task ? "task" : !data.start.plan ? "plan" : "name";
   const row = (ok: boolean | undefined, name: string, sub: string, act: string) => rowHtml({ id: "", rail: ok ? rail("circle-check", "ok", "Done") : rail("circle-dashed", "quiet", "To do"), name: `<b>${name}</b>`, sub, meta: ok ? '<span class="setup-quiet">Done</span>' : "", act: ok ? "" : act });
@@ -341,6 +342,7 @@ function tabsHtml() {
   const count = (tab: Tab) => {
     if (ui.query) { const hits = ITEMS[tab]().filter(matches).length; return `<span class="code-count${hits ? "" : " is-zero"}">${hits}</span>`; }
     if (tab === "integrations") { const bad = data.integrations.filter((row) => row.state === "missing").length; return bad ? `<span class="code-count setup-count-bad" data-tip="${plural(bad, "integration")} not working">${bad}</span>` : `<span class="code-count">${data.integrations.filter((row) => row.state === "ok").length}/${data.integrations.length}</span>`; }
+    if (tab === "settings" && data.settingsError) return '<span class="code-count setup-count-bad">Check file</span>';
     if (tab === "settings") return `<span class="code-count" data-tip="Set in ${escapeHtml(data.file)}">${data.settings.filter((row) => row.set).length}/${data.settings.length}</span>`;
     if (tab === "prompts") return `<span class="code-count">${data.prompts.length + data.configured.length}</span>`;
     return `<span class="code-count">${data.files.filter((row) => row.exists).length}/${data.files.length}</span>`;
@@ -350,6 +352,7 @@ function tabsHtml() {
 }
 
 function controlsHtml() {
+  if (ui.tab === "settings" && setup().settingsError) return "";
   if (ui.tab === "settings") return `<span class="code-group-pick"><span class="setup-pick-label">Show</span>${segments("Show settings", "data-setup-only", ui.only, { all: "All", set: "Set in file" })}</span><span class="code-muted">Text, number and on/off keys save as you change them; lists and commands go through <b>Edit…</b>.</span>`;
   if (ui.tab === "integrations") return `<span class="code-muted">Tools and tokens the viewer reads. A helper drafts the setup for an agent; sign-ins and tokens stay with you.</span>`;
   if (ui.tab === "prompts") return `<span class="code-muted"><b>Start…</b> fills a routine in for today. <b>Edit…</b> copies a prompt into <code>config/prompts/</code>, where your copy wins.</span>`;

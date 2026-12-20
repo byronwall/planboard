@@ -28,7 +28,7 @@ import { createSlackThreads, slackThreadRef } from "./slack-thread.ts";
 import { linearImage } from "./linear.ts";
 import { config, setConfig, withNote } from "./public/config.ts";
 import { customizePrompt, fillPrompt, listPrompts, resetPrompt } from "./prompts.ts";
-import { filePrompt, firstTaskPrompt, integrationPrompt, promptEditPrompt, routinePrompt, listConfigFiles, probeIntegrations, readConfigFile, readRawConfig, setupData, settingMeanings, listSettings, settingPrompt, writeSetting, CONFIG_DOC } from "./setup.ts";
+import { filePrompt, firstTaskPrompt, integrationPrompt, promptEditPrompt, routinePrompt, listConfigFiles, probeIntegrations, readConfigFile, readSettings, setupData, settingPrompt, writeSetting } from "./setup.ts";
 import { CONFIG_FILE, DOC_ROOTS, dailyFile, isTaskAsset, isTaskFile, taskDir, taskFile, taskOfPath } from "./public/layout.ts";
 import { applyRule, closeNote, followUpNote, stageHandoffImages, saveLaunchNote, loadSteps, markStepDone, pickChoice, planMentions, runStatement, saveNote, setStepNext, setTaskPriority, startStep } from "./steps.ts";
 import { editStep } from "./steps.ts"; // the Steps table's inline edits
@@ -41,7 +41,12 @@ import { activityExtras } from "./activity.ts";
 // The planning workspace is the current directory (npm scripts run from the content repository); PLANNING_ROOT
 // overrides it, and points tests at fixtures/planning so they never read live planning files.
 export const ROOT = resolve(process.env.PLANNING_ROOT || process.cwd());
-setConfig(loadConfig(ROOT));
+// Publish explicit keys and merged values together, only after validation succeeds.
+function applySettings() {
+  const raw = loadConfig(ROOT);
+  return { raw, cfg: setConfig(raw) };
+}
+let accepted = applySettings();
 const WORKSPACE = basename(ROOT);
 
 // A missing config/viewer.json means defaults; a broken one stops the viewer rather than silently dropping preferences.
@@ -62,7 +67,7 @@ const people = createPeople(ROOT, { repos: codeDashboard.readRepos, slug: codeDa
 const plans = createPlans(ROOT, { repos: codeDashboard.readRepos, slug: codeDashboard.githubSlug });
 const issueTracker = createIssueTracker(ROOT, async () => ({ prs: (await codeDashboard.prIndex()).prs, worktrees: await codeDashboard.worktreeIndex() }),
   async () => (await Promise.all((await codeDashboard.readRepos()).map(async (path) => ({ path, slug: await codeDashboard.githubSlug(path) })))).filter(({ slug }) => slug));
-const slackThreads = createSlackThreads(ROOT, () => config().slack?.codex || []);
+const slackThreads = createSlackThreads(ROOT, () => config().slack.codex);
 const PORT = Number(process.env.PLAN_VIEWER_PORT || process.env.PORT || config().port);
 const MAX_COMMENT_LENGTH = 12_000;
 const ASSET_EXTENSIONS = new Set([".png", ".jpg", ".jpeg", ".gif", ".webp", ".svg", ".dot", ".draft"]);
@@ -1491,7 +1496,7 @@ async function setupAgent(request: IncomingMessage, response: ServerResponse) {
   } else if (body.kind === "start" && id === "task") {
     title = "Write the first task"; prompt = firstTaskPrompt(ROOT);
   } else if (body.kind === "setting") {
-    const setting = listSettings(await readRawConfig(ROOT).catch(() => ({})), config(), settingMeanings(await readFile(CONFIG_DOC, "utf8").catch(() => ""))).find((row) => row.key === id);
+    const setting = (await readSettings(ROOT, accepted)).find((row) => row.key === id);
     if (!setting) throw new Error(`${id} is not a setting.`);
     title = `Configure ${id}`; prompt = settingPrompt(ROOT, setting);
   } else {
@@ -1747,7 +1752,7 @@ const routes: Record<string, Handler> = {
   "POST /api/version/update": async (_, response) => json(response, 200, await updateViewer()),
   "GET /api/config": query(() => config()),
   // The Setup page: live integration checks, every setting, and helper prompts (setup.ts).
-  "GET /api/setup": query(() => setupData(ROOT, config())),
+  "GET /api/setup": query(() => setupData(ROOT, accepted)),
   "GET /api/setup/file": query(q => readConfigFile(ROOT, config(), q.get("path") || "")),
   // Customize copies a default prompt into config/prompts/ to edit; Reset deletes the copy.
   "POST /api/setup/prompt": post(async body => {
@@ -1759,7 +1764,7 @@ const routes: Record<string, Handler> = {
   "POST /api/setup/config": post(async body => {
     viewerWrites.add(CONFIG_FILE);
     await writeSetting(ROOT, fieldText(body.key), body.value, body.reset === true);
-    setConfig(loadConfig(ROOT));
+    accepted = applySettings();
     return { saved: true, config: config() };
   }),
   // A helper's prompt: copied (`copy`), or drafted in the agent app from the note popover's quiet button. Enter in the
@@ -1869,11 +1874,12 @@ const routes: Record<string, Handler> = {
   }, 50_000_000),
   "GET /api/outbound": query(async () => ({ drafts: await listOutbound(ROOT), sendConfigured: Boolean(config().outbound.approve.length || config().outbound.send.length) })),
   "GET /api/waiting": query(async () => {
-    const tasks = (await listDocuments()).filter((doc) => doc.task?.watch?.length);
-    const keys = tasks.flatMap((doc) => doc.task!.watch!.map(({ key }) => key));
+    const tasks = (await listDocuments()).flatMap(({ path, task }) =>
+      task?.watch?.length ? [{ path, task, watch: task.watch }] : []);
+    const keys = tasks.flatMap(({ watch }) => watch.map(({ key }) => key));
     // Like link titles: a second on the network at most, then the page asks again while `pending` is true.
     const metadata = { ...await lookupLinkMetadata(keys, { waitMs: 1000 }), ...issueTracker.aliasMetadata(keys) };
-    return { waiting: Object.fromEntries(tasks.map((doc) => [doc.path, waitingSignals(doc.task!, metadata)])), pending: lookupLinkMetadata.pending(keys).length > 0 };
+    return { waiting: Object.fromEntries(tasks.map(({ path, task }) => [path, waitingSignals(task, metadata)])), pending: lookupLinkMetadata.pending(keys).length > 0 };
   }),
   "POST /api/dispatch": dispatch,
 };
@@ -1938,7 +1944,7 @@ export function startServer(port = PORT) {
   const configPath = join(ROOT, CONFIG_FILE);
   watchFile(configPath, { interval: 1000 }, () => {
     try {
-      setConfig(loadConfig(ROOT));
+      accepted = applySettings();
       invalidateMemo();
       console.log(`Reloaded ${CONFIG_FILE}`);
     } catch (error) {

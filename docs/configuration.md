@@ -14,6 +14,8 @@ That turns `#1234`, commit SHAs, and `ATL-12` in your Markdown into links with l
 
 ## `config/viewer.json`
 
+Use objects for `slack`, `steps`, `outbound`, `issues` and `issues.linear`. Use string arrays for `slack.codex`, `steps.start`, `steps.run`, each outbound command and `issues.linear.teams`. A command starts with an executable name. Omit the key or use `[]` to disable it. Planboard rejects invalid shapes, including `null`, at startup. On reload it logs the error and keeps the last valid settings.
+
 The viewer's **Setup** page lists every key below with its value and edits the text, number and on/off ones in place. `config/viewer.json` in the workspace holds everything that differs between people and teams. Every key is optional; missing keys fall back to the defaults in [`public/config.ts`](../public/config.ts). The viewer rereads it when it changes, and open pages pick up the change when reloaded; `port`, `code.reposFile` and `code.prNotesDir` still need a restart, and an edit that isn't valid JSON is logged and ignored. [`examples/workspace/config/viewer.json`](../examples/workspace/config/viewer.json) is a working example.
 
 ```json
