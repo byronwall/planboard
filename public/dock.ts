@@ -7,10 +7,10 @@ import { documentsPanel } from "./dock-documents.ts";
 import { docItem, documentIcon, linkBrowser } from "./dock-links.ts";
 import { referencePanel, referenceRow } from "./dock-references.ts";
 
-export { browseDocuments, documentFolder, documentSort, openDocumentFolder, saveDocumentSort,
+export { browseDocuments, documentFolder, openDocumentFolder,
   selectDocumentSort, taskDocumentSequence, toggleDocumentNested, updateDocumentBrowser } from "./dock-documents.ts";
 export { collectLinks, linkBrowser, metadataKey, selectDockSource } from "./dock-links.ts";
-export { applyLinkMetadata, fitReferenceRow, mountReferenceRow, referenceLabel, referencePanel,
+export { applyLinkMetadata, mountReferenceRow, referenceLabel, referencePanel,
   referenceRow, referenceTitle } from "./dock-references.ts";
 
 // The sticky document dock: a thin bar of icon buttons that open the task's working sections, the document's
@@ -165,7 +165,7 @@ globalThis.document?.addEventListener("beforetoggle", (event) => {
   if (event.newState !== "open" || !panel.matches?.(".doc-dock-panel")) return;
   fillDockPanel(panel);
 }, true);
-export function fillDockPanel(panel: Element | null) {
+function fillDockPanel(panel: Element | null) {
   const body = panel?.querySelector(".doc-dock-panel-body[data-lazy]");
   if (!panel || !body) return;
   body.innerHTML = lazyPanels.get(panel.id) || "";

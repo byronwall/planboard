@@ -8,17 +8,17 @@ import { dirname, join } from "node:path";
 export type SessionNote = { id: string; call: string; name: string; time: string; at: string; quote: string; body: string };
 type Entry = SessionNote | { raw: string };
 
-export const NOTES_DIR = "reference/session-notes";
+const NOTES_DIR = "reference/session-notes";
 const HEAD = /^### (?:`(.+?)` · (.+?) · call (\S+)|Whole session)$/;
 const META = /^- id: (\w+) · at: (.+)$/;
 const isNote = (entry: Entry): entry is SessionNote => !("raw" in entry);
 
-export const notesPath = (key: string) => {
+const notesPath = (key: string) => {
   if (!/^(?:claude|codex):[\w-]+$/.test(key)) throw new Error("Not a session key.");
   return `${NOTES_DIR}/${key.replace(":", "-")}.md`;
 };
 
-export function parseSessionNotes(text: string) {
+function parseSessionNotes(text: string) {
   const [preamble, ...chunks] = text.split(/^(?=### )/m);
   const entries: Entry[] = chunks.map((chunk) => {
     const lines = chunk.replace(/\s+$/, "").split("\n");

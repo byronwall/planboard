@@ -12,8 +12,8 @@ import { referenceConfig } from "./public/config.ts";
 import { taskFile } from "./public/layout.ts";
 import { parseTaskDocument, ROOT } from "./server.ts";
 
-export type CachedPr = { slug: string; number: number; title: string; branch: string; state: string };
-export type Finding = { task: string; problem: string; fix: string };
+type CachedPr = { slug: string; number: number; title: string; branch: string; state: string };
+type Finding = { task: string; problem: string; fix: string };
 
 const prKey = (slug: string, number: number) => `github:${slug}#${number}`.toLowerCase();
 const PR = /^github:([^@]+)#(\d+)$/;
@@ -156,7 +156,7 @@ function cachedPrs({ openPrs = {}, prHistory = {} }: Record<string, unknown>): C
   return [...found.values()];
 }
 
-export async function checkReferences(args: string[], root = ROOT) {
+async function checkReferences(args: string[], root = ROOT) {
   const all = args.includes("--all");
   const requested = args.filter(arg => arg !== "--all");
   if (requested.some(id => !/^TASK-\d{4}$/i.test(id))) throw new Error("Usage: planboard refs [TASK-NNNN …] [--all]");

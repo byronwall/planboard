@@ -21,7 +21,6 @@ import { inspector } from "./session-inspector.ts";
 // touched, the agents, and the user's notes. A note sits on one tool call and is saved in the workspace
 // (session-notes.ts); Review with an agent turns the findings and notes into a prompt. Data comes from /api/chat-session.
 
-export { span, toolFiles };
 const TABS = { findings: "Findings", timeline: "Timeline", tools: "Tools", files: "Files", agents: "Agents", notes: "Notes" };
 // A clock without AM/PM for dense rows; the turn rows above them carry the full time.
 const short = (t: number) => clock(t).replace(/\s?[AP]M$/i, "");

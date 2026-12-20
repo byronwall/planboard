@@ -4,7 +4,7 @@ import type { OutboundDraft } from "../outbound.ts";
 import { config } from "./config.ts";
 import { escapeHtml, inlineMarkdown, renderMarkdown, SERVICE_ICONS } from "./markdown.ts";
 
-export const OUTBOUND_KINDS: Record<string, [string, "jira" | "github" | "slack" | ""]> = {
+const OUTBOUND_KINDS: Record<string, [string, "jira" | "github" | "slack" | ""]> = {
   "jira-issue": ["New Jira issue", "jira"], "jira-comment": ["Jira comment", "jira"], "jira-edit": ["Jira description", "jira"],
   "jira-transition": ["Jira transition", "jira"], "it-ticket": ["New IT ticket", "jira"], "github-issue": ["New GitHub issue", "github"], slack: ["Slack message", "slack"], "pr-comment": ["PR comment", "github"],
   "review-request": ["Review request", "github"], pr: ["Pull request", "github"], email: ["Email", ""],
@@ -25,7 +25,7 @@ export const outboundIcon = (kind: string) => {
   const service = OUTBOUND_KINDS[kind]?.[1];
   return service ? SERVICE_ICONS[service] : "";
 };
-export const isManual = (draft: Pick<OutboundDraft, "fields">) => draft.fields.send === "manual";
+const isManual = (draft: Pick<OutboundDraft, "fields">) => draft.fields.send === "manual";
 
 export function reviewVerdict(draft: Pick<OutboundDraft, "fields">) {
   if (draft.fields.outbound !== "pr-comment") return null;

@@ -11,7 +11,7 @@ import { arrayOf, bool, checked, fields, isRecord, maybe, num, str, type Checked
 // A message forwarded or shared into this one; `truncated` when the connector cut its text short.
 export type SlackForward = { author: string; url: string; text: string; truncated: boolean };
 export type SlackMessage = { author: string; email: string; user: string; ts: string; text: string; reactions: string; files?: string[]; forwards?: SlackForward[] };
-export type SlackThread = { channelName: string; messages: SlackMessage[]; fetchedAt: string };
+type SlackThread = { channelName: string; messages: SlackMessage[]; fetchedAt: string };
 
 // A permalink's channel and the thread it belongs to: `thread_ts` for a reply, else the message itself.
 export function slackThreadRef(permalink: string) {
@@ -41,7 +41,7 @@ export function parseSlackThread(text: string): SlackMessage[] {
 // replies ends `No thread messsages` (sic). Forwarded messages follow the message's own text and metadata, one
 // `Forwarded message from Name (permalink): text` block each, ending `— use slack_read_thread…` when cut short.
 // Runs again on cached messages, so threads read before forwards were split still show them as cards.
-export function tidySlackMessage(message: SlackMessage): SlackMessage {
+function tidySlackMessage(message: SlackMessage): SlackMessage {
   let reactions = message.reactions, files = message.files || [];
   const strip = (text: string) => {
     const lines = text.split("\n");
@@ -62,7 +62,7 @@ export function tidySlackMessage(message: SlackMessage): SlackMessage {
 }
 
 // The thread as Markdown for an agent to read: one heading per message, with its time and permalink.
-export function slackTranscript(thread: SlackThread, permalink: string) {
+function slackTranscript(thread: SlackThread, permalink: string) {
   const base = permalink.replace(/\/p\d{16}.*$/, "");
   const parent = thread.messages[0]?.ts || "";
   const lines = [`# Slack thread in ${thread.channelName || "Slack"}`, "", `Read ${thread.fetchedAt} from ${permalink}`, ""];

@@ -5,7 +5,7 @@ import { glyph } from "./icons.js";
 
 const g = (name: string) => glyph(name, "nvg");
 type MergeNote = Omit<NonNullable<MergeRow["mergeNote"]>, "path"> & { path?: string; pending?: boolean };
-export type MergeResult = { head: string; status: keyof typeof mergeStatus; message?: string; note?: string };
+type MergeResult = { head: string; status: keyof typeof mergeStatus; message?: string; note?: string };
 export const mergeChoices = new Map<string, number>();
 export const queuingMerges = new Map<string, MergeNote>();
 export const directMerges = new Map<string, MergeResult>();

@@ -26,8 +26,7 @@ const FIGURE = /\.(draft|png|jpe?g|gif|webp|svg)$/i;
 const PATHSPECS = [`:(glob)**/${MAP_FILE}`, ":(glob)**/*.md", ...["draft", "png", "jpg", "jpeg", "gif", "webp", "svg"].map((ext) => `:(glob)**/*.${ext}`)];
 const DONE = new Set(["closed", "done", "complete", "completed"]);
 const STARTED = new Set(["in_progress", "in-progress", "started", "partially_implemented", "partial", "active"]);
-export const LIFECYCLE = ["planned", "active", "paused", "completed", "cancelled"];
-export const PHASES = ["intent", "brainstorm", "shape", "plan", "execution", "reconciliation"];
+const LIFECYCLE = ["planned", "active", "paused", "completed", "cancelled"];
 const ARTIFACT_LABELS: Record<string, string> = { intent_brief: "Intent", brainstorm: "Brainstorm", shape_brief: "Shape", implementation_plan: "Plan" };
 
 type Doc = { path: string; name: string; label: string; role: string; status: string };
@@ -47,7 +46,7 @@ export type Initiative = {
 const text = (value: unknown) => (typeof value === "string" ? value.trim() : "");
 const list = (value: unknown): unknown[] => Array.isArray(value) ? value : [];
 const hidden = (path: string) => path.split("/").some((part) => part.startsWith(".") || SKIPPED.has(part));
-export const folderOf = (mapPath: string) => (mapPath === MAP_FILE ? "" : mapPath.slice(0, -MAP_FILE.length - 1));
+const folderOf = (mapPath: string) => (mapPath === MAP_FILE ? "" : mapPath.slice(0, -MAP_FILE.length - 1));
 const inFolder = (folder: string, path: string) => !folder || path.startsWith(`${folder}/`);
 
 // Every initiative map in a tree listing, skipping hidden, dependency, build and vendor folders.
@@ -102,7 +101,7 @@ export function folderFigures(folder: string, files: string[], folders: string[]
 }
 
 // Each diagram's title, subtitle and pages from its source; `read` answers the sources of many paths at once.
-export async function titleFigures(figures: Figure[], read: (paths: string[]) => Promise<Map<string, string | null>>) {
+async function titleFigures(figures: Figure[], read: (paths: string[]) => Promise<Map<string, string | null>>) {
   const diagrams = figures.filter((figure) => figure.kind === "diagram");
   if (!diagrams.length) return;
   const sources = await read(diagrams.map((figure) => figure.path)).catch(() => new Map<string, string | null>());
@@ -128,21 +127,21 @@ export function statusOf(value: unknown): { status: string; inferred: boolean; e
 }
 
 // Maps name a history entry's headline "event", "action" or "change", and its detail "reason", "summary" or "notes".
-export const historyEntry = (value: unknown) => {
+const historyEntry = (value: unknown) => {
   const entry = recordOrEmpty(value);
   const event = text(entry?.event) || text(entry?.action) || text(entry?.change);
   return { date: text(entry?.date), event, reason: text(entry?.reason) || [entry?.summary, entry?.notes].map(text).find((value) => value && value !== event) || "" };
 };
 
 // The lifecycle briefs' recorded states ("current", "not-created", "stale", …), keyed by artifact role.
-export function briefStates(artifacts: unknown) {
+function briefStates(artifacts: unknown) {
   const states: Record<string, string> = {};
   for (const [role, value] of Object.entries(recordOrEmpty(artifacts))) if (role in ARTIFACT_LABELS) states[role] = text(recordOrEmpty(value).status).toLowerCase() || "current";
   return states;
 }
 
 // One initiative from its map's JSON text; a map that doesn't parse becomes an error row, not a missing one.
-export function initiativeFrom(repo: string, mapPath: string, source: string | null, ref: string, files: string[], folders: string[]): Initiative {
+function initiativeFrom(repo: string, mapPath: string, source: string | null, ref: string, files: string[], folders: string[]): Initiative {
   const folder = folderOf(mapPath);
   const base: Omit<Initiative, "title" | "status" | "docs"> = { id: `${repo}:${folder || "."}`, repo, folder, ref, source: "main", slug: folder.split("/").pop() || repo.split("/").pop() || "", summary: "", phase: "", scale: "", nextAction: "", lastUpdated: "", dependsOn: [], related: [], history: [], historyCount: 0, edited: 0, prs: [], evidence: "", inferred: false, briefs: {}, milestones: [], figures: folderFigures(folder, files, folders) };
   let map: Record<string, unknown>;

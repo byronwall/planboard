@@ -60,7 +60,7 @@ export function openNotePopover(anchor: Element, options: Options) {
   textarea.focus();
 }
 
-export function closeNotePopover() {
+function closeNotePopover() {
   const anchor = current?.anchor;
   current = null;
   if (!pop?.matches(":popover-open")) return;

@@ -68,7 +68,7 @@ export function referencePanel(refs: TaskReference[] = []) {
 // "+N" fits, then the spare width goes to titles, live PRs that resolve the task first. A title that would get less
 // than TITLE_MIN is left out rather than shown as a stub; the panel and hover card have it in full.
 const TITLE_MIN = 120, TITLE_LEAD = 240, TITLE_MAX = 320, TITLE_GAP = 5;
-export function fitReferenceRow(row: Element) {
+function fitReferenceRow(row: Element) {
   const right = row.getBoundingClientRect().right;
   if (!right) return;
   const items = [...row.querySelectorAll<HTMLElement>(".doc-dock-ref")];

@@ -46,7 +46,7 @@ function wordEnd(text: string, start: number) {
   return i;
 }
 
-export function lex(text: string) {
+function lex(text: string) {
   const tokens: { kind: string; text: string }[] = [];
   let i = 0;
   const take = (kind: string, end: number) => {
@@ -124,7 +124,7 @@ export function shellLines(text: string | null | undefined) {
 // The programs a command runs, in order and once each, leaving out `cd` and shell keywords: "git head tail".
 // A heredoc's body is data, not commands: `cat <<'EOF'` keeps its first line and drops the body through the delimiter.
 const HEREDOC = /(<<-?\s*(['"]?)([\w.-]+)\2)([^\n]*)\n[\s\S]*?\n[ \t]*\3[ \t]*(?=\n|$)/g;
-export const withoutHeredocs = (text: string | null | undefined) => String(text ?? "").replace(HEREDOC, "$1$4");
+const withoutHeredocs = (text: string | null | undefined) => String(text ?? "").replace(HEREDOC, "$1$4");
 
 export function commandNames(text: string | null | undefined) {
   const names = [];

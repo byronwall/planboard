@@ -10,7 +10,7 @@ export function escapeHtml(value = "") {
 }
 
 // The small button beside a Codex or Claude chat link that opens its session analysis in Planboard.
-export function sessionButton(href: string) {
+function sessionButton(href: string) {
   const key = sessionKey(href);
   return key ? `<button type="button" class="session-open" data-session-key="${escapeHtml(key)}" data-tip="Token use and tool calls" aria-label="Open token use and tool calls">${glyph("chart-column")}</button>` : "";
 }
@@ -94,7 +94,7 @@ function referencePatterns() {
   return patterns;
 }
 
-export function commitRepo(textBefore: string) {
+function commitRepo(textBefore: string) {
   const { mention, refs } = referencePatterns();
   const found = [...textBefore.matchAll(mention)].pop();
   if (!found?.[1] && !found?.[2] && home) return home;

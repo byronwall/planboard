@@ -4,8 +4,8 @@ import { type ListBlock, markdownListEnd, markdownListItem, parseList } from "./
 
 export { assetHref, chatLink, diagramHref, documentHref, extractChatLinks, refreshAssetImages,
   resolveMarkdownAsset, resolveMarkdownAttachment, resolveMarkdownLink, sessionKey } from "./markdown-links.ts";
-export { commitRepo, escapeHtml, inlineMarkdown, isSlackLink, plainInline, pullRequestRefs, renderChatLinks,
-  serviceIcon, SERVICE_ICONS, sessionButton, slashListItems } from "./markdown-inline.ts";
+export { escapeHtml, inlineMarkdown, isSlackLink, plainInline, pullRequestRefs, renderChatLinks,
+  serviceIcon, SERVICE_ICONS, slashListItems } from "./markdown-inline.ts";
 export { markdownFenceWarnings, markdownListEnd } from "./markdown-lists.ts";
 
 export function renderMarkdownInRepo(slug: string, markdown: string) {

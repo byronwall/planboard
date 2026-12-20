@@ -34,7 +34,7 @@ type Item = Action & { key: string; digest: string; path: string; anchor: string
 type Edit = { prompt: string; before: string; after: string; rationale: string; created: string; applied?: string; firstRun?: string; stale?: boolean };
 type Run = { run: string; path: string; title: string; published: string; revision: string; expected: string[]; items: Item[]; error?: string; history?: boolean };
 
-export type Routine = {
+type Routine = {
   id: string; title: string; path: string; trigger?: string; start?: string; end?: string; prompt?: string; expected?: string;
   runs: Run[]; errors: string[]; edits: (Item & { edit: Edit })[];
 };

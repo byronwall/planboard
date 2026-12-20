@@ -24,10 +24,10 @@ const DOC_SORTS: [Sort, string][] = [["edited", "Edited"], ["created", "Created"
 const SORT_KEY = "plan-viewer:document-sort";
 const NESTED_KEY = "plan-viewer:document-nested";
 const sortKey = (value: string | null | undefined) => DOC_SORTS.find(([key]) => key === value)?.[0];
-export function documentSort(): Sort {
+function documentSort(): Sort {
   try { return sortKey(localStorage.getItem(SORT_KEY)) ?? "edited"; } catch { return "edited"; }
 }
-export const saveDocumentSort = (key: Sort) => { try { localStorage.setItem(SORT_KEY, key); } catch {} };
+const saveDocumentSort = (key: Sort) => { try { localStorage.setItem(SORT_KEY, key); } catch {} };
 const documentNested = () => { try { return localStorage.getItem(NESTED_KEY) === "1"; } catch { return false; } };
 const saveDocumentNested = (on: boolean) => { try { localStorage.setItem(NESTED_KEY, on ? "1" : "0"); } catch {} };
 

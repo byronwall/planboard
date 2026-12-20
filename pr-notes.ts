@@ -14,7 +14,7 @@ type Entry = Note | { raw: string };
 const HEAD = /^### `(.+)` · (?:(old|new) lines? (\d+)(?:–(\d+))?|whole file)$/;
 const META = /^- id: (\w+) · status: (\w+) · at: (.+?)(?: · commit: ([0-9a-f]{7,40}))?(?: · sig: ([0-9a-z]{1,16}))?$/;
 
-export function parseNotes(text: string) {
+function parseNotes(text: string) {
   const [preamble, ...chunks] = text.split(/^(?=### `)/m);
   const entries: Entry[] = chunks.map((chunk) => {
     const lines = chunk.replace(/\s+$/, "").split("\n");
@@ -33,7 +33,7 @@ export function parseNotes(text: string) {
   return { preamble, entries };
 }
 
-export function formatNote(note: Note) {
+function formatNote(note: Note) {
   const range = !note.line ? "whole file" : `${note.side} ${note.end > note.line ? `lines ${note.line}–${note.end}` : `line ${note.line}`}`;
   const quote = note.quote ? `${note.quote.split("\n").map((line) => `> ${line}`.trimEnd()).join("\n")}\n\n` : "";
   return `### \`${note.file}\` · ${range}\n- id: ${note.id} · status: ${note.status} · at: ${note.at}${note.commit ? ` · commit: ${note.commit}` : ""}${note.sig ? ` · sig: ${note.sig}` : ""}\n\n${quote}${note.body}\n\n`;
@@ -45,7 +45,7 @@ const format = (preamble: string, entries: Entry[]) => `${preamble.replace(/\s+$
 const localStamp = (date = new Date()) => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")} ${String(date.getHours()).padStart(2, "0")}:${String(date.getMinutes()).padStart(2, "0")}`;
 
 const STACK_LINE = /^Stack PRs[^:\n]*:(.*)$/m;
-export const stackPrs = (preamble: string) => [...(STACK_LINE.exec(preamble)?.[1] || "").matchAll(/#(\d+)/g)].map((match) => Number(match[1]));
+const stackPrs = (preamble: string) => [...(STACK_LINE.exec(preamble)?.[1] || "").matchAll(/#(\d+)/g)].map((match) => Number(match[1]));
 const stackLine = (slug: string, numbers: number[]) => `Stack PRs, bottom first: ${numbers.map((number) => `[#${number}](https://github.com/${slug}/pull/${number})`).join(", ")}`;
 
 const noteBody = (note: Partial<Note>) => String(note.body || "").replace(/\r/g, "").trim();

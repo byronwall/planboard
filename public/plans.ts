@@ -11,6 +11,7 @@ import { copied, fadeIn, hideTip, onTipPointerOver } from "./feedback.ts";
 import { ago, heat } from "./dates.ts";
 import { isSummonKey } from "./shortcuts.ts";
 import { openPrOverlay, repoBadge } from "./code.ts";
+import { repoName } from "./worktree-view.ts";
 import { glyph } from "./icons.js";
 import { planItem } from "./chat-item.ts";
 import { announceClosed, createOverlay, onDialogClose, presentDialog, setOverlayParams, topDialog } from "./overlay.ts";
@@ -76,7 +77,6 @@ export function loadPlans(refresh = false, poll = false) {
   return ps.loading;
 }
 
-export const plansLoaded = () => Boolean(ps.data);
 const everything = () => ps.data?.initiatives || [];
 // One row per initiative folder: the repo root's copy leads (it's where work happens), then main's, then a PR's
 // proposal. The others ride along as `copies`, and the row lists every copy's PRs. Worktree copies stay their own rows.
@@ -118,7 +118,6 @@ function sourceTags(item: PlanRow) {
     return "";
   }).join("");
 }
-const repoName = (path: string) => path.slice(path.lastIndexOf("/") + 1);
 let repoPaths: { data: PlanIndex | null; list: string[] } = { data: null, list: [] };
 const badge = (repo: string) => { if (repoPaths.data !== ps.data) repoPaths = { data: ps.data, list: ps.data?.repos.map((entry) => entry.repo) || [] }; return repoBadge(repo, repoPaths.list); };
 const repoInfo = (repo: string) => ps.data?.repos.find((entry) => entry.repo === repo);
@@ -172,7 +171,7 @@ function linkRows(items: PlanLink[]) {
 }
 
 // Update, Retire (finished work only), and copy-prompt, in the header beside the title.
-export function planActions(item: Initiative) {
+function planActions(item: Initiative) {
   const finished = FINISHED.has(item.status) && !item.error;
   return `${iconButton("draft", `Update: save a note, or draft it in ${appName()} (U)`, `data-plan-agent="update" data-id="${escapeHtml(item.id)}"`)}${finished ? iconButton("trash", `Retire: save a note, or draft it in ${appName()} (Shift+U)`, `data-plan-agent="retire" data-id="${escapeHtml(item.id)}"`) : ""}${iconButton("copy", "Copy the update prompt", `data-plan-copy-prompt="update" data-id="${escapeHtml(item.id)}"`)}`;
 }
@@ -370,7 +369,7 @@ function openFromLink(id: string, doc = "", anchor = "") {
 const reportActionError = (error: Error) => notify(error.message, true);
 
 // Handles plan-only clicks from the Code page and the reader; returns true when it did.
-export function planClick(dataset: DOMStringMap, target: HTMLElement) {
+function planClick(dataset: DOMStringMap, target: HTMLElement) {
   if (dataset.planFolder) toggleFolder(dataset.planFolder, target);
   else if (dataset.planOpen) openFromLink(dataset.planOpen, dataset.doc, dataset.anchor);
   else if ("planFilesMenu" in dataset) toggleFiles(target);
@@ -706,7 +705,6 @@ export function searchPlans(query: string) {
   return all().filter((item) => terms.every((term) => termMatch(term, `${item.title} ${item.slug} ${item.summary} ${repoName(item.repo)}`.toLowerCase())))
     .sort((a, b) => Number(isOpen(b)) - Number(isOpen(a)) || b.edited - a.edited).slice(0, 6);
 }
-export { milestoneAnchor, statusMark as planStatusMark };
 
 // ---------- Plans page (?view=plans) ----------
 
