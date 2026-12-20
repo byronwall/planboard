@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { mkdtemp, readFile, writeFile, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createSlackThreads, parseSlackThread, parseSlackUsers, slackThreadRef } from "./slack-thread.ts";
+import { createSlackThreads, parseSlackThread, parseSlackUsers, searchSlackPeople, slackThreadRef } from "./slack-thread.ts";
 import { slackMarkdown, slackReactions } from "./public/slack.ts";
 
 test("a reply's permalink reads its whole thread", () => {
@@ -13,7 +13,7 @@ test("a reply's permalink reads its whole thread", () => {
   assert.throws(() => slackThreadRef("https://evil.example/archives/C0123/p1791473016225909"));
 });
 
-test("a failed Slack channel name still lets the thread load, and a bad refresh keeps it", async (t) => {
+test("Slack keeps readable messages and directory pages when a later call fails", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "slack-"));
   t.after(() => rm(root, { recursive: true, force: true }));
   const link = "https://acme.slack.com/archives/C0123/p1791473016225909";
@@ -24,6 +24,7 @@ test("a failed Slack channel name still lets the thread load, and a bad refresh 
       const send = result => console.log(JSON.stringify({id, result}));
       if (method === "initialize") return send({});
       if (method === "thread/start") return send({thread:{id:"acme"}});
+      if (params.arguments.cursor) return send({isError:true, content:[{type:"text", text:'{"error":"ratelimited"}'}]});
       if (params.tool === "slack.slack_read_channel") return send({isError:true, content:[{type:"text", text:"no access"}]});
       send({content:[{type:"text", text:process.argv[1]}]});
     });
@@ -36,6 +37,10 @@ test("a failed Slack channel name still lets the thread load, and a bad refresh 
   messages = 17;
   await assert.rejects(threads.read(link, true), /Invalid Slack response/);
   assert.deepEqual(await threads.read(link), thread);
+
+  const page = { results: "### Result 1 of 2\nEmail: ada@acme.test", pagination_info: "cursor `next`" };
+  const people = await searchSlackPeople([process.execPath, "-e", reader, JSON.stringify(page)], "acme.test");
+  assert.deepEqual(people.map(person => person.email), ["ada@acme.test"]);
 });
 
 test("the connector's thread text becomes messages", () => {

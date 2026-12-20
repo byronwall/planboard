@@ -188,7 +188,14 @@ export async function searchSlackPeople(command: string[], query: string) {
     let cursor = "";
     // ponytail: 100 pages (2,000 people) at most; raise it for a bigger workspace.
     for (let page = 0; page < 100; page++) {
-      const body = await call("slack.slack_search_users", { keywords: [query], limit: 20, response_format: "detailed", ...(cursor ? { cursor } : {}) });
+      const body = await call("slack.slack_search_users", {
+        keywords: [query], limit: 20, response_format: "detailed", ...(cursor ? { cursor } : {}),
+      }).catch(error => {
+        // Keep earlier pages when a later page fails, as the token reader does.
+        if (!people.length) throw error;
+        return null;
+      });
+      if (!body) break;
       people.push(...parseSlackUsers(body.results || ""));
       cursor = body.pagination_info?.match(/cursor `([^`]+)`/)?.[1] || "";
       if (!cursor) break;
