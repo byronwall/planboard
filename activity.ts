@@ -22,7 +22,7 @@ const localDate = (time: number) => { const date = new Date(time); return `${dat
 const plain = (markdown: string) => plainInline(markdown.replace(/```[\s\S]*?```/g, " ").replace(/^\s*(?:#{1,6}|>)\s*/gm, "")).replace(/\s+/g, " ").trim();
 
 // Commit times per path since `since`, from `git log` in the workspace; an empty map when it is not a git checkout.
-export async function commitTimes(root: string, since: number): Promise<Record<string, number[]>> {
+async function commitTimes(root: string, since: number): Promise<Record<string, number[]>> {
   const out: Record<string, number[]> = {};
   try {
     const { stdout } = await run("git", ["-C", root, "log", `--since=@${Math.floor(since / 1000)}`, "--format=%x01%ct", "--name-only", "--relative", "--no-renames", "--", "tasks", "daily", "reference"], { maxBuffer: 64 * 1024 * 1024, timeout: 15_000 });

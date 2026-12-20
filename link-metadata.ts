@@ -19,7 +19,7 @@ const FAILED_MS = 5 * 60 * 1000;
 const VERSION = 2;
 
 const maxAge = { open: FRESH_MS, progress: FRESH_MS, draft: FRESH_MS, done: SETTLED_MS, closed: SETTLED_MS };
-export type Tone = keyof typeof maxAge;
+type Tone = keyof typeof maxAge;
 // `when` dates the state (merged, closed, opened, or last updated); `pr` carries what decides whether a pull request can land.
 const prFacts = fields({ review: str, checks: str, mergeable: str, base: str, head: str, additions: num, deletions: num, files: num });
 export type PrFacts = Checked<typeof prFacts>;

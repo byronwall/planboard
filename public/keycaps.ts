@@ -5,7 +5,7 @@
 const GLYPHS = /[⌘⌥⇧⌃↑↓←→↵⏎]/;
 const SPLIT = /([⌘⌥⇧⌃↑↓←→↵⏎])/;
 
-export function shapeKeycap(kbd: HTMLElement) {
+function shapeKeycap(kbd: HTMLElement) {
   if (kbd.dataset.keycap || !GLYPHS.test(kbd.textContent) || kbd.children.length) { kbd.dataset.keycap = "1"; return; }
   const text = kbd.textContent;
   kbd.replaceChildren(...text.split(SPLIT).filter(Boolean).map((part) => {

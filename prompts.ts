@@ -8,13 +8,13 @@ import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { configPath } from "./public/layout.ts";
 
-export const DEFAULTS = fileURLToPath(new URL("prompts", import.meta.url));
-export const OVERRIDES = configPath("prompts");
+const DEFAULTS = fileURLToPath(new URL("prompts", import.meta.url));
+const OVERRIDES = configPath("prompts");
 const IDS = readdirSync(DEFAULTS).filter((name) => name.endsWith(".md")).map((name) => basename(name, ".md")).sort();
 
 // Front matter (title, sent) and the body. One blank line after the front matter and the file's final newline are not
 // part of the prompt.
-export function parsePrompt(text: string) {
+function parsePrompt(text: string) {
   const match = text.match(/^---\n([\s\S]*?)\n---\n\n?/);
   const meta = Object.fromEntries((match?.[1] || "").split("\n").map((line) => line.match(/^(\w+):\s*(.*)$/)).filter(Boolean).map((m) => [m![1], m![2]]));
   return { title: meta.title || "", sent: meta.sent || "", routine: meta.routine === "true", body: text.slice(match?.[0].length || 0).replace(/\n$/, "") };
@@ -23,14 +23,14 @@ export function parsePrompt(text: string) {
 const read = (path: string) => { try { return readFileSync(path, "utf8"); } catch { return null; } };
 const known = (id: string) => { if (!IDS.includes(id)) throw new Error(`No prompt named ${id}.`); };
 
-export function promptTemplate(root: string, id: string) {
+function promptTemplate(root: string, id: string) {
   known(id);
   const fallback = parsePrompt(read(join(DEFAULTS, `${id}.md`))!);
   const own = read(join(root, OVERRIDES, `${id}.md`));
   return own === null ? { ...fallback, fallback: fallback.body, customized: false } : { ...fallback, body: parsePrompt(own).body, fallback: fallback.body, customized: true };
 }
 
-export const slots = (body: string) => [...new Set([...body.matchAll(/\{([a-z][\w-]*)\}/g)].map((match) => match[1]))];
+const slots = (body: string) => [...new Set([...body.matchAll(/\{([a-z][\w-]*)\}/g)].map((match) => match[1]))];
 
 // Fills a prompt's slots in one pass, so text the values bring in is never filled again. `{chat-links}` is itself a
 // prompt and fills in on its own.

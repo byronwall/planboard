@@ -74,14 +74,14 @@ async function exists(path: string) {
 // Claude Code's cost-state record gives each model's real total, which yields its exact price; without one, the input
 // price comes from this table (USD per million input tokens, by tier). Codex models use OpenAI API prices: input,
 // cached input, output. A model not listed has no cost.
-export const claudeUnits = (fresh: number, cached: number, write5m: number, write1h: number, output: number) =>
+const claudeUnits = (fresh: number, cached: number, write5m: number, write1h: number, output: number) =>
   fresh + output * 5 + write5m * 1.25 + write1h * 2 + cached * 0.1;
 const CLAUDE_PRICES: [string, number][] = [["claude-opus-4-1", 15], ["claude-3-5-haiku", 0.8], ["fable", 10], ["opus", 5], ["sonnet", 3], ["haiku", 1]];
 const CODEX_PRICES: Record<string, number[]> = {
   "gpt-5.5": [5, 0.5, 30], "gpt-5.4": [2.5, 0.25, 15], "gpt-5.4-mini": [0.75, 0.075, 4.5], "gpt-5.4-nano": [0.2, 0.02, 1.25],
   "gpt-5.3-codex": [1.75, 0.175, 14], "gpt-5-codex": [1.75, 0.175, 14], "codex-mini-latest": [1.75, 0.175, 14],
 };
-export function claudeCost(model: string, units: number) {
+function claudeCost(model: string, units: number) {
   const price = CLAUDE_PRICES.find(([name]) => model.toLowerCase().includes(name))?.[1];
   return price ? units * price / 1e6 : null;
 }
@@ -99,7 +99,7 @@ function claudeRates(usage: unknown) {
   }
   return rates;
 }
-export function codexCost(model: string, input: number, cached: number, output: number) {
+function codexCost(model: string, input: number, cached: number, output: number) {
   const price = CODEX_PRICES[model.toLowerCase().replace(/-20\d\d-\d\d-\d\d$/, "")];
   if (!price) return null;
   return ((input - cached) * price[0] + cached * price[1] + output * price[2]) / 1e6;

@@ -11,8 +11,8 @@ type Group = { key: string; by: string; items: Diagram[]; doc?: DocumentSummary;
 type Ago = (time: number) => string;
 
 const STATUS = { open: "Open", active: "Active", waiting: "Waiting", deferred: "Deferred", completed: "Completed" };
-export const DIAGRAM_GROUPS = [["", "Day"], ["task", "Task"], ["project", "Project"]];
-export const DIAGRAM_LAYOUTS = [["", "Cards"], ["large", "Large"], ["list", "List"]];
+const DIAGRAM_GROUPS = [["", "Day"], ["task", "Task"], ["project", "Project"]];
+const DIAGRAM_LAYOUTS = [["", "Cards"], ["large", "Large"], ["list", "List"]];
 
 // The task whose folder holds a diagram, else its own folder (under reference/ or daily/).
 const placeOf = (diagram: Diagram) => diagram.task || diagram.path.split("/").slice(0, -1).join("/");
@@ -35,7 +35,7 @@ function dayLabel(time: number, now: number) {
 
 // Groups diagrams by day, task (or folder) or project. Groups are ordered by their newest diagram, and so are the
 // diagrams inside them.
-export function diagramGroups(diagrams: Diagram[], documents: DocumentSummary[], by = "", now = Date.now()) {
+function diagramGroups(diagrams: Diagram[], documents: DocumentSummary[], by = "", now = Date.now()) {
   const groups = new Map<string, Group>();
   for (const diagram of [...diagrams].sort((a, b) => b.modified - a.modified)) {
     const place = placeOf(diagram);

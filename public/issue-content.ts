@@ -6,6 +6,7 @@ import { avatar, icon, iconButton, sideFacts, sideHead, sideStatus, when } from 
 import { planning } from "./planning.ts";
 import { ago, heat, groupByDay, DAY_MS as DAY } from "./dates.ts";
 import { planningSection, ciBadge, mentionPatterns } from "./code.ts";
+import { repoName } from "./worktree-view.ts";
 import {
   type IssueIndex, type IssuePr, type IssueRow, issueIndex, MIGRATION, SCOPES, activityRows, aliasesFor, byKey, byUpdated,
   childrenOf, codeOf, draftKeys, epicGroups, groupNoun, isSeen, isTriage, issueUrl,
@@ -136,7 +137,6 @@ const checkHead = (issues: IssueRow[]) => {
 };
 const withPicks = (issues: IssueRow[], columns: string[][]) => [["issue-col-check", checkHead(issues)], ...columns, ["code-col-skills", ""]];
 const done = (issue: IssueRow) => issue.category === "done";
-const repoName = (slug: string) => slug.slice(slug.lastIndexOf("/") + 1);
 
 // One section per repository (or project), the most recently touched first; open issues above closed ones in each.
 function byProject(issues: IssueRow[], columns: string[][]) {

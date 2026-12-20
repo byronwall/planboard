@@ -3,7 +3,8 @@ import test from "node:test";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { createPeople, normalName, reconcile } from "./people.ts";
+import { createPeople, reconcile } from "./people.ts";
+import { normalName } from "./public/labels.ts";
 import { config, setConfig } from "./public/config.ts";
 
 test("one person across GitHub, Linear and Jira gets one picture", () => {

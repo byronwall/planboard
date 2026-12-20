@@ -38,9 +38,9 @@ export const prUrlsIn = (texts: (string | null | undefined)[]) => texts.join("\n
 
 // GitHub has no email or display name through `gh issue list`; the login stands in for both, and `login` draws the avatar.
 const person = (value: Checked<typeof githubAuthor>) => (value?.login ? { name: value.login, email: "", login: value.login } : null);
-export const githubIssueKey = (slug: string, number: number) => `github:${slug}#${number}`;
+const githubIssueKey = (slug: string, number: number) => `github:${slug}#${number}`;
 
-export function slimGithubIssue(value: unknown, slug: string): Issue {
+function slimGithubIssue(value: unknown, slug: string): Issue {
   const raw = checked(value, githubIssue, "GitHub issue");
   const repo = slug.split("/")[1];
   const comments = (raw.comments || []).map((comment) => ({ id: comment.id || checked(comment.url, str, "GitHub comment URL"), author: person(comment.author), created: comment.createdAt, body: comment.body || "" }));

@@ -8,6 +8,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { config } from "./public/config.ts";
+import { normalName } from "./public/labels.ts";
 import { linearClient } from "./linear.ts";
 import { arrayOf, bool, checked, fields, maybe, str } from "./json-guards.ts";
 import { slackApi } from "./link-metadata.ts";
@@ -20,7 +21,6 @@ const COMMIT_PAGES = 3; // ponytail: the last 300 commits per repo; people who h
 export type Person = { keys: string[]; login: string; avatar: string; name: string };
 type Source = { ids: string[]; login?: string; avatar?: string | null; slack?: string | null; name?: string | null };
 
-export const normalName = (name = "") => name.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase().replace(/[._-]+/g, " ").replace(/\s+/g, " ").trim();
 type Identity = {
   emails?: (string | null | undefined)[]; names?: (string | null | undefined)[];
   github?: string; avatar?: string | null; linear?: string | null;
