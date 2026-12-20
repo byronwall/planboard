@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { activityExtras } from "./activity.ts";
+import { ActivityData } from "./public/activity-data.ts";
 import { workBursts } from "./public/activity-model.ts";
 
 test("An agent run can bridge two file saves, but a gap of 45 minutes starts a new burst", () => {
@@ -59,4 +60,25 @@ test("Activity extras work in a workspace that is not a git checkout", async (t)
   const extras = await activityExtras(root, Date.now() - 60_000);
   assert.deepEqual(extras.saves, {});
   assert.equal(extras.files.length, 1);
+});
+
+test("a late week read and a failed refresh cannot replace the selected month", async (t) => {
+  const week = Promise.withResolvers<Response>();
+  const month = { files: [{ path: "tasks/TASK-0001/logs/run.txt", modified: 100 }], saves: {}, updates: {} };
+  const answers = [week.promise, Response.json(month), Response.json({ error: "offline" }, { status: 400 }), Response.json({ ...month, files: [] })];
+  t.mock.method(globalThis, "fetch", async () => answers.shift());
+
+  const activity = new ActivityData();
+  const pending = activity.loadHistory(200);
+  await activity.loadHistory(0);
+  week.resolve(Response.json({ ...month, files: [] }));
+  await pending;
+  assert.deepEqual(activity.extras, month);
+
+  await activity.loadHistory(0, true);
+  assert.deepEqual(activity.extras, month);
+  assert.ok(activity.unavailable);
+  await activity.loadHistory(0);
+  assert.deepEqual(activity.extras?.files, []);
+  assert.equal(activity.unavailable, "");
 });
