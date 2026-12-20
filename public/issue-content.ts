@@ -472,14 +472,17 @@ function commentsSection(issue: IssueRow, detail: Issue, full: boolean) {
 }
 
 function textSections(issue: IssueRow, full: boolean) {
-  const detail = ui.detail.get(issue.key);
-  if (!detail) return `<section><p class="code-muted">${ui.detail.has(issue.key) ? "Loading…" : ""}</p></section>`;
+  const entry = ui.detail.get(issue.key);
+  const detail = entry?.value;
+  const warning = entry?.state === "failed" ? `<section><p role="alert">${detail ? "Could not refresh details. Showing the previous copy." : "Could not load issue details."} <button type="button" class="code-bar-button" data-issue-retry="${escapeHtml(issue.key)}">Try again</button></p></section>`
+    : detail && entry.state !== "ready" ? '<section><p class="code-muted" role="status">Refreshing details. Showing the previous copy.</p></section>' : "";
+  if (!detail) return warning || '<section><p class="code-muted">Loading…</p></section>';
   const update = detail.statusUpdate ? `<section>${sideHead("Status update")}${markdownBlock(detail.statusUpdate, issue)}</section>` : "";
   const description = `<section>${sideHead("Description")}${detail.description ? markdownBlock(full || detail.description.length < 900 ? detail.description : `${detail.description.slice(0, 900)}…`, issue) : '<p class="code-muted">No description.</p>'}</section>`;
   const milestones = detail.milestones?.length ? `<section>${sideHead("Milestones", `${detail.milestones.filter((item) => item.status === "done").length}/${detail.milestones.length} done`)}<ol class="issue-milestones">${detail.milestones.map((item) => `<li class="issue-milestone-${escapeHtml(item.status)}">
     <header><b>${escapeHtml(item.name)}</b>${item.target ? `<span class="code-muted">${escapeHtml(item.target)}</span>` : ""}<span class="code-muted">${Math.round(item.progress * 100)}%</span></header>${item.description && full ? markdownBlock(item.description) : ""}</li>`).join("")}</ol></section>` : "";
   const resources = detail.resources?.length ? `<section>${sideHead("Resources", String(detail.resources.length))}<ul class="issue-code-list">${detail.resources.map((item) => `<li><a href="${escapeHtml(item.url)}" target="_blank" rel="noreferrer">${icon("external")}<span>${escapeHtml(item.name)}</span></a></li>`).join("")}</ul></section>` : "";
-  return update + description + milestones + resources + (full ? childrenTable(issue) : "") + commentsSection(issue, detail, full);
+  return warning + update + description + milestones + resources + (full ? childrenTable(issue) : "") + commentsSection(issue, detail, full);
 }
 
 

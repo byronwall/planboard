@@ -197,6 +197,8 @@ The same reader opens from anywhere else: ⌘K, Recently viewed, the sidebar's P
 
 ## Issues
 
+If issue details fail to load, select **Try again** in the inspector or overview. Planboard labels the previous description and comments while it refreshes them. They stay visible if the refresh fails. Press `R` on the Issues page to retry a failed list refresh.
+
 If the tracker is off or unavailable, a link can still open the original issue outside Planboard.
 
 The Issues route (`I`, `?view=issues`) shows the Jira issues in `issues.jql`, the Linear teams in `issues.linear.teams`, and, with `issues.github`, the GitHub issues of the tracked repositories the way the Code page shows PRs: a dense list newest first, an inspector for the selected row, and a full-screen overview on `Enter` or a double-click (`?issue=KEY`), where the key at the top left links to the issue in its tracker, as a PR number does. It is read-only; every change goes through an editable agent draft. See [docs/issues-plan.md](docs/issues-plan.md) for the design.

@@ -1,7 +1,7 @@
 import { hasShortcutModifier } from "./shell-dom.ts";
 import { updateToolbar } from "./toolbar.ts";
 import {
-  type IssueResponse, type IssueRow, issueIndex, byKey, byUpdated, changeSelection, changeView, childrenOf, draftKeys, installIssues,
+  type IssueDetail, type IssueResponse, type IssueRow, issueIndex, byKey, byUpdated, changeSelection, changeView, childrenOf, draftKeys, installIssues,
   isSeen, issueTab, issueUrl, keyLabel, setHideSeen, toggle, toggleProject, toggleSeen, trackerName, ui,
 } from "./issue-model.ts";
 import { peoplePopover, toolbar } from "./issue-toolbar.ts";
@@ -30,18 +30,27 @@ export function issueChatItem(key = host?.isConnected ? ui.sel : "") {
   return issue ? { ...issueItem(issue), link: issueUrl(key) } : null;
 }
 
-async function loadDetail(key: string) {
-  if (ui.detail.has(key)) return;
-  ui.detail.set(key, null);
+// A redraw joins the same read, including a failed one. Only an explicit retry or a fresh index replaces it.
+function loadDetail(key: string, retry = false) {
+  const cached = ui.detail.get(key);
+  if (cached?.read && !(retry && cached.state === "failed")) return cached.read;
+  const entry: IssueDetail = { value: cached?.value };
+  ui.detail.set(key, entry);
+  entry.read = readDetail(key, entry);
+  return entry.read;
+}
+
+async function readDetail(key: string, entry: IssueDetail) {
   try {
     const response = await fetch(`/api/issues/issue?key=${encodeURIComponent(key)}`);
     const body = await response.json();
     if (!response.ok) throw new Error(body.error || "Could not load the issue.");
-    ui.detail.set(key, body);
-  } catch (error) {
-    ui.detail.delete(key);
-    notify(error.message, true);
+    entry.value = body;
+    entry.state = "ready";
+  } catch {
+    entry.state = "failed";
   }
+  if (ui.detail.get(key) !== entry) return;
   if (ui.sel === key) renderDetail();
   if (dialog?.open && overview.key === key) renderOverview();
 }
@@ -63,7 +72,7 @@ export const issueInspector = (key: string) => {
   const issue = ui.data && byKey().get(key);
   return issue ? inspectorHtml(issue) : "";
 };
-export const loadIssueDetail = (key: string) => loadDetail(key);
+export { loadDetail as loadIssueDetail };
 export const issueLink = (key: string) => issueUrl(key);
 export const handleIssueClick = (event: MouseEvent) => handleClick(event);
 
@@ -157,10 +166,12 @@ function overviewPart(name: "head" | "side" | "main") {
 function renderOverview() {
   const issue = byKey().get(overview.key);
   if (!issue) return;
+  const hadFocus = dialog?.contains(document.activeElement);
   const { head, side, main } = overviewHtml(issue, overview);
   overviewPart("head").innerHTML = head;
   overviewPart("side").innerHTML = side;
   overviewPart("main").innerHTML = main;
+  if (hadFocus && document.activeElement === document.body) dialog?.focus({ preventScroll: true });
 }
 const syncIssueUrl = (key: string) => setOverlayParams({ issue: key });
 
@@ -172,11 +183,21 @@ async function rereadIssue(issue?: IssueRow) {
   overview.rereading = issue.key;
   renderOverview();
   const response = await fetch("/api/issues/fetch", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key: issue.key, refresh: true }) }).catch(() => null);
-  overview.rereading = "";
-  if (!response?.ok) { renderOverview(); return notify(`Couldn't re-read ${issue.key} from Jira.`, true); }
-  ui.detail.delete(issue.key);
-  await load().catch(() => {}); // redraws the list and this overview
-  if (overview.key === issue.key && dialog?.open) loadDetail(issue.key);
+  try {
+    if (!response?.ok) throw new Error(`Couldn't re-read ${issue.key} from Jira.`);
+    await load(false, issue.key);
+  } catch (error) {
+    if (overview.key === issue.key && dialog?.open) {
+      const message = overviewPart("head").querySelector("p");
+      if (message) {
+        message.setAttribute("role", "alert");
+        message.textContent = error.message;
+      }
+    }
+  } finally {
+    overview.rereading = "";
+    dialog?.querySelector("[data-issue-reread]")?.classList.remove("is-spinning");
+  }
 }
 
 function showReading(key: string) {
@@ -251,19 +272,45 @@ function render({ animate = false } = {}) {
   renderDetail();
 }
 
-async function load(refresh = false) {
-  window.clearTimeout(ui.poll);
+async function readIndex(refresh: boolean) {
   const response = await fetch(refresh ? "/api/issues?refresh" : "/api/issues");
   const data: IssueResponse = await response.json();
   if (!response.ok) throw new Error(data.error || "Could not load issues.");
-  installIssues(data, refresh);
-  if (host?.isConnected) {
+  return data;
+}
+
+let pendingIndex: Promise<IssueResponse> | undefined;
+async function load(refresh = false, reread = "") {
+  // Join the initial read from search, the page and the overview. Later refreshes supersede earlier reads.
+  if (!ui.data && pendingIndex) return pendingIndex;
+  window.clearTimeout(ui.poll);
+  if (refresh) host?.querySelector("[data-issue-refresh]")?.classList.add("is-spinning");
+  const request = readIndex(refresh);
+  pendingIndex = request;
+  let data: IssueResponse;
+  try {
+    data = await request;
+    if (request !== pendingIndex) return ui.data;
+  } catch (error) {
+    if (request !== pendingIndex) return ui.data;
+    throw error;
+  } finally {
+    if (request === pendingIndex) {
+      pendingIndex = undefined;
+      host?.querySelector("[data-issue-refresh]")?.classList.remove("is-spinning");
+    }
+  }
+  installIssues(data, refresh, reread);
+  if (host?.isConnected && host.querySelector(".issue-surface, .issue-loading")) {
     if (!data.enabled) host.innerHTML = `<section class="issue-loading"><p>No issue source configured. Set <code>issues.jql</code>, <code>issues.linear.teams</code> or <code>issues.github</code> in <code>config/viewer.json</code> to list issues here.</p></section>`;
     render();
     host.dataset.issuesState = data.syncing ? "syncing" : "ready"; // agents wait on [data-issues-state="ready"]
     if (data.syncing) ui.poll = window.setTimeout(() => load().catch((error) => notify(error.message, true)), 2500);
   }
-  if (dialog?.open) renderOverview();
+  if (dialog?.open && byKey().has(overview.key)) {
+    renderOverview();
+    loadDetail(overview.key);
+  }
   return data;
 }
 export const loadIssues = () => (ui.data ? Promise.resolve(ui.data) : load());
@@ -378,6 +425,14 @@ function runSkill(target: HTMLElement, alt: boolean) {
 // Inspector actions are also available on Activity and inside the overview.
 function inspectorAction(target: HTMLElement, alt: boolean) {
   const { dataset } = target;
+  if (dataset.issueRetry) {
+    const key = dataset.issueRetry;
+    const read = loadDetail(key, true);
+    document.dispatchEvent(new CustomEvent("issue-retry", { detail: key }));
+    if (ui.sel === key) renderDetail();
+    if (dialog?.open && overview.key === key) renderOverview();
+    return read;
+  }
   if (dataset.issueOpen) {
     const keys = rowKeys();
     return openIssue(dataset.issueOpen, keys.includes(dataset.issueOpen) ? keys : undefined);
@@ -417,6 +472,8 @@ function updateRows(data: DOMStringMap, checked: boolean, shift: boolean) {
   return true;
 }
 
+const refreshIssues = () => load(true).catch((error) => notify(error.message, true));
+
 async function handleClick(event: MouseEvent) {
   if (!(event.target instanceof Element)) return;
   const target = event.target.closest<HTMLElement>("button, input, a");
@@ -426,10 +483,7 @@ async function handleClick(event: MouseEvent) {
   const checked = target instanceof HTMLInputElement && target.checked;
   try {
     if (changeFilter(data, checked)) return render({ animate: true });
-    if ("issueRefresh" in data) {
-      target.classList.add("is-spinning");
-      return load(true);
-    }
+    if ("issueRefresh" in data) return refreshIssues();
     if (data.issuePerson !== undefined || "issuePeopleClear" in data) {
       if (data.issuePerson !== undefined) toggle(ui.people, data.issuePerson);
       else ui.people.clear();
@@ -461,7 +515,7 @@ export function issuesKey(event: KeyboardEvent, key: string) {
   const skill = (index: number) => issueIndex().skills[index] && keys.length && draft(issueIndex().skills[index].id, keys, container.querySelector(`[data-issue-row="${CSS.escape(ui.sel || "")}"]`));
   const actions: Record<string, () => unknown> = {
     f: () => container.querySelector<HTMLElement>("[data-issue-filter]")?.focus(),
-    r: () => { container.querySelector("[data-issue-refresh]")?.classList.add("is-spinning"); return load(true); },
+    r: refreshIssues,
     a: () => container.querySelector<HTMLElement>("#issue-people")?.showPopover(),
     u: () => { if (ui.tab !== "triage") return; setHideSeen(!ui.hideSeen); render({ animate: true }); },
     escape: () => { if (!container.querySelector("[data-issue-reset]") && !ui.selected.size) return; ui.selected.clear(); resetFilters(); render({ animate: true }); },
