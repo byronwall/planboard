@@ -211,7 +211,7 @@ export function settingPrompt(root: string, setting: Setting) {
   return `Configure \`${setting.key}\` in ${join(root, CONFIG_FILE)} for the Planboard workspace at ${root}.
 
 Meaning: ${setting.meaning || "see the docs"}
-Current value: ${JSON.stringify(setting.value)}${setting.set ? "" : " (the default; the key is not in the file)"}
+Current value: ${JSON.stringify(setting.value)}${setting.set ? "" : " (default in the last accepted settings)"}
 
 ${docLine} Ask the user what they want this setting to do before you change it. Keep the file valid JSON and leave the other keys as they are.${setting.restart ? " This key is read at startup, so the viewer needs a restart afterwards." : " The viewer reloads the file by itself."}`;
 }

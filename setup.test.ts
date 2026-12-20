@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile, mkdir } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CONFIG_DOC, integrationPrompt, listConfigFiles, probeIntegrations, readConfigFile, settingKeys, settingMeanings, setupData, writeSetting, type Deps } from "./setup.ts";
+import { CONFIG_DOC, integrationPrompt, listConfigFiles, probeIntegrations, readConfigFile, settingKeys, settingMeanings, settingPrompt, setupData, writeSetting, type Deps } from "./setup.ts";
 import { DEFAULT_CONFIG, setConfig } from "./public/config.ts";
 
 const deps = (codes: Record<string, number>): Deps => ({
@@ -56,6 +56,9 @@ test("a scalar edit changes only its key in config/viewer.json, and Reset remove
   const pending = await setupData(root, { raw: {}, cfg: DEFAULT_CONFIG }, deps({}));
   assert.equal(pending.start.nameSet, false);
   assert.deepEqual(pending.settings.filter(row => row.set), []);
+  const owner = pending.settings.find(row => row.key === "github.owner");
+  assert.ok(owner);
+  assert.doesNotMatch(settingPrompt(root, owner), /not in the file/);
   const accepted = { raw, cfg: setConfig(raw) };
   const applied = await setupData(root, accepted, deps({}));
   assert.equal(applied.start.nameSet, true);
