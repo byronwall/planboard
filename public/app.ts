@@ -480,7 +480,7 @@ async function loadContentCounts() {
     taskFiles = files;
     contentCounts = taskFileCounts(taskFiles);
     taskTouches = null; // file times move Updated too, even when no count changed
-    if (state.view === "tasks") whenNotSelecting("tasks-render", renderTasksPage);
+    scheduleTasksRender();
   } catch {}
 }
 
@@ -511,14 +511,25 @@ function touches() {
 // A task with no file times yet (before /api/task-files answers) falls back to its front matter's day.
 const lastTouch = (doc: TaskDoc) => touches().last.get(doc.task.id) || new Date(`${doc.task.updated}T12:00:00`).getTime() || 0;
 const touchCount = (doc: TaskDoc) => touches().events.get(doc.task.id)?.length || 0;
+function scheduleTasksRender() {
+  if (state.view !== "tasks") return;
+  whenNotSelecting("tasks-render", () => {
+    if (state.view === "tasks") renderTasksPage();
+  });
+}
+
+let lastTaskActivity = "";
 async function loadTaskActivity() {
   const [start] = rangeWindow("month");
   const since = Math.floor(start / 3_600_000) * 3_600_000; // one request covers every range, reused for the hour
   const [files, chats] = await Promise.all([taskActivity.loadHistory(since, true), taskActivity.loadChats()]);
-  // A save can move in time without changing the number of files or saves.
   if (!files && !chats) return;
+  // Skip unchanged polls to keep keyboard focus. Equal counts can hide a revised update.
+  const snapshot = JSON.stringify([taskActivity.extras, taskActivity.threads]);
+  if (snapshot === lastTaskActivity) return;
+  lastTaskActivity = snapshot;
   taskTouches = null;
-  if (state.view === "tasks") whenNotSelecting("tasks-render", renderTasksPage);
+  scheduleTasksRender();
 }
 // Relative times tick, and new touches (a chat reply, a save) land, while the page is open.
 setInterval(() => {
