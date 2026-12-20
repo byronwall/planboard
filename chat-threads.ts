@@ -1,3 +1,4 @@
+import { recordOrEmpty } from "./json-guards.ts";
 import { execFile, type ExecFileException } from "node:child_process";
 import { open, readFile } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -5,7 +6,7 @@ import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { emptyReport, firstPull, questionParts, readReportLine, reports, running } from "./streams.ts";
 import {
-  children, claudeDesktop, claudeMessage, claudeSettings, claudeTitle, codexQuery, codexResponse, codexSettings, fields, fileInfo, parseRecord, string, threadSpawn,
+  children, claudeDesktop, desktopSessionFiles, claudeMessage, claudeSettings, claudeTitle, codexQuery, codexResponse, codexSettings, fileInfo, parseRecord, string, threadSpawn,
   type ClaudeBlock, type ClaudeDesktop, type ClaudeMessage, type ConversationMessage, type Fields,
 } from "./agent-logs.ts";
 import { conversationLine } from "./agent-session.ts";
@@ -68,7 +69,7 @@ const displayTitle = (value: string, fallback: string) => {
 async function readObject(file: string) {
   try { return parseRecord(await readFile(file, "utf8")); }
   catch (error: unknown) {
-    if (fields(error).code === "ENOENT" || error instanceof SyntaxError) return null;
+    if (recordOrEmpty(error).code === "ENOENT" || error instanceof SyntaxError) return null;
     throw error;
   }
 }
@@ -169,7 +170,7 @@ function turnEdge(line: Buffer, forStreams: boolean, atEnd: boolean): Turn | und
   const turn: Turn = { state: turnStates[edge], updatedAt };
   if (forStreams && edge === "task_complete" && (line.at(-1) === 10 || atEnd)) {
     try {
-      const closing = string(fields(parseRecord(line.toString()).payload).last_agent_message);
+      const closing = string(recordOrEmpty(parseRecord(line.toString()).payload).last_agent_message);
       const parts = questionParts(closing);
       if (parts) turn.decision = { closing, parts };
     } catch { /* A partial write will be read again when the log grows. */ }
@@ -241,9 +242,9 @@ type LiveFiles = ReturnType<typeof openAgentFiles>;
 type TurnCache = Map<string, { key: string; turn: Turn | null }>;
 
 async function rolloutRow(id: string, path: string): Promise<CodexIndexRow | null> {
-  const meta = await firstRecord(path).then(lines => fields(parseRecord(lines[0]).payload)).catch(() => null);
+  const meta = await firstRecord(path).then(lines => recordOrEmpty(parseRecord(lines[0]).payload)).catch(() => null);
   if (meta?.id !== id) return null;
-  return { id, path, cwd: string(meta.cwd), title: "", branch: string(fields(meta.git).branch), source: JSON.stringify(meta.source) || "", originator: string(meta.originator) };
+  return { id, path, cwd: string(meta.cwd), title: "", branch: string(recordOrEmpty(meta.git).branch), source: JSON.stringify(meta.source) || "", originator: string(meta.originator) };
 }
 
 function codexOrigin(row: CodexIndexRow) {
@@ -371,10 +372,8 @@ async function includeDescendants(parents: Map<string, string>, listed: Set<stri
   }
 }
 
-async function claudeDesktopThreads(root: string) {
-  const accounts = await children(root, true, /./);
-  const groups = (await Promise.all(accounts.map(path => children(path, true, /./)))).flat();
-  const paths = (await Promise.all(groups.map(path => children(path, false, /^local_[\w-]+\.json$/)))).flat();
+async function claudeDesktopThreads(home: string) {
+  const paths = await desktopSessionFiles(home);
   // Bound file concurrency when a Desktop history has thousands of entries.
   const sessions = new Map<string, ClaudeDesktop>();
   for (let i = 0; i < paths.length; i += 32) {
@@ -448,9 +447,9 @@ function liveThread(row: ClaudeProcess): Thread {
     url: desktopId ? `claude://claude.ai/epitaxy/${desktopId}` : null };
 }
 
-async function claudeThreads(config: string, desktopRoot: string, pids: Set<number>, streams = false) {
+async function claudeThreads(config: string, home: string, pids: Set<number>, streams = false) {
   const [sessions, records] = await Promise.all([
-    claudeDesktopThreads(desktopRoot),
+    claudeDesktopThreads(home),
     children(join(config, "sessions"), false, /^\d+\.json$/).then(paths => Promise.all(paths.map(readObject))),
   ]);
   const live = new Map<string, ClaudeProcess>();
@@ -509,6 +508,12 @@ async function readAppended(path: string, entry: { offset: number }, size: numbe
   } finally { await file.close(); }
 }
 
+function startsTurn(line: string) {
+  if (!line.includes('"user"') || line.includes('"tool_result"')) return false;
+  try { return readReportLine(emptyReport(), parseRecord(line)) === true; }
+  catch { return false; } // A partially written record cannot start a turn.
+}
+
 // A cold Needs you scan needs the latest turn (including writes before wrap_up), not lifetime token totals.
 // Walk back in blocks to a real prompt. Tool results and compaction summaries are also "user" records.
 // Read through the first real prompt for stream names and review attribution, even if the brief spans blocks.
@@ -537,9 +542,7 @@ async function lastTurnOffset(path: string, size: number, report: ReturnType<typ
         const left = chunk.lastIndexOf(10, right - 1);
         if (left < 0) break;
         const line = chunk.toString("utf8", left + 1, right);
-        if (line.includes('"user"') && !line.includes('"tool_result"')) {
-          try { if (readReportLine(emptyReport(), parseRecord(line))) return start + left + 1; } catch { /* malformed */ }
-        }
+        if (startsTurn(line)) return start + left + 1;
         right = left;
       }
       suffix.push(chunk.subarray(0, right + 1));
@@ -563,7 +566,7 @@ function taskResults({ tasks, aliases }: Transcript, content: ClaudeBlock[]) {
 function taskCalls({ tasks, aliases }: Transcript, content: ClaudeBlock[]) {
   for (const part of content) {
     if (part.type !== "tool_use") continue;
-    const input = fields(part.input);
+    const input = recordOrEmpty(part.input);
     const { name } = part;
     if (["TaskStop", "KillShell"].includes(name)) tasks.delete(aliases.get(string(input.task_id || input.shell_id)) || "");
     if (input.run_in_background === true) {
@@ -629,7 +632,7 @@ export function commandLabel(command: string) {
 // Terminal responses can wrap JSON in text blocks, or send the JSON itself.
 function terminalOutput(output: unknown) {
   if (typeof output === "string") return output;
-  if (Array.isArray(output)) return output.map((part: unknown) => string(fields(part).text)).join("\n");
+  if (Array.isArray(output)) return output.map((part: unknown) => string(recordOrEmpty(part).text)).join("\n");
   return JSON.stringify(output ?? "");
 }
 
@@ -643,7 +646,7 @@ export async function codexTasks(path: string, size: number, cache: CodexTaskCac
     if (!/"type":"(?:custom_tool|function)_call(?:_output)?"/.test(line)) return;
     try {
       const record = parseRecord(line);
-      const part = codexResponse(fields(record.payload));
+      const part = codexResponse(recordOrEmpty(record.payload));
       if (!part || part.kind === "message") return;
       const at = Date.parse(string(record.timestamp)) || 0;
       if (part.kind === "call") {
@@ -730,7 +733,7 @@ function conversationReader() {
               entry.effort = effort || entry.effort;
             }
           } else if (event.type === "turn_context") {
-            const { model, effort } = codexSettings(fields(event.payload));
+            const { model, effort } = codexSettings(recordOrEmpty(event.payload));
             entry.model = model || entry.model;
             entry.effort = effort || entry.effort;
           }
@@ -772,14 +775,13 @@ export async function sampleThreads(claudeConfig: string, threads: Thread[]): Pr
 export function createStreamThreads({
   home = homedir(), codexHome = process.env.CODEX_HOME || join(home, ".codex"), claudeConfig = process.env.CLAUDE_CONFIG_DIR || join(home, ".claude"), readLiveFiles = readOpenFiles,
 } = {}) {
-  const desktop = join(home, "Library", "Application Support", "Claude", "claude-code-sessions");
   const cache: UsageCache = new Map();
   const conversations = conversationReader();
   const turns: TurnCache = new Map(), tasks: CodexTaskCache = new Map();
   let pending: Promise<Inventory> | undefined;
   async function scan(): Promise<Inventory> {
     const files = await readLiveFiles().catch(() => null);
-    const threads = await claudeThreads(claudeConfig, desktop, files?.claudePids || new Set(), true);
+    const threads = await claudeThreads(claudeConfig, home, files?.claudePids || new Set(), true);
     await claudeUsage(threads, claudeConfig, cache, true);
     const codex = await codexThreads(codexHome, files, turns, tasks, true).catch(() => null);
     if (codex) threads.push(...codex.threads);
@@ -793,7 +795,6 @@ export function createChatThreads({
   home = homedir(), codexHome = process.env.CODEX_HOME || join(home, ".codex"),
   claudeConfig = process.env.CLAUDE_CONFIG_DIR || join(home, ".claude"), readLiveFiles = liveFiles,
 } = {}) {
-  const desktop = join(home, "Library", "Application Support", "Claude", "claude-code-sessions");
   const turns: TurnCache = new Map();
   const usage: UsageCache = new Map();
   const codexTaskCache: CodexTaskCache = new Map();
@@ -808,7 +809,7 @@ export function createChatThreads({
       return null;
     });
     const [codex, claude] = await Promise.allSettled([
-      codexThreads(codexHome, files, turns, codexTaskCache), claudeThreads(claudeConfig, desktop, files?.claudePids || new Set()),
+      codexThreads(codexHome, files, turns, codexTaskCache), claudeThreads(claudeConfig, home, files?.claudePids || new Set()),
     ]);
     const threads: Thread[] = [];
     if (codex.status === "fulfilled") {

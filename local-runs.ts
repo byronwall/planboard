@@ -3,16 +3,30 @@ import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readFileSync, re
 import { createHash } from "node:crypto";
 import { basename, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { arrayOf, fields, isRecord, num, str, type Checked } from "./json-guards.ts";
 
 // Long-running local servers started from the Code page, one per worktree path. Each runs in its own process group
 // with its output in a log file under `<stateDir>/local-runs/`, listed in `<stateDir>/local-runs.json`, so it outlives
 // the viewer: `planboard serve` restarts the server (SIGTERM from `node --watch`) whenever a file it loads changes, and
 // the next one picks every still-running server of the same `serve` session back up. Stop, Ctrl-C on `serve` (SIGINT) and any other exit take
 // down the whole group.
-type Run = {
-  path: string; command: string[]; child: ChildProcess | null; pid: number; startedAt: number; url: string; log: string[];
-  exitCode: number | null; logFile: string; offset: number; partial: string;
+// Check before probing. A group signal sent to -1 would target all accessible processes.
+const processId = (value: unknown): value is number => num(value) && Number.isInteger(value) && value > 0 && value <= 0x7fffffff;
+const nonempty = (value: unknown): value is string => str(value) && value.length > 0;
+const strings = arrayOf(str);
+const registryEntry = fields({
+  owner: processId, pid: (value: unknown): value is number => processId(value) && value !== 1,
+  path: nonempty, logFile: nonempty, startedAt: num,
+  command: (value: unknown): value is string[] => strings(value) && nonempty(value[0]),
+});
+type SavedRun = Omit<Checked<typeof registryEntry>, "owner">;
+type Run = SavedRun & {
+  child: ChildProcess | null; url: string; log: string[]; exitCode: number | null; offset: number; partial: string;
 };
+
+function newRun(record: SavedRun): Run {
+  return { ...record, child: null, url: "", log: [`$ ${record.command.join(" ")}`], exitCode: null, offset: 0, partial: "" };
+}
 
 const LOG_LINES = 200;
 const URL_PATTERN = /https?:\/\/(?:localhost|127\.0\.0\.1|\[::1\]):\d+[^\s'"]*/;
@@ -20,7 +34,7 @@ const ANSI = /\x1b\[[0-9;?]*[A-Za-z]/g;
 
 // A run's pid leads its own process group; the group lives while any process in it does.
 const alive = (pid: number, group = false) => {
-  try { process.kill(group ? -pid : pid, 0); return true; } catch (error: any) { return error.code === "EPERM"; }
+  try { process.kill(group ? -pid : pid, 0); return true; } catch (error) { return isRecord(error) && error.code === "EPERM"; }
 };
 
 export function createLocalRuns(stateDir: string) {
@@ -31,9 +45,14 @@ export function createLocalRuns(stateDir: string) {
   // The `serve` session that owns these runs: under `node --watch` the watcher, which outlives each restart; otherwise
   // this process. Other viewers serving the same workspace keep their own entries in the shared registry.
   const owner = process.env.PLAN_VIEWER_WATCHED === "1" ? process.ppid : process.pid;
-  const readRegistry = (): any[] => { try { const entries = JSON.parse(readFileSync(registry, "utf8")); return Array.isArray(entries) ? entries : []; } catch { return []; } };
+  function readRegistry() {
+    try {
+      const entries: unknown = JSON.parse(readFileSync(registry, "utf8"));
+      return Array.isArray(entries) ? entries.filter(registryEntry) : [];
+    } catch { return []; }
+  }
   const save = () => {
-    const others = readRegistry().filter((entry) => entry?.owner !== owner && entry?.pid && alive(entry.owner) && alive(entry.pid, true));
+    const others = readRegistry().filter((entry) => entry.owner !== owner && alive(entry.owner) && alive(entry.pid, true));
     const ours = [...runs.values()].filter((run) => run.exitCode === null && run.pid)
       .map(({ path, command, pid, startedAt, logFile }) => ({ owner, path, command, pid, startedAt, logFile }));
     if (!others.length && !ours.length && !existsSync(registry)) return;
@@ -58,11 +77,9 @@ export function createLocalRuns(stateDir: string) {
           run.offset += read;
           const lines = (run.partial + buffer.toString("utf8", 0, read)).replace(ANSI, "").split(/\r?\n/);
           run.partial = lines.pop() || "";
-          for (const line of lines) {
-            if (!run.url) run.url = line.match(URL_PATTERN)?.[0] || "";
-            run.log.push(line);
-          }
-          if (run.log.length > LOG_LINES) run.log.splice(0, run.log.length - LOG_LINES);
+          // Only complete lines can set the URL. Search before trimming the log window.
+          if (!run.url) run.url = lines.join("\n").match(URL_PATTERN)?.[0] || "";
+          run.log = run.log.concat(lines).slice(-LOG_LINES);
         }
       } finally { closeSync(fd); }
     }
@@ -85,12 +102,12 @@ export function createLocalRuns(stateDir: string) {
   // Servers an earlier incarnation of this `serve` session started and that still run. A pid that now belongs to
   // something else is skipped: its leader, when there is one, must still be the command that was started.
   for (const entry of readRegistry()) {
-    if (entry?.owner !== owner || !entry.pid || !entry.path || !Array.isArray(entry.command) || !alive(entry.pid, true)) continue;
+    if (entry.owner !== owner || !alive(entry.pid, true)) continue;
     let leader = "";
     try { leader = execFileSync("ps", ["-o", "command=", "-p", String(entry.pid)], { encoding: "utf8" }).trim(); } catch {}
     if (leader && !leader.includes(basename(entry.command[0]))) continue;
     const { owner: _, ...fields } = entry;
-    const run: Run = { ...fields, child: null, url: "", log: [`$ ${entry.command.join(" ")}`], exitCode: null, offset: 0, partial: "" };
+    const run = newRun(fields);
     runs.set(run.path, run);
     refresh(run);
   }
@@ -105,13 +122,15 @@ export function createLocalRuns(stateDir: string) {
 
   function start(path: string, command: string[]) {
     const existing = runs.get(path);
-    if (existing) refresh(existing);
-    if (existing && existing.exitCode === null) return summary(existing);
-    if (existing) rmSync(existing.logFile, { force: true });
+    if (existing) {
+      const current = summary(existing);
+      if (current.exitCode === null) return current;
+      rmSync(existing.logFile, { force: true });
+    }
     mkdirSync(logDir, { recursive: true });
     const logFile = join(logDir, `${createHash("sha1").update(path).digest("hex").slice(0, 16)}.log`);
     const fd = openSync(logFile, "w");
-    const run: Run = { path, command, child: null, pid: 0, startedAt: Date.now(), url: "", log: [`$ ${command.join(" ")}`], exitCode: null, logFile, offset: 0, partial: "" };
+    const run = newRun({ path, command, pid: 0, startedAt: Date.now(), logFile });
     runs.set(path, run);
     try {
       const child = spawn(command[0], command.slice(1), { cwd: path, detached: true, stdio: ["ignore", fd, fd], env: { ...process.env, FORCE_COLOR: "0" } });
@@ -152,9 +171,9 @@ export function createLocalRuns(stateDir: string) {
     return { path: run.path, state: run.exitCode === null ? (run.url ? "running" : "starting") : "exited", url: run.url, startedAt: run.startedAt, exitCode: run.exitCode };
   };
   const list = () => Object.fromEntries([...runs.values()].map((run) => [run.path, summary(run)]));
-  const log = (path: string) => { const run = runs.get(path); return run ? { ...summary(run), command: run.command.join(" "), log: run.log } : null; };
-
-  const all = () => [...runs.keys()].map((path) => log(path)!);
+  const details = (run: Run) => ({ ...summary(run), command: run.command.join(" "), log: run.log });
+  const log = (path: string) => { const run = runs.get(path); return run ? details(run) : null; };
+  const all = () => [...runs.values()].map(details);
 
   return { start, stop, restart, list, log, all };
 }

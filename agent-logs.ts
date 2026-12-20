@@ -1,3 +1,4 @@
+import { isRecord, recordOrEmpty } from "./json-guards.ts";
 import { execFile } from "node:child_process";
 import { readdir, stat } from "node:fs/promises";
 import { basename, join } from "node:path";
@@ -6,12 +7,8 @@ import { promisify } from "node:util";
 // Narrow JSON containers first. Individual fields stay unknown until the provider
 // reader knows which variant it has. A malformed block cannot hide its siblings.
 export type Fields = Record<string, unknown>;
-export function isObject(value: unknown): value is Fields {
-  return value !== null && typeof value === "object" && !Array.isArray(value);
-}
-export const fields = (value: unknown): Fields => isObject(value) ? value : {};
-export const blocks = (value: unknown): Fields[] => Array.isArray(value) ? value.filter(isObject) : [];
-export const parseRecord = (line: string) => fields(JSON.parse(line));
+export const blocks = (value: unknown): Fields[] => Array.isArray(value) ? value.filter(isRecord) : [];
+export const parseRecord = (line: string) => recordOrEmpty(JSON.parse(line));
 
 export type ConversationMessage = { role: string; text: string; images?: string[]; files?: string[] };
 
@@ -39,19 +36,19 @@ function claudeBlocks(content: unknown) {
 }
 
 function claudeUsage(usage: unknown) {
-  if (!isObject(usage)) return;
+  if (!isRecord(usage)) return;
   const count = (value: unknown) => Number(value) || 0;
   return {
     fresh: count(usage.input_tokens), cached: count(usage.cache_read_input_tokens), write: count(usage.cache_creation_input_tokens),
-    write1h: count(fields(usage.cache_creation).ephemeral_1h_input_tokens),
-    output: count(usage.output_tokens), reasoning: count(fields(usage.output_tokens_details).thinking_tokens),
+    write1h: count(recordOrEmpty(usage.cache_creation).ephemeral_1h_input_tokens),
+    output: count(usage.output_tokens), reasoning: count(recordOrEmpty(usage.output_tokens_details).thinking_tokens),
   };
 }
 
 // The Desktop session ID and the CLI transcript ID are distinct.
 export function claudeDesktop(row: Fields) {
   return {
-    sessionId: string(row.sessionId), cliSessionId: string(row.cliSessionId), parent: string(fields(row.spawnedFrom).sessionId),
+    sessionId: string(row.sessionId), cliSessionId: string(row.cliSessionId), parent: string(recordOrEmpty(row.spawnedFrom).sessionId),
     title: string(row.title), cwd: string(row.cwd), model: string(row.model), effort: string(row.effort),
     createdAt: row.createdAt, lastActivityAt: row.lastActivityAt, archived: !!row.isArchived,
     hasTurns: !!(row.completedTurns || row.lastTurnEdgeAt),
@@ -60,13 +57,13 @@ export function claudeDesktop(row: Fields) {
 export type ClaudeDesktop = ReturnType<typeof claudeDesktop>;
 
 export function claudeSettings(record: Fields) {
-  return { model: string(fields(record.message).model), effort: string(record.perTurnEffort || record.effort) };
+  return { model: string(recordOrEmpty(record.message).model), effort: string(record.perTurnEffort || record.effort) };
 }
 
 // Claude repeats the message envelope for each content block. Retain the original
 // content for tool results and the string form used by older CLI transcripts.
 export function claudeMessage(record: Fields) {
-  const message = fields(record.message);
+  const message = recordOrEmpty(record.message);
   const { content, usage } = message;
   return {
     ...claudeSettings(record), id: string(message.id), stop: string(message.stop_reason),
@@ -82,12 +79,12 @@ export const claudeTitle = (record: Fields) => record.type === "custom-title" ||
 // Codex can emit both representations of one user prompt in the same log.
 export function codexInput(payload: Fields) {
   if (payload.type === "user_message") return { kind: "typed" as const, text: string(payload.message) };
-  const item = fields(payload.item);
+  const item = recordOrEmpty(payload.item);
   if (payload.type === "item_completed" && item.type === "UserMessage") return { kind: "completed" as const, content: item.content };
 }
 
 export function codexSettings(payload: Fields) {
-  const settings = fields(fields(payload.collaboration_mode).settings);
+  const settings = recordOrEmpty(recordOrEmpty(payload.collaboration_mode).settings);
   return { model: string(payload.model), effort: string(payload.effort || settings.reasoning_effort) };
 }
 
@@ -118,8 +115,8 @@ export function codexResponse(payload: Fields): CodexResponse | undefined {
 export function threadSpawn(source: string) {
   if (!source.includes('"thread_spawn"')) return;
   try {
-    const spawn = fields(parseRecord(source).subagent).thread_spawn;
-    if (!isObject(spawn)) return;
+    const spawn = recordOrEmpty(parseRecord(source).subagent).thread_spawn;
+    if (!isRecord(spawn)) return;
     const path = string(spawn.agent_path);
     return {
       parent: string(spawn.parent_thread_id), path, taskName: path.split("/").filter(Boolean).at(-1),
@@ -131,7 +128,7 @@ export function threadSpawn(source: string) {
 async function entries(path: string) {
   try { return await readdir(path, { withFileTypes: true }); }
   catch (error: unknown) {
-    if (fields(error).code === "ENOENT") return [];
+    if (recordOrEmpty(error).code === "ENOENT") return [];
     throw error;
   }
 }
@@ -141,9 +138,18 @@ export async function children(path: string, directories: boolean, name: RegExp)
     .map(entry => join(path, entry.name));
 }
 
+// Desktop stores one session per file under account/group. The inventory
+// reports read errors. The session inspector can still work from a CLI log.
+export async function desktopSessionFiles(home: string, scan = children) {
+  const root = join(home, "Library", "Application Support", "Claude", "claude-code-sessions");
+  const accounts = await scan(root, true, /./);
+  const groups = (await Promise.all(accounts.map(path => scan(path, true, /./)))).flat();
+  return (await Promise.all(groups.map(path => scan(path, false, /^local_[\w-]+\.json$/)))).flat();
+}
+
 export async function fileInfo(path: string) {
   try { return await stat(path); }
-  catch (error: unknown) { if (fields(error).code === "ENOENT") return null; throw error; }
+  catch (error: unknown) { if (recordOrEmpty(error).code === "ENOENT") return null; throw error; }
 }
 
 // Runs SQL against the newest Codex state database, or returns null when Codex has none.
@@ -160,7 +166,7 @@ export async function codexQuery(home: string) {
       return open(`file:${encodeURI(database)}?immutable=1`, sql);
     });
     const rows: unknown = JSON.parse(result.stdout || "[]");
-    if (!Array.isArray(rows) || !rows.every(isObject)) throw new Error("Invalid Codex query result");
+    if (!Array.isArray(rows) || !rows.every(isRecord)) throw new Error("Invalid Codex query result");
     return rows;
   };
 }

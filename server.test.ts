@@ -930,6 +930,11 @@ test("action handoff needs no extra typing and includes source, bounded prompt a
   assert.match(prompt, /Focus on the released versions/);
   assert.ok(prompt.indexOf('Focus on the released versions') < prompt.indexOf(task.nextActions[0].prompt), "Alex's direction comes before the stored prompt");
   assert.doesNotMatch(buildActionPrompt(task, task.nextActions[0], ''), /Alex's direction/);
+  const [action] = task.nextActions;
+  const copy = (expectedPrompt: string) => requestJson(handleRequest, "/api/dispatch", { host: "localhost" },
+    { scope: "action", path: task.path, actionId: action.id, expectedPrompt, copy: true });
+  assert.deepEqual(await copy(action.prompt), { status: 202, body: { accepted: true, prompt: buildActionPrompt(task, action, "") } });
+  assert.deepEqual(await copy("Earlier instructions"), { status: 400, body: { error: "This action changed. Reload the task and prepare it again." } });
 });
 
 test("action rendering escapes titles, prompts and graph labels", async () => {
@@ -1035,7 +1040,7 @@ Check [OPS-7](https://acme.atlassian.net/browse/OPS-7) and whether [#12](https:/
 `;
   const watch = watchedReferences(body, "tasks/TASK-0042/TASK-0042.md");
   assert.deepEqual(watch.map((item) => item.key), ["jira:OPS-7", "github:acme/atlas#12"]);
-  const task = { updated: "2026-10-20", watch } as any;
+  const task = { updated: "2026-10-20", watch };
   const signals = waitingSignals(task, {
     "jira:OPS-7": { title: "Queue", state: "In Progress", tone: "progress", when: "2026-10-19T09:00:00Z" },
     "github:acme/atlas#12": { title: "Queue API", state: "Merged", tone: "done", when: "2026-10-23T15:00:00Z" },

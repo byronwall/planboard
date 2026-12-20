@@ -1,5 +1,6 @@
+import { recordOrEmpty } from "./json-guards.ts";
 import type { ReviewDraft } from "./code-dashboard.ts";
-import { claudeMessage, fields, string, type ClaudeMessage, type ConversationMessage, type Fields } from "./agent-logs.ts";
+import { claudeMessage, string, type ClaudeMessage, type ConversationMessage, type Fields } from "./agent-logs.ts";
 import type { WorkNode } from "./public/actions.ts";
 import type { Thread, Inventory } from "./chat-threads.ts";
 import type { LinkMetadata } from "./link-metadata.ts";
@@ -49,11 +50,11 @@ function wrapUp(report: Report, input: Fields, timestamp: string) {
   const actions: unknown[] = Array.isArray(input.actions) ? input.actions : [];
   const label = (action: unknown) => {
     if (typeof action === "string") return text(action);
-    const { label, title } = fields(action);
+    const { label, title } = recordOrEmpty(action);
     return text(label ?? title);
   };
   report.actions = actions.map(label).filter(Boolean);
-  const recommended = actions.find(action => fields(action).recommended);
+  const recommended = actions.find(action => recordOrEmpty(action).recommended);
   report.suggested = label(recommended) || report.actions[0] || text(input.suggested);
   report.askedAt = report.stoppedAt = Date.parse(timestamp) || 0;
 }
@@ -67,7 +68,7 @@ export function readReportLine(report: Report, event: Fields, message = claudeMe
   const timestamp = string(event.timestamp);
   for (const part of message.blocks) {
     if (part.type === "tool_use") {
-      const input = fields(part.input);
+      const input = recordOrEmpty(part.input);
       const path = text(input.file_path);
       if (path && ["Write", "Edit"].includes(part.name)) report.written.add(path);
       report.doing = text(input.description);

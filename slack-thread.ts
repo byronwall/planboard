@@ -6,6 +6,7 @@ import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { claudeNewSessionUrl, codexNewTaskUrl } from "./codex-desktop.ts";
 import { fillPrompt } from "./prompts.ts";
+import { arrayOf, bool, checked, fields, isRecord, maybe, num, str, type Checked } from "./json-guards.ts";
 
 // A message forwarded or shared into this one; `truncated` when the connector cut its text short.
 export type SlackForward = { author: string; url: string; text: string; truncated: boolean };
@@ -29,8 +30,9 @@ export function parseSlackThread(text: string): SlackMessage[] {
   return text.split(/^(?:=== THREAD PARENT MESSAGE ===|--- Reply \d+ of \d+ ---)$/m).slice(1).map((block) => {
     const lines = block.replace(/\n+=== THREAD REPLIES.*===\s*$/, "").trim().split("\n");
     const [, author = "", email = "", user = ""] = lines[0]?.match(/^From: (.*?)(?: <([^>]*)>)?(?: \((\w+)\))?$/) || [];
-    const ts = lines.find((line) => line.startsWith("Message TS: "))?.slice(12) || "";
-    const body = lines.slice(lines.findIndex((line) => line.startsWith("Message TS: ")) + 1).join("\n").trim();
+    const header = lines.findIndex((line) => line.startsWith("Message TS: "));
+    const ts = lines[header]?.slice(12) || "";
+    const body = lines.slice(header + 1).join("\n").trim();
     return tidySlackMessage({ author, email, user, ts, text: body, reactions: "" });
   }).filter((message) => message.ts);
 }
@@ -72,6 +74,14 @@ export function slackTranscript(thread: SlackThread, permalink: string) {
   return lines.join("\n");
 }
 
+function sharedRead<T>(pending: Map<string, Promise<T>>, key: string, start: () => Promise<T>) {
+  const current = pending.get(key);
+  if (current) return current;
+  const reading = start();
+  pending.set(key, reading);
+  return reading;
+}
+
 // No Slack token here: Codex's app server (`slack.codex`, e.g. ["codex", "app-server"]) calls its Slack connector's
 // tools directly. No model turn runs, so a read costs no tokens and takes a couple of seconds. Threads are cached in
 // tmp/ until refreshed.
@@ -84,22 +94,21 @@ export function createSlackThreads(root: string, command: () => string[]) {
     const ref = slackThreadRef(permalink);
     const cached = (await readCache())[ref.key];
     if (cached && !refresh) return { ...cached, messages: cached.messages.map(tidySlackMessage), ...ref };
-    if (!inFlight.has(ref.key)) inFlight.set(ref.key, fetchThread(ref).finally(() => inFlight.delete(ref.key)));
-    return { ...await inFlight.get(ref.key)!, ...ref };
+    const thread = await sharedRead(inFlight, ref.key, () => fetchThread(ref).finally(() => inFlight.delete(ref.key)));
+    return { ...thread, ...ref };
   }
 
   // One thread through an open connector session; `names` remembers channel names across a sync.
   async function readWith(call: ToolCall, ref: { channel: string; thread: string }, names = new Map<string, Promise<string>>()) {
-    if (!names.has(ref.channel)) {
-      // The newest message is just the header carrier: `Channel: #name (C…)`, or `Channel: DM (D…)`.
-      names.set(ref.channel, call("slack.slack_read_channel", { channel_id: ref.channel, limit: 1, response_format: "concise" })
-        .then((result) => toolJson(result).messages?.match(/^Channel: (#[\w.-]+)/)?.[1] || "", () => ""));
-    }
+    // The newest message is just the header carrier: `Channel: #name (C…)`, or `Channel: DM (D…)`.
+    const name = sharedRead(names, ref.channel, () =>
+      call("slack.slack_read_channel", { channel_id: ref.channel, limit: 1, response_format: "concise" })
+        .then((body) => body.messages?.match(/^Channel: (#[\w.-]+)/)?.[1] || "", () => ""));
     // ponytail: one page of up to 1000 messages; follow the connector's cursor if longer threads turn up.
-    const body = toolJson(await call("slack.slack_read_thread", { channel_id: ref.channel, message_ts: ref.thread, limit: 1000, response_format: "detailed" }));
+    const body = await call("slack.slack_read_thread", { channel_id: ref.channel, message_ts: ref.thread, limit: 1000, response_format: "detailed" });
     const messages = parseSlackThread(body.messages || "");
     if (!messages.length) throw new Error(`Slack: ${body.error || "no messages in that thread"}`);
-    return { channelName: await names.get(ref.channel)!, messages, fetchedAt: new Date().toISOString() } as SlackThread;
+    return { channelName: await name, messages, fetchedAt: new Date().toISOString() };
   }
 
   // Cache writes queue behind each other so a sync's parallel reads can't drop one another's threads.
@@ -179,50 +188,70 @@ export async function searchSlackPeople(command: string[], query: string) {
     let cursor = "";
     // ponytail: 100 pages (2,000 people) at most; raise it for a bigger workspace.
     for (let page = 0; page < 100; page++) {
-      const body = JSON.parse((await call("slack.slack_search_users", { keywords: [query], limit: 20, response_format: "detailed", ...(cursor ? { cursor } : {}) })).content?.find((item: { type: string }) => item.type === "text")?.text || "{}");
+      const body = await call("slack.slack_search_users", { keywords: [query], limit: 20, response_format: "detailed", ...(cursor ? { cursor } : {}) });
       people.push(...parseSlackUsers(body.results || ""));
-      cursor = String(body.pagination_info || "").match(/cursor `([^`]+)`/)?.[1] || "";
+      cursor = body.pagination_info?.match(/cursor `([^`]+)`/)?.[1] || "";
       if (!cursor) break;
     }
     return people;
   }, 600_000);
 }
 
-// A connector tool's text answer is JSON with a `messages` string (or an error).
-function toolJson(result: { content?: { type: string; text?: string }[]; isError?: boolean } | null) {
-  const text = result?.content?.find((item) => item.type === "text")?.text || "";
-  if (!result || result.isError) throw new Error(`Slack: ${text || "read failed"}`);
-  try { return JSON.parse(text) as { messages?: string; error?: string }; } catch { throw new Error(`Slack: ${text.slice(0, 200)}`); }
+// All three tools put their JSON in the first text block of the connector response.
+const toolResult = fields({ content: maybe(arrayOf(fields({ type: str, text: maybe(str) }))), isError: maybe(bool) });
+const slackBody = fields({ messages: maybe(str), error: maybe(str), results: maybe(str), pagination_info: maybe(str) });
+type ToolCall = (tool: string, args: Record<string, unknown>) => Promise<Checked<typeof slackBody>>;
+function toolJson(value: unknown) {
+  const result = checked(value, toolResult, "Slack connector response");
+  const text = result.content?.find((item) => item.type === "text")?.text || "";
+  if (result.isError) throw new Error(`Slack: ${text || "read failed"}`);
+  let body: unknown;
+  try { body = JSON.parse(text); } catch { throw new Error(`Slack: ${text.slice(0, 200)}`); }
+  return checked(body, slackBody, "Slack response");
 }
 
 // One JSON-RPC session with `codex app-server`: initialize, an ephemeral thread (tool calls need one; no turn runs),
 // then tool calls on the `codex_apps` connector server.
-type ToolCall = (tool: string, args: Record<string, unknown>) => Promise<any>;
 async function withConnector<T>([program, ...args]: string[], use: (call: ToolCall) => Promise<T>, timeout = 60_000) {
   if (!program) throw new Error("No Slack reader configured (slack.codex in config/viewer.json).");
   const child = spawn(program, args, { cwd: tmpdir(), stdio: ["pipe", "pipe", "ignore"] });
-  const pending = new Map<number, (message: { result?: any; error?: { message: string } }) => void>();
-  let failed: (error: Error) => void = () => {};
-  const failure = new Promise<never>((_, reject) => { failed = reject; });
+  const pending = new Map<number, PromiseWithResolvers<unknown> & { method: string }>();
+  let failure: Error | undefined;
+  function failed(error: Error) {
+    failure ??= error;
+    for (const request of pending.values()) request.reject(failure);
+    pending.clear();
+  }
+  child.stdin.on("error", failed);
   child.on("error", (error) => failed(new Error(`${program}: ${error.message}`)));
   child.on("exit", (code) => failed(new Error(`${program} exited (${code}) before answering.`)));
   createInterface({ input: child.stdout }).on("line", (line) => {
-    try { const message = JSON.parse(line); pending.get(message.id)?.(message); } catch {}
+    let message: unknown;
+    try { message = JSON.parse(line); } catch { return; }
+    if (!isRecord(message) || !num(message.id)) return;
+    const request = pending.get(message.id);
+    if (!request) return;
+    pending.delete(message.id);
+    if (isRecord(message.error)) request.reject(new Error(`${request.method}: ${message.error.message}`));
+    else request.resolve(message.result);
   });
   let id = 0;
-  const call = (method: string, params: unknown) => Promise.race([failure, new Promise<any>((resolve, reject) => {
-    pending.set(++id, (message) => message.error ? reject(new Error(`${method}: ${message.error.message}`)) : resolve(message.result));
+  const call = async (method: string, params: unknown) => {
+    if (failure) throw failure;
+    const request = Promise.withResolvers<unknown>();
+    pending.set(++id, { ...request, method });
     child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", id, method, params })}\n`);
-  })]);
+    return request.promise;
+  };
   const timer = setTimeout(() => failed(new Error("The Slack read timed out.")), timeout);
   try {
     await call("initialize", { clientInfo: { name: "planboard", version: "1" } });
     child.stdin.write(`${JSON.stringify({ jsonrpc: "2.0", method: "initialized" })}\n`);
-    const { thread } = await call("thread/start", { ephemeral: true, cwd: tmpdir(), sandbox: "read-only", approvalPolicy: "never" });
-    return await use((tool, toolArgs) => call("mcpServer/tool/call", { threadId: thread.id, server: "codex_apps", tool, arguments: toolArgs }));
+    const started = await call("thread/start", { ephemeral: true, cwd: tmpdir(), sandbox: "read-only", approvalPolicy: "never" });
+    const { thread } = checked(started, fields({ thread: fields({ id: str }) }), "Slack connector thread");
+    return await use((tool, toolArgs) => call("mcpServer/tool/call", { threadId: thread.id, server: "codex_apps", tool, arguments: toolArgs }).then(toolJson));
   } finally {
     clearTimeout(timer);
-    failure.catch(() => {});
     child.kill();
   }
 }

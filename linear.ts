@@ -2,7 +2,8 @@ import { createHash } from "node:crypto";
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { linearKey } from "./link-metadata.ts";
-import { arrayOf, bool, checked, fields, isRecord, maybe, num, optional, prUrlsIn, str, type Guard, type Checked } from "./github.ts";
+import { prUrlsIn } from "./github.ts";
+import { arrayOf, bool, checked, fields, isRecord, maybe, num, optional, str, type Guard, type Checked } from "./json-guards.ts";
 import type { Issue } from "./issues.ts";
 
 // Linear issues and projects for the Issues page (config/viewer.json `issues.linear.teams`), in the same shape as Jira

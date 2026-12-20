@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createLocalRuns } from "./local-runs.ts";
+import { arrayOf, fields, num } from "./json-guards.ts";
 
 const stateDir = (t: { after: (fn: () => void) => void }) => {
   const dir = mkdtempSync(join(tmpdir(), "local-runs-"));
@@ -73,9 +74,24 @@ test("a viewer leaves another viewer's runs alone", async (t) => {
   t.after(() => first.stop(path));
   first.start(path, [process.execPath, "-e", "console.log('http://localhost:5203'); setInterval(() => {}, 1000)"]);
   const registry = join(dir, "local-runs.json");
-  const entries = JSON.parse(readFileSync(registry, "utf8"));
-  writeFileSync(registry, JSON.stringify(entries.map((entry: any) => ({ ...entry, owner: process.ppid }))));
+  const entries: unknown = JSON.parse(readFileSync(registry, "utf8"));
+  assert.ok(arrayOf(fields({ owner: num }))(entries));
+  assert.equal(entries.length, 1);
+  entries[0].owner = process.ppid;
+  writeFileSync(registry, JSON.stringify(entries));
   const other = createLocalRuns(dir);
   assert.equal(other.list()[path], undefined);
-  assert.equal(JSON.parse(readFileSync(registry, "utf8")).length, 1);
+  assert.deepEqual(JSON.parse(readFileSync(registry, "utf8")), entries);
+});
+
+test("malformed registry rows never reach a process probe", (t) => {
+  const dir = stateDir(t);
+  const entry = { owner: process.pid, path: "/acme", command: ["demo"], startedAt: 1, pid: 5021, logFile: join(dir, "demo.log") };
+  const kill = t.mock.method(process, "kill", () => { throw new Error("unexpected process probe"); });
+  writeFileSync(join(dir, "local-runs.json"), JSON.stringify([
+    null, { ...entry, pid: -1 }, { ...entry, pid: 1 }, { ...entry, pid: "5021" },
+    { ...entry, command: [] }, { ...entry, command: ["demo", null] }, { ...entry, owner: 0 },
+  ]));
+  assert.deepEqual(createLocalRuns(dir).list(), {});
+  assert.equal(kill.mock.callCount(), 0);
 });

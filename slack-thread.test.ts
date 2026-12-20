@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, writeFile, mkdir } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createSlackThreads, parseSlackThread, parseSlackUsers, slackThreadRef } from "./slack-thread.ts";
@@ -11,6 +11,31 @@ test("a reply's permalink reads its whole thread", () => {
     { channel: "C0123", thread: "1791473016.225909", message: "1791473238.675079", key: "C0123/1791473016.225909" });
   assert.equal(slackThreadRef("https://acme.slack.com/archives/D9/p1791473016225909").thread, "1791473016.225909");
   assert.throws(() => slackThreadRef("https://evil.example/archives/C0123/p1791473016225909"));
+});
+
+test("a failed Slack channel name still lets the thread load, and a bad refresh keeps it", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "slack-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const link = "https://acme.slack.com/archives/C0123/p1791473016225909";
+  const reader = `
+    require("node:readline").createInterface({ input: process.stdin }).on("line", line => {
+      const {id, method, params} = JSON.parse(line);
+      if (!id) return;
+      const send = result => console.log(JSON.stringify({id, result}));
+      if (method === "initialize") return send({});
+      if (method === "thread/start") return send({thread:{id:"acme"}});
+      if (params.tool === "slack.slack_read_channel") return send({isError:true, content:[{type:"text", text:"no access"}]});
+      send({content:[{type:"text", text:process.argv[1]}]});
+    });
+  `;
+  let messages: unknown = "=== THREAD PARENT MESSAGE ===\nFrom: Ada\nMessage TS: 1791473016.225909\nShip it";
+  const threads = createSlackThreads(root, () => [process.execPath, "-e", reader, JSON.stringify({ messages })]);
+  const thread = await threads.read(link);
+  assert.equal(thread.channelName, "");
+  assert.equal(thread.messages[0].text, "Ship it");
+  messages = 17;
+  await assert.rejects(threads.read(link, true), /Invalid Slack response/);
+  assert.deepEqual(await threads.read(link), thread);
 });
 
 test("the connector's thread text becomes messages", () => {

@@ -1,3 +1,4 @@
+import { isRecord, recordOrEmpty } from "./json-guards.ts";
 import { execFile } from "node:child_process";
 import { acli as sharedAcli } from "./acli.ts";
 import { readFileSync } from "node:fs";
@@ -38,22 +39,20 @@ type Cache = { at: number; fullAt: number; scope: string[]; issues: Record<strin
 // Jira has site-specific fields and an open set of document nodes. Read only the
 // values we use, narrowing them as we go so each body needs just one traversal.
 type JiraRow = Record<string, unknown>;
-const isRow = (value: unknown): value is JiraRow => value !== null && typeof value === "object" && !Array.isArray(value);
-const fields = (value: unknown): JiraRow => isRow(value) ? value : {};
 const text = (value: unknown, fallback = "") => typeof value === "string" && value ? value : fallback;
 
 function rows(value: unknown): JiraRow[] {
   if (!value) return [];
   // A null row used to fail the read. A primitive has no fields, but its siblings still render.
   if (!Array.isArray(value) || value.includes(null)) throw new TypeError("Invalid Jira rows.");
-  return value.map(fields);
+  return value.map(recordOrEmpty);
 }
 
 // ---------- Atlassian document format → Markdown ----------
 
 export function adfToMarkdown(node: unknown): string {
   if (typeof node === "string") return node;
-  return block(fields(node)).replace(/\n{3,}/g, "\n\n").trim();
+  return block(recordOrEmpty(node)).replace(/\n{3,}/g, "\n\n").trim();
 }
 
 const MARKS = new Map([["strong", "**"], ["em", "*"], ["strike", "~~"]]);
@@ -65,12 +64,12 @@ function markedText(node: JiraRow) {
     const wrap = MARKS.get(text(mark.type));
     if (wrap) body = wrap + body + wrap;
   }
-  const link = fields(marks.find((mark) => mark.type === "link")?.attrs).href;
+  const link = recordOrEmpty(marks.find((mark) => mark.type === "link")?.attrs).href;
   return link ? `[${body}](${link})` : body;
 }
 
 function inline(node: JiraRow): string {
-  const attrs = fields(node.attrs);
+  const attrs = recordOrEmpty(node.attrs);
   switch (node.type) {
     case "text": return markedText(node);
     case "hardBreak": return "  \n";
@@ -113,14 +112,14 @@ function table(node: JiraRow, depth: number) {
 }
 
 function block(node: JiraRow, depth = 0): string {
-  const attrs = fields(node.attrs);
+  const attrs = recordOrEmpty(node.attrs);
   switch (node.type) {
     case "doc": return children(node, depth);
     case "paragraph": return `${inlineContent(node)}\n\n`;
     case "heading": return `${"#".repeat(Math.min(6, Number(attrs.level || 1) + 2))} ${inlineContent(node)}\n\n`; // under the issue title
     case "bulletList":
     case "orderedList": return list(node, depth);
-    case "taskList": return `${rows(node.content).map((item) => `- [${fields(item.attrs).state === "DONE" ? "x" : " "}] ${inlineContent(item)}`).join("\n")}\n\n`;
+    case "taskList": return `${rows(node.content).map((item) => `- [${recordOrEmpty(item.attrs).state === "DONE" ? "x" : " "}] ${inlineContent(item)}`).join("\n")}\n\n`;
     case "codeBlock": return `\`\`\`${text(attrs.language)}\n${rows(node.content).map((child) => text(child.text)).join("")}\n\`\`\`\n\n`;
     case "blockquote":
     case "panel": return `${children(node, depth).trim().split("\n").map((line) => `> ${line}`).join("\n")}\n\n`;
@@ -138,12 +137,12 @@ function block(node: JiraRow, depth = 0): string {
 // ---------- issue shape ----------
 
 function person(value: unknown): Person | null {
-  return isRow(value) ? { name: text(value.displayName), email: text(value.emailAddress) } : null;
+  return isRecord(value) ? { name: text(value.displayName), email: text(value.emailAddress) } : null;
 }
 
 function optionValue(value: unknown) {
   if (typeof value !== "object") return String(value || "");
-  const option = fields(value);
+  const option = recordOrEmpty(value);
   return text(option.value, text(option.name));
 }
 
@@ -151,38 +150,38 @@ const PR_URL = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g;
 
 // The same fields come back for a full Jira issue and for either end of a link.
 function jiraSummary(row: JiraRow) {
-  const status = fields(row.status);
-  return { summary: text(row.summary), status: text(status.name), category: text(fields(status.statusCategory).key, "new") };
+  const status = recordOrEmpty(row.status);
+  return { summary: text(row.summary), status: text(status.name), category: text(recordOrEmpty(status.statusCategory).key, "new") };
 }
 
 function jiraLink(link: JiraRow): Link {
-  const other = fields(link.outwardIssue || link.inwardIssue);
-  const type = fields(link.type);
+  const other = recordOrEmpty(link.outwardIssue || link.inwardIssue);
+  const type = recordOrEmpty(link.type);
   const label = link.outwardIssue ? type.outward : type.inward;
-  return { type: text(type.name), label: typeof label === "string" ? label : undefined, key: text(other.key), ...jiraSummary(fields(other.fields)) };
+  return { type: text(type.name), label: typeof label === "string" ? label : undefined, key: text(other.key), ...jiraSummary(recordOrEmpty(other.fields)) };
 }
 
 // The fields the viewer uses, from one `acli jira workitem view --fields *all --json` payload. Custom field ids differ per
 // Jira site, so `issues.fields` names them.
 export function slimIssue(raw: unknown): Issue {
-  if (!isRow(raw) || typeof raw.key !== "string") throw new TypeError("Missing Jira issue key.");
-  const f = fields(raw.fields);
+  if (!isRecord(raw) || typeof raw.key !== "string") throw new TypeError("Missing Jira issue key.");
+  const f = recordOrEmpty(raw.fields);
   const ids = config().issues.fields;
   const custom = (id?: string) => id && f[id];
   const dev = String(f.customfield_10000 || "");
   const description = adfToMarkdown(f.description);
-  const comments = rows(fields(f.comment).comments).map((comment) => ({
+  const comments = rows(recordOrEmpty(f.comment).comments).map((comment) => ({
     id: String(comment.id), author: person(comment.author), created: text(comment.created), body: adfToMarkdown(comment.body),
   }));
-  const { name, hierarchyLevel } = fields(f.issuetype);
+  const { name, hierarchyLevel } = recordOrEmpty(f.issuetype);
   return {
     key: raw.key, source: "jira", ...jiraSummary(f), project: raw.key.split("-")[0], type: text(name),
-    level: typeof hierarchyLevel === "number" ? hierarchyLevel : 0, priority: text(fields(f.priority).name),
+    level: typeof hierarchyLevel === "number" ? hierarchyLevel : 0, priority: text(recordOrEmpty(f.priority).name),
     assignee: person(f.assignee), reporter: person(f.reporter),
     labels: Array.isArray(f.labels) ? f.labels.filter((label: unknown) => typeof label === "string") : [],
     components: rows(f.components).map((component) => text(component.name)),
-    parent: text(fields(f.parent).key, text(custom(ids.epicLink))), created: text(f.created), updated: text(f.updated),
-    resolution: text(fields(f.resolution).name), due: text(f.duedate), start: text(custom(ids.start)),
+    parent: text(recordOrEmpty(f.parent).key, text(custom(ids.epicLink))), created: text(f.created), updated: text(f.updated),
+    resolution: text(recordOrEmpty(f.resolution).name), due: text(f.duedate), start: text(custom(ids.start)),
     confidence: optionValue(custom(ids.confidence)), statusUpdate: adfToMarkdown(custom(ids.statusUpdate)),
     links: rows(f.issuelinks).map(jiraLink).filter((link) => link.key),
     // Jira's development panel only says how many PRs it saw and their state; the URLs come from the text.
@@ -321,7 +320,7 @@ export function createIssueTracker(root: string, codeIndex: () => Promise<{ prs:
     const out = await acli(["jira", "workitem", "search", "--jql", jql, "--fields", "status", "--paginate", "--json"]);
     const pages: unknown[] = JSON.parse(`[${out.trim().replace(/\]\s*\[/g, "],[")}]`);
     return pages.flat().flatMap((item) => {
-      const key = text(fields(item).key);
+      const key = text(recordOrEmpty(item).key);
       return key ? [key] : [];
     });
   };
@@ -441,7 +440,7 @@ export function createIssueTracker(root: string, codeIndex: () => Promise<{ prs:
 
   function refresh(force = false) {
     if (!issuesOn()) return Promise.resolve();
-    sync ||= run(force).then(() => { error = ""; }, (failure: unknown) => { error = String(fields(failure).message || failure).split("\n")[0]; progress = ""; }).finally(() => { sync = null; });
+    sync ||= run(force).then(() => { error = ""; }, (failure: unknown) => { error = String(recordOrEmpty(failure).message || failure).split("\n")[0]; progress = ""; }).finally(() => { sync = null; });
     return sync;
   }
 

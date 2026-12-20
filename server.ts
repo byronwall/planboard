@@ -1,3 +1,4 @@
+import { isRecord, recordOrEmpty } from "./json-guards.ts";
 import { browserModule } from "./browser-module.ts";
 import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -8,7 +9,7 @@ import { basename, dirname, extname, join, normalize, posix, relative, resolve, 
 import { homedir, tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { parseActions, parseWorkBreakdown, REFERENCE_ROLES, stalledTaskReason, type WorkNode } from "./public/actions.ts";
+import { parseActions, parseWorkBreakdown, REFERENCE_ROLES, stalledTaskReason, type WorkNode, type WorkBreakdown } from "./public/actions.ts";
 import { extractChatLinks, inlineMarkdown, plainInline, pullRequestRefs } from "./public/markdown.ts";
 import { deckKind, draftMeta, isDiffDiagram, parseGitFileKey } from "./public/diagram.ts";
 import { metadataKey } from "./public/dock.ts";
@@ -124,7 +125,9 @@ export type Chunk = {
   kind: "milestone" | "priority" | "section" | "overview";
 };
 
-export type TaskStatus = "open" | "active" | "waiting" | "deferred" | "completed";
+const TASK_STATUSES = ["open", "active", "waiting", "deferred", "completed"] as const;
+export type TaskStatus = typeof TASK_STATUSES[number];
+const isTaskStatus = (status: string): status is TaskStatus => TASK_STATUSES.some(value => value === status);
 
 export type TaskSummary = {
   id: string;
@@ -208,12 +211,15 @@ export function planFocus(contents: string): PlanFocus {
   return { tasks: [...tasks].map(([id, note]) => ({ id, note })), headings };
 }
 
-const TASK_STATUSES = new Set<TaskStatus>(["open", "active", "waiting", "deferred", "completed"]);
-
 function frontMatterValue(value: string) {
   const trimmed = value.trim();
   if ((trimmed.startsWith('"') && trimmed.endsWith('"')) || (trimmed.startsWith("'") && trimmed.endsWith("'"))) return trimmed.slice(1, -1);
   return trimmed;
+}
+
+function inlineList(raw: string, error: string) {
+  if (!/^\[.*\]$/.test(raw)) throw new Error(error);
+  return raw.slice(1, -1).split(",").map(frontMatterValue).filter(Boolean);
 }
 
 export function parseTaskDocument(path: string, markdown: string) {
@@ -221,7 +227,7 @@ export function parseTaskDocument(path: string, markdown: string) {
   if (!match) throw new Error(`${path} must begin with task front matter.`);
   const fields = new Map<string, string>();
   for (const line of match[1].split(/\r?\n/)) {
-    if (!line.trim() || line.trimStart().startsWith("#")) continue;
+    if (/^\s*(?:#|$)/.test(line)) continue;
     const field = line.match(/^([a-z_]+):\s*(.*)$/);
     if (!field) throw new Error(`${path} has unsupported task front matter: ${line}`);
     fields.set(field[1], frontMatterValue(field[2]));
@@ -230,12 +236,10 @@ export function parseTaskDocument(path: string, markdown: string) {
   for (const key of required) if (!fields.has(key) || (key !== "tags" && !fields.get(key))) throw new Error(`${path} is missing task field “${key}”.`);
   const id = fields.get("id")!;
   const fileId = path.match(/(?:^|\/)(TASK-\d{4})\.md$/)?.[1];
-  if (!/^TASK-\d{4}$/.test(id) || fileId !== id) throw new Error(`${path} must use the same TASK-0000 ID in its filename and front matter.`);
-  const status = fields.get("status") as TaskStatus;
-  if (!TASK_STATUSES.has(status)) throw new Error(`${path} has unsupported task status “${status}”.`);
-  const rawTags = fields.get("tags")!;
-  if (!/^\[.*\]$/.test(rawTags)) throw new Error(`${path} must express tags as an inline list.`);
-  const tags = rawTags.slice(1, -1).split(",").map((tag) => frontMatterValue(tag)).filter(Boolean);
+  if (fileId !== id) throw new Error(`${path} must use the same TASK-0000 ID in its filename and front matter.`);
+  const status = fields.get("status")!;
+  if (!isTaskStatus(status)) throw new Error(`${path} has unsupported task status “${status}”.`);
+  const tags = inlineList(fields.get("tags")!, `${path} must express tags as an inline list.`);
   const task: TaskSummary = {
     id,
     title: fields.get("title")!,
@@ -286,8 +290,7 @@ function taskReferences(path: string, fields: Map<string, string>, body: string)
   for (const { key } of REFERENCE_ROLES) {
     const raw = fields.get(key);
     if (raw === undefined) continue;
-    if (!/^\[.*\]$/.test(raw)) throw new Error(`${path} must express ${key} as an inline list: ${key}: [RAI-1234, #567].`);
-    for (const ref of raw.slice(1, -1).split(",").map((item) => frontMatterValue(item)).filter(Boolean)) add(key, ref);
+    for (const ref of inlineList(raw, `${path} must express ${key} as an inline list: ${key}: [RAI-1234, #567].`)) add(key, ref);
   }
   const work = body.match(/^## Work breakdown[ \t]*\n([\s\S]*?)(?=^## |(?![\s\S]))/im)?.[1] || "";
   for (const node of parseWorkBreakdown(work).nodes) for (const ref of node.prs) add("resolves", ref, node.id);
@@ -309,7 +312,7 @@ function todayPath() {
 // configured default); any other status drops it.
 export async function setTaskStatus(path: string, status: string, root = ROOT, today = todayDate(), days = config().checkInDays) {
   if (!isTaskFile(path)) throw new Error("Only task files can change status.");
-  if (!TASK_STATUSES.has(status as TaskStatus)) throw new Error(`Unsupported task status “${status}”.`);
+  if (!isTaskStatus(status)) throw new Error(`Unsupported task status “${status}”.`);
   if (!Number.isInteger(days) || days < 1 || days > 365) throw new Error("A check-in must be 1 to 365 days out.");
   const file = join(root, path);
   const contents = await readFile(file, "utf8");
@@ -346,10 +349,11 @@ const localDay = (iso: string) => new Intl.DateTimeFormat("en-CA", { timeZone: p
 
 // A watched item moved when its dated state (merged, closed, opened, or a tracker's last update) falls after the day the
 // task last changed. Setting a task to waiting, or an agent recording a check-in, moves that day forward.
-export function waitingSignals(task: TaskSummary, metadata: Record<string, { title: string; state: string; tone: string; when?: string }>) {
+export function waitingSignals(task: Pick<TaskSummary, "watch" | "updated">, metadata: Record<string, { title: string; state: string; tone: string; when?: string }>) {
   return (task.watch || []).map(({ key, href }) => {
     const meta = metadata[key];
-    return { key, href, title: meta?.title || "", state: meta?.state || "", tone: meta?.tone || "", when: meta?.when || "", moved: Boolean(meta?.when) && localDay(meta!.when!) > task.updated };
+    const when = meta?.when || "";
+    return { key, href, title: meta?.title || "", state: meta?.state || "", tone: meta?.tone || "", when, moved: !!when && localDay(when) > task.updated };
   });
 }
 
@@ -483,13 +487,19 @@ function titleFromMarkdown(markdown: string, fallback: string) {
 }
 
 export function summarize(path: string, contents: string, currentDate = todayDate()): DocumentSummary {
+  return documentSource(path, contents, currentDate).summary;
+}
+
+// Keep the parsed task body for the index and reader, without putting it in the library response.
+function documentSource(path: string, contents: string, currentDate = todayDate()) {
+  const source = (summary: DocumentSummary, body = contents) => ({ summary, body });
   const format = extname(path) === ".txt" ? "text" : "markdown";
   const fileName = path.split("/").at(-1) || path;
   const title = format === "markdown" ? titleFromMarkdown(contents, fileName) : fileName;
   const date = path.match(/^daily\/(\d{4}-\d{2}-\d{2})\.(md|txt)$/)?.[1];
   const isToday = date === currentDate;
   if (date) {
-    return {
+    return source({
       path,
       title,
       group: isToday ? "Today" : "Daily",
@@ -498,19 +508,19 @@ export function summarize(path: string, contents: string, currentDate = todayDat
       kind: format === "text" ? "Text file" : "Plan",
       isToday,
       ...(format === "markdown" ? { focus: planFocus(contents) } : {}),
-    };
+    });
   }
-  if (isTaskAsset(path)) return { path, title, group: "Task documents", format, kind: `${taskOfPath(path)} document`, isToday: false, outline: outline(contents) };
+  if (isTaskAsset(path)) return source({ path, title, group: "Task documents", format, kind: `${taskOfPath(path)} document`, isToday: false, outline: outline(contents) });
   if (path.startsWith("tasks/")) {
     // A half-written task (an agent reserving its ID) must not take the whole library down; `lint` still reports it.
     try {
-      const { task } = parseTaskDocument(path, contents);
-      return { path, title: task.title, group: "Tasks", format: "markdown", kind: "Task", isToday: false, task };
+      const { task, body } = parseTaskDocument(path, contents);
+      return source({ path, title: task.title, group: "Tasks", format: "markdown", kind: "Task", isToday: false, task }, body);
     } catch {
-      return { path, title, group: "Reference", format, kind: "Invalid task", isToday: false };
+      return source({ path, title, group: "Reference", format, kind: "Invalid task", isToday: false });
     }
   }
-  return { path, title, group: "Reference", format, kind: format === "text" ? "Text file" : "Reference", isToday: false };
+  return source({ path, title, group: "Reference", format, kind: format === "text" ? "Text file" : "Reference", isToday: false });
 }
 
 export function repositoryLinkPath(from: string, target: string) {
@@ -603,7 +613,17 @@ async function readDocuments() {
     return { path, contents: await readFile(join(ROOT, path), "utf8"), modified: mtimeMs, created: birthtimeMs };
   }));
   // `modified` orders the Activity page; both order a task's Documents popover.
-  const docs = files.map(({ path, contents, modified, created }) => ({ ...summarize(path, contents), modified, created }));
+  const docs = files.map(({ path, contents, modified, created }) => {
+    const { summary, body } = documentSource(path, contents);
+    const { task } = summary;
+    if (task) {
+      // Work items for ⌘K use the same section as the task reader.
+      const { nodes } = documentWork(parseChunks(body));
+      if (nodes.length) task.work = nodes.map(({ id, title, status, parent, deps, ready }) => ({ id, title, status, parent, deps, ready }));
+      if (task.status === "waiting") task.watch = watchedReferences(body, path);
+    }
+    return { ...summary, modified, created };
+  });
   // Backlinks: every other document that mentions a task ID, links to a document, or names one by repository path.
   const known = new Set(docs.map((doc) => doc.path));
   const backlinks = new Map<string, Set<string>>();
@@ -631,14 +651,6 @@ async function readDocuments() {
     }))];
     if (slack.length) docs[index].slackLinks = slack;
   }
-  // Work breakdown items, so ⌘K can find one without opening its task.
-  for (const [index, { path, contents }] of files.entries()) {
-    if (docs[index].kind !== "Task") continue;
-    const breakdown = parseChunks(parseTaskDocument(path, contents).body).find((chunk) => /^work breakdown$/i.test(chunk.title));
-    const nodes = breakdown ? parseWorkBreakdown(breakdown.markdown).nodes : [];
-    if (nodes.length) docs[index].task!.work = nodes.map(({ id, title, status, parent, deps, ready }) => ({ id, title, status, parent, deps, ready }));
-    if (docs[index].task!.status === "waiting") docs[index].task!.watch = watchedReferences(parseTaskDocument(path, contents).body, path);
-  }
   for (const doc of docs) {
     const sources = [...(backlinks.get(doc.path) || [])];
     if (!sources.length) continue;
@@ -647,13 +659,12 @@ async function readDocuments() {
   }
   docs.sort((a, b) => {
     if (a.isToday !== b.isToday) return a.isToday ? -1 : 1;
-    if ((a.group === "Today" || a.group === "Daily") && (b.group === "Today" || b.group === "Daily")) {
-      const kindOrder = { Plan: 0 };
-      return (b.date || "").localeCompare(a.date || "")
-        || (kindOrder[a.kind as keyof typeof kindOrder] ?? 2) - (kindOrder[b.kind as keyof typeof kindOrder] ?? 2)
+    if (a.date && b.date) {
+      return b.date.localeCompare(a.date)
+        || Number(b.kind === "Plan") - Number(a.kind === "Plan")
         || a.title.localeCompare(b.title);
     }
-    if (a.group === "Tasks" && b.group === "Tasks") return (b.task?.updated || "").localeCompare(a.task?.updated || "") || a.title.localeCompare(b.title);
+    if (a.task && b.task) return b.task.updated.localeCompare(a.task.updated) || a.title.localeCompare(b.title);
     return a.path.localeCompare(b.path);
   });
   return { documents: docs, routines: await routineCatalog(ROOT, files), ...streamFiles(files) };
@@ -726,35 +737,50 @@ export async function diagramAsset(requested: string): Promise<{ relative: strin
   return { ...asset, origin: asset.relative, readOnly: false };
 }
 
+async function draftAsset(requested: string) {
+  const asset = await diagramAsset(requested);
+  if (extname(asset.relative) !== ".draft") throw Object.assign(new Error("Not a .draft diagram."), { status: 400 });
+  return asset;
+}
+
+function documentWork(chunks: Chunk[]) {
+  const breakdown = chunks.find(chunk => /^work breakdown$/i.test(chunk.title));
+  return parseWorkBreakdown(breakdown?.markdown || "");
+}
+
+// A waiting action still opens its draft. The reason only advises the reader.
+function actionBlockReason(status: TaskStatus | undefined, work: WorkBreakdown, id: string) {
+  if (status && ["completed", "deferred", "waiting"].includes(status)) return `Task is ${status}`;
+  if (!id) return "";
+  const node = work.nodes.find(node => node.id === id);
+  if (!node) return `${id} is not in the work breakdown`;
+  if (node.ready) return "";
+  if (work.warnings.length) return "Work breakdown needs repair";
+  const waiting = node.deps.filter(id => work.nodes.find(dep => dep.id === id)?.status !== "completed");
+  return waiting.length ? `After ${waiting.join(", ")}` : `${id} is ${node.status}`;
+}
+
 export async function loadDocument(requested: string) {
   const path = safeDocumentPath(requested);
   const contents = await readFile(path.absolute, "utf8");
-  const summary = summarize(path.relative, contents);
-  const outbound = summary.kind === "Task" ? null : draftFromText(path.relative, contents);
-  const routine = outboundFields(contents);
-  const renderedContents = routine.routine && path.relative.startsWith("reference/") ? contents.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "") : summary.kind === "Task" ? parseTaskDocument(path.relative, contents).body : stripFrontMatter(contents);
+  const { summary, body } = documentSource(path.relative, contents);
+  const outbound = summary.task ? null : draftFromText(path.relative, contents);
+  const fields = path.relative.startsWith("reference/") ? outboundFields(contents) : {};
+  const renderedContents = summary.task ? body
+    : fields.routine ? contents.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "")
+    : stripFrontMatter(contents);
   const chunks = summary.format === "markdown"
-    ? parseChunks(renderedContents, routine.routine && path.relative.startsWith("reference/") ? routine.recommendations?.split(" ") : [])
+    ? parseChunks(renderedContents, fields.routine ? fields.recommendations?.split(" ") : [])
     : [{ id: "document", anchor: "document", title: summary.title, markdown: contents, level: 1, kind: "overview" as const }];
   const nextActions = chunks.filter(chunk => /^(next actions|next steps)$/i.test(chunk.title)).flatMap(chunk => parseActions(chunk.markdown, path.relative));
-  const breakdown = chunks.find(chunk => /^work breakdown$/i.test(chunk.title));
-  const work = parseWorkBreakdown(breakdown?.markdown || "");
+  const work = documentWork(chunks);
   for (const action of nextActions) {
-    const node = work.nodes.find(node => node.id === action.workItem);
-    const unavailable = ["completed", "deferred", "waiting"].includes(summary.task?.status || "");
-    action.blocked = unavailable || Boolean(action.workItem && (!node || !node.ready));
-    // Advisory only: a waiting action still opens its draft, and the reason says what it is waiting on.
-    const waitingOn = node?.deps.filter(id => work.nodes.find(dep => dep.id === id)?.status !== "completed") || [];
-    action.blockedReason = !action.blocked ? ""
-      : unavailable ? `Task is ${summary.task?.status}`
-      : !node ? `${action.workItem} is not in the work breakdown`
-      : work.warnings.length ? "Work breakdown needs repair"
-      : waitingOn.length ? `After ${waitingOn.join(", ")}`
-      : `${node.id} is ${node.status}`;
+    const reason = actionBlockReason(summary.task?.status, work, action.workItem);
+    action.blocked = Boolean(reason);
+    action.blockedReason = reason;
   }
-  const actionWarnings: string[] = [];
   const stalled = stalledTaskReason(summary.task?.status, nextActions, work);
-  if (stalled) actionWarnings.push(stalled);
+  const actionWarnings = stalled ? [stalled] : [];
   return { ...summary, outbound, absolutePath: path.absolute, markdown: contents, chatLinks: extractChatLinks(renderedContents), chunks, nextActions, actionWarnings, work };
 }
 
@@ -807,7 +833,7 @@ export function buildGlobalCodexPrompt(commentary: string, document?: Awaited<Re
 const ITEM_FIELDS = { kind: 60, title: 300, ref: 600, link: 600, task: 9, facts: 4000 } as const;
 export type ChatItem = Record<keyof typeof ITEM_FIELDS, string>;
 export function chatItem(raw: unknown): ChatItem {
-  const value = (raw && typeof raw === "object" ? raw : {}) as Record<string, unknown>;
+  const value = recordOrEmpty(raw);
   const item = Object.fromEntries(Object.entries(ITEM_FIELDS).map(([key, max]) => [key, String(value[key] ?? "").trim().slice(0, max)])) as ChatItem;
   if (!item.kind || !item.title) throw new Error("Select something to draft about, or open it.");
   if (item.task && !/^TASK-\d{4}$/.test(item.task)) item.task = "";
@@ -833,9 +859,13 @@ export function buildActionPrompt(document: Awaited<ReturnType<typeof loadDocume
   return fill("next-action", { action: action.title, source: sourceLines(document, document.absolutePath), direction: directionFor(commentary, true), stored: action.prompt });
 }
 
+const WORK_TITLES = { run: "Advance", update: "Update", note: "Note on" };
+type WorkMode = keyof typeof WORK_TITLES;
+const isWorkMode = (value: string): value is WorkMode => Object.hasOwn(WORK_TITLES, value);
+
 // One work breakdown item, either carried out ("run") or rewritten in the task file ("update"). Items that are not ready
 // can be sent too; the prompt says what they still wait on so the agent confirms before acting.
-export function buildWorkItemPrompt(document: Awaited<ReturnType<typeof loadDocument>>, node: WorkNode, mode: "run" | "update" | "note", commentary: string) {
+export function buildWorkItemPrompt(document: Awaited<ReturnType<typeof loadDocument>>, node: WorkNode, mode: WorkMode, commentary: string) {
   const nodes = document.work.nodes;
   const byId = new Map(nodes.map((n) => [n.id, n]));
   const line = (n: WorkNode) => `${n.id}: ${n.title} [${n.status}]`;
@@ -857,76 +887,86 @@ export function buildWorkItemPrompt(document: Awaited<ReturnType<typeof loadDocu
 
 export const saveHandoffImages = (images: unknown[]) => stageHandoffImages(ROOT, images);
 
-// `copy` hands the prompt back instead of opening the app (Copy prompt), so it can be pasted into a chat already open.
-// `note` saves the prompt as a note for an agent thread to pick up from Up next instead of opening it now.
-async function dispatchToCodex(path: string, scope: string, chunkId: string, commentary: string, requestId: string, actionId = "", expectedPrompt = "", app = "codex", images: string[] = [], workItem = "", mode = "", selection = "", section = "", copy = false, diagram = "", note = false, item: unknown = null) {
-  let itemTask = "";
-  const openDraft = async (title: string, prompt: string, step = "") => {
+function taskDraft(document: Awaited<ReturnType<typeof loadDocument>>, scope: "work" | "action", body: Body, commentary: string) {
+  const checkLength = () => {
+    if (commentary.length > MAX_COMMENT_LENGTH) throw new Error("Additional context is too long.");
+  };
+  if (scope === "action") {
+    const actionId = fieldText(body.actionId);
+    const action = document.nextActions.find(action => action.id === actionId);
+    if (!action || action.prompt !== fieldText(body.expectedPrompt)) throw new Error("This action changed. Reload the task and prepare it again.");
+    checkLength();
+    return { title: action.title, prompt: buildActionPrompt(document, action, commentary), details: { actionId } };
+  }
+  const workItem = fieldText(body.workItem), mode = fieldText(body.mode);
+  const node = document.work.nodes.find(n => n.id === workItem);
+  if (!node) throw new Error(`Work item ${workItem} is no longer in this task. Reload it and try again.`);
+  if (!isWorkMode(mode)) throw new Error("Choose to run, update or note the work item.");
+  if (mode === "note" && !commentary.trim()) throw new Error("Write the note before saving it.");
+  checkLength();
+  const title = `${WORK_TITLES[mode]} ${node.id}: ${node.title}`;
+  return { title, prompt: buildWorkItemPrompt(document, node, mode, commentary), step: `${document.task?.id} ${node.id}`, details: { workItem, mode } };
+}
+
+// Copy, save and open use the same prompt. Only a saved note needs the item's task or work step.
+async function dispatchToCodex(body: Body, requestId: string) {
+  const path = fieldText(body.path), scope = fieldText(body.scope), chunkId = fieldText(body.chunkId);
+  dispatchLog(requestId, "received", { path, scope, chunkId });
+  const commentary = fieldText(body.commentary), copy = body.copy === true, note = body.note === true;
+  const images = await saveHandoffImages(Array.isArray(body.images) ? body.images : []);
+  const openDraft = async (title: string, prompt: string, step = "", itemTask = "") => {
     if (copy) return { accepted: true, prompt: withImages(prompt, images) };
     if (note) {
-      const task = path.match(/^tasks\/(TASK-\d{4})/)?.[1] || itemTask;
+      const task = taskOfPath(path) || itemTask;
       const saved = await saveNote(ROOT, { commentary: commentary || title, prompt, source: path, task, step, images });
       viewerWrites.add(saved.path);
       dispatchLog(requestId, "note-saved", { note: saved.path });
       return { accepted: true, note: saved.path };
     }
     if (process.env.PLAN_VIEWER_DRY_RUN === "1") return { accepted: true, draftOpened: true, dryRun: true, prompt };
-    const result = await getCodexApp().openDraft(ROOT, title, prompt, app, images);
+    const result = await getCodexApp().openDraft(ROOT, title, prompt, String(body.app || "codex"), images);
     dispatchLog(requestId, "draft-opened", { draftOpened: result.draftOpened });
     return { accepted: true, ...result };
   };
-  if (scope === "action") {
-    const document = await loadDocument(path);
-    const action = document.nextActions.find(action => action.id === actionId);
-    if (!action || action.prompt !== expectedPrompt) throw new Error("This action changed. Reload the task and prepare it again.");
-    if (commentary.length > MAX_COMMENT_LENGTH) throw new Error("Additional context is too long.");
-    const prompt = buildActionPrompt(document, action, commentary);
-    dispatchLog(requestId, "validated", { scope, path, actionId });
-    return openDraft(action.title, prompt);
-  }
-  if (scope === "work") {
-    const document = await loadDocument(path);
-    const node = document.work.nodes.find((n) => n.id === workItem);
-    if (!node) throw new Error(`Work item ${workItem} is no longer in this task. Reload it and try again.`);
-    if (mode !== "run" && mode !== "update" && mode !== "note") throw new Error("Choose to run, update or note the work item.");
-    if (mode === "note" && !commentary.trim()) throw new Error("Write the note before saving it.");
-    if (commentary.length > MAX_COMMENT_LENGTH) throw new Error("Additional context is too long.");
-    const prompt = buildWorkItemPrompt(document, node, mode, commentary);
-    dispatchLog(requestId, "validated", { scope, path, workItem, mode });
-    return openDraft(`${mode === "update" ? "Update" : mode === "note" ? "Note on" : "Advance"} ${node.id}: ${node.title}`, prompt, `${document.task?.id} ${node.id}`);
+  if (scope === "action" || scope === "work") {
+    const draft = taskDraft(await loadDocument(path), scope, body, commentary);
+    dispatchLog(requestId, "validated", { scope, path, ...draft.details });
+    return openDraft(draft.title, draft.prompt, draft.step);
   }
   if (!commentary.trim() && !copy) throw new Error(note ? "Add a note before saving it." : "Add a request before opening a draft.");
   if (commentary.length > MAX_COMMENT_LENGTH) throw new Error("Commentary is too long for this first version.");
+  const context = () => path ? loadDocument(path) : undefined;
+  const details = { scope, path, commentaryLength: commentary.length };
   if (scope === "diagram") {
-    const asset = await diagramAsset(diagram);
-    if (extname(asset.relative) !== ".draft") throw new Error("Not a .draft diagram.");
+    const diagram = fieldText(body.diagram);
+    const asset = await draftAsset(diagram);
     // A repository's diagram is named where it lives there, not by its key or a copy of it.
     const source = parseGitFileKey(diagram) ? { relative: asset.origin, absolute: asset.origin } : asset;
-    const prompt = buildDiagramPrompt(source, commentary, path ? await loadDocument(path) : undefined);
-    dispatchLog(requestId, "validated", { scope, diagram: source.relative, path, commentaryLength: commentary.length });
+    const prompt = buildDiagramPrompt(source, commentary, await context());
+    dispatchLog(requestId, "validated", { ...details, diagram: source.relative });
     return openDraft(`Diagram: ${basename(source.relative, ".draft")}`, prompt);
   }
   if (scope === "item") {
-    const subject = chatItem(item);
-    itemTask = subject.task;
-    const prompt = buildItemPrompt(subject, commentary, path ? await loadDocument(path) : undefined);
-    dispatchLog(requestId, "validated", { scope, kind: subject.kind, ref: subject.ref, path, commentaryLength: commentary.length });
-    return openDraft(subject.title, prompt);
+    const subject = chatItem(body.item);
+    const prompt = buildItemPrompt(subject, commentary, await context());
+    dispatchLog(requestId, "validated", { ...details, kind: subject.kind, ref: subject.ref });
+    return openDraft(subject.title, prompt, "", subject.task);
   }
   if (scope === "global") {
-    const prompt = buildGlobalCodexPrompt(commentary, path ? await loadDocument(path) : undefined);
-    dispatchLog(requestId, "validated", { scope, path, commentaryLength: commentary.length });
+    const prompt = buildGlobalCodexPrompt(commentary, await context());
+    dispatchLog(requestId, "validated", details);
     return openDraft("Planboard command", prompt);
   }
   const document = await loadDocument(path);
   if (scope === "document") {
+    const selection = fieldText(body.selection);
     if (selection.length > MAX_COMMENT_LENGTH) throw new Error("The selection is too long; select less text.");
-    const prompt = buildDocumentCodexPrompt(document, commentary, selection, section);
-    dispatchLog(requestId, "validated", { scope, path: document.path, commentaryLength: commentary.length });
+    const prompt = buildDocumentCodexPrompt(document, commentary, selection, fieldText(body.section));
+    dispatchLog(requestId, "validated", { ...details, path: document.path });
     return openDraft(document.title, prompt);
   }
   if (scope !== "chunk") throw new Error("Choose a valid draft context.");
-  const chunk = document.chunks.find((candidate) => candidate.id === chunkId);
+  const chunk = document.chunks.find(candidate => candidate.id === chunkId);
   if (!chunk) throw new Error("That chunk is no longer present. Reload the document and try again.");
   const prompt = buildCodexPrompt(document, chunk, commentary);
   dispatchLog(requestId, "validated", { path: document.path, chunkId, chunkTitle: chunk.title, commentaryLength: commentary.length });
@@ -1101,8 +1141,7 @@ export async function renderDiagram(requested: string, panels = "", page = "") {
 const pageLists = new Map<string, { stamp: string; pages: Promise<DiagramPage[]> }>();
 export type DiagramPage = { id: string; title: string; steps: number };
 export async function diagramPages(requested: string) {
-  const asset = await diagramAsset(requested);
-  if (extname(asset.relative) !== ".draft") throw Object.assign(new Error("Not a .draft diagram."), { status: 400 });
+  const asset = await draftAsset(requested);
   const [source, { mtimeMs }] = await Promise.all([readFile(asset.absolute, "utf8"), stat(asset.absolute)]);
   if (!deckKind(source)) return [];
   const [command, ...args] = config().diagrams.command;
@@ -1131,6 +1170,12 @@ export function parseOutline(text: string): DiagramPage[] {
   return pages;
 }
 
+function diagramFailure(command: string, error: unknown, fallback: string) {
+  const failure = recordOrEmpty(error);
+  if (failure.code === "ENOENT") return `${command} is not installed: npm install -g draftably`;
+  return String(failure.stderr || failure.message || fallback).trim();
+}
+
 async function drawDiagram(asset: { relative: string; absolute: string }, panels: string, page: string, key: string, stamp: string, command: string, args: string[], version: string) {
   const folder = join(ROOT, "tmp", DIAGRAM_CACHE);
   const prefix = `${hashOf(key)}-`;
@@ -1146,9 +1191,8 @@ async function drawDiagram(asset: { relative: string; absolute: string }, panels
     const inspect = async (path: string) => (await promisify(execFile)(command, [...args, "inspect", path, "--svg"], { maxBuffer: 32 * 1024 * 1024, timeout: 30_000 })).stdout;
     svg = page ? await inspect(`${asset.absolute}#${page}`) : await withDiagramFile(asset.absolute, panels, inspect);
     drawn = true;
-  } catch (error: any) {
-    const message = error.code === "ENOENT" ? [`${command} is not installed: npm install -g draftably`]
-      : String(error.stderr || error.message || "draftably failed").trim().split("\n").slice(0, 6);
+  } catch (error: unknown) {
+    const message = diagramFailure(command, error, "draftably failed").split("\n").slice(0, 6);
     svg = `<svg xmlns="http://www.w3.org/2000/svg" width="720" height="${40 + message.length * 20}" font-family="ui-monospace, monospace" font-size="13"><rect width="100%" height="100%" fill="#fff6f4" stroke="#e6b4aa"/><text x="16" y="28" fill="#8a2c1b" font-weight="600">${escapeXml(basename(asset.relative))} did not draw</text>${message.map((line, index) => `<text x="16" y="${52 + index * 20}" fill="#5b2a20">${escapeXml(line.slice(0, 100))}</text>`).join("")}</svg>`;
   }
   diagramCache.set(key, { stamp, svg });
@@ -1166,15 +1210,13 @@ async function drawDiagram(asset: { relative: string; absolute: string }, panels
 // hidden rides after the link's #, so nothing leaves this machine until the reader sends it from that page. A diff
 // diagram is reported as the viewer draws it (inline or in panels).
 export async function diagramReportLink(requested: string, panels = "") {
-  const asset = await diagramAsset(requested);
-  if (extname(asset.relative) !== ".draft") throw Object.assign(new Error("Not a .draft diagram."), { status: 400 });
+  const asset = await draftAsset(requested);
   const [command, ...args] = config().diagrams.command;
   let stdout = "";
   try {
     ({ stdout } = await withDiagramFile(asset.absolute, panels, (file) => promisify(execFile)(command, [...args, "report", file, "--no-open"], { cwd: dirname(asset.absolute), maxBuffer: 8 * 1024 * 1024, timeout: 30_000 })));
-  } catch (error: any) {
-    const message = error.code === "ENOENT" ? `${command} is not installed: npm install -g draftably`
-      : String(error.stderr || error.message || "draftably could not build the report link.").trim().split("\n")[0];
+  } catch (error: unknown) {
+    const message = diagramFailure(command, error, "draftably could not build the report link.").split("\n")[0];
     throw new Error(/unknown command/i.test(message) ? `${message} (Report needs draftably 0.25 or later: npm install -g draftably)` : message);
   }
   const link = stdout.split("\n").map((line) => line.trim()).filter((line) => /^https?:\/\/\S+$/.test(line)).at(-1);
@@ -1189,8 +1231,7 @@ export async function diagramReportLink(requested: string, panels = "") {
 // nothing and still succeeds. A plain diagram is copied at 2×, as drawn under the viewer's layout; a page at the size
 // draftably exports it (a slide at 1×, a print page at 150 dpi), at most 3840 pixels wide so an A0 poster still pastes.
 export async function copyDiagram(requested: string, panels = "", page = "", write = writeClipboard) {
-  const asset = await diagramAsset(requested);
-  if (extname(asset.relative) !== ".draft") throw Object.assign(new Error("Not a .draft diagram."), { status: 400 });
+  const asset = await draftAsset(requested);
   pageTarget(page);
   const [command, ...args] = config().diagrams.command;
   const paged = page || deckKind(await readFile(asset.absolute, "utf8"));
@@ -1204,9 +1245,8 @@ export async function copyDiagram(requested: string, panels = "", page = "", wri
     let drawn;
     try {
       drawn = await (paged ? draw(page ? `${asset.absolute}#${page}` : asset.absolute) : withDiagramFile(asset.absolute, panels, draw));
-    } catch (error: any) {
-      throw new Error(error.code === "ENOENT" ? `${command} is not installed: npm install -g draftably`
-        : String(error.stderr || error.message || "draftably could not draw the diagram.").trim().split("\n")[0]);
+    } catch (error: unknown) {
+      throw new Error(diagramFailure(command, error, "draftably could not draw the diagram.").split("\n")[0]);
     }
     const bytes = await readFile(png).catch(() => Buffer.alloc(0));
     if (bytes.subarray(1, 4).toString() !== "PNG") throw new Error(`${command} inspect --png wrote no PNG for ${basename(asset.relative)}${page ? `#${page}` : ""}.`);
@@ -1329,7 +1369,7 @@ const READ_ONLY_POSTS = new Set(["/api/link-metadata", "/api/diagram/copy", "/ap
 
 type Result = void | ServerResponse;
 type Handler = (request: IncomingMessage, response: ServerResponse, url: URL) => Result | Promise<Result>;
-type Body = Record<string, any>;
+type Body = Record<string, unknown>;
 
 // Preserve the wire convention for optional text, including false and zero.
 function fieldText(value: unknown) {
@@ -1388,7 +1428,7 @@ async function mergeStream(request: IncomingMessage, response: ServerResponse) {
   const origin = request.headers.origin;
   if ((direct || origin) && origin !== "http://" + request.headers.host) return json(response, 403, { error: "Merge requests require the local viewer." });
   if (request.headers["content-type"]?.split(";")[0] !== "application/json") return json(response, 415, { error: "Expected JSON." });
-  const { id, selection, whole, mode } = await readJson(request);
+  const { id, selection, whole, mode }: Body = await readJson(request);
   if (direct ? mode !== "direct" : mode !== undefined && mode !== "agent") return json(response, 409, { error: "The merge action changed. Reload and review it again." });
   const ref = typeof id === "string" && /^pr:([\w.-]+\/[\w.-]+)#\d+$/.exec(id);
   if (!ref) return json(response, 400, { error: "Choose a PR to merge." });
@@ -1416,8 +1456,9 @@ async function mergeStream(request: IncomingMessage, response: ServerResponse) {
 async function replyToStream(request: IncomingMessage, response: ServerResponse, id: string) {
   if (config().streams.deliver !== "note") return json(response, 403, { error: "Stream replies are disabled." });
   if (request.headers.origin && request.headers.origin !== "http://" + request.headers.host) return json(response, 403, { error: "Replies require the local viewer." });
-  const { kind, text } = await readJson(request);
-  if (!["button", "comment", "explain", "refresh"].includes(kind) || typeof text !== "string" || !text.trim()) {
+  const { kind: requested, text }: Body = await readJson(request);
+  const kind = (["button", "comment", "explain", "refresh"] as const).find(kind => kind === requested);
+  if (!kind || typeof text !== "string" || !text.trim()) {
     return json(response, 400, { error: "Choose a reply or enter a comment." });
   }
   const prompt = kind === "explain" || kind === "refresh"
@@ -1431,7 +1472,7 @@ async function replyToStream(request: IncomingMessage, response: ServerResponse,
 }
 
 async function setupAgent(request: IncomingMessage, response: ServerResponse) {
-  const body = await readJson(request);
+  const body: Body = await readJson(request);
   const id = fieldText(body.id);
   let title = "", prompt = "";
   if (body.kind === "routine") {
@@ -1464,8 +1505,10 @@ async function setupAgent(request: IncomingMessage, response: ServerResponse) {
   return json(response, 200, { opened: true, ...(await getCodexApp().openDraft(ROOT, title, prompt, String(body.app || "codex"), [])) });
 }
 
-function noteChange(body: Body) {
-  return { op: body.op, id: fieldText(body.id), ids: Array.isArray(body.ids) ? body.ids.map(String) : undefined, note: body.note || {} };
+function noteChange(body: Body): Parameters<typeof codeDashboard.notes.change>[2] {
+  // Both note stores treat every operation except add and delete as an edit by ID.
+  const op = body.op === "add" || body.op === "delete" ? body.op : "update";
+  return { op, id: fieldText(body.id), ids: Array.isArray(body.ids) ? body.ids.map(String) : undefined, note: isRecord(body.note) ? body.note : {} };
 }
 
 const codeActions: Record<string, (body: Body) => unknown> = {
@@ -1490,9 +1533,14 @@ const codeActions: Record<string, (body: Body) => unknown> = {
   },
 };
 
+function diffParams(params: unknown) {
+  if (isRecord(params)) return new URLSearchParams(Object.entries(params).map(([key, value]) => [key, String(value)]));
+  return new URLSearchParams(Array.isArray(params) ? params : fieldText(params));
+}
+
 // The remaining Code actions share path parsing before dispatch, even on unknown actions.
 const batchActions: Record<string, (body: Body, paths: string[]) => unknown> = {
-  "/api/code/line-counts": (body, paths) => codeDashboard.lineCounts(new URLSearchParams(body.params || {}), paths),
+  "/api/code/line-counts": (body, paths) => codeDashboard.lineCounts(diffParams(body.params), paths),
   "/api/code/remove-worktrees": async (body, paths) => ({ results: await codeDashboard.removeWorktrees(paths) }),
   "/api/code/cleanup-prompt": (body, paths) => codeDashboard.cleanupPrompt(paths),
   "/api/code/cleanup-agent": (body, paths) => codeDashboard.launchCleanup(fieldText(body.app), paths, body.copy === true, fieldText(body.note)).then((copied) => copied || { opened: true }),
@@ -1516,7 +1564,7 @@ const batchActions: Record<string, (body: Body, paths: string[]) => unknown> = {
 };
 
 async function codeAction(request: IncomingMessage, response: ServerResponse, url: URL) {
-  const body = await readJson(request);
+  const body: Body = await readJson(request);
   const remove = url.pathname === "/api/code/remove-reviewer";
   if (remove || (url.pathname === "/api/code/open" && body.file === true)) {
     if (!localViewer(request)) return json(response, 403, { error: "Use the local viewer." });
@@ -1532,7 +1580,7 @@ async function codeAction(request: IncomingMessage, response: ServerResponse, ur
 }
 
 async function outboundAction(request: IncomingMessage, response: ServerResponse, url: URL) {
-  const body = await readJson(request);
+  const body: Body = await readJson(request);
   const path = fieldText(body.path);
   viewerWrites.add(path);
   const action = url.pathname.slice("/api/outbound/".length);
@@ -1556,9 +1604,8 @@ async function outboundAction(request: IncomingMessage, response: ServerResponse
 async function dispatch(request: IncomingMessage, response: ServerResponse) {
   const requestId = `dispatch-${Date.now()}-${++dispatchSequence}`;
   const body = await readJson(request, 50_000_000);
-  dispatchLog(requestId, "received", { path: fieldText(body.path), scope: fieldText(body.scope), chunkId: fieldText(body.chunkId) });
   try {
-    return json(response, 202, await dispatchToCodex(fieldText(body.path), fieldText(body.scope), fieldText(body.chunkId), fieldText(body.commentary), requestId, fieldText(body.actionId), fieldText(body.expectedPrompt), String(body.app || "codex"), await saveHandoffImages(Array.isArray(body.images) ? body.images : []), fieldText(body.workItem), fieldText(body.mode), fieldText(body.selection), fieldText(body.section), body.copy === true, fieldText(body.diagram), body.note === true, body.item));
+    return json(response, 202, await dispatchToCodex(body, requestId));
   } catch (error) {
     dispatchLog(requestId, "failed", { error: error instanceof Error ? error.message : String(error) });
     throw error;
@@ -1568,8 +1615,9 @@ async function dispatch(request: IncomingMessage, response: ServerResponse) {
 async function sendDiagramResult(response: ServerResponse, run: () => Promise<unknown>) {
   try {
     return json(response, 200, await run());
-  } catch (error: any) {
-    return json(response, error.status || 500, { error: error.message });
+  } catch (error: unknown) {
+    const { status, message } = recordOrEmpty(error);
+    return json(response, typeof status === "number" && status ? status : 500, { error: message });
   }
 }
 
@@ -1614,7 +1662,7 @@ const routes: Record<string, Handler> = {
   "GET /api/session-notes": query(q => sessionNotes.list(q.get("key") || "")),
   "POST /api/session-notes": post(sessionNotes.change),
   "POST /api/session-notes/prompt": sessionsOnly(async (request, response) => {
-    const body = await readJson(request);
+    const body: Body = await readJson(request);
     const key = fieldText(body.key);
     const session = await readSession(key);
     if (!session) return json(response, 404, { error: "No log for this session on this computer." });
@@ -1655,11 +1703,11 @@ const routes: Record<string, Handler> = {
   "GET /api/diagram/pages": (_, response, url) =>
     sendDiagramResult(response, async () => ({ pages: await diagramPages(url.searchParams.get("path") || "") })),
   "POST /api/diagram/copy": async (request, response) => {
-    const body = await readJson(request);
+    const body: Body = await readJson(request);
     return sendDiagramResult(response, async () => ({ copied: true, ...await copyDiagram(fieldText(body.path), fieldText(body.panels), fieldText(body.page)) }));
   },
   "POST /api/diagram/report": async (request, response) => {
-    const body = await readJson(request);
+    const body: Body = await readJson(request);
     return sendDiagramResult(response, async () => ({ url: await diagramReportLink(fieldText(body.path), fieldText(body.panels)) }));
   },
   // Opens the draftably editor on the file (it reuses a running one for the folder and opens the browser itself).

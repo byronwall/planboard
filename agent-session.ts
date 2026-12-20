@@ -1,10 +1,11 @@
+import { isRecord, recordOrEmpty } from "./json-guards.ts";
 import { constants } from "node:fs";
 import { open, readFile, readdir, stat } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import * as zlib from "node:zlib";
 import {
-  blocks, claudeDesktop, claudeMessage, claudeTitle, codexInput, codexQuery, codexResponse, codexSettings, fields, isObject, parseRecord, string, threadSpawn,
+  blocks, claudeDesktop, desktopSessionFiles, claudeMessage, claudeTitle, codexInput, codexQuery, codexResponse, codexSettings, parseRecord, string, threadSpawn,
   type ClaudeDesktop, type ClaudeMessage, type ConversationMessage, type Fields,
 } from "./agent-logs.ts";
 
@@ -49,7 +50,7 @@ const lines = (text: string) => {
     if (!line) continue;
     try {
       const record: unknown = JSON.parse(line);
-      if (isObject(record)) out.push(record);
+      if (isRecord(record)) out.push(record);
     } catch { /* A log being written can end mid-line. */ }
   }
   return out;
@@ -89,8 +90,8 @@ const UNITS = new WeakMap<Request, number>();
 // USD per weighted token for each model in a cost-state record's modelUsage.
 function claudeRates(usage: unknown) {
   const rates = new Map<string, number>();
-  for (const [model, row] of Object.entries(fields(usage))) {
-    if (!isObject(row)) continue;
+  for (const [model, row] of Object.entries(recordOrEmpty(usage))) {
+    if (!isRecord(row)) continue;
     const write1h = int(row.cacheCreationEphemeral1hInputTokens);
     const write5m = int(row.cacheCreationEphemeral5mInputTokens) || Math.max(0, int(row.cacheCreationInputTokens) - write1h);
     const units = claudeUnits(int(row.inputTokens), int(row.cacheReadInputTokens), write5m, write1h, int(row.outputTokens));
@@ -243,7 +244,7 @@ function readClaude(records: Fields[], agent: number, session: Session, calls: M
       if (agent === 0) cost = Number(record.totalCostUSD) || cost;
       rates = claudeRates(record.modelUsage);
     } else if (record.type === "system" && record.subtype === "compact_boundary") {
-      const meta = fields(record.compactMetadata);
+      const meta = recordOrEmpty(record.compactMetadata);
       session.marks.push({ agent: lane, t, kind: "compact", label: "Compacted", trigger: string(meta.trigger) || undefined,
         before: int(meta.preTokens) || undefined, after: int(meta.postTokens) || undefined });
     } else if (record.type === "user") {
@@ -262,24 +263,22 @@ function sidechain(session: Session) {
   return index;
 }
 
-async function desktopSessions(home: string) {
-  const root = join(home, "Library", "Application Support", "Claude", "claude-code-sessions");
-  const found: ClaudeDesktop[] = [];
-  for (const account of await list(root)) {
-    for (const group of await list(join(root, account))) {
-      for (const name of await list(join(root, account, group))) {
-        if (!/^local_[\w-]+\.json$/.test(name)) continue;
-        try { found.push(claudeDesktop(parseRecord(await readFile(join(root, account, group, name), "utf8")))); } catch { /* Skip a file being written. */ }
-      }
-    }
+async function findDesktop(home: string, matches: (session: ClaudeDesktop) => boolean) {
+  // Metadata is optional here. Keep looking if one folder is unreadable.
+  const paths = await desktopSessionFiles(home, async (dir, _directories, pattern) =>
+    (await list(dir)).filter(name => pattern.test(name)).map(name => join(dir, name)));
+  for (const path of paths) {
+    try {
+      const session = claudeDesktop(parseRecord(await readFile(path, "utf8")));
+      if (matches(session)) return session;
+    } catch { /* Skip a file being written. */ }
   }
-  return found;
 }
 
 async function loadClaude(id: string, config: string, home: string): Promise<Session | null> {
   let desktop: ClaudeDesktop | undefined;
   if (id.startsWith("local_")) {
-    desktop = (await desktopSessions(home)).find((session) => session.sessionId === id);
+    desktop = await findDesktop(home, session => session.sessionId === id);
     id = string(desktop?.cliSessionId);
     if (!id) return null;
   }
@@ -290,7 +289,7 @@ async function loadClaude(id: string, config: string, home: string): Promise<Ses
     if (await exists(join(projects, folder, `${id}.jsonl`))) { path = join(projects, folder, `${id}.jsonl`); break; }
   }
   if (!path) return null;
-  desktop ||= (await desktopSessions(home)).find((session) => session.cliSessionId === id);
+  desktop ||= await findDesktop(home, session => session.cliSessionId === id);
   const session: Session = { key: `claude:${id}`, provider: "Claude", title: string(desktop?.title), cwd: "", branch: "", path, start: 0, end: 0,
     url: desktop ? `claude://claude.ai/epitaxy/${desktop.sessionId}` : `claude://resume?session=${id}`,
     cost: null, costExact: false, agents: [{ label: "Main", start: 0, end: 0 }], requests: [], tools: [], messages: [], marks: [] };
@@ -328,7 +327,7 @@ async function loadClaude(id: string, config: string, home: string): Promise<Ses
 
 const outputText = (output: unknown): string => typeof output === "string" ? output
   : Array.isArray(output) ? blocks(output).map(part => string(part.text) || (part.type === "input_image" ? "[image]" : "")).filter(Boolean).join("\n")
-  : isObject(output) ? string(output.content) || json(output) : "";
+  : isRecord(output) ? string(output.content) || json(output) : "";
 const exitCode = (text: string) => Number(/(?:^|\n)(?:Exit code|Process exited with code):?\s*(-?\d+)/.exec(text)?.[1] ?? /"exit_code":\s*(-?\d+)/.exec(text.slice(0, 2000))?.[1] ?? 0);
 
 // Code mode reports shell commands and MCP calls inside exec as completed items.
@@ -338,7 +337,7 @@ function execItem(item: Fields) {
     return { name: "shell", args: clip(string(command), ARGS), result: string(item.aggregated_output) };
   }
   if (item.type === "McpToolCall") return {
-    name: `${string(item.server)}.${string(item.tool)}`, args: clipArgs(item.arguments), result: outputText(fields(item.result).content ?? item.result),
+    name: `${string(item.server)}.${string(item.tool)}`, args: clipArgs(item.arguments), result: outputText(recordOrEmpty(item.result).content ?? item.result),
   };
 }
 
@@ -371,7 +370,7 @@ function readCodex(records: Fields[], agent: number, session: Session) {
   }
 
   function completed(payload: Fields, t: number) {
-    const item = fields(payload.item);
+    const item = recordOrEmpty(payload.item);
     if (item.type === "ContextCompaction") return compact(t);
     if (lastCall !== "exec") return;
     const inner = execItem(item);
@@ -380,16 +379,16 @@ function readCodex(records: Fields[], agent: number, session: Session) {
     const ended = int(payload.completed_at_ms);
     const tool: Tool = { id: string(item.id) || `exec:${agent}:${started}:${session.tools.length}`, agent, t: started, request: -1, via: "exec",
       name: inner.name, args: inner.args, result: clip(inner.result, RESULT), size: inner.result.length,
-      error: item.status === "failed" || fields(item.result).isError === true || (item.exit_code ?? 0) !== 0, dur: ended ? ended - started : null };
+      error: item.status === "failed" || recordOrEmpty(item.result).isError === true || (item.exit_code ?? 0) !== 0, dur: ended ? ended - started : null };
     session.tools.push(tool);
     pending.push(tool);
   }
 
   function tokenCount(info: Fields, t: number) {
     window = int(info.model_context_window) || window;
-    const seen = int(fields(info.total_token_usage).total_tokens);
+    const seen = int(recordOrEmpty(info.total_token_usage).total_tokens);
     // Rate limit updates repeat the total. Keep pending calls and narration for the next new count.
-    if (!isObject(info.last_token_usage) || seen === total) return;
+    if (!isRecord(info.last_token_usage) || seen === total) return;
     total = seen;
     lastRequest = codexRequest(info.last_token_usage, agent, t, state.model, state.effort, window);
     const index = session.requests.push(lastRequest) - 1;
@@ -431,7 +430,7 @@ function readCodex(records: Fields[], agent: number, session: Session) {
     switch (payload.type) {
       case "context_compacted": return compact(t);
       case "item_completed": return completed(payload, t);
-      case "token_count": return tokenCount(fields(payload.info), t);
+      case "token_count": return tokenCount(recordOrEmpty(payload.info), t);
       case "thread_name_updated":
         if (agent === 0) title = string(payload.thread_name) || title;
         return;
@@ -440,16 +439,16 @@ function readCodex(records: Fields[], agent: number, session: Session) {
     const tool = calls.get(string(payload.call_id));
     if (!tool) return;
     const duration = payload.duration;
-    if (isObject(duration)) tool.dur = int(duration.secs) * 1000 + Math.round(int(duration.nanos) / 1e6);
+    if (isRecord(duration)) tool.dur = int(duration.secs) * 1000 + Math.round(int(duration.nanos) / 1e6);
     if (int(payload.exit_code) !== 0 || payload.success === false) tool.error = true;
   }
 
   for (const record of records) {
     const t = timestamp(record);
-    const payload = fields(record.payload);
+    const payload = recordOrEmpty(record.payload);
     if (record.type === "session_meta" && agent === 0) {
       session.cwd ||= string(payload.cwd);
-      session.branch ||= string(fields(payload.git).branch);
+      session.branch ||= string(recordOrEmpty(payload.git).branch);
     } else if (record.type === "turn_context") {
       const { model, effort } = codexSettings(payload);
       change("model", model, t);
@@ -626,7 +625,7 @@ export function conversationLine(record: Fields, provider: Session["provider"]):
     }
     return;
   }
-  const payload = fields(record.payload);
+  const payload = recordOrEmpty(record.payload);
   if (record.type === "event_msg") {
     const input = codexInput(payload);
     if (input?.kind === "typed") return codexPrompt(input.text);
