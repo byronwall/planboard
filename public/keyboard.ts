@@ -11,6 +11,9 @@ export type PageKeys = {
 
 const bindings = globalKeys();
 
+// Passive tips can stay in the top layer after they fade. They do not own keys.
+export const activePopover = () => document.querySelector(":popover-open:not(.code-tip):not(.tab-brief):not(.score-pop)");
+
 // Bubble after local controls. Only the active view sees a page key, and only
 // its field handler sees typing. Return an app command if nobody claimed it.
 export function routeKey(event: KeyboardEvent, view: string, page: PageKeys | undefined, composerOpen: boolean) {
@@ -25,7 +28,7 @@ export function routeKey(event: KeyboardEvent, view: string, page: PageKeys | un
   const key = event.key.toLowerCase();
   const field = closest(event, editableField);
   const single = !event.repeat && !event.shiftKey;
-  if (document.querySelector(":popover-open:not(.code-tip):not(.tab-brief):not(.score-pop)")) {
+  if (activePopover()) {
     if (!field && single) dockKey(event, key);
     return;
   }

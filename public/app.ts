@@ -23,7 +23,7 @@ import "./keycaps.ts";
 import { whenNotSelecting } from "./selection-hold.ts";
 import { delimitedTable, documentHref, escapeHtml, inlineMarkdown, isSlackLink, markdownOutline, renderChatLinks, renderMarkdown as renderMarkdownSource, renderUpdates, SERVICE_ICONS, sessionKey } from "./markdown.ts";
 import { GLOBAL_SHORTCUTS, OVERLAY_SHORTCUTS, PAGE_SHORTCUTS, editableField, overlayFor, modKey } from "./shortcuts.ts";
-import { routeKey, type PageKeys } from "./keyboard.ts";
+import { activePopover, routeKey, type PageKeys } from "./keyboard.ts";
 import { icon, setPeople } from "./list-ui.ts";
 import { copyPrompt, hideTip, onTipPointerOver, showTip } from "./feedback.ts";
 import { connectPlanning } from "./planning.ts";
@@ -4419,8 +4419,11 @@ document.addEventListener("beforetoggle", event => {
 function escapePreview(event: KeyboardEvent) {
   if (event.isComposing || event.defaultPrevented) return;
   hideLinkTip();
-  if (!dismissPreview()) {
-    if (!stripPin || topDialog() || document.querySelector(":popover-open")) return;
+  const dismissed = dismissPreview();
+  // Dismiss a background hover without taking Escape from the focused menu.
+  if (closest(event, ":popover-open")) return;
+  if (!dismissed) {
+    if (!stripPin || topDialog() || activePopover()) return;
     unpinStripCard();
   }
   event.preventDefault();
