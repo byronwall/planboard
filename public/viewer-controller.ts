@@ -49,7 +49,8 @@ export function createImageViewer(dialog: HTMLDialogElement, chunks: HTMLElement
   const defaultShowSource = () => !narrowDiagramViewer.matches && storedFlag("plan-viewer:diagram-source", true);
   const view: ViewerState = { showSource: defaultShowSource(), panels: storedPanels(), items: [], index: 0, trigger: null };
   // What's typed for each diagram stays until it is sent, across closing and reopening the viewer.
-  const diagramDrafts = new Map<string, string>();
+  const diagramDrafts = new Map<string, { text: string }>();
+  const drawingRequests = new WeakMap<ViewerItem, ReturnType<typeof fetchDiagram>>();
   const knownDiagram = (path?: string) => state.diagrams?.find((diagram) => diagram.path === path);
 
   const currentItem = () => view.items[view.index];
@@ -82,7 +83,7 @@ export function createImageViewer(dialog: HTMLDialogElement, chunks: HTMLElement
       <div class="image-viewer-body${count === 1 ? " is-single" : ""}${sourcePath ? " has-source" : ""}">
         ${count > 1 ? imageViewerRail() : ""}
         ${deck ? `<div class="image-viewer-deck">${stage}${deckStrip(item)}</div>` : stage}
-        ${sourcePath ? viewerSource(item, agentName(), diagramDrafts.get(sourcePath) || "") : ""}
+        ${sourcePath ? viewerSource(item, agentName(), diagramDrafts.get(sourcePath)?.text || "") : ""}
       </div>
     </section>`;
     viewport.observe(item);
@@ -340,6 +341,7 @@ export function createImageViewer(dialog: HTMLDialogElement, chunks: HTMLElement
     const form = dialog.querySelector("[data-diagram-ask]");
     if (!item || !form) return;
     const textarea = required<HTMLTextAreaElement>("textarea", form);
+    const submitted = diagramDrafts.get(item.diagram);
     const commentary = textarea.value.trim();
     if (!commentary && !copy) { textarea.focus(); return; }
     const button = form.querySelector<HTMLButtonElement>(copy ? '[data-image-action="copy-prompt"]' : open ? '[data-image-action="diagram-open"]' : '[type="submit"]');
@@ -351,9 +353,7 @@ export function createImageViewer(dialog: HTMLDialogElement, chunks: HTMLElement
         await navigator.clipboard.writeText(result.prompt);
         flashCopy(button);
       } else {
-        diagramDrafts.delete(item.diagram);
-        textarea.value = "";
-        autosizeDiagramAsk();
+        if (diagramDrafts.get(item.diagram) === submitted) clearDiagramDraft(item.diagram);
         showNotice(result.note ? `Saved a note for ${agentName()}; it waits under Up next.` : `Draft loaded in ${agentName()}. Review or edit it there, then send it.`);
       }
     } catch (error) {
@@ -361,6 +361,15 @@ export function createImageViewer(dialog: HTMLDialogElement, chunks: HTMLElement
     } finally {
       button.disabled = false;
     }
+  }
+
+  // The form may have been redrawn or the user may have moved to a different diagram.
+  function clearDiagramDraft(path: string) {
+    diagramDrafts.delete(path);
+    if (currentDiagram()?.diagram !== path) return;
+    const current = dialog.querySelector<HTMLTextAreaElement>("[data-diagram-ask] textarea");
+    if (current) current.value = "";
+    autosizeDiagramAsk();
   }
 
   function autosizeDiagramAsk() {
@@ -385,7 +394,7 @@ export function createImageViewer(dialog: HTMLDialogElement, chunks: HTMLElement
     const textarea = closest<HTMLTextAreaElement>(event, "[data-diagram-ask] textarea");
     const item = currentDiagram();
     if (!textarea || !item) return;
-    diagramDrafts.set(item.diagram, textarea.value);
+    diagramDrafts.set(item.diagram, { text: textarea.value });
     autosizeDiagramAsk();
   });
 
@@ -507,10 +516,11 @@ export function createImageViewer(dialog: HTMLDialogElement, chunks: HTMLElement
     const shown = () => showing(item);
     if (shown()) { setOverlayParams({ page: deckTarget(item) }); updateDeckStrip(item); }
     // A page not drawn yet dims the one on screen until it arrives, so the turn shows at once.
-    const slow = setTimeout(() => { if (shown() && item.frame === index) stageElement()?.classList.add("is-turning"); }, 90);
+    const current = () => item.frame === index && item.frames?.[index] === frame;
+    const slow = setTimeout(() => { if (shown() && current()) stageElement()?.classList.add("is-turning"); }, 90);
     const drawn = await deckDrawing(item, frame.target);
     clearTimeout(slow);
-    if (item.frame !== index) return;
+    if (!current()) return;
     drawNeighbours(item);
     if (shown()) stageElement()?.classList.remove("is-turning");
     if (!drawn) return;
@@ -554,10 +564,13 @@ export function createImageViewer(dialog: HTMLDialogElement, chunks: HTMLElement
     if (!item.diagram) return;
     const page = item.target || "";
     const request = fetchDiagram(item.diagram, view.panels, page);
+    drawingRequests.set(item, request);
     const ready = !item.loaded && request.result;
     item.loaded = true;
     const result = ready || await request.promise;
     request.discard();
+    if (drawingRequests.get(item) !== request) return;
+    drawingRequests.delete(item);
     const wasDiff = isDiffDiagram(item.source);
     item.drawnAs = result.drawn ? page : undefined;
     applyDiagram(item, result);
@@ -683,8 +696,11 @@ export function createImageViewer(dialog: HTMLDialogElement, chunks: HTMLElement
       if (item.frames) item.target = item.frames[item.frame ?? 0]?.target || item.target;
       // Keep the old SVG on screen, but never seed the new deck from that placeholder.
       Object.assign(item, { pages: undefined, frames: undefined, drawings: undefined, pagesLoading: undefined, drawnAs: undefined });
-      if (showing(item)) loadDiagram(item);
-      else item.loaded = false;
+      drawingRequests.delete(item);
+      if (showing(item)) {
+        stageElement()?.classList.remove("is-turning");
+        loadDiagram(item);
+      } else item.loaded = false;
     }
   }
 

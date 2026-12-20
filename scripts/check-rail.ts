@@ -117,6 +117,17 @@ try {
   await settle();
   if (!await groupButton.evaluate((button) => document.activeElement === button)) failures.push("Tasks poll dropped keyboard focus");
 
+  // A tooltip can stay in the top layer after fading. Escape still closes the pinned timeline.
+  await page.goto(new URL("/?view=activity", base).href);
+  await page.locator("[data-activity-done]").hover();
+  await page.locator(".code-tip.is-visible").waitFor();
+  await page.keyboard.press("v");
+  await page.locator(".task-strip[data-strip-task]").first().click();
+  const pinned = page.locator(".strip-card.is-pinned");
+  await pinned.waitFor();
+  await page.keyboard.press("Escape");
+  await pinned.waitFor({ state: "hidden" });
+
   // A tab can stay open while the computer changes zones. Keep the chosen date and heading together.
   const session = await page.context().newCDPSession(page);
   await session.send("Emulation.setTimezoneOverride", { timezoneId: "America/Los_Angeles" });

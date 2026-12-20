@@ -39,3 +39,32 @@ export function sharedTrigger(panel: HTMLElement) {
   panel.addEventListener("beforetoggle", event => { if (event.newState === "closed") set(null); });
   return { get current() { return current; }, set };
 }
+
+// Manual previews can stay open while a dialog or an automatic menu opens.
+// Keep the dismissal with the feature that owns its pending timers and reads.
+let preview: { panel: HTMLElement; close: () => void } | undefined;
+
+export function previewPanel(className: string, close: () => void) {
+  const panel = Object.assign(document.createElement("div"), { className, popover: "manual" });
+  panel.addEventListener("beforetoggle", event => {
+    if (event.newState === "open") {
+      dismissPreview();
+      preview = { panel, close };
+    } else if (preview?.panel === panel) preview = undefined;
+  });
+  document.body.append(panel);
+  return panel;
+}
+
+let dismissed = 0;
+export function pendingPreview() {
+  const request = dismissed;
+  return () => request === dismissed;
+}
+
+export function dismissPreview() {
+  dismissed++;
+  const current = preview;
+  current?.close();
+  return current && current.panel.role !== "tooltip";
+}

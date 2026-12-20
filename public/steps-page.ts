@@ -1,3 +1,4 @@
+import { previewPanel } from "./disclosure.ts";
 // The Steps page (`?view=steps`): every open step of every unfinished task, grouped by who makes the next move, with an
 // inspector for the selected step. The Outbox is the same page filtered to outbound kinds (`&kind=outbound`).
 import { escapeRegExp } from "./config.ts";
@@ -82,11 +83,11 @@ export function scoreWaterfallHtml(step: Pick<Step, "score" | "scoreParts">) {
 // when keyboard focus lands on a row with one, sits beside the score inside the viewport, and closes on leave, blur,
 // scroll or Esc. It is a top-layer popover, so it shows over dialogs and never moves the page.
 export function attachScorePopover(lookup: (key: string) => Step | undefined) {
-  const pop = Object.assign(document.createElement("div"), { className: "score-pop", popover: "manual", role: "tooltip" });
-  document.body.append(pop);
+  const pop = previewPanel("score-pop", close);
+  pop.role = "tooltip";
   let current: HTMLElement | null = null, hideTimer = 0;
   const isOpen = () => pop.matches(":popover-open");
-  const close = () => { clearTimeout(hideTimer); if (isOpen()) pop.hidePopover(); current = null; };
+  function close() { clearTimeout(hideTimer); if (isOpen()) pop.hidePopover(); current = null; }
   const show = (el: HTMLElement) => {
     clearTimeout(hideTimer);
     if (current === el && isOpen()) return;
@@ -113,7 +114,6 @@ export function attachScorePopover(lookup: (key: string) => Step | undefined) {
   });
   document.addEventListener("focusout", (event) => { if (current && !(event.relatedTarget instanceof Element && event.relatedTarget.closest("tr, .step-row, .step-priority")?.contains(current))) leave(); });
   document.addEventListener("scroll", () => current && close(), true);
-  document.addEventListener("keydown", (event) => { if (event.key === "Escape" && current) close(); });
 }
 
 // Sorts for the Steps page. Up next stays on top in all of them; Priority keeps the server's order.
