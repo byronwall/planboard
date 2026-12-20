@@ -1,3 +1,5 @@
+import fs from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
@@ -146,7 +148,7 @@ test("Needs you keeps final Codex decisions actionable with a background termina
   await write(rollout(codexHome, 4), decision);
   execFileSync("/usr/bin/sqlite3", [join(codexHome, "state_5.sqlite"), `
     CREATE TABLE threads (id TEXT, rollout_path TEXT, cwd TEXT, title TEXT, updated_at INTEGER, source TEXT, archived INTEGER);
-    ${[1,2,3,4].map(n => `INSERT INTO threads VALUES ('${id(n)}', '${rollout(codexHome,n)}', '/repo/acme', 'Invite scaling', 1767272400, '${n === 4 ? '{"subagent":{}}' : 'vscode'}', 0);`).join("\n")}
+    ${[1,2,3,4,5,6,7,8,9,10,11,12].map(n => `INSERT INTO threads VALUES ('${id(n)}', '${rollout(codexHome,n)}', '/repo/acme', 'Invite scaling', ${1767272400 - n}, '${n === 4 ? '{"subagent":{}}' : 'vscode'}', 0);`).join("\n")}
   `]);
   let live = true;
   const scan = createStreamThreads({ home, codexHome, claudeConfig: join(home, ".claude"),
@@ -167,4 +169,50 @@ test("Needs you keeps final Codex decisions actionable with a background termina
   const [next] = buildStreams(await scan()).streams;
   assert.equal(next.state, "running");
   assert.equal(next.question, undefined);
+
+  // Keep index order across missing logs, a long trailing tool result and the last partial batch.
+  live = false;
+  await write(rollout(codexHome, 5), decision + line("response_item", { type: "function_call_output", output: "a".repeat(200_000) }));
+  await write(rollout(codexHome, 7), decision);
+  await write(rollout(codexHome, 12), decision);
+  assert.deepEqual((await scan()).completed.map(t => t.id), [id(5), id(7), id(12)]);
+
+  const fresh = () => createStreamThreads({ home, codexHome, claudeConfig: join(home, ".claude"), readLiveFiles: async () => openAgentFiles("") });
+  const open = fs.open;
+  let busy = false, limited = true, refused = 0;
+  const blocked = Promise.withResolvers<void>();
+  const resumed = Promise.withResolvers<void>();
+  const mock = t.mock.method(fs, "open", async (...args: Parameters<typeof open>) => {
+    if (!String(args[0]).startsWith(join(codexHome, "sessions") + "/")) return open(...args);
+    if (limited && busy) {
+      refused++;
+      blocked.resolve();
+      throw Object.assign(new Error("Descriptor limit"), { code: "EMFILE" });
+    }
+    busy = true;
+    const file = await open(...args);
+    const close = file.close.bind(file);
+    file.close = async () => {
+      if (limited) await blocked.promise;
+      await close();
+      busy = false;
+      if (!limited && args[0] === rollout(codexHome, 7)) {
+        await fs.appendFile(rollout(codexHome, 7), edge("task_started"));
+        resumed.resolve();
+      }
+      if (!limited && args[0] === rollout(codexHome, 5)) await resumed.promise;
+    };
+    return file;
+  });
+  syncBuiltinESMExports();
+  t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+
+  const limitedScan = fresh();
+  const constrained = buildStreams(await limitedScan());
+  assert.ok(refused > 0);
+  assert.deepEqual(constrained.streams.map(s => s.question?.parts?.choice), Array(3).fill("Fix scaling first or ship now?"));
+  assert.deepEqual(constrained.streams.map(s => s.id), [id(5), id(7), id(12)]);
+  limited = false;
+  const refresh = fresh();
+  for (let i = 0; i < 2; i++) assert.deepEqual((await refresh()).completed.map(t => t.id), [id(5), id(12)]);
 });
