@@ -4725,8 +4725,9 @@ function favoriteHref() {
   if (!target || !url.searchParams.has(target.param)) return url.href;
   for (const layer of OVERLAYS) {
     if (layer === target) break;
+    if (!url.searchParams.has(layer.param)) continue;
     url.searchParams.delete(layer.param);
-    for (const extra of layer.extra || []) url.searchParams.delete(extra);
+    for (const extra of layer.extra || []) if (!target.extra?.includes(extra)) url.searchParams.delete(extra);
   }
   return url.href;
 }

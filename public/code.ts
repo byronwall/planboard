@@ -2421,6 +2421,8 @@ function toggleMapFull() {
   files.style.width = files.style.height = ""; // a new expand opens at the full overlay again
   part<HTMLElement>(dialogElement(), ".code-diff-split").classList.toggle("is-map-full", mapFull);
   renderDiffFiles();
+  // The redraw replaces the clicked Expand button. Keep Escape inside the dialog.
+  if (document.activeElement === document.body) dialogElement().focus({ preventScroll: true });
 }
 
 function toggleEdges() {
