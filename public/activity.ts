@@ -932,6 +932,10 @@ function inspectorClick(event: MouseEvent, target: Element) {
   if (target.closest("[data-activity-expand], [data-slack-open-row]")) return openFull();
   const copy = target.closest<HTMLElement>("[data-activity-copy]");
   if (copy?.dataset.activityCopy) return navigator.clipboard.writeText(copy.dataset.activityCopy).then(() => copied(copy));
+  if (target.closest("[data-issue-retry]")) {
+    handleIssueClick(event);
+    return renderInspector();
+  }
   if (target.closest("[data-issue-open], [data-issue-copy], [data-issue-skill], [data-issue-pr], [data-issue-wt], a[data-planning-path]")) return handleIssueClick(event);
 }
 

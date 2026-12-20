@@ -222,6 +222,8 @@ a.issue-link-row { text-decoration: none; }
 .issue-link-row > .code-muted { flex: none !important; }
 .issue-link-row code { flex: none; font-size: var(--type-caption); color: var(--body-ink); }
 .code-side-facts dd > .issue-link-row { flex: 1; }
+.code-bar-button[data-issue-retry]:active { background: var(--control-press); }
+.activity-peek [data-issue-retry] { display: none; }
 .issue-markdown { margin: 0; font-size: var(--type-ui); line-height: var(--leading-copy); }
 .issue-markdown > :first-child { margin-top: 0; } .issue-markdown > :last-child { margin-bottom: 0; }
 .issue-text-facts { display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 1px 14px; margin: var(--space-1) 0 var(--space-5); }

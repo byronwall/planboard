@@ -7,9 +7,10 @@ const storage = { get: (key: string, fallback: string) => { try { return localSt
 export type IssueResponse = Awaited<ReturnType<ReturnType<typeof createIssueTracker>["load"]>>;
 export type IssueIndex = Extract<IssueResponse, { issues: unknown[] }>;
 export type IssueRow = IssueIndex["issues"][number];
+export type IssueDetail = { value?: Issue; read?: Promise<void>; failed?: boolean };
 type IssueState = {
   tab: string; data: IssueResponse | null; filter: string; scope: string; people: Set<string>;
-  showBots: boolean; showDone: boolean; hideSeen: boolean; sel: string; detail: Map<string, Issue | null>;
+  showBots: boolean; showDone: boolean; hideSeen: boolean; sel: string; detail: Map<string, IssueDetail>;
   selected: Set<string>; expanded: Set<string>; since: string; activityScope: string; poll: number;
   peopleQuery: string; source: string; migration: string; showClosedPrs: boolean; group: string;
   collapsed: Set<string>; byKey?: Map<string, IssueRow>; lastPick?: string;
@@ -193,9 +194,15 @@ export function draftKeys(issue?: IssueRow) {
 }
 
 
-export function installIssues(data: IssueResponse, refresh: boolean) {
+export function installIssues(data: IssueResponse, refresh: boolean, reread: string) {
+  // A sync can finish on a later poll. Keep the last good text while the new details load.
+  const previous = byKey();
   ui.data = data;
   ui.byKey = undefined;
-  if (refresh) ui.detail.clear();
+  for (const [key, entry] of ui.detail) {
+    const issue = byKey().get(key);
+    if (!issue) ui.detail.delete(key);
+    else if (refresh || key === reread || issue.updated !== previous.get(key)?.updated) ui.detail.set(key, { value: entry.value });
+  }
   for (const key of ui.selected) if (!byKey().has(key)) ui.selected.delete(key);
 }
