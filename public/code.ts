@@ -32,7 +32,7 @@ import { anchorNote } from "./note-anchor.ts";
 import { draftsKeepingMyRequest, myReview, reviewBackToMe, waitsOnMyReview } from "./review-scope.ts";
 import { keepSavedNotes, post, queuedReviewButton, reviewAsk, reviewMove, startReview } from "./pr-review.ts";
 import { openNotePopover } from "./note-popover.ts";
-import { announceClosed, createOverlay, onDialogClose, presentDialog, setOverlayParams } from "./overlay.ts";
+import { announceClosed, createOverlay, onDialogClose, presentDialog, setOverlayParams, topDialog } from "./overlay.ts";
 import { avatar, displayName, icon, iconButton, nameHue, sideFacts, sideHead, sideStatus, when } from "./list-ui.ts";
 import { copied, copyPrompt, fadeIn, hideTip, onTipPointerOver, showTip } from "./feedback.ts";
 import {
@@ -2331,6 +2331,8 @@ function renderDiffFiles() {
     const chrome = dialogElement().querySelector<HTMLElement>(".code-map-canvas")?.offsetTop;
     if (chrome !== undefined && Math.abs(chrome - mapChrome) > 1) { mapChrome = chrome; diffRegion("files", changeMap(files, current)); }
     restoreMapHover();
+    // A redraw can replace the focused map control. Keep Escape in the active dialog.
+    if (document.activeElement === document.body && topDialog() === dialogElement()) dialogElement().focus({ preventScroll: true });
     return syncViewUrl();
   }
   const shown = files ? indexes.map((index) => files[index]) : [];
@@ -2421,8 +2423,6 @@ function toggleMapFull() {
   files.style.width = files.style.height = ""; // a new expand opens at the full overlay again
   part<HTMLElement>(dialogElement(), ".code-diff-split").classList.toggle("is-map-full", mapFull);
   renderDiffFiles();
-  // The redraw replaces the clicked Expand button. Keep Escape inside the dialog.
-  if (document.activeElement === document.body) dialogElement().focus({ preventScroll: true });
 }
 
 function toggleEdges() {
