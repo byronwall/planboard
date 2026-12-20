@@ -7,15 +7,14 @@ import { execFile, spawn } from "node:child_process";
 import { mkdir, readFile, readdir, rename, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, posix, resolve, sep } from "node:path";
 import { promisify } from "node:util";
-import { parseActions, parseWorkBreakdown, STEP_FLAGS, STEP_PRS, STEP_SIZES } from "./public/actions.ts";
+import { CHOICE_KINDS, EDITABLE_KINDS, EDITABLE_STATUSES, OUTBOUND_KINDS, isReadOnlyStatement, isSettled, parseActions, parseStepSuffix, parseWorkBreakdown, STEP_PRS, STEP_SIZES, type WorkNode } from "./public/actions.ts";
 import { config, withNote } from "./public/config.ts";
 import { plainInline } from "./public/markdown.ts";
 import { afterSending, draftFromText, outboundFields, type OutboundDraft } from "./outbound.ts";
-import { isTaskAsset, isTaskFile, notesFolder, taskFile as taskPathOf } from "./public/layout.ts";
+import { isTaskAsset, isTaskFile, notesFolder, taskDir, taskFile as taskPathOf } from "./public/layout.ts";
 import { taskFolderFiles } from "./task-files.ts";
 
-export const OUTBOUND_KINDS = new Set(["jira-issue", "jira-comment", "jira-edit", "jira-transition", "it-ticket", "github-issue", "slack", "pr", "pr-comment", "review-request", "email"]);
-const CHOICES = new Set(["pick-one", "pick-any"]);
+export { EDITABLE_KINDS, OUTBOUND_KINDS, isReadOnlyStatement };
 export type Priority = "p1" | "p2" | "p3";
 export type Move = "you-decide" | "you-act" | "agent" | "others" | "blocked" | "unclassified" | "flags";
 
@@ -32,7 +31,10 @@ export interface Step {
 interface TaskInput { path: string; id: string; title: string; status: string; updated: string; markdown: string }
 
 const section = (markdown: string, name: string) => markdown.match(new RegExp(`^## ${name}\\s*$([\\s\\S]*?)(?=^## |(?![\\s\\S]))`, "mi"))?.[1] || "";
-const daysSince = (date: string, now: number) => Math.max(0, Math.floor((now - Date.parse(date)) / 86_400_000));
+const daysSince = (time: number, now: number) => Math.max(0, Math.floor((now - time) / 86_400_000));
+export const stepReference = (step: string) => step.match(/^(TASK-\d{4})\s+(\S+)$/) || [];
+export const unknownStepKind = (kind?: string) => !!kind && !EDITABLE_KINDS.includes(kind);
+const stepKey = (step = "") => step.trim().replace(/\s+/, " ");
 const splitOption = (title: string) => { const [head, ...rest] = title.split(" — "); return { title: head.trim(), tradeoff: rest.join(" — ").trim() }; };
 
 // Priority: one number per step, so the most important work sorts first everywhere steps are listed. The task's
@@ -41,6 +43,11 @@ const splitOption = (title: string) => { const [head, ...rest] = title.split(" �
 // waits on the operator (the one mover who holds everyone else up), its size, and its age. `{next}` still pins a step
 // above every score. A step today's plan names by ID (`TASK-0140 W3.2`) counts more than a task it only mentions.
 export const PRIORITY_POINTS: Record<Priority, number> = { p1: 30, p2: 0, p3: -20 };
+const PLAN_BONUS = {
+  step: { label: "Named in today's plan", points: 25 },
+  task: { label: "Task in today's plan", points: 8 },
+  "": { label: "Not in today's plan", points: 0 },
+};
 const SIZE_POINTS: Record<string, number> = { S: 10, M: 4, L: 0, "": 4 };
 export interface ScorePart { key: string; label: string; points: number; detail: string }
 const SIZE_WORDS: Record<string, string> = { S: "small", M: "medium", L: "large", "": "no size yet" };
@@ -52,7 +59,7 @@ export function scoreParts(step: Pick<Step, "priority" | "unblocks" | "size" | "
   return [
     { key: "base", label: "Base", points: 20, detail: "" },
     { key: "priority", label: `Task priority ${step.priority.toUpperCase()}`, points: PRIORITY_POINTS[step.priority] ?? 0, detail: "" },
-    { key: "today", label: today === "step" ? "Named in today's plan" : today === "task" ? "Task in today's plan" : "Not in today's plan", points: today === "step" ? 25 : today === "task" ? 8 : 0, detail: "" },
+    { key: "today", ...PLAN_BONUS[today], detail: "" },
     { key: "unblocks", label: step.unblocks ? `Unblocks ${step.unblocks} ${step.unblocks === 1 ? "step" : "steps"}` : "Unblocks nothing", points: Math.round(10 * Math.log2(1 + step.unblocks)), detail: shown },
     { key: "yours", label: yours ? "Waits on you" : "Not waiting on you", points: yours ? 10 : 0, detail: "" },
     { key: "size", label: `Size: ${SIZE_WORDS[step.size] ?? step.size}`, points: SIZE_POINTS[step.size] ?? 4, detail: "" },
@@ -67,25 +74,39 @@ function rank(step: Step, unblocked: string[] = []) {
   step.score = totalOf(step.scoreParts);
 }
 
-// Open steps that can't finish until this one does: work items whose `after:` names it or one of its scope parents,
-// then everything under those and everything after them in turn. Counts open leaves only, so scope isn't counted twice.
-export const downstreamCount = (nodes: { id: string; parent: string; deps: string[]; status: string }[], id: string) => downstreamSteps(nodes, id).length;
-export function downstreamSteps(nodes: { id: string; parent: string; deps: string[]; status: string }[], id: string) {
-  const byId = new Map(nodes.map((n) => [n.id, n]));
-  const lineage = (x: string) => { const out: string[] = []; for (let n = byId.get(x); n; n = byId.get(n.parent)) out.push(n.id); return out; };
-  const under = (x: string) => nodes.filter((n) => n.id !== x && lineage(n.id).includes(x)).map((n) => n.id);
-  const live = (n: { status: string }) => !["completed", "deferred"].includes(n.status);
-  const seen = new Set<string>(), queue = [id];
-  while (queue.length) {
-    const from = lineage(queue.shift()!);
-    for (const n of nodes) {
-      if (seen.has(n.id) || !live(n) || !n.deps.some((dep) => from.includes(dep))) continue;
-      for (const y of [n.id, ...under(n.id)]) if (!seen.has(y)) { seen.add(y); queue.push(y); }
-    }
+type Dependency = Pick<WorkNode, "id" | "parent" | "deps" | "status">;
+
+// Index the task once. A prerequisite on a scope also holds up every step in it.
+function dependencyGraph<T extends Dependency>(nodes: T[]) {
+  const byId = new Map(nodes.map(node => [node.id, node]));
+  const scope = new Map(nodes.map(node => [node.id, [node.id]]));
+  for (const node of nodes) {
+    for (let parent = byId.get(node.parent); parent; parent = byId.get(parent.parent)) scope.get(parent.id)!.push(node.id);
   }
-  seen.delete(id);
-  return [...seen].filter((y) => live(byId.get(y)!) && !nodes.some((c) => c.parent === y));
+  // Keep the task's order when several dependencies match the same step.
+  const after = new Map(nodes.map(node => [node.id, [] as string[]]));
+  for (const node of nodes) {
+    if (isSettled(node.status)) continue;
+    for (const dep of node.deps) for (const key of scope.get(dep) || []) after.get(key)!.push(node.id);
+  }
+  function downstream(id: string) {
+    const seen = new Set<string>();
+    const visit = (key: string) => {
+      for (const next of after.get(key) || []) {
+        if (!seen.has(next)) for (const target of scope.get(next)!) seen.add(target);
+      }
+    };
+    // A Set visits entries added during iteration once, in discovery order.
+    visit(id);
+    for (const key of seen) visit(key);
+    seen.delete(id);
+    return [...seen].filter(key => !isSettled(byId.get(key)!.status) && scope.get(key)!.length === 1);
+  }
+  return { byId, downstream };
 }
+
+export const downstreamSteps = (nodes: Dependency[], id: string) => dependencyGraph(nodes).downstream(id);
+export const downstreamCount = (nodes: Dependency[], id: string) => downstreamSteps(nodes, id).length;
 
 // A work item's title as plain words for a detail line: the text before " — ", links as their labels, under 60 characters.
 const plainTitle = (title: string) => {
@@ -101,58 +122,72 @@ export const taskPriority = (markdown: string): Priority => {
 // What today's plan names, in order of first mention: each task (`TASK-0140`) and each step written after it on the same
 // line (`TASK-0140 W3.2`, `W1.2`), as one list deriveSteps reads for both the plan bonus and the tie-break order.
 export function planMentions(markdown: string) {
-  const out: string[] = [];
+  const out = new Set<string>();
   for (const line of markdown.split("\n")) {
     let task = "";
     for (const [token] of line.matchAll(/TASK-\d{4}|\bW\d+(?:\.\d+)*\b/g)) {
-      if (token.startsWith("TASK-")) task = token;
-      const entry = token.startsWith("TASK-") ? token : task && `${task} ${token}`;
-      if (entry && !out.includes(entry)) out.push(entry);
+      if (token.startsWith("TASK-")) { task = token; out.add(task); }
+      else if (task) out.add(`${task} ${token}`);
     }
   }
-  return out;
+  return [...out];
 }
 
 // Priority first (Up next above all), then today's plan order, then key, so equal scores stay put between reloads.
 export const byPriority = (a: Step, b: Step) => Number(b.next) - Number(a.next) || b.score - a.score || a.order - b.order || a.key.localeCompare(b.key, undefined, { numeric: true });
 
+// Lint and Steps need all direct children. Only unsettled items outside a choice can stand alone.
+export function stepFamilies<T extends Pick<WorkNode, "id" | "kind" | "parent" | "status">>(nodes: T[]) {
+  const children = Map.groupBy(nodes, node => node.parent);
+  const choices = new Set(nodes.filter(node => CHOICE_KINDS.has(node.kind)).map(node => node.id));
+  return nodes.map(node => ({
+    node, children: children.get(node.id) || [], choice: choices.has(node.id),
+    standalone: !choices.has(node.parent) && !isSettled(node.status),
+  }));
+}
+
+type Machinery = { path: string; fields: Record<string, string>; draft?: OutboundDraft; modified: number };
+
+// A written kind wins. Only a step with no declared kind falls back to its action.
+function stepKind(node: WorkNode, asset: Machinery | undefined, hasAction: boolean) {
+  const implied = hasAction ? (node.status === "waiting" ? "check-in" : "agent") : "";
+  return node.kind || asset?.fields.outbound || asset?.fields.kind || implied;
+}
+
 // The pure derivation, tested on its own: tasks and machinery files in, open steps with their next move out.
-export function deriveSteps(tasks: TaskInput[], machinery: { path: string; fields: Record<string, string>; draft?: OutboundDraft; modified: number }[], planOrder: string[] = [], now = Date.now()): Step[] {
-  const byStep = new Map(machinery.filter((m) => m.fields.step).map((m) => [m.fields.step.trim().replace(/\s+/, " "), m]));
+export function deriveSteps(tasks: TaskInput[], machinery: Machinery[], planOrder: string[] = [], now = Date.now()): Step[] {
+  const byStep = new Map(machinery.filter(m => m.fields.step).map(m => [stepKey(m.fields.step), m]));
   const steps: Step[] = [];
   for (const task of tasks) {
-    if (["completed", "deferred"].includes(task.status)) continue;
+    if (isSettled(task.status)) continue;
     const { nodes } = parseWorkBreakdown(section(task.markdown, "Work breakdown"));
-    const prompts = new Map(parseActions(section(task.markdown, "Next actions"), task.path).filter((a: { workItem: string }) => a.workItem).map((a: { workItem: string; title: string; prompt: string }) => [a.workItem, a]));
-    const byId = new Map(nodes.map((n) => [n.id, n] as const));
-    const live = (status: string) => !["completed", "deferred"].includes(status);
+    const prompts = new Map(parseActions(section(task.markdown, "Next actions"), task.path).map(a => [a.workItem, a]));
+    const { byId, downstream } = dependencyGraph(nodes);
+    const taskOrder = planOrder.indexOf(task.id);
     const priority = taskPriority(task.markdown);
-    for (const node of nodes) {
-      if (!live(node.status)) continue;
-      const parent = byId.get(node.parent);
-      if (parent && CHOICES.has(parent.kind)) continue; // options show inside their choice
-      const children = nodes.filter((child: { parent: string }) => child.parent === node.id);
-      const choice = CHOICES.has(node.kind);
-      if (!choice && children.some((child: { status: string }) => live(child.status))) continue; // scope, not a step
+    const updated = Date.parse(task.updated);
+    const inPlan = taskOrder >= 0;
+    const order = inPlan ? taskOrder : planOrder.length + 1;
+    for (const { node, children, choice, standalone } of stepFamilies(nodes)) {
+      if (!standalone) continue;
+      if (!choice && children.some(child => !isSettled(child.status))) continue; // scope, not a step
       const key = `${task.id} ${node.id}`;
       const m = byStep.get(key);
       const action = prompts.get(node.id);
-      const blockedBy = node.deps.filter((dep: string) => byId.get(dep)?.status !== "completed");
+      const blockedBy = node.deps.filter(dep => byId.get(dep)?.status !== "completed");
       const step: Step = {
         key, task: task.id, taskTitle: task.title, path: task.path, id: node.id, title: node.title, status: node.status,
-        kind: node.kind || m?.fields.outbound || m?.fields.kind || (action ? (node.status === "waiting" ? "check-in" : "agent") : ""),
+        kind: stepKind(node, m, !!action),
         size: node.size, deps: node.deps, next: node.flags.includes("next"), move: "unclassified", reason: "", prompt: action?.prompt, actionTitle: action?.title,
-        age: daysSince(m?.modified ? new Date(m.modified).toISOString() : task.updated, now),
-        order: planOrder.includes(task.id) ? planOrder.indexOf(task.id) : planOrder.length + 1,
-        priority, unblocks: 0, score: 0,
+        age: daysSince(m?.modified ? Math.trunc(m.modified) : updated, now), order, priority, unblocks: 0, score: 0,
       };
       if (m?.draft) step.draft = m.draft; else if (m) step.machinery = { path: m.path, fields: m.fields };
-      if (choice) step.options = children.map((child: { id: string; title: string; flags: string[]; status: string }) => ({ id: child.id, ...splitOption(child.title), recommended: child.flags.includes("recommended"), status: child.status }));
+      if (choice) step.options = children.map(child => ({ id: child.id, ...splitOption(child.title), recommended: child.flags.includes("recommended"), status: child.status }));
       const [move, reason, fix] = nextMove(step, blockedBy);
       if (move === null) continue;
       Object.assign(step, { move, reason, ...(fix ? { fix } : {}), running: false });
-      step.planned = planOrder.includes(key) ? "step" : planOrder.includes(task.id) ? "task" : "";
-      const behind = downstreamSteps(nodes, node.id);
+      step.planned = planOrder.includes(key) ? "step" : inPlan ? "task" : "";
+      const behind = downstream(node.id);
       step.unblocks = behind.length;
       rank(step, behind.map((id) => plainTitle(byId.get(id)!.title)));
       steps.push(step);
@@ -161,24 +196,35 @@ export function deriveSteps(tasks: TaskInput[], machinery: { path: string; field
   return steps.sort(byPriority);
 }
 
-// [next move, why, the fix for friction]; null hides a step whose machinery says it's done.
-function nextMove(step: Step, blockedBy: string[]): [Move, string, string?] | [null, ""] {
+// [next move, why, the fix for friction]. Lint accepts these statuses in the same order.
+type NextMove = [Move, string, string?] | [null, ""];
+export const DRAFT_MOVES = new Map<string, NextMove>([
+  ["draft", ["you-decide", "needs review"]],
+  ["ready", ["you-decide", "approve"]],
+  ["revise", ["agent", "revising"]],
+  ["approved", ["agent", "sending"]],
+  ["sent", [null, ""]],
+  ["failed", ["you-decide", "retry or send back"]],
+  ["dropped", [null, ""]],
+]);
+
+function draftMove(kind: string, draft?: OutboundDraft): NextMove {
+  if (!draft) return ["agent", "draft it"];
+  const { status, waits, send } = draft.fields;
+  if (status === "draft" && waits) return ["others", `waits: ${waits}`];
+  if (status === "ready") {
+    if (kind === "it-ticket") return ["agent", "file via create-it-ticket", "File it with the create-it-ticket skill in a Codex desktop app task (terminal codex has no browser host)"];
+    if (send === "manual") return ["you-act", "send by hand", kind === "slack" ? "Add a Slack user token with chat:write so it sends on approval" : undefined];
+  }
+  return DRAFT_MOVES.get(status) || ["agent", "drafting"];
+}
+
+function nextMove(step: Step, blockedBy: string[]): NextMove {
   if (blockedBy.length) return ["blocked", `after ${blockedBy.join(", ")}`];
   const { kind, draft } = step;
-  if (CHOICES.has(kind)) return ["you-decide", kind === "pick-one" ? "pick one" : "pick any"];
+  if (CHOICE_KINDS.has(kind)) return ["you-decide", kind === "pick-one" ? "pick one" : "pick any"];
   if (kind === "decision") return ["you-decide", "decide"];
-  if (OUTBOUND_KINDS.has(kind)) {
-    const status = draft?.fields.status;
-    if (!draft) return ["agent", "draft it"];
-    if (status === "sent" || status === "dropped") return [null, ""];
-    if (status === "ready" && kind === "it-ticket") return ["agent", "file via create-it-ticket", "File it with the create-it-ticket skill in a Codex desktop app task (terminal codex has no browser host)"];
-    if (status === "ready" && draft.fields.send === "manual") return kind === "slack" ? ["you-act", "send by hand", "Add a Slack user token with chat:write so it sends on approval"] : ["you-act", "send by hand"];
-    if (status === "ready") return ["you-decide", "approve"];
-    if (status === "failed") return ["you-decide", "retry or send back"];
-    if (status === "draft" && draft.fields.waits) return ["others", `waits: ${draft.fields.waits}`];
-    if (status === "draft") return ["you-decide", "needs review"];
-    return ["agent", status === "revise" ? "revising" : status === "approved" ? "sending" : "drafting"];
-  }
+  if (OUTBOUND_KINDS.has(kind)) return draftMove(kind, draft);
   if (step.machinery?.fields.apply) return ["you-decide", "apply a rule"];
   if (kind === "byron") {
     const fields = step.machinery?.fields || {};
@@ -189,14 +235,18 @@ function nextMove(step: Step, blockedBy: string[]): [Move, string, string?] | [n
   return ["unclassified", "no kind or prompt"];
 }
 
+async function taskFolders(root: string) {
+  const entries = await readdir(join(root, "tasks"), { withFileTypes: true }).catch(() => []);
+  return entries.filter(entry => entry.isDirectory() && /^TASK-\d{4}$/.test(entry.name)).map(entry => entry.name);
+}
+
 // Task assets whose front matter names a step (outbound drafts and `kind: byron` actions).
 export async function listMachinery(root: string) {
-  const out: { path: string; fields: Record<string, string>; draft?: OutboundDraft; modified: number }[] = [];
-  const tasks = join(root, "tasks");
-  for (const entry of await readdir(tasks, { withFileTypes: true }).catch(() => [])) {
-    if (!entry.isDirectory() || !/^TASK-\d{4}$/.test(entry.name)) continue;
-    for (const file of await taskFolderFiles(join(tasks, entry.name))) {
-      const path = `tasks/${entry.name}/${file}`;
+  const out: Machinery[] = [];
+  for (const task of await taskFolders(root)) {
+    const folder = taskDir(task);
+    for (const file of await taskFolderFiles(join(root, folder))) {
+      const path = `${folder}/${file}`;
       if (!path.endsWith(".md") || isTaskFile(path)) continue;
       const text = await readFile(join(root, path), "utf8").catch(() => "");
       if (!text.startsWith("---\n")) continue;
@@ -215,17 +265,18 @@ export async function loadSteps(root: string, tasks: TaskInput[], planOrder: str
   // what comes next. A tied note whose step is gone (completed, renamed) still shows on its own.
   const notes = await listNotes(root);
   const derived = deriveSteps(tasks, machinery, planOrder);
-  const keys = new Set(derived.map((step) => step.key));
+  const keys = new Set(derived.map(step => step.key));
+  const tiedNotes = Map.groupBy(notes, note => note.noteFor);
   for (const step of derived) {
-    const tied = notes.filter((note) => note.noteFor === step.key);
-    if (tied.length) Object.assign(step, { move: "agent", reason: "notes to process", next: true, notes: tied.map(({ path, title }) => ({ path, title })) });
-    if (tied.length) { // now an agent's move: re-rank, keeping the unblocked steps' names
-      const unblocked = step.scoreParts?.find((part) => part.key === "unblocks")?.detail;
-      rank(step, unblocked ? [unblocked] : []);
-    }
+    const tied = tiedNotes.get(step.key);
+    if (!tied) continue;
+    Object.assign(step, { move: "agent", reason: "notes to process", next: true, notes: tied.map(({ path, title }) => ({ path, title })) });
+    // Now an agent's move. Keep the unblocked steps' names when re-ranking.
+    const unblocked = step.scoreParts?.find(part => part.key === "unblocks")?.detail;
+    rank(step, unblocked ? [unblocked] : []);
   }
   derived.sort(byPriority); // a step with notes rises with the other Up next ones
-  const steps = [...notes.filter((note) => !note.noteFor || !keys.has(note.noteFor)), ...derived];
+  const steps = [...notes.filter(note => !note.noteFor || !keys.has(note.noteFor)), ...derived];
   for (const step of steps) if (runs.has(step.key)) Object.assign(step, { move: "agent", running: true, reason: "running" });
   return {
     steps,
@@ -238,13 +289,11 @@ export async function loadSteps(root: string, tasks: TaskInput[], planOrder: str
 // Pick on a choice: the choice completes, picked options stay open as ordinary steps, the rest are deferred as
 // not picked, and the task gets a dated update. Only lines of that choice change.
 export async function pickChoice(root: string, path: string, choiceId: string, picked: string[], user: string, today: string) {
-  if (!isTaskFile(path)) throw new Error("Only task files hold choices.");
-  const absolute = resolve(root, path);
-  if (!absolute.startsWith(resolve(root) + sep)) throw new Error("Invalid task path.");
+  const absolute = taskFile(root, path, "Only task files hold choices.");
   let markdown = await readFile(absolute, "utf8");
   const { nodes } = parseWorkBreakdown(section(markdown, "Work breakdown"));
   const choice = nodes.find((n: { id: string }) => n.id === choiceId);
-  if (!choice || !CHOICES.has(choice.kind)) throw new Error(`${choiceId} isn't a choice.`);
+  if (!choice || !CHOICE_KINDS.has(choice.kind)) throw new Error(`${choiceId} isn't a choice.`);
   if (choice.status === "completed") throw new Error(`${choiceId} is already decided.`);
   const options = nodes.filter((n: { parent: string }) => n.parent === choiceId);
   const selected = picked.map(id => {
@@ -271,11 +320,8 @@ export async function pickChoice(root: string, path: string, choiceId: string, p
 
 // --- Removing friction: completing a step, Approve and run, Apply, and Start with agent slots. ---
 
-const READ_ONLY = /^\s*\(*\s*(select|with|show|describe|desc)\b/i;
-export const isReadOnlyStatement = (sql: string) => READ_ONLY.test(sql) && !sql.trim().replace(/;\s*$/, "").includes(";");
-
-function taskFile(root: string, path: string) {
-  if (!isTaskFile(path)) throw new Error("Not a task file.");
+function taskFile(root: string, path: string, invalid = "Not a task file.") {
+  if (!isTaskFile(path)) throw new Error(invalid);
   const absolute = resolve(root, path);
   if (!absolute.startsWith(resolve(root) + sep)) throw new Error("Invalid task path.");
   return absolute;
@@ -310,7 +356,7 @@ export function withUpdate(markdown: string, line: string) {
 }
 
 async function completeStep(root: string, step: string, update: string, today: string) {
-  const [, task, id] = step.trim().match(/^(TASK-\d{4})\s+(\S+)$/) || [];
+  const [, task, id] = stepReference(step.trim());
   if (!task) return;
   const absolute = taskFile(root, taskPathOf(task));
   await writeFile(absolute, withStepStatus(await readFile(absolute, "utf8"), id, "completed", update, today));
@@ -335,6 +381,8 @@ export async function setTaskPriority(root: string, path: string, priority: Prio
   await writeFile(absolute, withTaskPriority(await readFile(absolute, "utf8"), priority));
 }
 
+const stepSuffix = (parts: string[]) => parts.length ? ` {${parts.join(", ")}}` : "";
+
 // Match the editable braces. Leave a trailing PR tag and its original spacing outside the replacement.
 const STEP_SUFFIX = String.raw`(?:\s+\{([^}]*)\})?(?:[ \t]*$|(?=${STEP_PRS.source}[ \t]*$))`;
 
@@ -345,29 +393,24 @@ export function withStepFlag(markdown: string, id: string, flag: string, on: boo
   return markdown.replace(line, (_all, head, suffix = "") => {
     const parts = suffix.split(",").map((part: string) => part.trim()).filter((part: string) => part && part !== flag);
     if (on) parts.push(flag);
-    return parts.length ? `${head} {${parts.join(", ")}}` : head;
+    return head + stepSuffix(parts);
   });
 }
 
 // Inline edits from the Steps table: a step line's title, status, kind or size, rewritten in place. Everything else on the
 // line (its ID, indent, `(after:)` and flags such as `next`) stays as written. Completing goes through markStepDone, which
 // also records an update; this refuses it.
-export const EDITABLE_KINDS = ["agent", "check-in", "decision", "byron", "pick-one", "pick-any", "do-all", ...OUTBOUND_KINDS];
-const STATUSES = ["open", "active", "waiting", "deferred"];
 export function withStepEdit(markdown: string, id: string, edit: { title?: string; status?: string; kind?: string; size?: string }) {
   const line = new RegExp(`^(\\s*-\\s+${id.replace(/\./g, "\\.")}:\\s+)(.+?)((?:\\s+\\(after:[^)]*\\))?)\\s+\\[(open|active|waiting|deferred|completed)\\]((?:\\s+\\(after:[^)]*\\))?)${STEP_SUFFIX}`, "m");
   if (!line.test(markdown)) throw new Error(`${id} isn't in the work breakdown.`);
   if (edit.title !== undefined && (!edit.title.trim() || /[\r\n]/.test(edit.title) || /\[(open|active|waiting|deferred|completed)\]/.test(edit.title))) throw new Error("A step title is one line of text, without a [status].");
-  if (edit.status !== undefined && !STATUSES.includes(edit.status)) throw new Error(edit.status === "completed" ? "Use Mark done to complete a step." : `Unknown status ${edit.status}.`);
-  if (edit.kind !== undefined && edit.kind && !EDITABLE_KINDS.includes(edit.kind)) throw new Error(`Unknown kind ${edit.kind}.`);
-  if (edit.size !== undefined && edit.size && !["S", "M", "L"].includes(edit.size)) throw new Error(`Unknown size ${edit.size}.`);
+  if (edit.status !== undefined && !EDITABLE_STATUSES.includes(edit.status)) throw new Error(edit.status === "completed" ? "Use Mark done to complete a step." : `Unknown status ${edit.status}.`);
+  if (unknownStepKind(edit.kind)) throw new Error(`Unknown kind ${edit.kind}.`);
+  if (edit.size && !STEP_SIZES.has(edit.size)) throw new Error(`Unknown size ${edit.size}.`);
   return markdown.replace(line, (_all, head, title, afterFirst, status, afterLast, suffix = "") => {
-    const parts = suffix.split(",").map((part: string) => part.trim()).filter(Boolean);
-    const flags = parts.filter((part: string) => STEP_FLAGS.has(part));
-    const kind = edit.kind ?? parts.find((part: string) => !STEP_SIZES.has(part) && !STEP_FLAGS.has(part)) ?? "";
-    const size = edit.size ?? parts.find((part: string) => STEP_SIZES.has(part)) ?? "";
-    const next = [kind, size, ...flags].filter(Boolean);
-    return `${head}${edit.title?.trim() ?? title}${afterFirst} [${edit.status ?? status}]${afterLast}${next.length ? ` {${next.join(", ")}}` : ""}`;
+    const { kind, size, flags } = parseStepSuffix(suffix);
+    const next = [edit.kind ?? kind, edit.size ?? size, ...flags].filter(Boolean);
+    return `${head}${edit.title?.trim() ?? title}${afterFirst} [${edit.status ?? status}]${afterLast}${stepSuffix(next)}`;
   });
 }
 export async function editStep(root: string, path: string, id: string, edit: { title?: string; status?: string; kind?: string; size?: string }) {
@@ -529,12 +572,12 @@ export async function saveNote(root: string, { commentary, prompt: text, source 
   return { path, title };
 }
 
+// A flag can use either field. Read and close the same one.
+const noteField = (fields: Record<string, string>) => fields.kind === "agent-flag" && fields.flag === "open" ? "flag" : "note";
+
 // Open notes as Up next steps: an agent reviews the note and works it into its source.
 export async function listNotes(root: string): Promise<Step[]> {
-  const folders = [notesFolder("")];
-  for (const entry of await readdir(join(root, "tasks"), { withFileTypes: true }).catch(() => [])) {
-    if (entry.isDirectory() && /^TASK-\d{4}$/.test(entry.name)) folders.push(notesFolder(entry.name));
-  }
+  const folders = ["", ...await taskFolders(root)].map(notesFolder);
   const notes: Step[] = [];
   for (const folder of folders) {
     for (const name of await readdir(join(root, folder)).catch(() => [] as string[])) {
@@ -545,25 +588,25 @@ export async function listNotes(root: string): Promise<Step[]> {
       // Agent friction flags (`kind: agent-flag`, from the workspace's scripts/flag, open as `flag: open`) are the daily
       // retro's input, not Up next: they list under their own move, never queued and never tied to a step.
       const flag = fields.kind === "agent-flag";
-      if (flag ? fields.flag !== "open" && fields.note !== "open" : fields.note !== "open") continue;
+      if (fields[noteField(fields)] !== "open") continue;
       const title = text.match(/^# (.+)$/m)?.[1] || name;
       const created = Date.parse(fields.created?.replace(" ", "T") || "") || Date.now();
-      if (flag) {
-        notes.push({
-          key: `flag ${path}`, task: fields.task || "", taskTitle: "Agent flag", path, id: name.slice(0, 17), title: title.replace(/^🚩\s*/, ""), status: "open",
-          kind: "flag", size: "", deps: [], next: false, move: "flags", reason: "for the daily retro", prompt: text.replace(/^---\n[\s\S]*?\n---\n+/, "").replace(/^# .+\n+/, ""),
-          age: Math.max(0, Math.floor((Date.now() - created) / 86_400_000)), order: -1, running: false, priority: "p2", unblocks: 0, score: 0,
-        });
-        continue;
-      }
-      notes.push({
-        key: `note ${path}`, task: fields.task || "", taskTitle: fields.source || "", path, id: fields.step?.split(" ")[1] || name.slice(0, 17), title, status: "open",
-        kind: "note", size: "", deps: [], next: true, move: "agent", reason: "note", noteFor: fields.step?.trim().replace(/\s+/, " ") || undefined, prompt: text.replace(/^---\n[\s\S]*?\n---\n+/, "").replace(/^# .+\n+/, ""),
-        age: Math.max(0, Math.floor((Date.now() - created) / 86_400_000)), order: -1, running: false, priority: "p2", unblocks: 0, score: 0,
-      });
+      const common = {
+        path, title, task: fields.task || "", id: name.slice(0, 17), status: "open", size: "", deps: [],
+        prompt: text.replace(/^---\n[\s\S]*?\n---\n+/, "").replace(/^# .+\n+/, ""),
+        age: daysSince(created, Date.now()), order: -1, running: false, priority: "p2", unblocks: 0, score: 0,
+      } satisfies Partial<Step>;
+      const note: Step = flag ? {
+        ...common, key: `flag ${path}`, taskTitle: "Agent flag", title: title.replace(/^🚩\s*/, ""),
+        kind: "flag", next: false, move: "flags", reason: "for the daily retro",
+      } : {
+        ...common, key: `note ${path}`, taskTitle: fields.source || "", id: fields.step?.split(" ")[1] || common.id,
+        kind: "note", next: true, move: "agent", reason: "note", noteFor: stepKey(fields.step) || undefined,
+      };
+      rank(note);
+      notes.push(note);
     }
   }
-  for (const note of notes) rank(note);
   return notes.sort((a, b) => a.id.localeCompare(b.id));
 }
 
@@ -573,7 +616,7 @@ export async function closeNote(root: string, path: string, user: string, today:
   const text = await readFile(absolute, "utf8");
   const fields = outboundFields(text);
   // A flag (scripts/flag) closes as `flag: done`, the way `scripts/flag --close` does.
-  const field = fields.kind === "agent-flag" && fields.flag === "open" ? "flag" : "note";
+  const field = noteField(fields);
   if (fields[field] !== "open") throw new Error("That note is already closed.");
   await writeFile(absolute, `${text.replace(new RegExp(`^${field}: open$`, "m"), `${field}: done`).trimEnd()}\n\n- **${today} — Marked done (${user}, in the viewer).**\n`);
 }
@@ -585,20 +628,23 @@ export async function closeNote(root: string, path: string, user: string, today:
 // `by` says where the user acted: the viewer (a click here) or chat (a go-ahead to an agent, sent through the same command).
 export async function followUpNote(root: string, { step, did, source = "", result = "", by = "viewer" }: { step: string; did: string; source?: string; result?: string; by?: "viewer" | "chat" }, now = new Date()) {
   if (!config().steps.followUp) return null;
-  const [, task, id] = step.trim().match(/^(TASK-\d{4})\s+(\S+)$/) || [];
+  const [, task, id] = stepReference(step.trim());
   if (!task) return null;
   const taskPath = taskPathOf(task);
   const markdown = await readFile(join(root, taskPath), "utf8").catch(() => "");
   const node = parseWorkBreakdown(section(markdown, "Work breakdown")).nodes.find((n: { id: string }) => n.id === id);
-  const machinery = source && source !== taskPath ? await readFile(join(root, source), "utf8").catch(() => "") : "";
+  const asset = source !== taskPath ? source : "";
+  const machinery = asset ? await readFile(join(root, asset), "utf8").catch(() => "") : "";
+  const title = markdown.match(/^title:\s*(.+)$/m)?.[1].replace(/^["']|["']$/g, "");
+  const [where, event] = by === "chat" ? ["in chat", "The send"] : ["in the viewer", "The click"];
   const known = afterSending(machinery);
   const lines: (string | { text: string; from: string })[] = [
-    `${config().user} ${did} ${by === "chat" ? "in chat" : "in the viewer"}, which completed ${id}. ${by === "chat" ? "The send" : "The click"} did only that; reconcile what else should change now that it's done.`,
+    `${config().user} ${did} ${where}, which completed ${id}. ${event} did only that; reconcile what else should change now that it's done.`,
     "",
     `Planning workspace: ${resolve(root)}`,
-    `Task: ${task}${markdown.match(/^title:\s*(.+)$/m) ? ` · ${markdown.match(/^title:\s*(.+)$/m)![1].replace(/^["']|["']$/g, "")}` : ""} (${taskPath})`,
+    `Task: ${task}${title !== undefined ? ` · ${title}` : ""} (${taskPath})`,
     { text: `Step: ${id}${node ? `: ${node.title}` : ""}`, from: taskPath },
-    source && source !== taskPath ? `Draft or machinery: ${source}` : "",
+    asset ? `Draft or machinery: ${asset}` : "",
     result ? `Result: ${result}` : "",
     "",
     `Read the workspace AGENTS.md and the task first, then any task asset whose front matter names \`step: ${task} ${id}\`.`,

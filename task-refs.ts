@@ -5,7 +5,9 @@ import { readFile, readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { inlineMarkdown } from "./public/markdown.ts";
-import { metadataKey } from "./public/dock.ts";
+import { metadataKey } from "./public/dock-links.ts";
+import { isSettled } from "./public/actions.ts";
+import { issueTokens } from "./issues.ts";
 import { referenceConfig } from "./public/config.ts";
 import { taskFile } from "./public/layout.ts";
 import { parseTaskDocument, ROOT } from "./server.ts";
@@ -14,8 +16,8 @@ export type CachedPr = { slug: string; number: number; title: string; branch: st
 export type Finding = { task: string; problem: string; fix: string };
 
 const prKey = (slug: string, number: number) => `github:${slug}#${number}`.toLowerCase();
-const isPr = (key: string) => /^github:[^@]+#\d+$/.test(key);
-const isIssue = (key: string) => /^(jira|linear):/.test(key);
+const PR = /^github:([^@]+)#(\d+)$/;
+const issueId = (key: string) => key.match(/^(?:jira|linear):(.+)$/i)?.[1].toUpperCase();
 // How a ref is written back into front matter: `repo#N` for a configured repository, else the PR's URL.
 function prRef(slug: string, number: number) {
   const { owner, repos, defaultRepo } = referenceConfig();
@@ -27,87 +29,157 @@ function prRef(slug: string, number: number) {
 // Every PR and tracker issue the task's text links, in order of first mention, with how often it is named.
 function mentioned(body: string, path: string) {
   const counts = new Map<string, number>();
+  const links = new Map<string, { slug: string; number: number }>();
   for (const line of body.split("\n")) for (const [, raw] of inlineMarkdown(line, path).matchAll(/href="(https:[^"]+)"/g)) {
     const key = metadataKey(raw.replaceAll("&amp;", "&")).toLowerCase();
-    if (isPr(key) || isIssue(key)) counts.set(key, (counts.get(key) || 0) + 1);
+    const pr = key.match(PR);
+    if (pr) links.set(key, { slug: pr[1], number: Number(pr[2]) });
+    if (issueId(key)) counts.set(key, (counts.get(key) || 0) + 1);
   }
-  return counts;
+  const issues = [...counts].sort((a, b) => b[1] - a[1]).map(([key]) => issueId(key)!);
+  return { links, issues };
 }
 
-// What one task's canonical references are missing. `prs` are the cached PR lists, `titles` the cached link titles.
-export function referenceFindings(path: string, markdown: string, prs: CachedPr[], titles: Record<string, { title?: string }>): Finding[] {
-  const { task, body } = parseTaskDocument(path, markdown);
+type Titles = Record<string, { title?: string }>;
+const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
+
+// Tokenize cached PRs once per workspace. A mention can still have a title without a cached PR.
+function prIndex(prs: CachedPr[], titles: Titles) {
+  const tokens = (text: string) => Array.from(issueTokens(String(text)), ([token]) => token.toUpperCase());
+  const cached = prs.map(pr => {
+    const key = prKey(pr.slug, pr.number);
+    const text = `${pr.title} ${pr.branch} ${titles[key]?.title || ""}`;
+    return { key, pr, issues: tokens(text) };
+  });
+  const original = Map.groupBy(Object.keys(titles), key => key.toLowerCase());
+  return (tracked: string[], listed: Set<string>, links: ReturnType<typeof mentioned>["links"]) => {
+    const carrying = new Map<string, CachedPr>();
+    if (!tracked.length) return carrying;
+    const matches = (id: string) => tracked.includes(id);
+    for (const { key, pr, issues } of cached) {
+      if (!listed.has(key) && issues.some(matches)) carrying.set(key, pr);
+    }
+    for (const [key, link] of links) {
+      if (listed.has(key) || carrying.has(key)) continue;
+      const alias = original.get(key)?.[0];
+      const title = titles[key]?.title || titles[alias ?? key]?.title || "";
+      if (tokens(title).some(matches)) carrying.set(key, { ...link, title, branch: "", state: "" });
+    }
+    return carrying;
+  };
+}
+
+export function referenceFindings(path: string, markdown: string, prs: CachedPr[], titles: Titles): Finding[] {
+  return findingsFor(path, parseTaskDocument(path, markdown), prIndex(prs, titles));
+}
+
+function findingsFor(path: string, { task, body }: ReturnType<typeof parseTaskDocument>, index: ReturnType<typeof prIndex>): Finding[] {
   const refs = task.refs || [];
   const findings: Finding[] = [];
   const add = (problem: string, fix: string) => findings.push({ task: task.id, problem, fix });
   for (const ref of refs.filter((entry) => !entry.href)) add(`${ref.role} names “${ref.ref}”, which the viewer can't link`, "write #123, repo#123, a tracker key from config/viewer.json trackers, or a full URL");
-  const listed = new Set(refs.map((ref) => ref.key.toLowerCase()));
-  const tracked = refs.filter((ref) => ref.role === "tracks" && isIssue(ref.key.toLowerCase())).map((ref) => ref.key.replace(/^\w+:/, ""));
-  const named = mentioned(body, path);
-  const resolves = refs.some((ref) => ref.role === "resolves");
+  const { links, issues } = mentioned(body, path);
+  const roles = new Set([...(task.noRefs || []), ...refs.map(ref => ref.role)]);
+  if (!roles.has("tracks") && issues.length) {
+    add(`no tracks: line, but the text names ${issues.join(", ")}`, `add the one issue that tracks this task, e.g. tracks: [${issues[0]}], or tracks: [] when none does`);
+  }
+  if (task.noRefs?.includes("resolves")) return findings;
 
-  const none = new Set(task.noRefs || []);
-  if (!refs.some((ref) => ref.role === "tracks") && !none.has("tracks")) {
-    const issues = [...named].filter(([key]) => isIssue(key)).sort((a, b) => b[1] - a[1]);
-    if (issues.length) add(`no tracks: line, but the text names ${issues.map(([key]) => key.replace(/^\w+:/, "").toUpperCase()).join(", ")}`, `add the one issue that tracks this task, e.g. tracks: [${issues[0][0].replace(/^\w+:/, "").toUpperCase()}], or tracks: [] when none does`);
+  // PRs carrying a tracked key take precedence over a bare mention. Keep the cached PR's details when both match.
+  const tracked = refs.filter(ref => ref.role === "tracks").map(ref => issueId(ref.key)).filter(id => id !== undefined);
+  const carrying = index(tracked, new Set(refs.map(ref => ref.key.toLowerCase())), links);
+  for (const pr of carrying.values()) {
+    const ref = prRef(pr.slug, pr.number);
+    add(`${ref} “${pr.title}”${pr.state ? ` (${pr.state.toLowerCase()})` : ""} carries ${tracked.join(", ")} but isn't listed`, `add ${ref} to resolves:, or tag the step it carries with (pr: ${ref}); leave it out only if it is a reference, not part of the fix (resolves: [] when no PR resolves the task)`);
   }
-  // PRs whose title or branch carries a tracked key are the strongest signal: GitHub and Jira link them the same way.
-  const carrying = new Map<string, CachedPr>();
-  for (const pr of prs) {
-    const key = prKey(pr.slug, pr.number);
-    if (listed.has(key)) continue;
-    const text = `${pr.title} ${pr.branch} ${titles[key]?.title || ""}`;
-    if (tracked.some((issue) => new RegExp(`(^|[^A-Za-z0-9])${issue}([^0-9]|$)`, "i").test(text))) carrying.set(key, pr);
-  }
-  for (const [key] of named) {
-    if (!isPr(key) || listed.has(key) || carrying.has(key)) continue;
-    const title = titles[key]?.title || Object.entries(titles).find(([other]) => other.toLowerCase() === key)?.[1].title || "";
-    if (tracked.some((issue) => new RegExp(`(^|[^A-Za-z0-9])${issue}([^0-9]|$)`, "i").test(title))) {
-      const [, slug, number] = key.match(/^github:(.+)#(\d+)$/)!;
-      carrying.set(key, { slug, number: Number(number), title, branch: "", state: "" });
-    }
-  }
-  // `resolves: []` says no PR resolves this task, so neither a carried key nor a linked PR asks for one.
-  if (none.has("resolves")) return findings;
-  for (const pr of carrying.values()) add(`${prRef(pr.slug, pr.number)} “${pr.title}”${pr.state ? ` (${pr.state.toLowerCase()})` : ""} carries ${tracked.join(", ")} but isn't listed`, `add ${prRef(pr.slug, pr.number)} to resolves:, or tag the step it carries with (pr: ${prRef(pr.slug, pr.number)}); leave it out only if it is a reference, not part of the fix (resolves: [] when no PR resolves the task)`);
-  if (!resolves && !carrying.size) {
-    const linked = [...named].filter(([key]) => isPr(key)).map(([key]) => key.match(/^github:(.+)#(\d+)$/)!);
-    if (linked.length) add(`no resolves: line, but the text links ${linked.map(([, slug, n]) => prRef(slug, Number(n))).join(", ")}`, "list the PRs that resolve this task in resolves: (or tag their steps with (pr: …)); PRs that are only references stay out, and resolves: [] says none does");
+  if (!roles.has("resolves") && !carrying.size && links.size) {
+    const linked = [...links.values()].map(({ slug, number }) => prRef(slug, number));
+    add(`no resolves: line, but the text links ${linked.join(", ")}`, "list the PRs that resolve this task in resolves: (or tag their steps with (pr: …)); PRs that are only references stay out, and resolves: [] says none does");
   }
   return findings;
 }
 
-// The PR lists the Code view keeps on disk: open and recently closed PRs per repository, and each repository's history.
-async function cachedPrs(root: string): Promise<CachedPr[]> {
-  const saved = await readFile(join(root, "tmp", "code-cache.json"), "utf8").then(JSON.parse).catch(() => ({}));
-  const found = new Map<string, CachedPr>();
-  const keep = (slug: string, pr: any, state = "") => slug && pr?.number && !found.has(prKey(slug, pr.number)) && found.set(prKey(slug, pr.number), { slug, number: pr.number, title: pr.title || "", branch: pr.branch || "", state: pr.state || state });
-  for (const entry of Object.values<any>(saved.openPrs || {})) {
-    for (const pr of entry.prs || []) keep(pr.slug, pr, pr.draft ? "draft" : "open");
-    for (const pr of entry.done || []) keep(pr.slug, pr);
+// Both caches are optional. A failed read must not certify that references are complete.
+function isCacheObject(value: unknown): value is Record<string, unknown> {
+  return value !== null && typeof value === "object" && !Array.isArray(value);
+}
+
+function cacheObject(value: unknown) {
+  if (!isCacheObject(value)) throw new Error("Expected a cache object.");
+  return value;
+}
+
+function cacheText(value: unknown) {
+  if (value == null) return "";
+  if (typeof value !== "string") throw new Error("Expected text.");
+  return value;
+}
+
+async function readCache<T>(root: string, name: string, parse: (data: Record<string, unknown>) => T) {
+  const path = join("tmp", name);
+  try {
+    const text = await readFile(join(root, path), "utf8");
+    return parse(cacheObject(JSON.parse(text)));
+  } catch (error: unknown) {
+    if (error instanceof Error && "code" in error && error.code === "ENOENT") return parse({});
+    throw new Error(`${path}: ${messageOf(error)}`);
   }
-  for (const [slug, entry] of Object.entries<any>(saved.prHistory || {})) for (const pr of entry.prs || []) keep(slug, pr);
+}
+
+function cachedTitles(data: Record<string, unknown>): Titles {
+  return Object.fromEntries(Object.entries(data).map(([key, entry]) => [key, { title: cacheText(cacheObject(entry).title) }]));
+}
+
+// Open and recently closed rows carry their own slug. History uses the enclosing repository key.
+// Keep the first occurrence so a historical row cannot replace fresher details.
+function cachedPrs({ openPrs = {}, prHistory = {} }: Record<string, unknown>): CachedPr[] {
+  const found = new Map<string, CachedPr>();
+  function collect(rows: unknown, { slug: historySlug, open }: { slug?: string; open?: boolean } = {}) {
+    if (!Array.isArray(rows)) throw new Error("Expected a PR list.");
+    for (const row of rows) {
+      const pr = cacheObject(row);
+      const slug = historySlug ?? cacheText(pr.slug);
+      const { number } = pr;
+      if (!slug || typeof number !== "number" || !number) throw new Error("Expected a PR repository and number.");
+      const key = prKey(slug, number);
+      if (found.has(key)) continue;
+      const state = cacheText(pr.state) || (open ? (pr.draft ? "draft" : "open") : "");
+      found.set(key, { slug, number, title: cacheText(pr.title), branch: cacheText(pr.branch), state });
+    }
+  }
+  for (const entry of Object.values(cacheObject(openPrs))) {
+    const { prs = [], done = [] } = cacheObject(entry);
+    collect(prs, { open: true });
+    collect(done);
+  }
+  for (const [slug, entry] of Object.entries(cacheObject(prHistory))) collect(cacheObject(entry).prs, { slug });
   return [...found.values()];
 }
 
 export async function checkReferences(args: string[], root = ROOT) {
   const all = args.includes("--all");
-  const ids = args.filter((arg) => /^TASK-\d{4}$/i.test(arg)).map((arg) => arg.toUpperCase());
-  if (args.some((arg) => arg !== "--all" && !/^TASK-\d{4}$/i.test(arg))) throw new Error("Usage: planboard refs [TASK-NNNN …] [--all]");
+  const requested = args.filter(arg => arg !== "--all");
+  if (requested.some(id => !/^TASK-\d{4}$/i.test(id))) throw new Error("Usage: planboard refs [TASK-NNNN …] [--all]");
+  const ids = requested.map(id => id.toUpperCase());
   const folders = ids.length ? ids : (await readdir(join(root, "tasks")).catch(() => [])).filter((name) => /^TASK-\d{4}$/.test(name)).sort();
-  const [prs, titles] = await Promise.all([cachedPrs(root), readFile(join(root, "tmp", "link-metadata.json"), "utf8").then(JSON.parse).catch(() => ({}))]);
+  const [prs, titles] = await Promise.all([
+    readCache(root, "code-cache.json", cachedPrs),
+    readCache(root, "link-metadata.json", cachedTitles),
+  ]);
+  let index: ReturnType<typeof prIndex> | undefined;
   const findings: Finding[] = [];
   for (const id of folders) {
     const path = taskFile(id);
     const markdown = await readFile(join(root, path), "utf8").catch(() => null);
     if (markdown === null) { if (ids.length) findings.push({ task: id, problem: `${path} does not exist`, fix: "" }); continue; }
     try {
-      const { task } = parseTaskDocument(path, markdown);
+      const parsed = parseTaskDocument(path, markdown);
       // Settled tasks are history; a named task or --all checks them too.
-      if (!ids.length && !all && ["completed", "deferred"].includes(task.status)) continue;
-      findings.push(...referenceFindings(path, markdown, prs, titles));
+      if (!ids.length && !all && isSettled(parsed.task.status)) continue;
+      index ??= prIndex(prs, titles);
+      findings.push(...findingsFor(path, parsed, index));
     } catch (error) {
-      findings.push({ task: id, problem: error instanceof Error ? error.message : String(error), fix: "" });
+      findings.push({ task: id, problem: messageOf(error), fix: "" });
     }
   }
   return { tasks: folders.length, findings, cached: prs.length };
@@ -121,7 +193,7 @@ if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.ur
     if (!findings.length) console.log(`ok     ${tasks} tasks, canonical references complete`);
     process.exitCode = findings.length ? 1 : 0;
   } catch (error) {
-    console.error(`error  ${error instanceof Error ? error.message : String(error)}`);
+    console.error(`error  ${messageOf(error)}`);
     process.exitCode = 1;
   }
 }

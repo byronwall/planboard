@@ -54,6 +54,13 @@ test("planboard refs flags unlisted PRs carrying the tracked key, and missing li
   const listed = referenceFindings(path, task("tracks: [ATL-412]\nresolves: [#1857]\n"), prs, {});
   assert.deepEqual(listed.map((finding) => finding.problem), ["#1871 “ATL-412 Pending invites list” (open) carries ATL-412 but isn't listed"]);
 
+  const titles = { "github:Acme/Orbit#13": { title: "ATL-412 invite email" } };
+  const linked = referenceFindings(path, task("tracks: [ATL-412]\n", "See Orbit#13 and #1871."), prs, titles);
+  assert.deepEqual(linked.map(finding => finding.problem), [
+    listed[0].problem, "#1857 “ATL-412 mailer” (open) carries ATL-412 but isn't listed",
+    "Orbit#13 “ATL-412 invite email” carries ATL-412 but isn't listed",
+  ]);
+
   const bare = referenceFindings(path, task("", "Tracked as ATL-412 and OPS-9; ATL-412 again. Fixed in #1857.\n"), [], {});
   assert.deepEqual(bare.map((finding) => finding.problem), ["no tracks: line, but the text names ATL-412, OPS-9", "no resolves: line, but the text links #1857"]);
   assert.match(bare[0].fix, /tracks: \[ATL-412\]/);

@@ -5,7 +5,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { claudeNewSessionUrl, codexNewTaskUrl } from "./codex-desktop.ts";
-import { config, withNote } from "./public/config.ts";
+import { config, issuesOn, withNote } from "./public/config.ts";
 import { fetchGithub, githubLogin } from "./github.ts";
 import { fetchLinear, linearClient } from "./linear.ts";
 
@@ -21,7 +21,7 @@ const FULL_SCAN_MS = 60 * 60_000; // keys that left the scope (component removed
 
 type Person = { name: string; email: string; login?: string };
 type Comment = { id: string; author: Person | null; created: string; body: string };
-type Link = { type: string; label: string; key: string; display?: string; summary: string; status: string; category: string };
+type Link = { type: string; label?: string; key: string; display?: string; summary: string; status: string; category: string };
 // Jira issues, and Linear issues and projects (linear.ts) and GitHub issues (github.ts) in the same shape. `label` is the shown key when `key` is namespaced,
 // `mirrorOf` the Jira key a Linear issue was synced from, `triage` a Linear issue in its team's Triage state.
 export type Issue = {
@@ -35,109 +35,168 @@ export type Issue = {
 type Activity = { at: string; key: string; kind: string; from?: string; to?: string; by?: string; text?: string };
 type Cache = { at: number; fullAt: number; scope: string[]; issues: Record<string, Issue>; activity: Activity[]; me: string; site: string; linearAt: number; linearFullAt: number; githubAt: number; githubMe: string; githubRepos: string[] };
 
+// Jira has site-specific fields and an open set of document nodes. Read only the
+// values we use, narrowing them as we go so each body needs just one traversal.
+type JiraRow = Record<string, unknown>;
+const isRow = (value: unknown): value is JiraRow => value !== null && typeof value === "object" && !Array.isArray(value);
+const fields = (value: unknown): JiraRow => isRow(value) ? value : {};
+const text = (value: unknown, fallback = "") => typeof value === "string" && value ? value : fallback;
+
+function rows(value: unknown): JiraRow[] {
+  if (!value) return [];
+  // A null row used to fail the read. A primitive has no fields, but its siblings still render.
+  if (!Array.isArray(value) || value.includes(null)) throw new TypeError("Invalid Jira rows.");
+  return value.map(fields);
+}
+
 // ---------- Atlassian document format → Markdown ----------
 
-// Jira bodies are ADF trees; the viewer renders Markdown, so convert the node types Jira actually emits.
-export function adfToMarkdown(node: any): string {
-  if (!node) return "";
+export function adfToMarkdown(node: unknown): string {
   if (typeof node === "string") return node;
-  return block(node).replace(/\n{3,}/g, "\n\n").trim();
+  return block(fields(node)).replace(/\n{3,}/g, "\n\n").trim();
 }
 
-function inline(nodes: any[] = []): string {
-  return nodes.map((node) => {
-    if (node.type === "hardBreak") return "  \n";
-    if (node.type === "mention") return `@${String(node.attrs?.text || "").replace(/^@/, "")}`;
-    if (node.type === "emoji") return node.attrs?.text || node.attrs?.shortName || "";
-    if (node.type === "inlineCard" || node.type === "blockCard" || node.type === "embedCard") return node.attrs?.url || "";
-    if (node.type === "date") return node.attrs?.timestamp ? new Date(Number(node.attrs.timestamp)).toISOString().slice(0, 10) : "";
-    if (node.type === "status") return `**${node.attrs?.text || ""}**`;
-    if (node.type !== "text") return inline(node.content);
-    let text = node.text || "";
-    const marks = node.marks || [];
-    if (marks.some((mark: any) => mark.type === "code")) return `\`${text}\``;
-    for (const mark of marks) {
-      if (mark.type === "strong") text = `**${text}**`;
-      else if (mark.type === "em") text = `*${text}*`;
-      else if (mark.type === "strike") text = `~~${text}~~`;
-    }
-    const link = marks.find((mark: any) => mark.type === "link")?.attrs?.href;
-    return link ? `[${text}](${link})` : text;
-  }).join("");
+const MARKS = new Map([["strong", "**"], ["em", "*"], ["strike", "~~"]]);
+function markedText(node: JiraRow) {
+  let body = text(node.text);
+  const marks = rows(node.marks);
+  if (marks.some((mark) => mark.type === "code")) return `\`${body}\``;
+  for (const mark of marks) {
+    const wrap = MARKS.get(text(mark.type));
+    if (wrap) body = wrap + body + wrap;
+  }
+  const link = fields(marks.find((mark) => mark.type === "link")?.attrs).href;
+  return link ? `[${body}](${link})` : body;
 }
 
-function block(node: any, depth = 0): string {
-  const children = (nodes: any[] = [], d = depth) => nodes.map((child) => block(child, d)).join("");
+function inline(node: JiraRow): string {
+  const attrs = fields(node.attrs);
   switch (node.type) {
-    case "doc": return children(node.content);
-    case "paragraph": return `${inline(node.content)}\n\n`;
-    case "heading": return `${"#".repeat(Math.min(6, (node.attrs?.level || 1) + 2))} ${inline(node.content)}\n\n`; // under the issue title
+    case "text": return markedText(node);
+    case "hardBreak": return "  \n";
+    case "mention": return `@${text(attrs.text).replace(/^@/, "")}`;
+    case "emoji": return text(attrs.text, text(attrs.shortName));
+    case "inlineCard":
+    case "blockCard":
+    case "embedCard": return text(attrs.url);
+    case "date": return attrs.timestamp ? new Date(Number(attrs.timestamp)).toISOString().slice(0, 10) : "";
+    case "status": return `**${text(attrs.text)}**`;
+    default: return inlineContent(node);
+  }
+}
+
+function inlineContent(node: JiraRow) {
+  return rows(node.content).map(inline).join("");
+}
+
+function children(node: JiraRow, depth: number) {
+  return rows(node.content).map((child) => block(child, depth)).join("");
+}
+
+function list(node: JiraRow, depth: number) {
+  const indent = "  ".repeat(depth);
+  const items = rows(node.content).map((item, index) => {
+    const marker = node.type === "orderedList" ? `${index + 1}.` : "-";
+    const body = children(item, depth + 1).trim().replace(/\n\n+/g, "\n");
+    return `${indent}${marker} ${body.replace(/\n(?!\s*(?:[-*]|\d+\.) )/g, `\n${indent}  `)}`;
+  });
+  return `${items.join("\n")}\n\n`;
+}
+
+function table(node: JiraRow, depth: number) {
+  const cells = rows(node.content).map((row) => rows(row.content).map((cell) =>
+    children(cell, depth).trim().replace(/\n+/g, " ").replace(/\|/g, "\\|")));
+  if (!cells.length) return "";
+  const width = Math.max(...cells.map((row) => row.length));
+  const line = (row: string[]) => `| ${Array.from({ length: width }, (_, index) => row[index] || "").join(" | ")} |`;
+  return `${[line(cells[0]), `|${" --- |".repeat(width)}`, ...cells.slice(1).map(line)].join("\n")}\n\n`;
+}
+
+function block(node: JiraRow, depth = 0): string {
+  const attrs = fields(node.attrs);
+  switch (node.type) {
+    case "doc": return children(node, depth);
+    case "paragraph": return `${inlineContent(node)}\n\n`;
+    case "heading": return `${"#".repeat(Math.min(6, Number(attrs.level || 1) + 2))} ${inlineContent(node)}\n\n`; // under the issue title
     case "bulletList":
-    case "orderedList": {
-      const items = (node.content || []).map((item: any, index: number) => {
-        const marker = node.type === "orderedList" ? `${index + 1}.` : "-";
-        const body = children(item.content, depth + 1).trim().replace(/\n\n+/g, "\n");
-        return `${"  ".repeat(depth)}${marker} ${body.replace(/\n(?!\s*(?:[-*]|\d+\.) )/g, `\n${"  ".repeat(depth + 1)}`)}`;
-      });
-      return `${items.join("\n")}\n\n`;
-    }
-    case "taskList": return `${(node.content || []).map((item: any) => `- [${item.attrs?.state === "DONE" ? "x" : " "}] ${inline(item.content)}`).join("\n")}\n\n`;
-    case "codeBlock": return `\`\`\`${node.attrs?.language || ""}\n${(node.content || []).map((child: any) => child.text || "").join("")}\n\`\`\`\n\n`;
-    case "blockquote": return `${children(node.content).trim().split("\n").map((line) => `> ${line}`).join("\n")}\n\n`;
-    case "panel": return `${children(node.content).trim().split("\n").map((line) => `> ${line}`).join("\n")}\n\n`;
+    case "orderedList": return list(node, depth);
+    case "taskList": return `${rows(node.content).map((item) => `- [${fields(item.attrs).state === "DONE" ? "x" : " "}] ${inlineContent(item)}`).join("\n")}\n\n`;
+    case "codeBlock": return `\`\`\`${text(attrs.language)}\n${rows(node.content).map((child) => text(child.text)).join("")}\n\`\`\`\n\n`;
+    case "blockquote":
+    case "panel": return `${children(node, depth).trim().split("\n").map((line) => `> ${line}`).join("\n")}\n\n`;
     case "rule": return "---\n\n";
-    case "expand": return `**${node.attrs?.title || "Details"}**\n\n${children(node.content)}`;
+    case "expand": return `**${text(attrs.title, "Details")}**\n\n${children(node, depth)}`;
     case "mediaSingle":
     case "mediaGroup": return "*(attachment)*\n\n";
     case "blockCard":
-    case "embedCard": return `${node.attrs?.url || ""}\n\n`;
-    case "table": {
-      const rows = (node.content || []).map((row: any) => (row.content || []).map((cell: any) => children(cell.content).trim().replace(/\n+/g, " ").replace(/\|/g, "\\|")));
-      if (!rows.length) return "";
-      const width = Math.max(...rows.map((row: string[]) => row.length));
-      const line = (row: string[]) => `| ${Array.from({ length: width }, (_, index) => row[index] || "").join(" | ")} |`;
-      return `${[line(rows[0]), `|${" --- |".repeat(width)}`, ...rows.slice(1).map(line)].join("\n")}\n\n`;
-    }
-    default: return node.content ? children(node.content) : inline([node]);
+    case "embedCard": return `${inline(node)}\n\n`;
+    case "table": return table(node, depth);
+    default: return node.content ? children(node, depth) : inline(node);
   }
 }
 
 // ---------- issue shape ----------
 
-const person = (value: any): Person | null => value ? { name: value.displayName || "", email: value.emailAddress || "" } : null;
-const optionValue = (value: any) => (value && typeof value === "object" ? value.value || value.name || "" : value ? String(value) : "");
+function person(value: unknown): Person | null {
+  return isRow(value) ? { name: text(value.displayName), email: text(value.emailAddress) } : null;
+}
+
+function optionValue(value: unknown) {
+  if (typeof value !== "object") return String(value || "");
+  const option = fields(value);
+  return text(option.value, text(option.name));
+}
+
 const PR_URL = /https:\/\/github\.com\/[\w.-]+\/[\w.-]+\/pull\/\d+/g;
+
+// The same fields come back for a full Jira issue and for either end of a link.
+function jiraSummary(row: JiraRow) {
+  const status = fields(row.status);
+  return { summary: text(row.summary), status: text(status.name), category: text(fields(status.statusCategory).key, "new") };
+}
+
+function jiraLink(link: JiraRow): Link {
+  const other = fields(link.outwardIssue || link.inwardIssue);
+  const type = fields(link.type);
+  const label = link.outwardIssue ? type.outward : type.inward;
+  return { type: text(type.name), label: typeof label === "string" ? label : undefined, key: text(other.key), ...jiraSummary(fields(other.fields)) };
+}
 
 // The fields the viewer uses, from one `acli jira workitem view --fields *all --json` payload. Custom field ids differ per
 // Jira site, so `issues.fields` names them.
-export function slimIssue(raw: any): Issue {
-  const f = raw.fields || {};
-  const custom = config().issues.fields;
+export function slimIssue(raw: unknown): Issue {
+  if (!isRow(raw) || typeof raw.key !== "string") throw new TypeError("Missing Jira issue key.");
+  const f = fields(raw.fields);
+  const ids = config().issues.fields;
+  const custom = (id?: string) => id && f[id];
   const dev = String(f.customfield_10000 || "");
   const description = adfToMarkdown(f.description);
-  const comments = (f.comment?.comments || []).map((comment: any) => ({ id: String(comment.id), author: person(comment.author), created: comment.created || "", body: adfToMarkdown(comment.body) }));
+  const comments = rows(fields(f.comment).comments).map((comment) => ({
+    id: String(comment.id), author: person(comment.author), created: text(comment.created), body: adfToMarkdown(comment.body),
+  }));
+  const { name, hierarchyLevel } = fields(f.issuetype);
   return {
-    key: raw.key, source: "jira", summary: f.summary || "", project: raw.key.split("-")[0], type: f.issuetype?.name || "", level: f.issuetype?.hierarchyLevel ?? 0,
-    status: f.status?.name || "", category: f.status?.statusCategory?.key || "new", priority: f.priority?.name || "",
-    assignee: person(f.assignee), reporter: person(f.reporter), labels: f.labels || [], components: (f.components || []).map((component: any) => component.name),
-    parent: f.parent?.key || (custom.epicLink && f[custom.epicLink]) || "", created: f.created || "", updated: f.updated || "", resolution: f.resolution?.name || "",
-    due: f.duedate || "", start: custom.start ? f[custom.start] || "" : "", confidence: custom.confidence ? optionValue(f[custom.confidence]) : "",
-    statusUpdate: custom.statusUpdate ? adfToMarkdown(f[custom.statusUpdate]) : "",
-    links: (f.issuelinks || []).map((link: any) => {
-      const other = link.outwardIssue || link.inwardIssue;
-      return { type: link.type?.name || "", label: link.outwardIssue ? link.type?.outward : link.type?.inward, key: other?.key || "", summary: other?.fields?.summary || "", status: other?.fields?.status?.name || "", category: other?.fields?.status?.statusCategory?.key || "new" };
-    }).filter((link: Link) => link.key),
+    key: raw.key, source: "jira", ...jiraSummary(f), project: raw.key.split("-")[0], type: text(name),
+    level: typeof hierarchyLevel === "number" ? hierarchyLevel : 0, priority: text(fields(f.priority).name),
+    assignee: person(f.assignee), reporter: person(f.reporter),
+    labels: Array.isArray(f.labels) ? f.labels.filter((label: unknown) => typeof label === "string") : [],
+    components: rows(f.components).map((component) => text(component.name)),
+    parent: text(fields(f.parent).key, text(custom(ids.epicLink))), created: text(f.created), updated: text(f.updated),
+    resolution: text(fields(f.resolution).name), due: text(f.duedate), start: text(custom(ids.start)),
+    confidence: optionValue(custom(ids.confidence)), statusUpdate: adfToMarkdown(custom(ids.statusUpdate)),
+    links: rows(f.issuelinks).map(jiraLink).filter((link) => link.key),
     // Jira's development panel only says how many PRs it saw and their state; the URLs come from the text.
     prCount: Number(dev.match(/"count":(\d+)/)?.[1] || 0), prState: dev.match(/"state":"(\w+)"/)?.[1] || "",
-    description, comments, attachments: (f.attachment || []).length,
-    prUrls: [...new Set([description, ...comments.map((comment: Comment) => comment.body)].join("\n").match(PR_URL) || [])],
+    description, comments, attachments: Array.isArray(f.attachment) ? f.attachment.length : 0,
+    prUrls: [...new Set([description, ...comments.map(comment => comment.body)].join("\n").match(PR_URL) || [])],
   };
 }
 
 // What changed between two copies of an issue, as feed rows. Without a changelog the time is the issue's `updated`.
 export function diffIssue(before: Issue | undefined, after: Issue): Activity[] {
   const at = after.updated;
-  if (!before) return [{ at: after.created, key: after.key, kind: "created", by: after.reporter?.name, text: after.summary }, ...after.comments.map((comment) => ({ at: comment.created, key: after.key, kind: "comment", by: comment.author?.name, text: comment.body.slice(0, 400) }))];
+  const commentRow = (comment: Comment) => ({ at: comment.created, key: after.key, kind: "comment", by: comment.author?.name, text: comment.body.slice(0, 400) });
+  if (!before) return [{ at: after.created, key: after.key, kind: "created", by: after.reporter?.name, text: after.summary }, ...after.comments.map(commentRow)];
   const rows: Activity[] = [];
   const field = (kind: string, from: string, to: string) => { if (from !== to) rows.push({ at, key: after.key, kind, from, to }); };
   field("status", before.status, after.status);
@@ -149,24 +208,30 @@ export function diffIssue(before: Issue | undefined, after: Issue): Activity[] {
   const removed = before.labels.filter((label) => !after.labels.includes(label));
   if (added.length || removed.length) rows.push({ at, key: after.key, kind: "labels", from: removed.join(", "), to: added.join(", ") });
   const known = new Set(before.comments.map((comment) => comment.id));
-  for (const comment of after.comments) if (!known.has(comment.id)) rows.push({ at: comment.created, key: after.key, kind: "comment", by: comment.author?.name, text: comment.body.slice(0, 400) });
+  for (const comment of after.comments) if (!known.has(comment.id)) rows.push(commentRow(comment));
   return rows;
 }
 
 // ---------- joining issues to code ----------
 
+// Older Jira cache entries have no source.
+const isJira = (issue: Issue) => issue.source !== "linear" && issue.source !== "github";
+
 // Old keys an issue carries from a tracker it was imported from, as lowercase labels (`atl-123` for an issue
 // migrated from the `ATL` Linear tracker), so code and documents that still say ATL-123 find the new issue.
 export function aliasesOf(issue: Issue, prefixes: string[]) {
-  if (issue.source === "linear" || issue.source === "github") return [];
+  if (!isJira(issue)) return [];
   return issue.labels.map((label) => label.toUpperCase()).filter((label) => prefixes.some((prefix) => label.startsWith(`${prefix}-`)) && /^[A-Z][A-Z0-9]*-\d+$/.test(label));
 }
+
+// A branch can append a suffix to a key, but OPS-12 must never match OPS-120.
+export const issueTokens = (text: string) => text.matchAll(/(?<![A-Z0-9])[A-Z][A-Z0-9]*-\d+(?!\d)/gi);
 
 // Issue keys a PR's title or branch mentions (branches are lowercase: `alex/atl-123-fix`): the Jira issue of that key,
 // the Jira issue it was imported into, and the Linear issue of that identifier.
 export function keysIn(text: string, issues: Map<string, unknown>, aliases: Map<string, string>) {
   const found = new Set<string>();
-  for (const [token] of text.toUpperCase().matchAll(/(?<![A-Z0-9])[A-Z][A-Z0-9]*-\d+(?!\d)/g)) {
+  for (const [token] of issueTokens(text.toUpperCase())) {
     for (const key of [aliases.get(token), token, `linear:${token}`]) if (key && issues.has(key)) found.add(key);
   }
   return [...found];
@@ -188,7 +253,7 @@ export function pairIssues(issues: Issue[], prefixes: string[]): Pair[] {
   }
   // ponytail: exact match on the normalized title; token overlap if real duplicates turn out to be reworded
   const jiraByTitle = new Map<string, Issue[]>();
-  for (const issue of issues) if (issue.source !== "linear" && issue.source !== "github" && issue.category !== "done") {
+  for (const issue of issues) if (isJira(issue) && issue.category !== "done") {
     const title = normalTitle(issue.summary);
     if (title.length >= 12) jiraByTitle.set(title, [...(jiraByTitle.get(title) || []), issue]);
   }
@@ -210,11 +275,36 @@ export function clustersOf(pairs: Pair[]) {
   return [...groups.values()];
 }
 
+// prIndex includes both live and cached PRs. Only these fields belong in Issues.
+type IndexedPr = {
+  slug: string; number: number; title: string; url?: string; state?: string;
+  draft?: boolean; ci?: string; branch?: string; author?: string;
+};
+type Worktree = { path: string; branch: string; repo: string };
+type IssuePr = IndexedPr & { url: string; state: string };
+type IssueCode = { prs: IssuePr[]; worktrees: Worktree[] };
+
+function prSummary({ slug, number, title, url, state, draft, ci, branch, author }: IndexedPr) {
+  return { slug, number, title, url: url || `https://github.com/${slug}/pull/${number}`, state: state || "OPEN", draft, ci, branch, author };
+}
+
+// A URL in an issue or comment can refer to a PR outside the dashboard.
+function linkedPr(url: string) {
+  const [, slug, number] = url.match(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/) || [];
+  return { slug, number: Number(number), title: "", url, state: "" };
+}
+
+function issueAliases(issues: Iterable<Issue>, prefixes: string[]) {
+  const aliases = new Map<string, string>();
+  for (const issue of issues) for (const alias of aliasesOf(issue, prefixes)) aliases.set(alias, issue.key);
+  return aliases;
+}
+
 // ---------- the store ----------
 
 type Runner = (args: string[]) => Promise<string>;
 
-export function createIssueTracker(root: string, codeIndex: () => Promise<{ prs: any[]; worktrees: { repo: string; path: string; branch: string }[] }>, repos: () => Promise<{ path: string; slug: string }[]> = async () => []) {
+export function createIssueTracker(root: string, codeIndex: () => Promise<{ prs: IndexedPr[]; worktrees: Worktree[] }>, repos: () => Promise<{ path: string; slug: string }[]> = async () => []) {
   const cachePath = join(root, "tmp", "issues-cache.json");
   let cache: Cache = { at: 0, fullAt: 0, scope: [], issues: {}, activity: [], me: "", site: "", linearAt: 0, linearFullAt: 0, githubAt: 0, githubMe: "", githubRepos: [] };
   try { cache = { ...cache, ...JSON.parse(readFileSync(cachePath, "utf8")) }; } catch {}
@@ -223,14 +313,17 @@ export function createIssueTracker(root: string, codeIndex: () => Promise<{ prs:
   let progress = "";
 
   const settings = () => config().issues;
-  const linearTeams = () => settings().linear?.teams || [];
-  const enabled = () => Boolean(settings().jql || linearTeams().length || settings().github);
+  const linearTeams = () => settings().linear.teams || [];
   const linear = linearClient(root);
   const acli: Runner = (args) => sharedAcli.run(settings().command, args, { cwd: root });
   // Paginated search prints one JSON array per page; join them. Asking for `key` alone returns nulls, so ask for status.
   const search = async (jql: string) => {
     const out = await acli(["jira", "workitem", "search", "--jql", jql, "--fields", "status", "--paginate", "--json"]);
-    return out.trim() ? (JSON.parse(`[${out.trim().replace(/\]\s*\[/g, "],[")}]`).flat() as ({ key: string } | null)[]).flatMap((item) => (item?.key ? [item.key] : [])) : [];
+    const pages: unknown[] = JSON.parse(`[${out.trim().replace(/\]\s*\[/g, "],[")}]`);
+    return pages.flat().flatMap((item) => {
+      const key = text(fields(item).key);
+      return key ? [key] : [];
+    });
   };
   const view = async (key: string) => slimIssue(JSON.parse(await acli(["jira", "workitem", "view", key, "--fields", "*all", "--json"])));
 
@@ -259,12 +352,16 @@ export function createIssueTracker(root: string, codeIndex: () => Promise<{ prs:
     cache.activity = [...rows, ...cache.activity].sort((a, b) => b.at.localeCompare(a.at)).slice(0, ACTIVITY_LIMIT);
   }
 
+  // A full context scan and an incremental refresh look under the same containers.
+  function childrenInScope(prefix = "") {
+    const containers = cache.scope.filter((key) => (cache.issues[key]?.level || 0) >= 1);
+    return containers.length ? search(`${prefix}parent in (${containers.join(",")})`) : [];
+  }
+
   // Context: parents of in-scope issues (often under other components) and every child of an in-scope epic or initiative.
   async function loadContext() {
     const scope = new Set(cache.scope);
-    const containers = cache.scope.filter((key) => (cache.issues[key]?.level || 0) >= 1);
-    const children = containers.length ? await search(`parent in (${containers.join(",")})`) : [];
-    const wanted = new Set(children);
+    const wanted = new Set(await childrenInScope());
     for (let pass = 0; pass < 3; pass++) { // up to initiative level
       const parents = Object.values(cache.issues).filter((issue) => issue.source === "jira").map((issue) => issue.parent).filter((key) => key && !cache.issues[key]);
       if (!parents.length) break;
@@ -334,8 +431,7 @@ export function createIssueTracker(root: string, codeIndex: () => Promise<{ prs:
     // Context parents outside both refresh on the hourly full scan.
     if (cache.at) {
       const since = `updated >= -${Math.ceil((started - cache.at) / 60_000) + 2}m`;
-      const containers = cache.scope.filter((key) => (cache.issues[key]?.level || 0) >= 1);
-      const [inScope, children] = await Promise.all([search(`${since} AND (${jql})`), containers.length ? search(`${since} AND parent in (${containers.join(",")})`) : []]);
+      const [inScope, children] = await Promise.all([search(`${since} AND (${jql})`), childrenInScope(`${since} AND `)]);
       cache.scope = [...new Set([...cache.scope, ...inScope])];
       store(await viewAll([...new Set([...inScope, ...children])]));
     }
@@ -344,44 +440,48 @@ export function createIssueTracker(root: string, codeIndex: () => Promise<{ prs:
   }
 
   function refresh(force = false) {
-    if (!enabled()) return Promise.resolve();
-    sync ||= run(force).then(() => { error = ""; }, (failure) => { error = String(failure.message || failure).split("\n")[0]; progress = ""; }).finally(() => { sync = null; });
+    if (!issuesOn()) return Promise.resolve();
+    sync ||= run(force).then(() => { error = ""; }, (failure: unknown) => { error = String(fields(failure).message || failure).split("\n")[0]; progress = ""; }).finally(() => { sync = null; });
     return sync;
   }
 
   function startBackgroundRefresh() {
-    if (!enabled()) return;
+    if (!issuesOn()) return;
     refresh().catch(() => {});
     setInterval(() => refresh().catch(() => {}), settings().refreshMinutes * 60_000).unref();
   }
 
   // Aliases from imported issues and the PRs and worktrees that mention each key.
   async function joins() {
-    const prefixes = config().trackers.map((tracker: { prefix: string }) => tracker.prefix);
+    const prefixes = config().trackers.map((tracker) => tracker.prefix);
     const issues = new Map(Object.entries(cache.issues));
-    const aliases = new Map<string, string>();
-    for (const issue of issues.values()) for (const alias of aliasesOf(issue, prefixes)) aliases.set(alias, issue.key);
-    const code: Record<string, { prs: any[]; worktrees: any[] }> = {};
-    const add = (key: string, kind: "prs" | "worktrees", item: any) => {
-      const entry = (code[key] ||= { prs: [], worktrees: [] });
-      if (!entry[kind].some((existing) => existing.url ? existing.url === item.url : existing.path === item.path)) entry[kind].push(item);
+    const aliases = issueAliases(issues.values(), prefixes);
+    const keys = (value: string) => keysIn(value, issues, aliases);
+    const code: Record<string, IssueCode> = {};
+    const entry = (key: string): IssueCode => code[key] ||= { prs: [], worktrees: [] };
+    const addPr = (key: string, pr: IssuePr) => {
+      const { prs } = entry(key);
+      if (!prs.some((existing) => existing.url === pr.url)) prs.push(pr);
     };
     const { prs, worktrees } = await codeIndex().catch(() => ({ prs: [], worktrees: [] }));
-    const byUrl = new Map(prs.map((pr) => [pr.url, pr]));
-    const prSummary = (pr: any) => ({ slug: pr.slug, number: pr.number, title: pr.title, url: pr.url, state: pr.state || "OPEN", draft: pr.draft, ci: pr.ci, branch: pr.branch, author: pr.author });
-    for (const pr of prs) for (const key of keysIn(`${pr.title} ${pr.branch}`, issues, aliases)) add(key, "prs", prSummary(pr));
-    for (const issue of issues.values()) for (const url of issue.prUrls) {
-      const [, slug, number] = url.match(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/) || [];
-      add(issue.key, "prs", byUrl.has(url) ? prSummary(byUrl.get(url)) : { slug, number: Number(number), title: "", url, state: "" });
+    const byUrl = new Map<string, IssuePr>();
+    for (const indexed of prs) {
+      const pr = prSummary(indexed);
+      byUrl.set(pr.url, pr);
+      for (const key of keys(`${pr.title} ${pr.branch}`)) addPr(key, pr);
     }
-    for (const tree of worktrees) for (const key of keysIn(tree.branch, issues, aliases)) add(key, "worktrees", { path: tree.path, branch: tree.branch, repo: tree.repo });
+    for (const issue of issues.values()) for (const url of issue.prUrls) addPr(issue.key, byUrl.get(url) ?? linkedPr(url));
+    for (const { path, branch, repo } of worktrees) for (const key of keys(branch)) {
+      const trees = entry(key).worktrees;
+      if (!trees.some((tree) => tree.path === path)) trees.push({ path, branch, repo });
+    }
     const pairs = pairIssues([...issues.values()], prefixes);
     return { aliases: Object.fromEntries(aliases), code, pairs, clusters: clustersOf(pairs) };
   }
 
   // The list payload: every issue without its long text, which the detail call returns.
   async function load(force = false) {
-    if (!enabled()) return { enabled: false };
+    if (!issuesOn()) return { enabled: false };
     if (force) refresh(true).catch(() => {});
     else if (Date.now() - Math.max(cache.at, cache.linearAt, cache.githubAt) > settings().refreshMinutes * 60_000) refresh().catch(() => {});
     const { aliases, code, pairs, clusters } = await joins();
@@ -390,11 +490,15 @@ export function createIssueTracker(root: string, codeIndex: () => Promise<{ prs:
     // One name per person: Linear shows some accounts by handle, Jira by full name, both by the same email.
     const names = new Map<string, string>();
     for (const issue of Object.values(cache.issues)) if (issue.source === "jira") for (const who of [issue.assignee, issue.reporter]) if (who?.email && who.name) names.set(who.email, who.name);
-    const named = (who: Person | null) => (who && names.has(who.email) ? { ...who, name: names.get(who.email)! } : who);
-    const issues = Object.values(cache.issues).map(({ description, comments, statusUpdate, milestones, resources, ...issue }) => ({
-      ...issue, assignee: named(issue.assignee), reporter: named(issue.reporter), inScope: issue.source !== "jira" || scope.has(issue.key), bot: issue.labels.some((label) => hidden.has(label)), comments: comments.length,
-      lastComment: comments.at(-1) ? { by: comments.at(-1)!.author?.name || "", at: comments.at(-1)!.created } : null, hasUpdate: Boolean(statusUpdate),
-    }));
+    const named = (who: Person | null) => who && { ...who, name: names.get(who.email) ?? who.name };
+    const issues = Object.values(cache.issues).map(({ description, comments, statusUpdate, milestones, resources, ...issue }) => {
+      const last = comments.at(-1);
+      return {
+        ...issue, assignee: named(issue.assignee), reporter: named(issue.reporter), inScope: issue.source !== "jira" || scope.has(issue.key),
+        bot: issue.labels.some((label) => hidden.has(label)), comments: comments.length,
+        lastComment: last ? { by: last.author?.name || "", at: last.created } : null, hasUpdate: Boolean(statusUpdate),
+      };
+    });
     return {
       enabled: true, site: cache.site, me: cache.me, githubMe: cache.githubMe, githubRepos: cache.githubRepos, syncedAt: Math.max(cache.at, cache.linearAt, cache.githubAt), syncing: Boolean(sync), progress, error, issues, aliases, code, pairs, clusters,
       sources: [...(settings().jql ? ["jira"] : []), ...(linearTeams().length ? ["linear"] : []), ...(settings().github ? ["github"] : [])],
@@ -423,7 +527,7 @@ export function createIssueTracker(root: string, codeIndex: () => Promise<{ prs:
   const issueUrl = (issue: Issue) => issue.url || `https://${cache.site}/browse/${issue.key}`;
   const name = (issue: Issue) => issue.source === "linear" ? `Linear ${issue.type === "Project" ? "project" : issue.label}` : issue.source === "github" ? `GitHub ${issue.label}` : issue.key;
   const ROLE = { mirror: ["synced into Linear as", "a Linear copy of"], import: ["imported into Jira from", "imported into Jira as"], title: ["same title as", "same title as"] };
-  function context(issue: Issue, code: Record<string, { prs: any[] }>, pairs: Pair[]) {
+  function context(issue: Issue, code: Record<string, IssueCode>, pairs: Pair[]) {
     const parent = cache.issues[issue.parent];
     const prs = code[issue.key]?.prs || [];
     const counterparts = pairs.flatMap((pair) => pair.a === issue.key ? [[ROLE[pair.kind][1], pair.b]] : pair.b === issue.key ? [[ROLE[pair.kind][0], pair.a]] : [])
@@ -461,14 +565,13 @@ export function createIssueTracker(root: string, codeIndex: () => Promise<{ prs:
 
   // Document links to an issue's old key (`linear:ATL-123`) show the issue it became; Jira links answer from the cache.
   function aliasMetadata(keys: string[]) {
-    const prefixes = config().trackers.map((tracker: { prefix: string }) => tracker.prefix);
-    const aliases = new Map<string, Issue>();
-    for (const issue of Object.values(cache.issues)) for (const alias of aliasesOf(issue, prefixes)) aliases.set(alias, issue);
+    const aliases = issueAliases(Object.values(cache.issues), config().trackers.map((tracker) => tracker.prefix));
     const tones: Record<string, string> = { done: "done", indeterminate: "progress", new: "open" };
     const out: Record<string, { title: string; state: string; tone: string; person?: string; when?: string; fetchedAt: number }> = {};
     for (const key of keys) {
       const [service, id] = key.split(":");
-      const issue = service === "jira" ? cache.issues[id] : aliases.get(id);
+      const issueKey = service === "jira" ? id : aliases.get(id);
+      const issue = issueKey && cache.issues[issueKey];
       if (issue && issue.source === "jira") out[key] = { title: issue.summary, state: service === "jira" ? issue.status : `${issue.status} · now ${issue.key}`, tone: tones[issue.category] || "open", person: issue.assignee?.name, when: issue.updated, fetchedAt: cache.at };
     }
     return out;
