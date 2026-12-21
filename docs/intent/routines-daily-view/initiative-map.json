@@ -515,8 +515,10 @@
         "proof": "Matching tests; example routine report; removal leaves no trace.",
         "valid_intermediate_state": "Routine off means no signals.",
         "rollback": "Turn the routine off.",
-        "status": "planned",
-        "evidence": []
+        "status": "completed",
+        "evidence": [
+          "plan-viewer 8f3dc04 and 0a29ea7; routines.test.ts, urgency.test.ts, streams.test.ts 99 pass; screenshots in daily-planning tasks/TASK-0296/live-entry/m3-*.png"
+        ]
       },
       {
         "id": "m4",
