@@ -160,15 +160,15 @@ function pullState(state?: string, review?: string) {
 
 const draftCount = (n: number) => n ? ` · ${n} draft` : "";
 function bigWorkStrip({ counts, prs }: NonNullable<SessionRow["bigWork"]>) {
-  const tip = prs.map(pr => `#${pr.number} ${pr.title} · ${pullState(pr.state, pr.review).label}`).join("\n");
+  const tip = prs.map(pr => `${pr.focus ? "In focus: " : ""}#${pr.number} ${pr.title} · ${pullState(pr.state, pr.review).label}`).join("\n");
   return `<span class="nv-big-strip" data-tip="${esc(tip)}">${counts.prs} PRs${draftCount(counts.drafts)} · reviews ${counts.approved}/${counts.reviewable}${counts.merged ? ` · ${counts.merged} merged` : ""}</span>`;
 }
 
 export function bigWorkDetail({ counts, prs }: NonNullable<SessionRow["bigWork"]>, expanded: boolean) {
   const rows = (expanded ? prs : prs.slice(0, 8)).map(pr => {
     const { label, symbol } = pullState(pr.state, pr.review);
-    return `<li><button type="button" class="nv-key is-${pr.state.toLowerCase()}" ${keyAttributes({ ...pr, kind: "pr" })} aria-label="${esc(`#${pr.number} ${pr.title}`)}">${symbol}<b>#${pr.number}</b></button>
-      <span class="nv-big-title">${esc(pr.title)}</span><span class="nv-big-state">${label}</span></li>`;
+    return `<li${pr.focus ? ' class="is-focus"' : ""}><button type="button" class="nv-key is-${pr.state.toLowerCase()}" ${keyAttributes({ ...pr, kind: "pr" })} aria-label="${esc(`#${pr.number} ${pr.title}`)}">${symbol}<b>#${pr.number}</b></button>
+      <span class="nv-big-title">${esc(pr.title)}</span><span class="nv-big-state">${label}${pr.focus ? " · in focus" : ""}</span></li>`;
   }).join("");
   const toggle = prs.length > 8 ? `<button type="button" class="nv-more" data-nv-big aria-expanded="${expanded}">${expanded ? "Show fewer" : `Show ${prs.length - 8} more`}</button>` : "";
   return `<div class="nv-subhead"><h3 class="nv-label">PRs <span>${counts.prs}${draftCount(counts.drafts)}</span></h3>${toggle}</div><ul class="nv-big-list">${rows}</ul>`;
@@ -332,7 +332,8 @@ export function renderRow(s: SelectionRow, me: string | undefined, focus?: Focus
   const focusMark = mark && !done ? `<b class="nv-focus-mark is-${mark}">${focusMarks[mark]}</b>` : "";
   const doneMark = `<span class="nv-mark is-done" role="img" aria-label="done">${g("circle-check")}</span>`;
   const since = focus ? plainInline(focus.since) : "";
-  const sinceText = focus ? `<span class="nv-focus-since" data-tip="${esc(since)}">${esc(since)}</span>` : "";
+  const sinceTip = focus?.folded.length ? `${since}\nFinished: ${focus.folded.map(child => child.name).join(", ")}` : since;
+  const sinceText = focus ? `<span class="nv-focus-since" data-tip="${esc(sinceTip)}">${esc(since)}</span>` : "";
   const strip = focus && s.bigWork ? bigWorkStrip(s.bigWork) : "";
   return `<tr class="code-row${done ? " nv-focus-done" : ""}" data-stream="${esc(s.id)}" tabindex="-1"><td>
     <div class="nv-line">${done ? doneMark : `<span class="nv-mark is-${s.merge ? "merge" : s.sent ? "new" : s.state}" data-tip="${esc(s.merge ? "PR next step · " + s.title : fields ? outboundKindLabel(fields.outbound) : s.workNote ? "Up next note" : s.title)}">${rowMark(s, fields)}</span>`}<span class="nv-name" title="${esc(title)}">${esc(title)}</span>

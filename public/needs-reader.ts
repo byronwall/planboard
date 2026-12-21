@@ -1,4 +1,4 @@
-import { assetHref, diagramHref, escapeHtml as esc, renderMarkdown } from "./markdown.ts";
+import { assetHref, diagramHref, documentHref, escapeHtml as esc, renderMarkdown } from "./markdown.ts";
 import { sectionDecision } from "./routines.ts";
 import { taskFile } from "./layout.ts";
 import { icon } from "./list-ui.ts";
@@ -96,6 +96,8 @@ function assetPath(d: DOMStringMap) {
   return d.nvAsset || d.taskPeek || d.documentPath || d.imagePath || d.imageLink || d.diagram || d.diagramLink || d.codeReview;
 }
 
+const readerAsset = /\.(?:draft|svg|png|webp|gif|jpe?g)$/i;
+
 function readerImage(path: string) {
   const diagram = /\.draft$/i.test(path);
   const src = (diagram ? diagramHref : assetHref)(path);
@@ -103,7 +105,7 @@ function readerImage(path: string) {
 }
 
 // The side reader follows the current selection. Narrow panes can show only an inline report.
-export function createReader(root: HTMLElement, pane: HTMLElement, currentItem: () => SelectionRow | null, initial: string, { documentArticle, peek, openDiagram }: Pick<NeedsHelpers, "documentArticle" | "peek" | "openDiagram">) {
+export function createReader(root: HTMLElement, pane: HTMLElement, currentItem: () => SelectionRow | null, initial: string, { documentArticle, peek, openDiagram, openDocument }: Pick<NeedsHelpers, "documentArticle" | "peek" | "openDiagram" | "openDocument">) {
   const region = root.querySelector<HTMLElement>(".nv-reader");
   if (!region) throw new Error("Missing stream reader.");
   const reader = region;
@@ -157,24 +159,36 @@ export function createReader(root: HTMLElement, pane: HTMLElement, currentItem: 
     const selected = currentItem();
     const item: SelectionRow | null = selected?.review || selected;
     const report = reading === "report";
-    const path = reading.split("#")[0];
+    const [path, anchor] = reading.split("#");
     const side = wide();
     const host = readerHost(side, report, canOpen(item, side, report));
     if (!host || !item) return;
     const key = JSON.stringify([side, item.id, reading, report && item.closing, item.paths, item.recommendation]);
     if (rendered === key && host.childElementCount) return;
     rendered = key;
-    host.innerHTML = `<header><strong>${report ? "Full report" : esc(path.split("/").pop())}</strong>
+    const open = report || readerAsset.test(path) ? "" :
+      `<a class="code-bar-button is-primary" href="${esc(documentHref(path, anchor))}" data-reader-open>Open <kbd>Enter</kbd></a>`;
+    host.innerHTML = `<header><strong>${report ? "Full report" : esc(path.split("/").pop())}</strong>${open}
       <button class="code-icon-button" data-nv-close aria-label="Close reader (Esc)">${icon("fail")}</button></header><div class="nv-content">Loading…</div>`;
     host.scrollTop = 0;
     const content = host.querySelector<HTMLElement>(".nv-content");
     if (!content) return;
     if (report) return checkedMarkup(content, `<div class="markdown nv-report">${renderMarkdown(item.closing || "", "")}</div>`, item);
-    if (/\.(?:draft|svg|png|webp|gif|jpe?g)$/i.test(path)) {
+    if (readerAsset.test(path)) {
       content.innerHTML = readerImage(path);
       return;
     }
     return loadDocument(path, host, content, key);
+  }
+
+  function openCurrentDocument() {
+    const [path, anchor] = reading.split("#");
+    if (reader.hidden || !path || path === "report" || readerAsset.test(path)) return false;
+    const line = reader.getBoundingClientRect().top + 40;
+    const heading = reader.scrollTop > 0 && [...reader.querySelectorAll('.nv-content [id^="nv-"]')]
+      .findLast(node => node.getBoundingClientRect().top <= line);
+    openDocument(path, heading ? heading.id.slice(3) : anchor);
+    return true;
   }
 
   function openAsset(path: string) {
@@ -184,17 +198,20 @@ export function createReader(root: HTMLElement, pane: HTMLElement, currentItem: 
     window.open(assetHref(path), "_blank", "noreferrer");
   }
 
-  // A diagram always opens in the image viewer. Clicking an image in the reader opens it there too.
-  function canRead(event: MouseEvent, el: HTMLElement, path: string) {
-    if (!wide() || /\.draft$/i.test(path) || modified(event)) return false;
-    return !(reader.contains(el) && el.matches(".markdown-image-trigger") && reading === path);
+  // Diagrams and images always open in the full-viewport image viewer, never in the side reader; only documents read here.
+  function canRead(event: MouseEvent, path: string) {
+    return wide() && !readerAsset.test(path) && !modified(event);
   }
 
   function follow(event: MouseEvent, el: HTMLElement) {
     const attrs = el.dataset;
+    if ("readerOpen" in attrs) {
+      if (event.button === 0 && !modified(event) && openCurrentDocument()) event.preventDefault();
+      return true;
+    }
     const path = assetPath(attrs);
     if (!path) return false;
-    if (canRead(event, el, path)) {
+    if (canRead(event, path)) {
       event.preventDefault();
       event.stopPropagation();
       read(path + (attrs.documentAnchor ? "#" + attrs.documentAnchor : ""));
@@ -226,6 +243,6 @@ export function createReader(root: HTMLElement, pane: HTMLElement, currentItem: 
     get target() { return reading; },
     clear() { reading = ""; },
     disconnect() { resize.disconnect(); },
-    read, showReader, follow,
+    read, showReader, follow, openCurrentDocument,
   };
 }

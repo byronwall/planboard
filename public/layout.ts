@@ -23,6 +23,13 @@ export const isTaskAsset = (path: string) => !!taskOfPath(path) && !isTaskFile(p
 // A path inside a task folder, relative to that folder: `tasks/TASK-0101/notes/a.md` → `notes/a.md`.
 export const taskRelative = (path: string) => path.replace(/^tasks\/TASK-\d{4}\//, "");
 
+export function isDocumentPath(path: string, exclude: readonly string[] = []) {
+  const normalized = path.replaceAll("\\", "/");
+  return (/^(daily|reference)\/.+\.(md|txt)$/.test(normalized)
+    && !exclude.some(folder => normalized === folder || normalized.startsWith(`${folder}/`)))
+    || /^tasks\/TASK-\d{4}\/.+\.(md|txt)$/.test(normalized);
+}
+
 export const dailyFile = (date: string) => `daily/${date}.md`;
 export const dateOfPath = (path: string) => path.match(/^daily\/(\d{4}-\d{2}-\d{2})\.md$/)?.[1] || "";
 

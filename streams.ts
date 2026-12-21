@@ -12,7 +12,7 @@ import { randomUUID } from "node:crypto";
 import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { afterSending, draftFromText, outboundFields, type OutboundDraft } from "./outbound.ts";
-import { isTaskAsset, notesFolder, taskFile, taskOfPath } from "./public/layout.ts";
+import { isDocumentPath, isTaskAsset, notesFolder, taskFile, taskOfPath } from "./public/layout.ts";
 import { plainInline, resolveMarkdownAttachment } from "./public/markdown.ts";
 import { localTodayKey } from "./public/dates.ts";
 import { readLocal } from "./routine-files.ts";
@@ -390,6 +390,7 @@ function streamPulls(stream: Pick<Checked, "keys" | "fromPr">) {
 
 export async function resolveArtifacts(root: string, streams: Checked[], documents: { path: string; task?: Task }[], plans: StreamPlan[] = []) {
   const indexed = new Set(documents.map(d => d.path));
+  const { exclude } = config();
   const realRoot = await realpath(root);
   const temp = ["/tmp", "/private/tmp", "/var/folders", "/private/var/folders", tmpdir()].map(dir => resolve(dir) + sep);
   // A workspace or session folder can itself sit under a temp directory (the demo recorder's copy, a
@@ -412,7 +413,7 @@ export async function resolveArtifacts(root: string, streams: Checked[], documen
     const modified = info.mtimeMs;
     const path = inside ? relative(realRoot, absolute) : absolute;
     let artifact: Artifact = { kind: "path", path };
-    if (inside && indexed.has(path)) {
+    if (inside && (indexed.has(path) || isDocumentPath(path, exclude))) {
       const draft = isTaskAsset(path) && streamDraft(path, await readFile(absolute, "utf8"), modified);
       if (draft) {
         artifact = { kind: "outbound", path, draft, context: draftContext(draft, documents.find(d => d.task?.id === taskOfPath(path))?.task) };
@@ -501,7 +502,7 @@ type Data = {
 };
 const prKey = (pr: Pick<Pr, "slug" | "number">) => `${pr.slug}#${pr.number}`.toLowerCase();
 export const BIG_WORK_PRS = 3;
-type BigWorkPr = { id: string; slug: string; number: number; title: string; state: "OPEN" | "DRAFT" | "MERGED" | "CLOSED"; review?: string };
+type BigWorkPr = { id: string; slug: string; number: number; title: string; state: "OPEN" | "DRAFT" | "MERGED" | "CLOSED"; review?: string; focus?: boolean };
 
 export function bigWorkCounts(prs: readonly Pick<BigWorkPr, "state" | "review">[]) {
   return {
@@ -513,14 +514,14 @@ export function bigWorkCounts(prs: readonly Pick<BigWorkPr, "state" | "review">[
   };
 }
 
-function bigWorkFor(refs: Iterable<string>, known: Map<string, Pr>) {
-  const prs = [...new Set(refs)].flatMap(id => {
+function bigWorkFor(refs: Iterable<string>, known: Map<string, Pr>, primaryKey?: string) {
+  const prs = [...new Set(refs)].flatMap<BigWorkPr>(id => {
     const pr = known.get(id);
     if (!pr) return [];
     const { slug, number, title, draft, reviewDecision: review } = pr;
     const state = pr.state === "MERGED" || pr.state === "CLOSED" ? pr.state : draft || pr.state === "DRAFT" ? "DRAFT" : "OPEN";
-    return [{ id, slug, number, title, state, review } satisfies BigWorkPr];
-  }).sort((a, b) => a.slug.localeCompare(b.slug, "en", { sensitivity: "base" }) || a.number - b.number);
+    return [{ id, slug, number, title, state, review, ...(id === primaryKey && { focus: true }) }];
+  }).sort((a, b) => Number(!!b.focus) - Number(!!a.focus) || a.slug.localeCompare(b.slug, "en", { sensitivity: "base" }) || a.number - b.number);
   return prs.length >= BIG_WORK_PRS ? { prs, counts: bigWorkCounts(prs) } : undefined;
 }
 const prRef = (pr: Pr) => ({ slug: pr.slug, number: pr.number, title: pr.title });
@@ -687,7 +688,6 @@ export function buildStreams(inventory: Inventory, { cachedNames = new Map(), su
   const tasks = new Map(documents.flatMap(doc => doc.task ? [[doc.task.id, doc.task] as const] : []));
   const knownPulls = new Map(prs.map(pr => [prKey(pr), pr]));
   const pulls = new Map(knownPulls);
-  const taskPulls = Map.groupBy(documents.filter(doc => doc.task && doc.pullRequests?.length), doc => doc.task!.id);
   for (const [key, meta] of Object.entries(metadata)) {
     const match = /^github:([\w.-]+\/[\w.-]+)#(\d+)$/.exec(key);
     if (!match || !meta?.pr) continue; // GitHub issue numbers share the same namespace
@@ -800,10 +800,11 @@ export function buildStreams(inventory: Inventory, { cachedNames = new Map(), su
     appendDrafts(artifacts, earlier);
     for (const chip of chips.slice(STREAM_HEADER_KEYS)) if (chip.kind === "pr" && chip.slug && prKey(chip) !== key) artifacts.push(chip);
     const refs = [...chips, ...artifacts].flatMap(ref => ref.kind === "pr" ? [prKey(ref)] : []);
-    if (task) for (const doc of taskPulls.get(task.id) ?? []) refs.push(...(doc.pullRequests ?? []).map(ref => ref.toLowerCase()));
-    const bigWork = bigWorkFor(refs, knownPulls);
+    if (key && knownPulls.has(key)) refs.push(key);
+    const bigWork = bigWorkFor(refs, knownPulls, primaryPr && prKey(primaryPr));
     return {
       id, ...streamHeading(name, subject), emoji, title: t.title, url: t.url, state: turn.state,
+      asking: turn.state === "waiting" || (turn.state === "stopped" && !!questionParts(turn.closing)),
       steps, blocks: task && blockedSteps(task, steps.find(step => step.status === "current")?.id),
       provider: t.provider, model: t.model, effort: t.effort, subagent: t.kind === "subagent", session: t.session, tokens: t.tokens,
       parentSession, startedBy, messages: turn.messages,

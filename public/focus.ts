@@ -6,6 +6,10 @@ const list = new Intl.ListFormat("en");
 type Stream = {
   id: string;
   state: string;
+  asking?: boolean;
+  name?: string;
+  title?: string;
+  from?: { id: string } | null;
   commandedAt?: number;
   sinceCommand?: string[];
   doneAt?: number | null;
@@ -17,6 +21,7 @@ export type FocusRow = {
   commandedAt: number;
   mark: "waiting" | "running" | "done" | "";
   since: string;
+  folded: { id: string; name: string }[];
 };
 
 const order: Record<FocusRow["mark"], number> = { waiting: 0, running: 1, "": 2, done: 3 };
@@ -34,24 +39,31 @@ function focusCutoff(now: number) {
 export function focusRows(rows: readonly Stream[], now: number): FocusRow[] {
   const today = localDayStart(now);
   const cutoff = focusCutoff(now);
-  const commandedToday = rows.some(({ commandedAt = 0 }) => commandedAt >= today && commandedAt <= now);
   const focus: FocusRow[] = [];
-  for (const { id, state, commandedAt = 0, sinceCommand = [], doneAt, stoppedAt } of rows) {
+  const finished: { parent: string; id: string; name: string }[] = [];
+  for (const { id, state, commandedAt = 0, sinceCommand = [], doneAt, stoppedAt, asking, name, title, from } of rows) {
     if (!Number.isFinite(commandedAt) || commandedAt <= 0 || commandedAt < cutoff || commandedAt > now) continue;
     if (doneAt != null) {
       if (doneAt > commandedAt && doneAt >= today && doneAt <= now) {
-        focus.push({ id, commandedAt, mark: "done", since: "done since your command" });
+        focus.push({ id, commandedAt, mark: "done", since: "done since your command", folded: [] });
       }
       continue;
     }
     const stopped = stoppedAt != null && stoppedAt > commandedAt;
     const running = state === "running";
-    if (!commandedToday && !stopped && !running && !sinceCommand.length) continue;
-    const mark = stopped && state === "waiting" ? "waiting" : running ? "running" : "";
+    const asks = asking ?? state === "waiting";
+    if (stopped && !running && !asks) {
+      if (from) finished.push({ parent: from.id, id, name: name || title || id });
+      continue;
+    }
+    if (!stopped && !running && commandedAt < today && !sinceCommand.length) continue;
+    const mark = running ? "running" : stopped && asks ? "waiting" : "";
     // The row's summary line already shows the stop's recap; say only that it stopped.
     const changes = sinceCommand.length ? list.format(sinceCommand) : stopped ? `stopped ${relativeTime(stoppedAt!, now)}` : "no changes yet";
     const since = `since your command ${relativeTime(commandedAt, now)}: ${changes}`;
-    focus.push({ id, commandedAt, mark, since });
+    focus.push({ id, commandedAt, mark, since, folded: [] });
   }
+  const byId = new Map(focus.map(row => [row.id, row]));
+  for (const { parent, id, name } of finished) byId.get(parent)?.folded.push({ id, name });
   return focus.sort((a, b) => order[a.mark] - order[b.mark] || b.commandedAt - a.commandedAt);
 }

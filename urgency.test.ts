@@ -23,7 +23,7 @@ function row(id: string, fields: object = {}): SelectionRow {
 test("urgency explains a fixed order, using recency and ID for ties", () => {
   const focused = row("focused", { name: "Workspace invite pilot", keys: [task, pr] });
   const ctx: UrgencyContext = {
-    focus: new Map([[focused.id, { id: focused.id, commandedAt: 2, mark: "waiting", since: "" }]]),
+    focus: new Map([[focused.id, { id: focused.id, commandedAt: 2, mark: "waiting", since: "", folded: [] }]]),
     focusedRows: new Map([[focused.id, focused]]),
   };
   const ranked = [

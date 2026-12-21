@@ -310,6 +310,7 @@ type NeedsView = {
   root: Element;
   draw: (live?: boolean) => void;
   key: (action: string, key: string) => void;
+  enter: (event: KeyboardEvent) => void;
   refreshReview: (key: string) => void;
   item: SelectionRow | null;
   items?: SelectionRow[]; urgency?: ReadonlyMap<string, Urgency>;
@@ -393,7 +394,7 @@ function load(updateCounts: () => void, force = false) {
 export function needsKey(event: KeyboardEvent, key: string) {
   if (!page?.root.isConnected || page.root.querySelector(".nv-confirm:popover-open")) return;
   const action = pageAction("needs", key);
-  if (action === "openReport" && (!page.item?.ranReport || !(event.target instanceof Element) || !event.target.matches("tr[data-stream]"))) return;
+  if (action === "openReaderOrReport") return page.enter(event);
   if (action) { event.preventDefault(); page.key(action, event.key.toUpperCase()); }
 }
 
@@ -533,9 +534,10 @@ export type NeedsHelpers = {
   documentArticle: (doc: Awaited<ReturnType<typeof loadDocument>>, path: string, prefix: string) => string;
   peek: (path: string, anchor?: string) => void;
   openDiagram: (path: string) => void;
+  openDocument: (path: string, anchor?: string) => void;
 };
 
-export function renderNeeds(container: HTMLElement, { updateCounts, notify, openIssue, openPlan, documentArticle, peek, openDiagram }: NeedsHelpers) {
+export function renderNeeds(container: HTMLElement, { updateCounts, notify, openIssue, openPlan, documentArticle, peek, openDiagram, openDocument }: NeedsHelpers) {
   const params = new URLSearchParams(location.search);
   let seen = readStored(), dismissed = readStored("needs-dismissed");
   const stream = params.get("stream");
@@ -567,13 +569,13 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
   }
   filter.value = params.get("q") || "";
   page?.disconnect?.();
-  const view: NeedsView = { root, draw, key, item: null, refreshReview(key) {
+  const view: NeedsView = { root, draw, key, enter, item: null, refreshReview(key) {
     const open = view.item;
     if (root.isConnected && open?.requestedOfMe && !open.layers && reviewKey(open) === key) updateDetail(open, false);
   } };
   page = view;
 
-  const reader = createReader(root, pane, () => view.item, params.get("read") || "", { documentArticle, peek, openDiagram });
+  const reader = createReader(root, pane, () => view.item, params.get("read") || "", { documentArticle, peek, openDiagram, openDocument });
   let stopTrace: (() => void) | undefined;
   view.disconnect = () => { stopTrace?.(); reader.disconnect(); };
 
@@ -869,12 +871,24 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
     draw();
   }
 
+  function enter(event: KeyboardEvent) {
+    const target = event.target;
+    if (target instanceof Element && target.closest("button, a, input, textarea") ||
+        target instanceof HTMLElement && target.isContentEditable) return;
+    if (reader.openCurrentDocument()) {
+      event.preventDefault();
+    } else if (view.item?.ranReport && target instanceof Element && target.matches("tr[data-stream]")) {
+      event.preventDefault();
+      key("open", "ENTER");
+    }
+  }
+
   function key(action: string, key: string) {
     hideTip();
     if (action === "closeReader") return reader.read("");
     if (action === "filter") return filter.focus();
     if (action === "order") return setOrder(order === "urgent" ? "source" : "urgent");
-    if (action === "openReport" || (action === "open" && view.item?.ranReport)) {
+    if (action === "open" && view.item?.ranReport) {
       return pane.querySelector<HTMLElement>("[data-open-routine-report]")?.click();
     }
     if (action === "open") return pane.querySelector<HTMLElement>("[data-thread-open]")?.click();

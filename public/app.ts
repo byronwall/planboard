@@ -1221,7 +1221,8 @@ function renderSlack() {
 function renderNeedsPage() {
   state.view = "needs";
   pageHeader("Needs you");
-  renderNeeds(elements.chunks, { updateCounts: updateNeedsCount, notify: showNotice, openIssue, openPlan, documentArticle, peek: peekDocument, openDiagram: viewer.openDiagram });
+  renderNeeds(elements.chunks, { updateCounts: updateNeedsCount, notify: showNotice, openIssue, openPlan, documentArticle, peek: peekDocument,
+    openDiagram: viewer.openDiagram, openDocument: (path, anchor) => selectDocument(path, { historyMode: "push", anchor }) });
 }
 
 function renderChatThreadsPage() {

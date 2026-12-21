@@ -169,11 +169,11 @@ test("the sample logs join titles, lineage, task, PR and issue status without se
   const root = "examples/agent-logs";
   const { threads, prs, now } = JSON.parse(await readFile(root + "/streams.json", "utf8"));
   const inventory = await sampleThreads(root + "/claude", threads);
-  // A completed task makes its stream done; an idle session alone does not.
+  // A completed task shows a Done row; a stopped session with no question leaves Focus.
   const completed = { path: "tasks/TASK-0103/TASK-0103.md", modified: now - 60_000, task: { id: "TASK-0103", title: "Dashboard cold start", status: "completed" } };
   const sample = buildStreams(inventory, { now, prs, documents: [completed] }).streams;
   const focus = focusRows(sample, now);
-  assert.equal(focusRows(buildStreams(inventory, { now, prs }).streams, now).find(row => row.id === threads[3].id)?.mark, "", "an idle session is not done");
+  assert.equal(focusRows(buildStreams(inventory, { now, prs }).streams, now).find(row => row.id === threads[3].id)?.mark, undefined, "a stop with nothing to ask leaves Focus");
   assert.equal(focus.find(row => row.id === threads[1].id)?.commandedAt, threads[1].startedAt, "later harness turns leave the original command time");
   assert.equal(focus.find(row => row.id === threads[1].id)?.mark, "waiting");
   assert.equal(focus.find(row => row.id === threads[4].id)?.mark, "running");
@@ -327,8 +327,9 @@ function waitingThread() {
   return { thread, report };
 }
 
-test("big work joins known PRs from stream chips and the task document", () => {
-  const { thread } = waitingThread();
+test("big work lists only the stream's known PRs and marks its primary PR first", () => {
+  setConfig({ github: { owner: "acme", defaultRepo: "atlas" } });
+  const { thread, report } = waitingThread();
   const prs = [
     { number: 424, state: "OPEN", draft: true },
     { number: 422, state: "OPEN", reviewDecision: "REVIEW_REQUIRED" },
@@ -337,21 +338,34 @@ test("big work joins known PRs from stream chips and the task document", () => {
     { number: 421, state: "OPEN", reviewDecision: "APPROVED" },
   ].map(pr => ({ ...pr, slug: "acme/atlas", title: `Invite expiry layer ${pr.number - 419}` }));
   const documents = [{ task: { id: "TASK-0101", title: "Invite expiry", status: "active" },
-    pullRequests: ["acme/atlas#424", "acme/atlas#421", "acme/atlas#499"] }];
-  const row = (title: string, docs = documents) => buildStreams({ active: [], completed: [{ ...thread, title }], issues: [] },
-    { prs, documents: docs, now: asked }).streams[0];
-  const stack = row("TASK-0101 Invite expiry #422 #421 #423 #420 acme/atlas#499");
+    pullRequests: ["acme/atlas#423", "acme/atlas#424"] }];
+  const row = (title: string) => {
+    thread.title = `TASK-0101 Invite expiry ${title}`;
+    return buildStreams({ active: [], completed: [thread], issues: [] }, { prs, documents, now: asked }).streams[0];
+  };
+  const stack = row("#422 #421 #420 acme/atlas#499");
   assert.ok(stack.bigWork);
-  assert.deepEqual(stack.bigWork.prs.map(pr => pr.id), [420, 421, 422, 423, 424].map(n => `acme/atlas#${n}`));
-  const counts = { prs: 5, drafts: 2, merged: 1, approved: 2, reviewable: 3 };
+  assert.deepEqual(stack.bigWork.prs.map(pr => pr.id), [422, 420, 421].map(n => `acme/atlas#${n}`));
+  assert.deepEqual(stack.bigWork.prs.filter(pr => pr.focus).map(pr => pr.id), ["acme/atlas#422"]);
+  const counts = { prs: 3, drafts: 0, merged: 1, approved: 2, reviewable: 3 };
   assert.deepEqual(stack.bigWork.counts, counts);
   assert.deepEqual(bigWorkCounts(stack.bigWork.prs), counts);
-  assert.deepEqual(bigWorkCounts([...stack.bigWork.prs, { state: "CLOSED" }]), { ...counts, prs: 6 });
-  assert.equal(row("Invite expiry #421 #422 acme/atlas#499").bigWork, undefined);
-  assert.match(streamRow(stack, { id: stack.id, commandedAt: asked, mark: "waiting", since: "The agent stopped" }), /5 PRs · 2 draft · reviews 2\/3 · 1 merged/);
+  assert.deepEqual(bigWorkCounts([...stack.bigWork.prs, { state: "CLOSED" }]), { ...counts, prs: 4 });
   const html = streamDetail(stack);
-  assert.match(html, /data-pull="acme\/atlas" data-number="424"/);
-  assert.match(html, /PRs <span>5 · 2 draft<\/span>/);
+  assert.match(html, /<li class="is-focus"><button[^>]+data-pull="acme\/atlas" data-number="422"/);
+  assert.match(html, /in review · in focus/);
+  assert.match(html, /PRs <span>3<\/span>/);
+  const markup = streamRow(stack, { id: stack.id, commandedAt: asked, mark: "waiting", since: "The agent stopped",
+    folded: [{ id: "worker", name: "Expiry checks" }] });
+  assert.match(markup, /3 PRs · reviews 2\/3 · 1 merged/);
+  assert.match(markup, /data-tip="In focus: #422 Invite expiry layer 3/);
+  assert.match(markup, /data-tip="The agent stopped\nFinished: Expiry checks"/);
+
+  documents[0].pullRequests.push("acme/atlas#420");
+  assert.equal(row("#421 #422 acme/atlas#499").bigWork, undefined);
+  report.firstPr = "acme/atlas#420";
+  assert.deepEqual(row("#421 #422").bigWork?.prs.map(pr => [pr.number, !!pr.focus]), [[420, true], [421, false], [422, false]]);
+  setConfig({});
 });
 
 test("routine information sections exclude front matter, commitments and recommendations", () => {
@@ -473,6 +487,21 @@ test("report and recap links, last-turn writes, safe workspace previews and copy
   assert.match(outboundPreview({ ...outbound.draft, fields: { ...outbound.draft.fields, status: "sent" } }), />Sent</);
 });
 
+test("task Markdown missing from the document index still opens as a document", async t => {
+  const root = await mkdtemp(join(tmpdir(), "acme-stream-documents-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const taskDoc = "tasks/TASK-0101/notes.md";
+  await mkdir(join(root, "tasks/TASK-0101"), { recursive: true });
+  await writeFile(join(root, taskDoc), "# Acme expiry notes\n");
+  await writeFile(join(root, "README.md"), "# Acme workspace\n");
+  const { thread, report } = waitingThread();
+  report.closing = `Wrote \`${taskDoc}\` and checked \`README.md\`.`;
+  const { streams } = buildStreams({ active: [], completed: [thread], issues: [] }, { root, now: asked });
+  await resolveArtifacts(root, streams, []);
+  assert.deepEqual(new Map(streams[0].artifacts.flatMap(artifact => "path" in artifact ? [[artifact.path, artifact.kind]] : [])),
+    new Map([[taskDoc, "document"], ["README.md", "path"]]));
+});
+
 test("staleness uses the ask time, PR head and terminal CI, named task saves and child stops", () => {
   setConfig({ github: { owner: "acme", defaultRepo: "atlas" } });
   const { thread, report } = waitingThread();
@@ -591,6 +620,18 @@ test("only resolved PRs appear, with no checkout guess for ambiguous numbers and
   assert.doesNotMatch(html, /data-number="514"/);
   report.firstPr = "acme/atlas#515";
   assert.equal(row().artifacts.length, 9, "the lineage link already shows the originating PR");
+});
+
+test("stopped streams ask only when they have a question or suggestion", () => {
+  const { thread, report } = waitingThread();
+  const row = () => buildStreams({ active: [], completed: [thread], issues: [] }, { now: asked }).streams[0];
+  report.closing = "**Context:** One week.\n**Choice:** Extend?\n**Implication:** More time.\n**Recommend:** Keep it.";
+  assert.equal(report.ask, "");
+  assert.equal(row().state, "stopped");
+  assert.equal(row().asking, true);
+  report.closing = "I finished the expiry tests. Tell me if you want it.";
+  assert.equal(row().state, "stopped");
+  assert.equal(row().asking, false);
 });
 
 test("only four complete labelled lines in the closing message replace the raw question", () => {

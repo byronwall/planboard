@@ -32,7 +32,7 @@ import { appendNavEvents } from "./nav-log.ts";
 import { config, setConfig, withNote } from "./public/config.ts";
 import { customizePrompt, fillPrompt, listPrompts, resetPrompt } from "./prompts.ts";
 import { filePrompt, firstTaskPrompt, integrationPrompt, promptEditPrompt, routinePrompt, listConfigFiles, probeIntegrations, readConfigFile, readSettings, setupData, settingPrompt, writeSetting } from "./setup.ts";
-import { CONFIG_FILE, DOC_ROOTS, dailyFile, isTaskAsset, isTaskFile, taskDir, taskFile, taskOfPath } from "./public/layout.ts";
+import { CONFIG_FILE, DOC_ROOTS, dailyFile, isDocumentPath, isTaskAsset, isTaskFile, taskDir, taskFile, taskOfPath } from "./public/layout.ts";
 import { applyRule, closeNote, followUpNote, stageHandoffImages, saveLaunchNote, loadSteps, markStepDone, pickChoice, planMentions, runStatement, saveNote, setStepNext, setTaskPriority, startStep } from "./steps.ts";
 import { editStep } from "./steps.ts"; // the Steps table's inline edits
 import { walkFiles } from "./task-files.ts";
@@ -391,10 +391,7 @@ async function walkDocuments(directory: string, extensions: string[] | null = ["
 }
 
 export function isViewableDocumentPath(path: string) {
-  const normalized = path.replaceAll("\\", "/");
-  return (/^(daily|reference)\/.+\.(md|txt)$/.test(normalized)
-    && !isExcluded(normalized))
-    || /^tasks\/TASK-\d{4}\/.+\.(md|txt)$/.test(normalized);
+  return isDocumentPath(path, config().exclude);
 }
 
 export function watchMarkdownSources(onChange: (path: string) => void, root = ROOT, onDiagram?: (path: string) => void, onAsset?: (path: string) => void, onRoutine?: (path: string) => void) {

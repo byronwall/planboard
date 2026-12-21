@@ -51,7 +51,7 @@ export const PAGE_SHORTCUTS: Record<string, { title: string; keys: Shortcut[] }>
     { id: "filter", keys: ["F"], label: "Filter streams and reviews" },
     { id: "order", keys: ["S"], label: "Urgent first ⇄ grouped by source" },
     { id: "open", keys: ["O"], label: "Open the selected thread or peek the report" },
-    { id: "openReport", keys: ["Enter"], label: "Peek the selected report", when: "a Ran today row has focus" },
+    { id: "openReaderOrReport", keys: ["Enter"], label: "Open the reader's document, or peek the selected report", when: "the reader shows a document, or a Ran today row has focus" },
     { id: "usage", keys: ["U"], label: "Token use and tool calls", hint: "the session analysis for the selected thread" },
     { id: "closeReader", keys: ["Esc"], label: "Unpin a focused step trace or close the reader" },
     { id: "review", keys: ["1"], label: "First reply, read a draft, start review or review changes" },

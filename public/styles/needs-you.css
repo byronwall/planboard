@@ -348,6 +348,8 @@
 .nv-reader > header, .nv-inline > header { display: flex; align-items: center; gap: var(--space-4); font-size: var(--type-body); padding: var(--space-4) 14px; background: var(--paper); }
 .nv-reader > header { position: sticky; top: 0; z-index: 1; border-bottom: 1px solid var(--line); }
 .nv-reader > header button, .nv-inline > header button { margin-left: auto; flex: none; }
+.nv-reader > header [data-reader-open] { flex: none; margin-left: auto; height: var(--control-compact); text-decoration: none; }
+.nv-reader > header [data-reader-open] + button { margin-left: 0; }
 .nv-content { padding: var(--space-6) 14px; font-size: var(--type-body); }
 .nv-content .doc-peek-text { margin: 0; padding: 0; }
 .nv-content > .markdown-image-trigger, .nv-content > .markdown-image-trigger img { width: 100%; max-height: none; }

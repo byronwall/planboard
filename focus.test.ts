@@ -40,9 +40,10 @@ test("before today's first command only changed or running streams make Focus", 
     row("running", yesterday),
     { ...row("finished overnight", yesterday, "stopped"), doneAt: local(22, 1) },
   ];
-  assert.deepEqual(ids(focusRows(rows, now)), ["running", "new stop", "file save", "finished overnight"]);
+  assert.deepEqual(ids(focusRows(rows, now)), ["running", "file save", "finished overnight"]);
   const withToday = [...rows, row("first command", now - 1, "stopped")];
-  assert.ok(ids(focusRows(withToday, now)).includes("unchanged"));
+  assert.deepEqual(ids(focusRows(withToday, now)), ["running", "first command", "file save", "finished overnight"]);
+  assert.ok(ids(focusRows(withToday.map(item => item.id === "unchanged" ? { ...item, commandedAt: now } : item), now)).includes("unchanged"));
 });
 
 test("marks rank waiting before running, then other streams, with the latest commands first", () => {
@@ -65,4 +66,26 @@ test("marks rank waiting before running, then other streams, with the latest com
   assert.equal(result.at(-1)?.since, "since your command 1h ago: no changes yet");
   const seen = rows.map(item => ({ ...item, seen: now, read: true }));
   assert.deepEqual(focusRows(seen, now), result);
+});
+
+test("only a stop that asks stays in Focus, even when a finished stream's task changes", () => {
+  const now = local(22, 12), command = local(21, 15);
+  const stop = { stoppedAt: command + 1, sinceCommand: ["Expiry notes changed"] };
+  const result = focusRows([
+    { ...row("finished", command, "stopped"), ...stop, asking: false },
+    { ...row("asking", command, "stopped"), ...stop, asking: true },
+  ], now);
+  assert.deepEqual(result.map(({ id, mark }) => [id, mark]), [["asking", "waiting"]]);
+});
+
+test("finished children fold into a Focus parent and running children keep their own row", () => {
+  const now = local(22, 12), command = local(21, 15);
+  const finished = { ...row("finished", command, "stopped"), stoppedAt: command + 1, name: "Expiry checks", from: { id: "parent" } };
+  const running = { ...row("running", command), from: { id: "parent" } };
+  const parent = row("parent", command + 1);
+  const result = focusRows([finished, running, parent], now);
+  assert.deepEqual(ids(result), ["parent", "running"]);
+  assert.deepEqual(result[0].folded, [{ id: "finished", name: "Expiry checks" }]);
+  assert.deepEqual(result[1].folded, []);
+  assert.deepEqual(focusRows([finished, { ...parent, state: "stopped" }], now), []);
 });
