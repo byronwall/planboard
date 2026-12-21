@@ -4,11 +4,11 @@
     "title": "One live entry page: the daily plan, kept current without an agent",
     "slug": "routines-daily-view",
     "scale": "program",
-    "current_phase": "shape",
+    "current_phase": "plan",
     "last_updated": "2026-12-21",
     "summary": "One entry page assembled live and mostly deterministically from what Planboard knows: active streams, what waits on Byron (urgent-first or grouped), what changed, and routine information, with Steps and Outbox retired.",
     "status": "planned",
-    "next_action": "Byron reads the shape brief; then plan milestone 1 (focus band, read-only) with the first proof."
+    "next_action": "Build milestone 1: the read-only focus band, then run the three-day trial."
   },
   "artifacts": {
     "intent_brief": {
@@ -23,13 +23,13 @@
     },
     "shape_brief": {
       "path": "shape-brief.md",
-      "status": "draft",
+      "status": "current",
       "updated_at": "2026-12-21"
     },
     "implementation_plan": {
       "path": "implementation-plan.md",
-      "status": "not-created",
-      "updated_at": null
+      "status": "current",
+      "updated_at": "2026-12-21"
     }
   },
   "sources": [
@@ -73,6 +73,13 @@
       "type": "qa",
       "location": "conversation 2026-12-21",
       "anchor": "round 2, five questions",
+      "authority": "user"
+    },
+    {
+      "id": "qa-plan-1",
+      "type": "qa",
+      "location": "conversation 2026-12-21",
+      "anchor": "approval and mid-plan note",
       "authority": "user"
     }
   ],
@@ -286,6 +293,24 @@
           "qa-round-2"
         ],
         "confidence": "high"
+      },
+      {
+        "id": "C24",
+        "statement": "Build the commitments routine outright; keep or remove it after use rather than evaluating first.",
+        "kind": "decision",
+        "sources": [
+          "qa-plan-1"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C25",
+        "statement": "Planboard calls Claude or Codex on an inexpensive model (Haiku, Sonnet or a small Codex model) to write state sentences; tune prompt and model.",
+        "kind": "decision",
+        "sources": [
+          "qa-plan-1"
+        ],
+        "confidence": "high"
       }
     ],
     "themes": [
@@ -363,7 +388,7 @@
     "selected_option": null
   },
   "shape": {
-    "status": "draft",
+    "status": "approved",
     "appetite": "One capability on the existing Needs you page and streams index; no new page, store or core agent call.",
     "problem": "The agent-written daily plan is the best summary but goes stale as soon as work starts; Needs you is live but has no notion of focus or of change since Byron's last command.",
     "recommended_shape": "A focus band at the top of Needs you computed from session logs and Planboard actions, then top-five ranked waiting items with a grouped toggle, a routine line, and big-work strips.",
@@ -381,12 +406,16 @@
         "move": "Use the session recap or task update as the state sentence, so summaries cost nothing by default."
       },
       {
-        "id": "SM4",
-        "move": "Gate token-spending summaries and the commitments routine on the local usage log showing they are read."
-      },
-      {
         "id": "SM5",
         "move": "One config key hides the band and restores today's Needs you."
+      },
+      {
+        "id": "SM4",
+        "move": "Cache model-written sentences per stream stop, cap daily calls, and fall back to the recap, so the model call can't churn."
+      },
+      {
+        "id": "SM6",
+        "move": "Put the model command behind config with a fixture command for tests and the demo."
       }
     ],
     "first_proof": {
@@ -397,31 +426,136 @@
     "rabbit_holes": [
       "Commands Planboard cannot see (Slack, terminal) never reset a stream.",
       "Joining a stream's several sessions to one last-command time.",
-      "Agent summaries that churn for streams he never opens."
+      "A model call per stream per refresh; bounded by cache, cap and fallback."
     ],
     "open_decisions": [
       {
         "id": "OD1",
-        "question": "Rename Needs you to Today once the focus band ships?",
-        "recommendation": "Rename to Today."
+        "question": "Rename Needs you to Today?",
+        "recommendation": "Decide after milestone 1's trial; recommend Today."
       }
     ]
   },
   "implementation": {
-    "status": "not-started",
+    "status": "planned",
     "repository_snapshot": {
-      "root": null,
-      "revision": null,
-      "worktree_status": null,
-      "subsystems": [],
-      "test_commands": [],
-      "deployment_surfaces": []
+      "root": "/Users/byronwall/repos/plan-viewer",
+      "revision": "d45bbc3",
+      "worktree_status": "clean main",
+      "subsystems": [
+        "streams.ts",
+        "public/needs-you.ts",
+        "routines.ts",
+        "acli.ts",
+        "public/shortcuts.ts",
+        "prompts/"
+      ],
+      "test_commands": [
+        "PLANNING_ROOT=fixtures/planning node --experimental-strip-types --test streams.test.ts focus.test.ts",
+        "pnpm run typecheck"
+      ],
+      "deployment_surfaces": [
+        "npm package planboard",
+        "Byron's viewer on 4173"
+      ]
     },
-    "dependencies": [],
-    "fast_local_loop": null,
-    "milestones": [],
-    "cut_line": [],
-    "open_decisions": []
+    "dependencies": [
+      {
+        "id": "D1",
+        "name": "Session logs and reply notes",
+        "kind": "internal",
+        "first_proof_role": "real",
+        "seam": "buildStreams rows with commandedAt",
+        "proof_strategy": "fixture agent logs, then Byron's real logs in the trial"
+      },
+      {
+        "id": "D2",
+        "name": "Model command for state sentences",
+        "kind": "external",
+        "first_proof_role": "absent",
+        "seam": "summaries.command runner in the acli.ts pattern",
+        "proof_strategy": "fixture command with failures, live smoke on five fictional streams, two-day run on real streams"
+      }
+    ],
+    "fast_local_loop": {
+      "command": "PLANNING_ROOT=fixtures/planning node --experimental-strip-types --test streams.test.ts focus.test.ts && node --experimental-strip-types scripts/check-page.ts \"/?view=needs\" --shot focus.png"
+    },
+    "milestones": [
+      {
+        "id": "m1",
+        "title": "Focus band from Byron's commands (read-only)",
+        "outcome": "Needs you opens with his active streams and what changed since his last command to each.",
+        "dependencies_introduced": [],
+        "proof": "Three-day trial recorded in TASK-0296; focus.test.ts; demo screenshot.",
+        "valid_intermediate_state": "Band hidden by streams.focus=false; other sections unchanged.",
+        "rollback": "streams.focus=false",
+        "status": "planned",
+        "evidence": []
+      },
+      {
+        "id": "m2",
+        "title": "Top five waiting, urgent first or grouped",
+        "outcome": "First screen is focus then the five most urgent waiting items; one key regroups by source.",
+        "dependencies_introduced": [],
+        "proof": "Ordering tests with reasons; screenshots of both orders; shortcuts.test.ts.",
+        "valid_intermediate_state": "Old Waiting order remains available as grouped view.",
+        "rollback": "Revert the ordering commit.",
+        "status": "planned",
+        "evidence": []
+      },
+      {
+        "id": "m3",
+        "title": "Commitments feed urgency",
+        "outcome": "A Slack ask or promise raises the matching item, or shows as its own row.",
+        "dependencies_introduced": [],
+        "proof": "Matching tests; example routine report; removal leaves no trace.",
+        "valid_intermediate_state": "Routine off means no signals.",
+        "rollback": "Turn the routine off.",
+        "status": "planned",
+        "evidence": []
+      },
+      {
+        "id": "m4",
+        "title": "State sentences from a cheap model",
+        "outcome": "Each focus row leads with a model-written sentence refreshed only when the stream changed.",
+        "dependencies_introduced": [
+          "D2"
+        ],
+        "proof": "Fixture command tests for cache, cap and failure; live smoke; two-day model comparison recorded.",
+        "valid_intermediate_state": "Empty summaries.command falls back to recaps.",
+        "rollback": "summaries.command empty.",
+        "status": "planned",
+        "evidence": []
+      },
+      {
+        "id": "m5",
+        "title": "Routine line and big-work strips",
+        "outcome": "The page answers the daily plan's questions without the agent document.",
+        "dependencies_introduced": [],
+        "proof": "Strip count tests; screenshots at 1440 and 1024.",
+        "valid_intermediate_state": "Lines and strips are additive.",
+        "rollback": "Revert the rendering commit.",
+        "status": "planned",
+        "evidence": []
+      }
+    ],
+    "cut_line": [
+      "Retire the agent-written daily plan and split its routine (workspace, after m5).",
+      "Routine reports labeling sections action, information or change.",
+      "An explicit focus pin unless the trial misses streams."
+    ],
+    "open_decisions": [
+      {
+        "id": "OD1",
+        "question": "Rename Needs you to Today?",
+        "recommendation": "After m1's trial; Today."
+      },
+      {
+        "id": "OD2",
+        "question": "Which cheap model?",
+        "recommendation": "Pick during m4 from cost and rewrite counts; fallback is the recap."
+      }
+    ]
   },
   "history": [
     {
@@ -438,6 +572,11 @@
       "date": "2026-12-21",
       "event": "updated",
       "summary": "Round 2 answers absorbed; intent current; shape drafted with the focus band as first proof."
+    },
+    {
+      "date": "2026-12-21",
+      "event": "updated",
+      "summary": "Byron approved the shape; commitments routine and model-written sentences moved into planned milestones; implementation plan written (m1-m5)."
     }
   ],
   "closure": null,

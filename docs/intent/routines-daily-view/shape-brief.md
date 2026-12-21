@@ -2,7 +2,7 @@
 title: "One live entry page — shape brief"
 slug: "routines-daily-view"
 phase: shape
-status: draft
+status: current
 last_updated: "2026-12-21"
 ---
 
@@ -18,17 +18,16 @@ last_updated: "2026-12-21"
 Entry page (Needs you, grown a new top)
 ├── PLANNED ADDITIONS
 │   ├── Focus band: the streams Byron is working on, inferred from his commands
-│   │   ├── each stream: one-line state (its session's latest recap, or the task's latest update)
+│   │   ├── each stream: one-line state (the model-written sentence, else its latest recap or task update)
 │   │   ├── "since your command": what changed since his last reply, queue or message to it
 │   │   ├── needs your next command / still running / done, as a mark on the row
 │   │   └── big work: count strip on one line; mini How we got here when the row has room
 │   ├── Waiting on you: top five by urgency above the fold, the rest below
 │   │   ├── urgent first (default) ⇄ grouped by source, one key flips
-│   │   └── urgency: someone waiting on him · blocks other work · touches a focus stream
-│   └── Routine line: one line per routine that ran today, expands in place; its actions are already in Waiting
-├── EVALUATE BEFORE COMMITTING
-│   ├── Commitments routine (Slack asks, his promises) feeding urgency; daily, then more often if cheap
-│   └── Agent-written state sentences where no recap or update exists, kept only if the usage log shows he reads them
+│   │   └── urgency: someone waiting on him · blocks other work · touches a focus stream · a commitment
+│   ├── Routine line: one line per routine that ran today, expands in place; its actions are already in Waiting
+│   ├── Commitments routine: Slack asks and his promises, matched to items as "someone asked" / "you promised"
+│   └── State sentences: a cheap model (Haiku, Sonnet or a small Codex model) writes one line per stream when it changes
 └── LATER POSSIBILITIES
     ├── Retire the agent-written daily plan once the page replaces it
     └── Routine reports labeling each section action, information or change
@@ -55,9 +54,9 @@ A focus row at midday (illustrative):
 
 ## Decisions and boundaries
 
-**Appetite:** one capability on the existing Needs you page and its streams index; no new page, no new store, no new agent call in the core.
+**Appetite:** one capability on the existing Needs you page and its streams index; no new page and no new store. The one new dependency is a cheap model call for state sentences, cached per stream change, with the recap as fallback.
 
-**Key decision:** grow the entry page at the top of Needs you instead of rebuilding the daily plan document or rerunning its routine hourly. Rerunning would cost tokens every hour and still go stale between runs. The streams index already reads every session's recap and user messages, so "focus" and "since your command" are computed, not written. The agent-written daily plan keeps being written alongside until the live page replaces it.
+**Key decision:** grow the entry page at the top of Needs you instead of rebuilding the daily plan document or rerunning its routine hourly. Rerunning would cost tokens every hour and still go stale between runs. The streams index already reads every session's recap and user messages, so "focus" and "since your command" are computed, not written; only the one-line state sentence costs a model call, and only when the stream changed. The agent-written daily plan keeps being written alongside until the live page replaces it.
 
 **Boundary:** Steps and Outbox pages are retired separately, not here. The page shows a command's time only for commands Planboard can see: session logs, Planboard replies and queue actions. A command typed somewhere it cannot read (Slack, a terminal) doesn't count. The focus band can be hidden with one config key, which brings back today's Needs you.
 
