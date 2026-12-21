@@ -1,0 +1,34 @@
+{
+  "run": "2026-10-22",
+  "title": "Open commitments on October 22",
+  "published": "2026-10-22T12:00:00Z",
+  "revision": "v1",
+  "expected": [],
+  "digest": "49c1575188498b43ed1c9da537dbc05172d2dd9dd02133409c8f49441cf0ea43",
+  "tasks": [],
+  "commitments": [
+    {
+      "id": "send-expiry-copy",
+      "kind": "promised",
+      "who": "Dana Whitfield",
+      "text": "Send the revised invite expiry copy",
+      "where": "Slack thread",
+      "task": "TASK-0101"
+    },
+    {
+      "id": "cover-mailer-retry",
+      "kind": "asked",
+      "who": "Sam Rivera",
+      "text": "Add a failing test for the mailer retry",
+      "where": "PR comment",
+      "pr": "acme/atlas#412"
+    },
+    {
+      "id": "share-support-checklist",
+      "kind": "promised",
+      "who": "Jordan Lee",
+      "text": "Share the support handoff checklist",
+      "where": "Slack thread"
+    }
+  ]
+}

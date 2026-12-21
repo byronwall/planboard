@@ -1,12 +1,13 @@
 import { plural } from "./labels.ts";
 import { documentHref, escapeHtml as esc, renderMarkdown } from "./markdown.ts";
 import { formatDateTime, localTodayKey } from "./dates.ts";
-import { notesFolder, taskFile } from "./layout.ts";
+import { notesFolder, taskFile, taskOfPath } from "./layout.ts";
 import { openNotePopover } from "./note-popover.ts";
 import { pageAction } from "./shortcuts.ts";
 import { closest, isPlainClick } from "./shell-dom.ts";
 import { icon } from "./list-ui.ts";
 import { glyph } from "./icons.js";
+import { sharedKeys, type CommitmentSignal, type KeyedRow } from "./urgency.ts";
 
 import type { routineCatalog } from "../routines.ts";
 import type { DocumentSummary, loadDocument } from "../server.ts";
@@ -15,10 +16,11 @@ type Routine = Awaited<ReturnType<typeof routineCatalog>>[number];
 type Run = Routine["runs"][number];
 type Item = Run["items"][number];
 type WaitingItem = Pick<Item, "id" | "title" | "key" | "run" | "published" | "receipt" | "edit">;
-type PublicationError = Pick<Item, "key" | "path" | "title"> & { published?: string; digest?: never; receipt?: never; anchor?: never };
+type PublicationError = Pick<Item, "key" | "path" | "title"> & { published?: string; digest?: never; receipt?: never; anchor?: never; commitment?: never };
 type Recommendation = Item | PublicationError;
 let catalog: Routine[] = [], tasks: NonNullable<DocumentSummary["task"]>[] = [];
 const owners = new Map<string, Routine>(), reports = new Map<string, Run>();
+const slackTasks = new Map<string, Set<string>>();
 const date = (value: string) => Number.isFinite(Date.parse(value)) ? formatDateTime(value, "en-US", {dateStyle:"medium", timeStyle:"short"}) : "Date unknown";
 const valid = (value: string) => Number.isFinite(Date.parse(value));
 const short = (value: string) => valid(value) ? formatDateTime(value, "en-US", {month:"short", day:"numeric", timeZone:value.length === 10 ? "UTC" : undefined}) : "Date unknown";
@@ -48,7 +50,53 @@ export function setRoutines(list: Routine[] | undefined, documents?: DocumentSum
       reports.set(run.path,run);
     }
   }
-  if (documents) tasks = documents.map(d => d.task).filter(task => task !== undefined);
+  if (documents) {
+    tasks = documents.map(d => d.task).filter(task => task !== undefined);
+    slackTasks.clear();
+    for (const doc of documents) {
+      const task = doc.task?.id || taskOfPath(doc.path);
+      if (!task) continue;
+      for (const cite of doc.slackLinks ?? []) {
+        const thread = cite.slice(0, cite.lastIndexOf("/"));
+        const keys = slackTasks.get(thread) ?? new Set<string>();
+        keys.add("task:" + task.toLowerCase());
+        slackTasks.set(thread, keys);
+      }
+    }
+  }
+}
+
+function openCommitments(r: Routine) {
+  return lifecycle(r) === "active" ? r.commitments.filter(a => !a.receipt) : [];
+}
+
+function commitmentKeys(c: Routine["commitments"][number]["commitment"]) {
+  const keys = new Set<string>();
+  if (c.pr) keys.add("pr:" + c.pr.toLowerCase());
+  if (c.task) keys.add("task:" + c.task.toLowerCase());
+  if (c.slack) {
+    const url = new URL(c.slack);
+    const [, , channel, message] = url.pathname.split("/");
+    const thread = url.searchParams.get("thread_ts") || message.slice(1, 11) + "." + message.slice(11);
+    for (const key of slackTasks.get(`${channel}/${thread}`) ?? []) keys.add(key);
+  }
+  return [...keys];
+}
+
+export function commitmentSignals(): CommitmentSignal[] {
+  return catalog.flatMap(r => openCommitments(r).map(({ commitment }) => ({
+    kind: commitment.kind, who: commitment.who, text: commitment.text, keys: commitmentKeys(commitment),
+  })));
+}
+
+export function commitmentRows(list: Routine[], rows: readonly KeyedRow[]) {
+  const named = new Set(rows.flatMap(sharedKeys));
+  return list.flatMap(r => openCommitments(r)
+    .filter(a => !commitmentKeys(a.commitment).some(key => named.has(key)))
+    .map(a => ({
+      id: "routine:" + a.key, recommendation: a, name: a.title, title: a.title, recap: r.title,
+      keys: [], state: "waiting" as const, stoppedAt: Date.parse(a.published),
+    })));
 }
 
 export function inReference(doc: Pick<DocumentSummary, "path" | "group">) {
@@ -123,6 +171,7 @@ function itemState(a: Pick<Item, "receipt" | "edit">) {
   if (c.broken) return {key:"error", icon:"circle-alert", label:c.status};
   if (c.retry) return {key:"warn", icon:"triangle-alert", label:c.status};
   if (c.decision === "disregard") return {key:"closed", icon:"circle-x", label:a.edit ? "Declined" : c.status};
+  if (c.decision === "done") return {key:"done", icon:"circle-check", label:c.status};
   if (a.edit) return a.edit.applied ? {key:"done", icon:"circle-check", label:"Applied"} : {key:"wait", icon:"hourglass", label:"Approved · not applied yet"};
   return c.status === "Picked up" ? {key:"done", icon:"circle-check", label:c.status} : {key:"wait", icon:"hourglass", label:c.status};
 }
@@ -141,9 +190,12 @@ function editProgress(a: Item) {
 }
 
 // Queue all takes the recommendations still waiting for a first decision; a retry, a repair or an instruction edit stays one at a time.
-const queueable = (a: Item) => !a.receipt && !a.edit;
-const commentable = (a: Item) => !a.edit;
-const button = (action: "queue" | "disregard" | "feedback", label: string, primary = false) => `<button type="button" class="rt-btn${primary ? " is-primary" : ""}" data-rt-action="${action}">${label}</button>`;
+const queueable = (a: Item) => !a.receipt && !a.edit && !a.commitment;
+const commentable = (a: Item) => !a.edit && !a.commitment;
+type DecisionAction = "queue" | "disregard" | "feedback" | "done";
+const decisionAction = (value?: string): value is DecisionAction =>
+  value === "queue" || value === "disregard" || value === "feedback" || value === "done";
+const button = (action: DecisionAction, label: string, primary = false) => `<button type="button" class="rt-btn${primary ? " is-primary" : ""}" data-rt-action="${action}">${label}</button>`;
 
 function decisionActions(a: Item) {
   if (a.receipt) {
@@ -155,6 +207,7 @@ function decisionActions(a: Item) {
     const retry = c?.retry ? button("queue", "Retry", true) : "";
     return stateMark(itemState(a)) + assigned + note + retry;
   }
+  if (a.commitment) return button("done", "Done", true) + button("disregard", "Dismiss");
   if (!a.edit) return button("queue", "Queue work", true) + button("disregard", "Disregard");
   const review = a.edit.stale ? stateMark(itemState(a), "Base changed · request a fresh proposal") : button("queue", "Approve edit", true);
   return review + button("disregard", "Decline");
@@ -162,7 +215,7 @@ function decisionActions(a: Item) {
 
 export function decisionPanel(a: Item, {hint = false} = {}) {
   const { edit } = a;
-  const feedback = edit ? "" : `<span class="rt-feedback-slot">${button("feedback","Give feedback")}</span>`;
+  const feedback = commentable(a) ? `<span class="rt-feedback-slot">${button("feedback","Give feedback")}</span>` : "";
   const note = !hint || !queueable(a) ? "" : `<p class="rt-hint">Reading and feedback leave this open. Disregard closes only this occurrence.</p>`;
   return `<div class="rt-controls" data-rt-key="${esc(a.key)}" data-digest="${esc(a.digest)}">
     <div class="rt-actions">${decisionActions(a)}${feedback}</div>${note}
@@ -240,7 +293,7 @@ export function reportHeader(path: string, {rollup = false} = {}) {
   return `<div class="rt-report-head${rollup ? " is-page" : ""}"><div class="rt-meta"><a class="rt-link" href="?view=routines&routine=${esc(owner.id)}">${esc(owner.title)}</a><span>${esc(date(run.published))}</span>${stateMark(runState(run))}${revision}${change ? `<a class="rt-link" href="?view=routines&routine=${esc(owner.id)}&edit=${change.digest}">First report after an approved edit</a>` : ""}${rollup ? bulkActions(path, run) : ""}</div>${rollup ? reportRollup(path, run) : ""}</div>`;
 }
 
-async function postDecision(item: Partial<Pick<Item, "key" | "digest" | "title">>, action: string | undefined, text?: string) {
+async function postDecision(item: Partial<Pick<Item, "key" | "digest" | "title">>, action: DecisionAction, text?: string) {
   const { key, digest, title } = item;
   const response = await fetch("/api/routines/decision", {method:"POST", headers:{"Content-Type":"application/json"},
     body:JSON.stringify({key, digest, action, text})});
@@ -294,9 +347,10 @@ export function installRoutineActions(notify: (message: string, error?: boolean)
     const all = e.target.closest<HTMLButtonElement>("[data-rt-all]");
     if (all) {
       const run = reportFor(all.dataset.rtReport), action = all.dataset.rtAll;
+      if (!decisionAction(action) || action === "done") return;
       const items = !run ? [] : run.items.filter(action === "feedback" ? commentable : queueable);
       // One request per recommendation, in report order; a failure stops there and says how far it got.
-      async function each(text?: string) {
+      const each = async (text?: string) => {
         let done = 0;
         try {
           for (const a of items) {
@@ -309,7 +363,7 @@ export function installRoutineActions(notify: (message: string, error?: boolean)
           await refresh();
         }
         notify(action === "feedback" ? `Feedback saved on ${plural(done, "recommendation")}` : `${action === "queue" ? "Queued" : "Disregarded"} ${plural(done, "recommendation")}`);
-      }
+      };
       if (action === "feedback") return openNotePopover(all, {heading:`Feedback on all ${items.length}`, detail:"Saved on each; leaves decisions open", required:true, placeholder:"What should change in future runs?", notify, save:each});
       all.disabled = true;
       await each().catch(error => notify(error.message, true)).finally(() => { all.disabled = false; });
@@ -319,7 +373,7 @@ export function installRoutineActions(notify: (message: string, error?: boolean)
     if (!button) return;
     const panel = button.closest<HTMLElement>("[data-rt-key]");
     const action = button.dataset.rtAction;
-    if (!panel || !action) return;
+    if (!panel || !decisionAction(action)) return;
     const submit = async (text?: string) => {
       for (const b of panel.querySelectorAll("button")) b.disabled = true;
       try {

@@ -5,6 +5,8 @@ import { configPath, notesFolder, routineDir, routineId, routineIndex, routineRe
 import { outboundFields, type OutboundFields } from "./outbound.ts";
 import { createOnce, localPath, readLocal } from "./routine-files.ts";
 import { saveNote } from "./steps.ts";
+import { slackThreadRef } from "./slack-thread.ts";
+import { resolveMarkdownLink } from "./public/markdown-links.ts";
 
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 const taskId = (id: string) => typeof id === "string" && /^TASK-\d{4}$/.test(id);
@@ -26,18 +28,63 @@ const definition = (prompt: string) => {
 };
 type File = { path: string; contents: string };
 type Action = { id: string; title: string; evidence: string };
-type Report = { run: string; published: string; revision: string; title: string; summary: string; recommendations: Action[] };
-const DECISIONS = ["queue", "disregard"];
-type Claim = { key: string; digest: string; at: string; task: string; decision: "queue" | "disregard" };
+export type Commitment = { id: string; kind: "asked" | "promised"; who: string; text: string; where: string;
+  slack?: string; pr?: string; task?: string; link?: string };
+type Report = { run: string; published: string; revision: string; title: string; summary: string; recommendations: Action[]; commitments?: Commitment[] };
+const DECISIONS = ["queue", "disregard", "done"] as const;
+type Claim = { key: string; digest: string; at: string; task: string; decision: typeof DECISIONS[number] };
 type Item = Action & { key: string; digest: string; path: string; anchor: string; routine: string; run: string; published: string; revision: string;
-  receipt?: Awaited<ReturnType<typeof receipt>> | { status: string; broken: true }; edit?: Edit; feedback: string[] };
+  receipt?: Awaited<ReturnType<typeof receipt>> | { status: string; broken: true }; edit?: Edit; commitment?: Commitment; feedback: string[] };
+type CommitmentItem = Item & { commitment: Commitment };
 type Edit = { prompt: string; before: string; after: string; rationale: string; created: string; applied?: string; firstRun?: string; stale?: boolean };
 type Run = { run: string; path: string; title: string; published: string; revision: string; expected: string[]; items: Item[]; error?: string; history?: boolean };
 
 type Routine = {
   id: string; title: string; path: string; trigger?: string; start?: string; end?: string; prompt?: string; expected?: string;
-  runs: Run[]; errors: string[]; edits: (Item & { edit: Edit })[];
+  runs: Run[]; errors: string[]; edits: (Item & { edit: Edit })[]; commitments: CommitmentItem[];
 };
+
+function validSlackPermalink(value: unknown): value is string {
+  if (!single(value) || !value.startsWith("https://") || /\s/.test(value)) return false;
+  try {
+    slackThreadRef(value);
+    return true;
+  } catch { return false; }
+}
+
+function validCommitmentLink(value: unknown): value is string {
+  if (!single(value) || !/^[a-z][a-z\d+.-]*:/i.test(value) || /\s/.test(value)) return false;
+  const { kind } = resolveMarkdownLink(value, "");
+  return kind === "external" || kind === "app";
+}
+
+function readCommitments(value: unknown): Commitment[] {
+  if (value === undefined) return [];
+  if (!Array.isArray(value)) throw new Error("Commitments must be an array.");
+  const commitments = value.map((entry: unknown, index): Commitment => {
+    const label = `Commitment ${index + 1}`;
+    if (!isRecord(entry) || !routineId(entry.id)) throw new Error(label + " has an invalid ID.");
+    const { id, kind, who, text, where, slack, pr, task, link } = entry;
+    if (kind !== "asked" && kind !== "promised") throw new Error(label + " kind must be asked or promised.");
+    if (!single(who) || !single(text) || !single(where)) throw new Error(label + " needs single-line who, text and where fields.");
+    if (slack !== undefined && !validSlackPermalink(slack)) throw new Error(label + " has an invalid Slack permalink.");
+    if (pr !== undefined && (!single(pr) || !/^[a-z\d-]+\/(?!\.{1,2}#)[\w.-]+#[1-9]\d*$/i.test(pr))) throw new Error(label + " has an invalid PR reference.");
+    if (task !== undefined && (!single(task) || !taskId(task))) throw new Error(label + " has an invalid task ID.");
+    if (link !== undefined && !validCommitmentLink(link)) throw new Error(label + " has an invalid link URL.");
+    return { id, kind, who: who.trim(), text: text.trim(), where: where.trim(), slack, pr, task, link };
+  });
+  if (!unique(commitments.map(c => c.id))) throw new Error("Duplicate commitment IDs.");
+  return commitments;
+}
+
+function commitmentEvidence(c: Commitment) {
+  const md = (text: string) => text.replace(/[\\`*_[\]<>]/g, "\\$&");
+  const url = (href: string) => href.replace(/[()<>]/g, char => "%" + char.charCodeAt(0).toString(16));
+  return [c.kind === "asked" ? "Asked" : "Promised", md(c.who), md(c.text), md(c.where),
+    c.slack && `[Slack](${url(c.slack)})`,
+    c.pr && `[${c.pr}](https://github.com/${c.pr.replace("#", "/pull/")})`,
+    c.task && `[${c.task}](${taskFile(c.task)})`, c.link && `[Source](${url(c.link)})`].filter(Boolean).join(" · ");
+}
 
 function indexErrors(f: OutboundFields) {
   const errors: string[] = [];
@@ -60,6 +107,7 @@ export function routineErrors(path: string, text: string) {
   const errors: string[] = [];
   if (!validDate(f.published) || !f.revision) errors.push("Missing publication date or instruction revision.");
   if (f.recommendations === undefined || !validIds(f.recommendations.split(" ").filter(Boolean))) errors.push("Invalid recommendation IDs.");
+  if (f.commitments !== undefined && !validIds(f.commitments.split(" ").filter(Boolean))) errors.push("Invalid commitment IDs.");
   return errors;
 }
 
@@ -83,16 +131,22 @@ export async function publishRun(root: string, id: string, report: Report) {
   const path = publicationPath(id, run);
   if (!validPublication(report) || typeof summary !== "string" || !Array.isArray(recommendations)) throw new Error("Supply title, published, revision, summary and recommendations.");
   const expected = recommendations.map(a => a.id);
+  const commitments = readCommitments(report.commitments);
   const sections = recommendations.map(a => {
     if (!routineId(a.id) || !single(a.title) || !a.evidence?.trim()) throw new Error("Invalid recommendation.");
     if (/^(?:Milestone\s+\d+|(?:next actions|next steps|work breakdown|scheduled tasks)$)/i.test(a.title.trim())) throw new Error("Reserved report heading.");
     return `## ${a.title}\n\n${a.evidence.trim()}`;
   });
   if (!unique(expected) || [summary, ...sections.map(s => s.slice(s.indexOf("\n")))].some(s => /^##\s|^###\s+\d+\./m.test(s) || (s.match(/^\s*(?:`{3,}|~{3,})/gm)?.length || 0) % 2)) throw new Error("Duplicate ID or unexpected section in report.");
-  const text = [`---\nroutine: ${id}\nrun: ${run}\npublished: ${published}\nrevision: ${revision}\nrecommendations:${expected.length ? " " + expected.join(" ") : ""}\n---\n# ${title}`, summary, ...sections].join("\n\n") + "\n";
-  // Reports suggest no task: the agent that picks up a queued note files it under a task or starts one. `tasks` stays in
+  const ids = commitments.map(c => c.id).join(" ");
+  // An omitted list keeps the original bytes so older publishers can retry an existing run.
+  const inventory = report.commitments === undefined ? "" : "\ncommitments:" + (ids ? " " + ids : "");
+  const commitmentList = commitments.length ? ["**Commitments**\n\n" + commitments.map(c => "- " + commitmentEvidence(c)).join("\n")] : [];
+  const text = [`---\nroutine: ${id}\nrun: ${run}\npublished: ${published}\nrevision: ${revision}\nrecommendations:${expected.length ? " " + expected.join(" ") : ""}${inventory}\n---\n# ${title}`, summary, ...commitmentList, ...sections].join("\n\n") + "\n";
+  // Recommendations suggest no task: the agent that picks up a queued note files it under a task or starts one. `tasks` stays in
   // the manifest, empty, so older records keep one shape; a `task` from an older prompt is ignored.
-  const manifest = encode({ run, title, published, revision, expected, digest: sha(text), tasks: recommendations.map(() => "") });
+  const manifest = encode({ run, title, published, revision, expected, digest: sha(text), tasks: recommendations.map(() => ""),
+    commitments: report.commitments === undefined ? undefined : commitments });
   const file = record(id, "run-" + run);
   if (f.prompt && !/^[a-f0-9]{64}$/.test(revision)) throw new Error("Record the SHA-256 of the prompt actually used.");
   for (const [dest, contents] of [[file, manifest], [path, text]]) {
@@ -101,19 +155,23 @@ export async function publishRun(root: string, id: string, report: Report) {
   return path;
 }
 
-const base = (id: string, key: string) => record(id, "decision-" + sha(key));
+// A legacy recommendation can have the same key if its run ID was "commitment".
+const decisionName = (digest: string, commitment: boolean) => (commitment ? "decision-commitment-" : "decision-") + digest;
+const base = (id: string, key: string, commitment = false) => record(id, decisionName(sha(key), commitment));
 const noteStem = (key: string) => "routine-" + sha(key);
 function notePath(c: Claim) {
   if (c.task && !taskId(c.task)) throw new Error("Invalid task in receipt.");
   return `${notesFolder(c.task)}/${noteStem(c.key)}.md`;
 }
 
-async function receipt(root: string, id: string, key: string, digest: string): Promise<(Claim & { status: string; broken?: boolean; retry?: boolean; note?: string }) | undefined> {
-  const path = base(id, key);
+async function receipt(root: string, id: string, key: string, digest: string, commitment = false): Promise<(Claim & { status: string; broken?: boolean; retry?: boolean; note?: string }) | undefined> {
+  const path = base(id, key, commitment);
   const c: Claim = await readRecord(root, path);
   if (!c) return;
   if (!DECISIONS.includes(c.decision) || !validDate(c.at) || c.key !== key || c.digest !== digest) throw new Error("Decision does not match this version.");
-  if (c.decision === "disregard") return { ...c, status: "Disregarded" };
+  if (c.decision === "done" && commitment) return { ...c, status: "Done" };
+  if (c.decision === "disregard") return { ...c, status: commitment ? "Dismissed" : "Disregarded" };
+  if (c.decision !== "queue" || commitment) throw new Error("Invalid decision for this item.");
   const note = notePath(c);
   const text = await readLocal(root, note);
   const fields = outboundFields(text || "");
@@ -136,12 +194,13 @@ async function names(root: string, id: string): Promise<string[]> {
   return readdir(dir).catch(missingDirectory);
 }
 
-function parsePublished(id: string, run: string, manifest: unknown, sources: Map<string, string>): Run {
+function parsePublished(id: string, run: string, manifest: unknown, sources: Map<string, string>): Run & { commitments?: Commitment[] } {
   if (!isRecord(manifest)) throw new Error("Invalid publication record.");
   if (manifest.run !== run) throw new Error("Run ID mismatch.");
-  const { expected, digest, tasks } = manifest;
+  const { expected, digest, tasks, commitments: declaredCommitments } = manifest;
   const path = publicationPath(id, run);
   if (!validPublication(manifest) || !validIds(expected) || !Array.isArray(tasks) || tasks.length !== expected.length) throw new Error("Bad declared IDs.");
+  const commitments = readCommitments(declaredCommitments);
   const { title, published, revision } = manifest;
   const result: Run = { run, title, path, published, revision, expected, items: [] };
   const contents = sources.get(path);
@@ -151,11 +210,12 @@ function parsePublished(id: string, run: string, manifest: unknown, sources: Map
   // Require an exact match against the validated manifest, including ID order and spacing.
   if (f.routine !== id || f.run !== run || f.revision !== revision || f.published !== published ||
       f.recommendations !== expected.join(" ") || sections.length !== expected.length) return { ...result, error: "Recommendation inventory mismatch" };
+  if ((f.commitments ?? "") !== commitments.map(c => c.id).join(" ")) return { ...result, error: "Commitment inventory mismatch" };
   result.items = sections.map(([, title, evidence], i) => ({
     routine: id, run, published, revision, id: expected[i], title, evidence: evidence.trim(),
     anchor: "recommendation-" + expected[i], path, digest, key: `${id}:${run}:${expected[i]}`, feedback: []
   }));
-  return result;
+  return { ...result, commitments };
 }
 
 // Register older reports without changing their URLs or putting findings in the decision queue.
@@ -208,21 +268,34 @@ async function addEdit(root: string, routine: Routine, name: string) {
     path, anchor: "", digest, run: "edit", revision, feedback: [], edit, evidence: edit.rationale });
 }
 
-const routineItems = ({ runs, edits }: Routine) => [...runs.flatMap(r => r.items), ...edits];
+const routineItems = ({ runs, edits, commitments }: Routine) => [...runs.flatMap(r => r.items), ...edits, ...commitments];
 
 async function loadRecords(root: string, routine: Routine, sources: Map<string, string>) {
   const { id, runs, errors } = routine;
   const entries = await names(root, id);
+  let latest: { run: Run; commitments: Commitment[] } | undefined;
   for (const name of entries) {
     const match = /^run-(.*)\.json$/.exec(name);
     if (!match) continue;
     try {
       const manifest = await readRecord(root, routineRecords(id) + "/" + name);
-      runs.push(parsePublished(id, match[1], manifest, sources));
+      const { commitments, ...run } = parsePublished(id, match[1], manifest, sources);
+      runs.push(run);
+      if (commitments && (!latest || Date.parse(run.published) > Date.parse(latest.run.published))) latest = { run, commitments };
     } catch (e) { errors.push(`${name} · ${e.message}`); }
   }
   const history = entries.includes("history.json") ? await readRecord(root, record(id, "history")).catch(() => null) : [];
   addHistory(routine, history, sources);
+  if (latest) {
+    const { run, published, path, revision } = latest.run;
+    routine.commitments = latest.commitments.map(commitment => {
+      const { id: commitmentId, kind, who, text } = commitment;
+      const key = `${id}:commitment:${commitmentId}`;
+      const title = kind === "promised" ? "You said you'd " + text.replace(/^\p{L}/u, letter => letter.toLowerCase()) : `${who} asked: ${text}`;
+      return { id: commitmentId, commitment, title, key, digest: sha(key), routine: id, run, published, path, revision,
+        anchor: "", feedback: [], evidence: commitmentEvidence(commitment) };
+    });
+  }
   for (const name of entries.filter(n => /^edit-[a-f0-9]{64}\.json$/.test(n))) {
     try { await addEdit(root, routine, name); }
     catch (e) { errors.push(`${name} · ${e.message}`); }
@@ -232,10 +305,12 @@ async function loadRecords(root: string, routine: Routine, sources: Map<string, 
   const feedback = Map.groupBy(entries.filter(n => n.startsWith("feedback-") && n.endsWith(".json")), n => n.split("-", 2)[1]);
   for (const item of routineItems(routine)) {
     const digest = sha(item.key);
-    if (decisions.has("decision-" + digest + ".json")) {
-      try { item.receipt = await receipt(root, id, item.key, item.digest); }
+    const commitment = !!item.commitment;
+    if (decisions.has(decisionName(digest, commitment) + ".json")) {
+      try { item.receipt = await receipt(root, id, item.key, item.digest, commitment); }
       catch { item.receipt = { status: "Invalid decision record", broken: true }; }
     }
+    if (commitment) continue;
     for (const name of feedback.get(digest) || []) {
       try {
         const saved = await readRecord(root, routineRecords(id) + "/" + name);
@@ -252,7 +327,7 @@ export async function routineCatalog(root: string, files: File[]): Promise<Routi
   function register(fields: OutboundFields, text: string) {
     const { routine: id, trigger, start, end, prompt, expected } = fields;
     routines.push({ id, title: heading(text, id), path: routineIndex(id), trigger, start, end, prompt, expected,
-      runs: [], errors: indexErrors(fields), edits: [] });
+      runs: [], errors: indexErrors(fields), edits: [], commitments: [] });
   }
   for (const { path, contents } of files) {
     if (!path.startsWith("reference/") || !path.endsWith("/README.md") || !/^routine: /m.test(contents)) continue;
@@ -281,26 +356,29 @@ export async function decideRoutine(root: string, catalog: Routine[],
   const { key, digest, action } = body;
   const [owner] = key.split(":");
   const routine = catalog.find(r => r.id === owner);
-  const item = routine && routineItems(routine).find(a => a.key === key);
-  if (!item || item.digest !== digest) throw new Error("This recommendation changed. Refresh the report.");
+  const item = routine && routineItems(routine).find(a => a.key === key && a.digest === digest);
+  if (!item) throw new Error("This routine item changed. Refresh the report.");
+  const commitment = !!item.commitment;
+  if (commitment && action !== "done" && action !== "disregard") throw new Error("Commitments support only Done and Dismiss.");
+  if (!commitment && action === "done") throw new Error("Done is only available for commitments.");
   const id = item.routine;
   const fields = await indexFields(root, id);
-  if (!item.edit && sha(await readLocal(root, item.path) || "") !== digest) throw new Error("Source changed. Refresh the report.");
+  if (!commitment && !item.edit && sha(await readLocal(root, item.path) || "") !== digest) throw new Error("Source changed. Refresh the report.");
   if (action === "feedback") {
     if (!body.text?.trim() || item.edit) throw new Error("Enter feedback for the routine.");
     await createOnce(root, record(id, "feedback-" + sha(key) + "-" + randomUUID()), encode({ key, revision: item.revision, text: body.text.trim(), at: new Date() }));
     return { status: "Feedback saved" };
   }
-  if (!DECISIONS.includes(action)) throw new Error("Unknown recommendation action.");
-  const path = base(id, key);
-  const previous = await receipt(root, id, key, digest);
+  if (!DECISIONS.some(decision => decision === action)) throw new Error("Unknown recommendation action.");
+  const path = base(id, key, commitment);
+  const previous = await receipt(root, id, key, digest, commitment);
   if (previous && !previous.retry) return previous;
   if (!previous) {
     if (action === "queue" && item.edit && await staleEdit(root, fields.prompt, item.edit)) throw new Error("The instruction changed. Request a new proposal.");
     // A queued recommendation is an Up next note in no task, like any other request: whoever picks it up files it.
     await createOnce(root, path, encode({ key, digest, decision: action, task: "", at: new Date() }));
   }
-  const winner = await receipt(root, id, key, digest);
+  const winner = await receipt(root, id, key, digest, commitment);
   if (!winner?.retry || action !== "queue") return winner;
   checkpoint("claimed");
   await queueNote(root, item, winner);

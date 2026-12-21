@@ -2,14 +2,18 @@ import type { FocusRow } from "./focus.ts";
 import { time, type Key, type SelectionRow } from "./needs-view.ts";
 import { formatDateTime } from "./dates.ts";
 import { plainInline } from "./markdown.ts";
+import type { Commitment } from "../routines.ts";
 
 export type Reason = { key: string; label: string; points: number; detail?: string };
 export type Urgency = { score: number; reasons: Reason[] };
-type KeyedRow = Pick<SelectionRow, "number" | "slug" | "fromPr" | "name" | "title"> & { keys: readonly Key[] };
+export type KeyedRow = { keys: readonly Key[]; number?: number; slug?: string; title?: string;
+  fromPr?: { slug?: string; number?: number; title?: string } };
+export type CommitmentSignal = Pick<Commitment, "kind" | "who" | "text"> & { keys: string[] };
 
 export type UrgencyContext = {
   focus: ReadonlyMap<string, FocusRow>;
-  focusedRows: ReadonlyMap<string, KeyedRow>;
+  focusedRows: ReadonlyMap<string, KeyedRow & Pick<SelectionRow, "name" | "title">>;
+  commitments?: readonly CommitmentSignal[];
 };
 export type UrgencySignal = (row: SelectionRow, ctx: UrgencyContext) => Reason[];
 
@@ -23,13 +27,18 @@ function pullKey(row: KeyedRow): Key | undefined {
   return row.keys.find(key => key.kind === "pr");
 }
 
-function sharedKeys(row: KeyedRow) {
+export function sharedKeys(row: KeyedRow) {
   const pull = pullKey(row);
   return [...row.keys, ...(pull ? [pull] : [])].flatMap(key => {
-    if (key.kind === "task" && key.id) return ["task:" + key.id];
+    if (key.kind === "task" && key.id) return ["task:" + key.id.toLowerCase()];
     const pr = key.kind === "pr" && prId(key);
-    return pr ? ["pr:" + pr] : [];
+    return pr ? ["pr:" + pr.toLowerCase()] : [];
   });
+}
+
+function commitmentReason({ kind, who, text }: CommitmentSignal | Commitment): Reason {
+  return { key: kind, label: kind === "asked" ? "Someone asked" : "You promised", points: kind === "asked" ? 40 : 45,
+    detail: `${who} · ${text}` };
 }
 
 function waitingOnYou(row: SelectionRow): Reason[] {
@@ -38,7 +47,10 @@ function waitingOnYou(row: SelectionRow): Reason[] {
   }
   if (row.question?.ask) return [{ key: "question", label: "Question waiting", points: 45, detail: plainInline(row.question.ask.split("\n")[0]) }];
   if (row.id.startsWith("outbound:")) return [{ key: "draft", label: "Draft to review or send", points: 40, detail: row.outbound?.fields.target || row.title }];
-  if (row.recommendation?.digest && row.state === "waiting") return [{ key: "recommendation", label: "Routine decision waiting", points: 35, detail: row.title }];
+  if (row.recommendation?.digest && row.state === "waiting") {
+    return row.recommendation.commitment ? [commitmentReason(row.recommendation.commitment)]
+      : [{ key: "recommendation", label: "Routine decision waiting", points: 35, detail: row.title }];
+  }
   if (row.layers && row.state === "waiting") return [{ key: "merge", label: "Merge blocked on you", points: 50, detail: row.mergeNote?.blocked || row.title }];
   return [];
 }
@@ -59,7 +71,17 @@ function touchesFocus(row: SelectionRow, ctx: UrgencyContext): Reason[] {
   return linked ? [{ key: "focus", label: "Touches a focus stream", points: 20, detail: linked.name || linked.title }] : [];
 }
 
-export const urgencySignals: readonly UrgencySignal[] = [waitingOnYou, blocksWork, touchesFocus];
+function namedInCommitment(row: SelectionRow, ctx: UrgencyContext): Reason[] {
+  if (row.recommendation?.commitment) return [];
+  const keys = new Set(sharedKeys(row));
+  const matches = new Map<CommitmentSignal["kind"], Reason>();
+  for (const signal of ctx.commitments ?? []) {
+    if (!matches.has(signal.kind) && signal.keys.some(key => keys.has(key))) matches.set(signal.kind, commitmentReason(signal));
+  }
+  return [...matches.values()];
+}
+
+export const urgencySignals: readonly UrgencySignal[] = [waitingOnYou, blocksWork, touchesFocus, namedInCommitment];
 
 export function urgencyOf(row: SelectionRow, ctx: UrgencyContext): Urgency {
   const reasons = urgencySignals.flatMap(signal => signal(row, ctx));

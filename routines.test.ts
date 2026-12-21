@@ -5,9 +5,9 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { applyEdit, decideRoutine, proposeEdit, publishRun, routineCatalog } from "./routines.ts";
+import { applyEdit, decideRoutine, proposeEdit, publishRun, routineCatalog, routineErrors } from "./routines.ts";
 import { listNotes, closeNote } from "./steps.ts";
-import { runRow, waitingSection, inReference, recommendationRows, setRoutines, totals, taskOrigins } from "./public/routines.ts";
+import { commitmentRows, commitmentSignals, recommendationDetail, runRow, waitingSection, inReference, recommendationRows, setRoutines, totals, taskOrigins } from "./public/routines.ts";
 import { notesFolder, routineIndex, routineRecords, routineReport, taskFile } from "./public/layout.ts";
 import { parseChunks } from "./server.ts";
 import { outboundFields } from "./outbound.ts";
@@ -255,4 +255,98 @@ test("routine history catalog keeps original URLs and cannot shadow live reports
   assert.equal(routine.errors.length,4);
   assert.equal(totals([routine]).pending,2);
   assert.equal(await read(old),"# Older review\n\n## Findings\n");
+});
+
+const promise = { id:"send-draft", kind:"promised", who:"Dana Whitfield", text:"Send the rollout draft", where:"Slack thread",
+  slack:"https://acme.slack.com/archives/C0ACME01/p1700000000123456", task, pr:"acme/web#42", link:"https://acme.test/rollout" } as const;
+
+test("commitments publish beside recommendations and validate their own inventory", async t => {
+  const { root, catalog, read, put } = await setup(t);
+  const manifestPath = routineRecords("delivery") + "/run-first.json";
+  const raw = { ...report(), commitments:[promise] };
+  const path = await publishRun(root, "delivery", raw);
+  const manifest = JSON.parse(await read(manifestPath));
+  const text = await read(path);
+  assert.deepEqual(manifest.commitments, [promise]);
+  assert.equal(outboundFields(text).commitments, promise.id);
+  assert.match(text, /Delivery timings\n\n\*\*Commitments\*\*\n\n- Promised · Dana Whitfield · Send the rollout draft · Slack thread/);
+  assert.match(text, /\[Slack\].*\[acme\/web#42\].*\[TASK-0101\].*\[Source\]/);
+  const list = await catalog();
+  assert.deepEqual(list[0].commitments.map(a => JSON.parse(JSON.stringify(a.commitment))), [promise]);
+  assert.equal(list[0].commitments[0].anchor, "");
+  assert.equal(list[0].runs[0].items.length, 2);
+  assert.equal(totals(list).published, 2);
+  assert.deepEqual(routineErrors(path, text), []);
+  assert.deepEqual(routineErrors(path, text.replace("commitments: send-draft", "commitments: Bad_ID")), ["Invalid commitment IDs."]);
+
+  for (const [commitments, error] of [
+    [[{ ...promise, id:"Bad_ID" }], /invalid ID/],
+    [[{ ...promise, kind:"maybe" }], /kind must be asked or promised/],
+    [[promise, promise], /Duplicate commitment IDs/],
+    [[{ ...promise, who:"Dana\nWhitfield" }], /single-line/],
+    [[{ ...promise, slack:"https://acme.test/message" }], /invalid Slack/],
+    [[{ ...promise, pr:"#42" }], /invalid PR/],
+    [[{ ...promise, task:"TASK-42" }], /invalid task/],
+    [[{ ...promise, link:"javascript:alert(1)" }], /invalid link/],
+  ] as const) {
+    await assert.rejects(publishRun(root, "delivery", { ...raw, commitments: commitments as unknown as typeof raw.commitments }), error);
+  }
+  const wrongIds = text.replace("commitments: send-draft", "commitments: send-summary");
+  await put(path, wrongIds);
+  await put(manifestPath, JSON.stringify({ ...manifest, digest:createHash("sha256").update(wrongIds).digest("hex") }));
+  assert.equal((await catalog())[0].runs[0].error, "Commitment inventory mismatch");
+
+  const legacy = { ...report("legacy"), published:"2026-10-20T08:00:00Z" };
+  await publishRun(root, "delivery", legacy);
+  assert.equal(JSON.parse(await read(routineRecords("delivery") + "/run-legacy.json")).commitments, undefined);
+  assert.equal((await catalog())[0].runs.find(run => run.run === "legacy")?.items.length, 2);
+});
+
+test("commitment decisions survive new wording and the latest valid report replaces the live list", async t => {
+  const { root, catalog, put } = await setup(t);
+  const ask = { ...promise, id:"check-draft", kind:"asked" } as const;
+  const unmatched = { id:"share-notes", kind:"promised", who:"Dana Whitfield", text:"Share the notes", where:"Slack thread" } as const;
+  const omitted = { ...unmatched, id:"send-notes" };
+  await publishRun(root, "delivery", { ...report(), commitments:[promise, ask, unmatched, omitted] });
+  const list = await catalog();
+  const [done, dismissed, lone] = list[0].commitments;
+  const matched = { keys:[{ kind:"task", id:task }] };
+  setRoutines(list, []);
+  assert.equal(commitmentSignals().length, 4);
+  assert.deepEqual(commitmentRows(list, [matched]).map(row => row.recommendation.id), [unmatched.id, omitted.id]);
+  const html = recommendationDetail({ recommendation:lone, recap:"Delivery" });
+  assert.match(html, /is-primary" data-rt-action="done">Done/);
+  assert.match(html, /data-rt-action="disregard">Dismiss/);
+  assert.doesNotMatch(html, /data-rt-action="(?:queue|feedback)"/);
+  await assert.rejects(decideRoutine(root, list, { ...done, action:"queue" }), /only Done and Dismiss/);
+  await assert.rejects(decideRoutine(root, list, { ...done, action:"feedback", text:"Follow up" }), /only Done and Dismiss/);
+  await assert.rejects(decideRoutine(root, list, { ...list[0].runs[0].items[0], action:"done" }), /only available for commitments/);
+  for (const [item, action, status] of [[done, "done", "Done"], [dismissed, "disregard", "Dismissed"], [lone, "done", "Done"]] as const) {
+    const receipt = await decideRoutine(root, list, { ...item, action });
+    assert.equal(receipt?.status, status);
+    assert.ok(receipt && !("note" in receipt));
+  }
+  assert.deepEqual(await listNotes(root), []);
+  const decided = await catalog();
+  setRoutines(decided);
+  assert.deepEqual(commitmentSignals().map(s => s.keys), [[]]);
+  assert.deepEqual(commitmentRows(decided, []).map(row => row.recommendation.id), [omitted.id]);
+
+  const next = { ...report("next", 0), published:"2026-10-22T08:00:00Z", commitments:[{ ...promise, text:"Send the revised rollout draft" }, ask] };
+  await publishRun(root, "delivery", next);
+  const badPath = await publishRun(root, "delivery", { ...report("bad", 0), published:"2026-10-23T08:00:00Z" });
+  await put(badPath, "Damaged report");
+  await put(routineReport("delivery", "history"), "---\nroutine: delivery\nrun: history\npublished: 2026-10-24T08:00:00Z\nhistory: true\n---\n# Old report\n");
+  const newer = await catalog();
+  setRoutines(newer);
+  assert.deepEqual(newer[0].commitments.map(a => [a.id, a.receipt?.status]), [[promise.id, "Done"], [ask.id, "Dismissed"]]);
+  assert.equal(newer[0].commitments[0].digest, done.digest);
+  assert.equal(newer[0].commitments[0].commitment.text, next.commitments[0].text);
+  assert.match(recommendationDetail({ recommendation:newer[0].commitments[1], recap:"Delivery" }), />Dismissed</);
+  assert.deepEqual(commitmentSignals(), []);
+  assert.deepEqual(commitmentRows(newer, []), []);
+  assert.equal(totals(newer).pending, 2);
+
+  await publishRun(root, "delivery", { ...report("quiet", 0), published:"2026-10-25T08:00:00Z" });
+  assert.deepEqual((await catalog())[0].commitments, []);
 });
