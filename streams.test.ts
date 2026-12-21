@@ -6,7 +6,7 @@ import test from "node:test";
 import { requestJson } from "./fixtures/http.ts";
 import { randomUUID } from "node:crypto";
 import { conversationLine, streamScreenshot } from "./agent-session.ts";
-import { draftContext, buildStreams, mergeRequest, emptyReport, readReportLine, reports, resolveArtifacts, draftRows, draftPulls, streamFiles, streamNames } from "./streams.ts";
+import { bigWorkCounts, draftContext, buildStreams, infoSections, mergeRequest, emptyReport, readReportLine, reports, resolveArtifacts, draftRows, draftPulls, routineLines, streamFiles, streamNames } from "./streams.ts";
 import { createStreamThreads, openAgentFiles, sampleThreads, type Thread } from "./chat-threads.ts";
 import { prTiming, reviewDrafts, type ReviewNote } from "./code-dashboard.ts";
 import { outboundPreview } from "./public/outbound.ts";
@@ -320,6 +320,71 @@ function waitingThread() {
   return { thread, report };
 }
 
+test("big work joins known PRs from stream chips and the task document", () => {
+  const { thread } = waitingThread();
+  const prs = [
+    { number: 424, state: "OPEN", draft: true },
+    { number: 422, state: "OPEN", reviewDecision: "REVIEW_REQUIRED" },
+    { number: 420, state: "MERGED", draft: true },
+    { number: 423, state: "OPEN", draft: true },
+    { number: 421, state: "OPEN", reviewDecision: "APPROVED" },
+  ].map(pr => ({ ...pr, slug: "acme/atlas", title: `Invite expiry layer ${pr.number - 419}` }));
+  const documents = [{ task: { id: "TASK-0101", title: "Invite expiry", status: "active" },
+    pullRequests: ["acme/atlas#424", "acme/atlas#421", "acme/atlas#499"] }];
+  const row = (title: string, docs = documents) => buildStreams({ active: [], completed: [{ ...thread, title }], issues: [] },
+    { prs, documents: docs, now: asked }).streams[0];
+  const stack = row("TASK-0101 Invite expiry #422 #421 #423 #420 acme/atlas#499");
+  assert.ok(stack.bigWork);
+  assert.deepEqual(stack.bigWork.prs.map(pr => pr.id), [420, 421, 422, 423, 424].map(n => `acme/atlas#${n}`));
+  const counts = { prs: 5, drafts: 2, merged: 1, approved: 2, reviewable: 3 };
+  assert.deepEqual(stack.bigWork.counts, counts);
+  assert.deepEqual(bigWorkCounts(stack.bigWork.prs), counts);
+  assert.deepEqual(bigWorkCounts([...stack.bigWork.prs, { state: "CLOSED" }]), { ...counts, prs: 6 });
+  assert.equal(row("Invite expiry #421 #422 acme/atlas#499").bigWork, undefined);
+  assert.match(streamRow(stack, { id: stack.id, commandedAt: asked, mark: "waiting", since: "The agent stopped" }), /5 PRs · 2 draft · reviews 2\/3 · 1 merged/);
+  const html = streamDetail(stack);
+  assert.match(html, /data-pull="acme\/atlas" data-number="424"/);
+  assert.match(html, /PRs <span>5 · 2 draft<\/span>/);
+});
+
+test("routine information sections exclude front matter, commitments and recommendations", () => {
+  assert.deepEqual(infoSections("---\nroutine: audit\n---\n# Audit\n\nSummary.\n"), [
+    { heading: "", first: "Summary.", body: "Summary." },
+  ]);
+  assert.deepEqual(infoSections([
+    "# Audit", "", "### Delivery", "", "- **Checked** [the queue](queue.md) in `worker`.", "- More details.",
+    "", "**Commitments**", "", "- Send a follow-up.", "  Include the audit link.", "", "### Empty body", "",
+    "###", "", "### Checks", "", "One check passed.", "", "## Recommendation", "Action evidence",
+  ].join("\n")), [
+    { heading: "Delivery", first: "Checked the queue in worker.", body: "- **Checked** [the queue](queue.md) in `worker`.\n- More details." },
+    { heading: "Empty body", first: "Empty body", body: "" },
+    { heading: "Checks", first: "One check passed.", body: "One check passed." },
+  ]);
+  assert.deepEqual(infoSections("# Audit\n\n## Recommendation\nAction evidence"), []);
+});
+
+test("routine lines use the latest local-day publication and skip unavailable reports", async t => {
+  const root = await mkdtemp(join(tmpdir(), "acme-routine-lines-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(join(root, "report.md"), "# Audit\n\nSummary.");
+  const today = new Date(2026, 9, 22, 12);
+  const yesterday = new Date(2026, 9, 21, 23, 59);
+  const old = { run: "yesterday", path: "report.md", published: yesterday.toISOString() };
+  const run = { run: "today", path: "report.md", published: today.toISOString() };
+  const earlier = { ...run, run: "earlier", published: new Date(2026, 9, 22, 0, 1).toISOString() };
+  const routines = [
+    { id: "daily", title: "Daily audit", runs: [old, run] },
+    { id: "old", title: "Yesterday's audit", runs: [old] },
+    { id: "error", title: "Invalid audit", runs: [earlier, { ...run, error: "Unreadable" }] },
+    { id: "missing", title: "Missing report", runs: [{ ...run, path: "missing.md" }] },
+    { id: "earlier", title: "Earlier audit", runs: [earlier] },
+  ];
+  assert.deepEqual(await routineLines(root, routines, today.getTime()), [routines[4], routines[0]].map(routine => ({
+    id: routine.id, title: routine.title, ...routine.runs.at(-1),
+    sections: [{ heading: "", first: "Summary.", body: "Summary." }],
+  })));
+});
+
 test("report and recap links, last-turn writes, safe workspace previews and copy-only paths", async t => {
   setConfig({ github: { owner: "acme", defaultRepo: "atlas" } });
   const root = await mkdtemp(join(tmpdir(), "acme-artifacts-"));
@@ -479,7 +544,9 @@ test("only resolved PRs appear, with no checkout guess for ambiguous numbers and
   assert.match(streamRow(s), /10 artifacts/);
   const html = streamDetail(s);
   assert.match(html, /Show 2 more/);
-  assert.equal(html.match(/data-number=/g)?.length, 16);
+  const stackList = html.match(/<ul class="nv-big-list">.*?<\/ul>/s)?.[0] ?? "";
+  assert.equal(stackList.match(/data-number=/g)?.length, 8);
+  assert.equal(html.replace(stackList, "").match(/data-number=/g)?.length, 16);
   assert.doesNotMatch(html, /data-number="514"/);
   report.firstPr = "acme/atlas#515";
   assert.equal(row().artifacts.length, 9, "the lineage link already shows the originating PR");

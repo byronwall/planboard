@@ -277,7 +277,7 @@ async function streams() {
     "**Context:** Both expiry checks in #412 enforce seven days, but the email promises two weeks.\n**Choice:** Update the email or give invitees two weeks to accept?\n**Implication:** Extending the deadline keeps unused links valid for an extra week.\n**Recommend:** Update the email to match the current policy.\n\nSee ATL-12 for the original wording. Compare the [invite flow](tasks/TASK-0101/invite-flow.draft) with the [preview](http://localhost:3200/invites).", null, ["tasks/TASK-0101/invite-email.svg"]);
   await session("🙋 review · TASK-0102 Webhook retries", "stream: Event replay + Receipts\nCheck duplicate billing events.", 41, lead,
     { recap: "The fixture reproduces two deliveries for a single payment. The second now exits before writing a receipt.", ask: "Should I add a replay test for delayed payments too?", actions: ["Add replay test", { label: "Keep this scope", recommended: true }] },
-    "The duplicate delivery test passes. **Delayed payments** take a different path through the queue.");
+    "The duplicate delivery test passes. **Delayed payments** take a different path through the queue. The stack is #421 Webhook retries guard, #422 Webhook retries receipts, #423 Webhook retries delayed payments, #424 Webhook retries backfill, and #420 Webhook retries queue.");
   await session("✅ done · TASK-0103 Dashboard cold start", "Measure cold start.", 11, lead,
     { recap: "The dashboard opens in 1.74 seconds after deferring the chart library." }, "Five runs on the production bundle gave a median of **1.74 s**, down from 4.82 s.");
   await session("🛠️ build · TASK-0101 Expiry tests", "Check the expiry boundary.", 6, invites, null, null, "Running the invite acceptance tests");
@@ -309,8 +309,17 @@ async function streams() {
     ...(i ? {} : { requestedAt: stamp(now - 38 * 60000), head: commits[3].sha, reviews: reviews.slice(-1) }),
     additions: 78, deletions: 11, changedFiles: 4,
   }));
+  const retryStack = ["queue", "guard", "receipts", "delayed payments", "backfill"].map((layer, i) => ({
+    slug: "acme/atlas", repo: cwd, number: 420 + i, title: `Webhook retries ${layer}`,
+    author: "alex", url: `https://github.com/acme/atlas/pull/${420 + i}`,
+    state: i === 0 ? "MERGED" : "OPEN", draft: i >= 3, updatedAt: stamp(now - (12 + i) * 60000),
+    reviewDecision: i === 1 ? "APPROVED" : i === 2 ? "REVIEW_REQUIRED" : undefined,
+  }));
+  const retryDetails = Object.fromEntries(retryStack.map(pr => [`${pr.slug}#${pr.number}`, {
+    ...pr, headSha: "", reviews: [], commits: [], files: [], discussion: [], body: pr.title,
+  }]));
   const plans = [{ id: "invites", title: "Workspace invites", document: "reference/invites/README.md", repo: cwd, folder: "docs/intent/invites", pulls: ["acme/atlas#412"] }];
-  await writeFile(join(root, "streams.json"), JSON.stringify({ now, threads, prs, plans, details, me: "alex" }, null, 2) + "\n");
+  await writeFile(join(root, "streams.json"), JSON.stringify({ now, threads, prs: [...prs, ...retryStack], plans, details: { ...details, ...retryDetails }, me: "alex" }, null, 2) + "\n");
 }
 
 await rm(root, { recursive: true, force: true });

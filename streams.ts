@@ -13,7 +13,66 @@ import { homedir, tmpdir } from "node:os";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { afterSending, draftFromText, outboundFields, type OutboundDraft } from "./outbound.ts";
 import { isTaskAsset, notesFolder, taskFile, taskOfPath } from "./public/layout.ts";
-import { resolveMarkdownAttachment } from "./public/markdown.ts";
+import { plainInline, resolveMarkdownAttachment } from "./public/markdown.ts";
+import { localTodayKey } from "./public/dates.ts";
+import { readLocal } from "./routine-files.ts";
+
+export function infoSections(markdown: string) {
+  const report = markdown.replace(/^---\r?\n[\s\S]*?\r?\n---[ \t]*(?:\r?\n|$)/, "");
+  const title = /^# .+$/m.exec(report);
+  if (!title) return [];
+  const lines = report.slice(title.index + title[0].length).split(/\r?\n/);
+  const sections: { heading: string; first: string; body: string }[] = [];
+  let heading = "";
+  let body: string[] = [];
+  const listMarker = /^\s*(?:[-*+]|\d+[.)])\s+/;
+  function addSection() {
+    const content = body.join("\n").trim();
+    if (heading || content) {
+      const first = content.split("\n")[0].replace(listMarker, "");
+      sections.push({ heading, first: plainInline(first).trim() || plainInline(heading), body: content });
+    }
+    body = [];
+  }
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    if (line.startsWith("## ")) break;
+    if (line.trim() === "**Commitments**") {
+      while (i + 1 < lines.length && !lines[i + 1].trim()) i++;
+      if (i + 1 < lines.length && listMarker.test(lines[i + 1])) {
+        while (i + 1 < lines.length && (!lines[i + 1].trim() || listMarker.test(lines[i + 1]) || /^ {2}|^\t/.test(lines[i + 1]))) i++;
+      }
+    } else if (/^###(?:\s|$)/.test(line)) {
+      addSection();
+      heading = line.slice(4).trim();
+    } else {
+      body.push(line);
+    }
+  }
+  addSection();
+  return sections;
+}
+
+type RoutineRun = { run: string; path: string; published: string; error?: string };
+export async function routineLines(root: string, routines: readonly { id: string; title: string; runs: readonly RoutineRun[] }[], now: number) {
+  const today = localTodayKey(new Date(now));
+  const lines = await Promise.all(routines.map(async ({ id, title, runs }) => {
+    let latest: RoutineRun | undefined;
+    let publishedAt = -Infinity;
+    for (const run of runs) {
+      const at = Date.parse(run.published);
+      if (at > publishedAt) {
+        latest = run;
+        publishedAt = at;
+      }
+    }
+    if (!latest || latest.error || localTodayKey(new Date(publishedAt)) !== today) return null;
+    const { run, path, published } = latest;
+    const markdown = await readLocal(root, path).catch(() => null);
+    return markdown === null ? null : { id, title, run, path, published, sections: infoSections(markdown) };
+  }));
+  return lines.filter(line => line !== null).sort((a, b) => Date.parse(a.published) - Date.parse(b.published));
+}
 
 const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 export const emptyReport = () => ({
@@ -440,6 +499,29 @@ type Data = {
   metadata?: Record<string, LinkMetadata>;
 };
 const prKey = (pr: Pick<Pr, "slug" | "number">) => `${pr.slug}#${pr.number}`.toLowerCase();
+export const BIG_WORK_PRS = 3;
+type BigWorkPr = { id: string; slug: string; number: number; title: string; state: "OPEN" | "DRAFT" | "MERGED" | "CLOSED"; review?: string };
+
+export function bigWorkCounts(prs: readonly Pick<BigWorkPr, "state" | "review">[]) {
+  return {
+    prs: prs.length,
+    drafts: prs.filter(pr => pr.state === "DRAFT").length,
+    merged: prs.filter(pr => pr.state === "MERGED").length,
+    approved: prs.filter(pr => pr.state === "MERGED" || pr.review === "APPROVED").length,
+    reviewable: prs.filter(pr => pr.state !== "DRAFT" && pr.state !== "CLOSED").length,
+  };
+}
+
+function bigWorkFor(refs: Iterable<string>, known: Map<string, Pr>) {
+  const prs = [...new Set(refs)].flatMap(id => {
+    const pr = known.get(id);
+    if (!pr) return [];
+    const { slug, number, title, draft, reviewDecision: review } = pr;
+    const state = pr.state === "MERGED" || pr.state === "CLOSED" ? pr.state : draft || pr.state === "DRAFT" ? "DRAFT" : "OPEN";
+    return [{ id, slug, number, title, state, review } satisfies BigWorkPr];
+  }).sort((a, b) => a.slug.localeCompare(b.slug, "en", { sensitivity: "base" }) || a.number - b.number);
+  return prs.length >= BIG_WORK_PRS ? { prs, counts: bigWorkCounts(prs) } : undefined;
+}
 const prRef = (pr: Pr) => ({ slug: pr.slug, number: pr.number, title: pr.title });
 
 export const running = (t: Thread) => t.state === "active" || t.state === "background";
@@ -602,7 +684,9 @@ export function buildStreams(inventory: Inventory, { cachedNames = new Map(), su
   const hide = settings.hideTitles.map(pattern);
   const refs = referenceConfig();
   const tasks = new Map(documents.flatMap(doc => doc.task ? [[doc.task.id, doc.task] as const] : []));
-  const pulls = new Map(prs.map(pr => [prKey(pr), pr]));
+  const knownPulls = new Map(prs.map(pr => [prKey(pr), pr]));
+  const pulls = new Map(knownPulls);
+  const taskPulls = Map.groupBy(documents.filter(doc => doc.task && doc.pullRequests?.length), doc => doc.task!.id);
   for (const [key, meta] of Object.entries(metadata)) {
     const match = /^github:([\w.-]+\/[\w.-]+)#(\d+)$/.exec(key);
     if (!match || !meta?.pr) continue; // GitHub issue numbers share the same namespace
@@ -714,6 +798,9 @@ export function buildStreams(inventory: Inventory, { cachedNames = new Map(), su
     const steps = workflow(task, stepFiles, primaryPr);
     appendDrafts(artifacts, earlier);
     for (const chip of chips.slice(STREAM_HEADER_KEYS)) if (chip.kind === "pr" && chip.slug && prKey(chip) !== key) artifacts.push(chip);
+    const refs = [...chips, ...artifacts].flatMap(ref => ref.kind === "pr" ? [prKey(ref)] : []);
+    if (task) for (const doc of taskPulls.get(task.id) ?? []) refs.push(...(doc.pullRequests ?? []).map(ref => ref.toLowerCase()));
+    const bigWork = bigWorkFor(refs, knownPulls);
     return {
       id, ...streamHeading(name, subject), emoji, title: t.title, url: t.url, state: turn.state,
       steps, blocks: task && blockedSteps(task, steps.find(step => step.status === "current")?.id),
@@ -727,7 +814,7 @@ export function buildStreams(inventory: Inventory, { cachedNames = new Map(), su
       })),
       fromPr, doing: turn.doing, question: turn.question, suggested: turn.suggested, recap: turn.recap, closing: turn.closing, keys: chips,
       commandedAt: Math.max(0, ...members.map(member => reports.get(member)?.commandedAt || 0)),
-      doneAt: completionTime(primaryPr, task, members, turn),
+      doneAt: completionTime(primaryPr, task, members, turn), ...(bigWork && { bigWork }),
     };
   });
   function completionTime(pr: Pr | undefined, task: Task | undefined, members: Thread[], turn: ReturnType<typeof streamTurn>) {

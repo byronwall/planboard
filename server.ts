@@ -16,7 +16,7 @@ import { metadataKey } from "./public/dock.ts";
 import { CodexDesktopClient, taskTitle, withImages } from "./codex-desktop.ts";
 import { createLinkMetadataStore, slackChannelNames } from "./link-metadata.ts";
 import { createCodeDashboard, githubImage } from "./code-dashboard.ts";
-import { buildStreams, mergeRequest, selectedMergeLayers, resolveArtifacts, draftRows, streamFiles, streamNames, type StreamPlan, type MergeRow } from "./streams.ts";
+import { buildStreams, mergeRequest, selectedMergeLayers, resolveArtifacts, draftRows, routineLines, streamFiles, streamNames, type StreamPlan, type MergeRow } from "./streams.ts";
 import { focusRows } from "./public/focus.ts";
 import { attachFocusSentences, createSummaries } from "./summaries.ts";
 import { runMergeCommand } from "./merge-command.ts";
@@ -1344,7 +1344,7 @@ async function readStreams() {
   const streams = focus && config().summaries.command.length
     ? await attachFocusSentences(result.streams, focusRows(result.streams, focusNow ?? Date.now()), summaries)
     : result.streams;
-  return { ...result, streams, summaries: summaries.status(focus), directMerge: directMergeConfigured(), routines, chatWarning, reviews, drafts: rows, work, focusNow };
+  return { ...result, streams, summaries: summaries.status(focus), directMerge: directMergeConfigured(), routines, ranToday: await routineLines(ROOT, routines, focusNow ?? Date.now()), chatWarning, reviews, drafts: rows, work, focusNow };
 }
 
 // Code's normal open action accepts a worktree directory. A file must itself

@@ -10,7 +10,7 @@ import { config, STREAM_HEADER_KEYS } from "./config.ts";
 import { taskFile } from "./layout.ts";
 import { formatDateTime } from "./dates.ts";
 import type { FocusRow } from "./focus.ts";
-import { avatar, displayName, iconButton } from "./list-ui.ts";
+import { avatar, displayName, icon, iconButton } from "./list-ui.ts";
 import { modelCell } from "./model-cell.ts";
 import { mergeNotes, mergeStatus } from "./needs-merge.ts";
 
@@ -128,13 +128,38 @@ function keyAttributes(k: Key) {
 export function keys(s: { keys: Key[] }, short = false) {
   if (!s.keys.length) return "";
   return `<span class="nv-keys">${s.keys.slice(0, short ? 3 : STREAM_HEADER_KEYS).map(k => {
-    const symbol = k.kind === "task" ? g("square-check") : k.kind === "pr" ? g("git-pull-request") :
+    const symbol = k.kind === "task" ? g("square-check") : k.kind === "pr" ? pullState(k.state).symbol :
       k.service && ["linear", "jira", "github"].includes(k.service) ? brandMark(k.service) : "";
     const attrs = keyAttributes(k);
     const tip = [k.id, k.label, k.state, k.ci && "CI " + k.ci].filter(Boolean).join(" · ");
     const tag = attrs ? "button" : "span";
     return `<${tag} class="nv-key is-${esc((k.state || "").toLowerCase())}" ${attrs} data-tip="${esc(tip)}">${symbol}<b>${esc(k.id)}</b>${!short && k.label ? `<span>${esc(k.label)}</span>` : ""}${ciDot(k.ci)}</${tag}>`;
   }).join("")}</span>`;
+}
+
+function pullState(state?: string, review?: string) {
+  if (state === "DRAFT") return { label: "draft", symbol: icon("draft") };
+  if (state === "MERGED") return { label: "merged", symbol: icon("merge") };
+  if (state === "CLOSED") return { label: "closed", symbol: icon("fail") };
+  if (review === "APPROVED") return { label: "approved", symbol: icon("approved") };
+  if (review === "CHANGES_REQUESTED") return { label: "changes requested", symbol: icon("diff") };
+  return { label: "in review", symbol: review ? icon("review") : g("git-pull-request") };
+}
+
+const draftCount = (n: number) => n ? ` · ${n} draft` : "";
+function bigWorkStrip({ counts, prs }: NonNullable<SessionRow["bigWork"]>) {
+  const tip = prs.map(pr => `#${pr.number} ${pr.title} · ${pullState(pr.state, pr.review).label}`).join("\n");
+  return `<span class="nv-big-strip" data-tip="${esc(tip)}">${counts.prs} PRs${draftCount(counts.drafts)} · reviews ${counts.approved}/${counts.reviewable}${counts.merged ? ` · ${counts.merged} merged` : ""}</span>`;
+}
+
+export function bigWorkDetail({ counts, prs }: NonNullable<SessionRow["bigWork"]>, expanded: boolean) {
+  const rows = (expanded ? prs : prs.slice(0, 8)).map(pr => {
+    const { label, symbol } = pullState(pr.state, pr.review);
+    return `<li><button type="button" class="nv-key is-${pr.state.toLowerCase()}" ${keyAttributes({ ...pr, kind: "pr" })} aria-label="${esc(`#${pr.number} ${pr.title}`)}">${symbol}<b>#${pr.number}</b></button>
+      <span class="nv-big-title">${esc(pr.title)}</span><span class="nv-big-state">${label}</span></li>`;
+  }).join("");
+  const toggle = prs.length > 8 ? `<button type="button" class="nv-more" data-nv-big aria-expanded="${expanded}">${expanded ? "Show fewer" : `Show ${prs.length - 8} more`}</button>` : "";
+  return `<div class="nv-subhead"><h3 class="nv-label">PRs <span>${counts.prs}${draftCount(counts.drafts)}</span></h3>${toggle}</div><ul class="nv-big-list">${rows}</ul>`;
 }
 
 function lineage(s: SessionRow) {
@@ -292,12 +317,14 @@ export function renderRow(s: SelectionRow, me: string | undefined, focus?: Focus
   const doneMark = `<span class="nv-mark is-done" role="img" aria-label="done">${g("circle-check")}</span>`;
   const since = focus ? plainInline(focus.since) : "";
   const sinceText = focus ? `<span class="nv-focus-since" data-tip="${esc(since)}">${esc(since)}</span>` : "";
+  const strip = focus && s.bigWork ? bigWorkStrip(s.bigWork) : "";
   return `<tr class="code-row${done ? " nv-focus-done" : ""}" data-stream="${esc(s.id)}" tabindex="-1"><td>
     <div class="nv-line">${done ? doneMark : `<span class="nv-mark is-${s.sent ? "new" : s.state}" data-tip="${esc(fields ? outboundKindLabel(fields.outbound) : s.workNote ? "Up next note" : s.title)}">${rowMark(s, fields)}</span>`}<span class="nv-name" title="${esc(title)}">${esc(title)}</span>
-    ${done ? sinceText : staleMark(s, true) + age(s) + (s.state === "new" ? iconButton("fail", "Dismiss stop", "data-dismiss-stop tabindex=\"-1\"") : "")}${scoreMark}</div>
-    ${done ? "" : `${focus ? `<div class="nv-line nv-focus-line">${focusMark}${sinceText}</div>` : ""}
+    ${done ? (strip ? "" : sinceText) : staleMark(s, true) + age(s) + (s.state === "new" ? iconButton("fail", "Dismiss stop", "data-dismiss-stop tabindex=\"-1\"") : "")}${scoreMark}</div>
+    ${focus && (!done || strip) ? `<div class="nv-line nv-focus-line">${focusMark}${sinceText}${done ? strip : ""}</div>` : ""}
+    ${done ? "" : `
     <div class="nv-summary">${focus ? focusSummary(s) : rowSummary(s)}</div>
-    <div class="nv-line nv-meta">${rowMeta(s, me)}</div>`}
+    <div class="nv-line nv-meta">${rowMeta(s, me)}${strip}</div>`}
   </td></tr>`;
 }
 
