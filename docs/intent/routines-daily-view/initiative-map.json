@@ -543,8 +543,10 @@
         "proof": "Strip count tests; screenshots at 1440 and 1024.",
         "valid_intermediate_state": "Lines and strips are additive.",
         "rollback": "Revert the rendering commit.",
-        "status": "planned",
-        "evidence": []
+        "status": "completed",
+        "evidence": [
+          "a7f9619; streams/focus/urgency/pages/shortcuts/rail/routines tests 109 pass; typecheck; screenshots m5-needs-1440.png, m5-needs-1024.png, m5-big-work-detail.png in TASK-0296/live-entry"
+        ]
       }
     ],
     "cut_line": [
