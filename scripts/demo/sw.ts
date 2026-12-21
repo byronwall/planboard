@@ -26,8 +26,9 @@ self.addEventListener("message", (event) => { if (event.data === "claim") event.
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } });
 
 async function answer(request: Request) {
-  const data = await load();
   const url = new URL(request.url);
+  if (request.method === "POST" && url.pathname === "/api/nav-log") return json({ ok: true, written: 0 });
+  const data = await load();
   if (url.pathname === "/api/demo") return json({ build: BUILD, now: data.now });
   if (request.method === "POST") {
     // The two POSTs every page sends only to read.

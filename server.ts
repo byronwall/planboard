@@ -26,6 +26,7 @@ import { createIssueTracker } from "./issues.ts";
 import { createPlans } from "./plans.ts";
 import { createSlackThreads, slackThreadRef } from "./slack-thread.ts";
 import { linearImage } from "./linear.ts";
+import { appendNavEvents } from "./nav-log.ts";
 import { config, setConfig, withNote } from "./public/config.ts";
 import { customizePrompt, fillPrompt, listPrompts, resetPrompt } from "./prompts.ts";
 import { filePrompt, firstTaskPrompt, integrationPrompt, promptEditPrompt, routinePrompt, listConfigFiles, probeIntegrations, readConfigFile, readSettings, setupData, settingPrompt, writeSetting } from "./setup.ts";
@@ -1390,7 +1391,7 @@ async function removeReviewer(slug: string, number: number) {
 const readSession = createSessionReader();
 const sessionNotes = createSessionNotes(ROOT);
 
-const READ_ONLY_POSTS = new Set(["/api/link-metadata", "/api/diagram/copy", "/api/diagram/open", "/api/diagram/report", "/api/open-slack", "/api/issues/fetch", "/api/session-notes/prompt"]);
+const READ_ONLY_POSTS = new Set(["/api/nav-log", "/api/link-metadata", "/api/diagram/copy", "/api/diagram/open", "/api/diagram/report", "/api/open-slack", "/api/issues/fetch", "/api/session-notes/prompt"]);
 
 type Result = void | ServerResponse;
 type Handler = (request: IncomingMessage, response: ServerResponse, url: URL) => Result | Promise<Result>;
@@ -1772,6 +1773,12 @@ const routes: Record<string, Handler> = {
   "POST /api/version/update": async (_, response) => json(response, 200, await updateViewer()),
   "GET /api/config": query(() => config()),
   // The Setup page: live integration checks, every setting, and helper prompts (setup.ts).
+  "POST /api/nav-log": async (request, response) => {
+    if (!config().navLog) return json(response, 200, { ok: true, written: 0 });
+    if (!localViewer(request)) return json(response, 403, { error: "Navigation logging is local to Planboard." });
+    const body = await readJson(request, 2 * 1024 * 1024);
+    return json(response, 200, { ok: true, written: appendNavEvents(ROOT, body?.events) });
+  },
   "GET /api/setup": query(() => setupData(ROOT, accepted)),
   "GET /api/setup/file": query(q => readConfigFile(ROOT, config(), q.get("path") || "")),
   // Customize copies a default prompt into config/prompts/ to edit; Reset deletes the copy.
@@ -1920,7 +1927,7 @@ async function serveStatic(url: URL, response: ServerResponse) {
 
 export async function handleRequest(request: IncomingMessage, response: ServerResponse) {
   // A write may change what the cached indexes hold; drop them before and after it, ahead of the file events. A few
-  // POSTs only read (a body too long for a query string), and every page sends one, so they keep the cache.
+  // POSTs only read or write outside the indexes, so they keep the cache.
   if (request.method !== "GET" && request.method !== "HEAD" && !READ_ONLY_POSTS.has(new URL(request.url || "/", "http://localhost").pathname)) {
     invalidateMemo();
     response.once("finish", invalidateMemo);

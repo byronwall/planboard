@@ -3,6 +3,7 @@
 Everything the viewer does, page by page. Start with the [README](../README.md) for setup, and see [configuration.md](configuration.md) for `config/viewer.json`.
 
 - [Using the viewer](#using-the-viewer)
+- [Navigation log](#navigation-log)
 - [Code view](#code-view)
 - [Issues](#issues)
 - [Needs you](#needs-you)
@@ -164,6 +165,14 @@ An agent that opens a viewer tab for you can say why with `brief=<Markdown>` in 
 × hides the brief to a chip in the bottom-left corner that shows its title; clicking the chip opens it again. The brief belongs to the tab, not the URL: it leaves the URL once read (so favorites and Recently viewed stay clean) and stays in the tab's session storage, so it survives navigation and reloads, and a hidden brief stays hidden after a reload. A URL with a different brief replaces it and opens it.
 
 ## Code view
+
+## Navigation log
+
+Planboard records page visits, selected row keys, overlay opens and closes, and recognized clicks with their action names and short control labels. The log stays in the workspace. It excludes document text, typed input, and rendered Markdown content. Set `"navLog": false` in `config/viewer.json` and reload the viewer to turn it off. The public demo discards navigation events.
+
+Run `planboard nav-log` from the workspace for today's journey and action counts. Use `--day YYYY-MM-DD` to select a local calendar day, and `--json` for the raw events.
+
+Each line of `tmp/nav-log.jsonl` is a JSON object with `t` (ISO timestamp), `kind` (`page`, `select`, `overlay`, or `action`), and `view`. Optional fields are `path`, `row`, `overlay` (parameter and value, such as `read=report`), `action` (control attribute and value, control type, or `open`/`close` for an overlay), and `label`. At 5 MiB the log rolls over to `tmp/nav-log.1.jsonl`, replacing the previous file. The reader combines both files.
 
 The Code route (`G`, `?view=code`, opening on Pull requests) is a control center for the repositories listed in `config/code-repos.json` (`code.reposFile`); add or drop one from the gear menu beside the refresh button. Summary tiles across the top (live today, uncommitted, review requested, my PRs with failing CI, open PRs, safe to remove) jump to the matching filter, and a 30-day activity strip filters worktrees to a day when clicked. Selecting a row opens a detail pane that starts with the same label/value grid and icon rows as the overview's left column (status, author, branch, size, reviewers, review skills, worktree actions; for a worktree its path, ahead/behind, history, PR and cleanup reason), then commits, changed files, and ignored hand-made files. The expand icon beside the title opens the overview. `J`/`K` or the arrow keys move, `Enter` or a double-click opens the overview for a worktree or PR (or a commit's diff), `E` opens the worktree in the configured editor (`code.editor`, VS Code by default), `X` opens the configured terminal (`code.terminal`), `L` starts or stops the local server (`code.run`), `S` starts a new agent session, `Y` copies the path or link, `1`–`N` draft a configured review skill, and the key after them drafts an open **Discuss** prompt about the PR for you to finish (up to `9`), `O` opens your review of the selected PR (its newest draft, or the PR overview when the review is only on GitHub), `F` focuses the filter, and `R` rescans everything, like the refresh icon.
 

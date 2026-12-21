@@ -47,6 +47,7 @@ import { bindOutbound, outboundPanel } from "./outbound.ts";
 import { MOVE_FILTERS, SORTS, GROUPS, FACETS, isFacet, facetMenuHtml, presetKinds, attachScorePopover, moveCounts, showStepLayer, stepActionsHtml, stepInspectorHtml, noteLike, stepKey, workItemKey, scheduledTasks, stepListHtml, stepRowHtml, stepTitleText, stepsTableHtml, stepsToolbarHtml, taskStepsHtml, visibleSteps } from "./steps-page.ts";
 import { type TaskEvent, isChatRequest, TASK_DEFAULT_RANGE as DEFAULT_RANGE, TASK_RANGES, axisOf, blocksHtml, eventBlocks, rangeWindow, rangeWords, stripHtml, taskEvents, taskFileCounts, windowLabels } from "./task-activity.ts";
 import { plansKey, plansFieldKey, cachedPlans, loadPlans, openPlan, planChatItem, planForLink, planTitle, plansSummary, renderPlansPage, searchPlans, setPlanNotice, setPlanViewer } from "./plans.ts";
+import { createNavLogger } from "./nav-log.ts";
 import { agentApp, agentName, config, issuesOn, referenceConfig, setConfig, startView } from "./config.ts";
 import { addDays, dateKey, localTodayKey, parseDateKey, startOfWeek, formatDateTime, relativeTime, ago } from "./dates.ts";
 import { dailyFile, dateOfPath, isTaskAsset, isTaskFile, taskFile, taskOfPath } from "./layout.ts";
@@ -4738,8 +4739,10 @@ const pageKey = (url: Pick<URL, "search">) => {
   return params.toString();
 };
 const visitKey = (url: URL) => { const overlay = overlayOf(url.searchParams); return overlay ? `${overlay.page ? `${pageKey(url)}|` : ""}${overlay.param}:${url.searchParams.get(overlay.param)}` : pageKey(url); };
+let navLogger: ReturnType<typeof createNavLogger> | undefined;
 function recordVisit() {
   const url = new URL(location.href);
+  navLogger?.visit(url.href, homePath());
   const key = visitKey(url);
   visits = [{ key, href: url.pathname + url.search + url.hash, at: Date.now() }, ...visits.filter((visit) => visit.key !== key)].slice(0, 30);
   try { localStorage.setItem(VISITS_KEY, JSON.stringify(visits)); } catch {}
@@ -5074,6 +5077,10 @@ try {
   document.title = config().title;
   elements.issuesButton.hidden = !issuesOn();
   elements.slackButton.hidden = !config().slack.codex.length;
+  if (config().navLog) {
+    navLogger = createNavLogger(OVERLAYS.map(({ param }) => param));
+    document.addEventListener("click", navLogger.click, true);
+  }
 } catch {}
 arrangeRail();
 // Before the first render, so every avatar starts with the reconciled picture; answers from the server's cache.

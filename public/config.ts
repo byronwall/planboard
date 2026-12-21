@@ -6,7 +6,7 @@ type Skill = { id: string; label: string; icon?: string };
 type RepoCommand = { requires: string[]; command: string[] };
 type Config = {
   title: string; startPage: string; sidebarPages: string[]; user: string; port: number;
-  exclude: string[]; checkInDays: number; traceUrl: string;
+  exclude: string[]; checkInDays: number; traceUrl: string; navLog: boolean;
   people: { names?: string[]; emails?: string[]; github?: string; avatar?: string }[];
   github: { owner: string; defaultRepo: string; repos: string[] };
   trackers: { prefix: string; service: string; url: string }[];
@@ -41,6 +41,8 @@ export const DEFAULT_CONFIG: Config = {
   // Name used in agent prompts ("<user>'s commentary").
   user: "User",
   port: 4173,
+  // Record navigation in the local workspace tmp/ directory.
+  navLog: true,
   // Folders under daily/, tasks/ or reference/ the library and lint skip (generated corpora).
   exclude: [],
   // People the identity index can't join on its own: [{ names, emails, github, avatar }], so every avatar matches.
@@ -207,6 +209,7 @@ export function validateConfig(value: unknown) {
   }
   checkObject(value, CONFIG_FILE);
   checkLists(value.outbound, `${CONFIG_FILE} outbound`, Object.keys(DEFAULT_CONFIG.outbound), true);
+  if (value.navLog !== undefined && typeof value.navLog !== "boolean") throw new Error(`${CONFIG_FILE} navLog must be a boolean`);
   checkLists(value.steps, `${CONFIG_FILE} steps`, ["start", "run"], true);
   checkLists(value.slack, `${CONFIG_FILE} slack`, ["codex"], true);
   if (value.issues !== undefined) {

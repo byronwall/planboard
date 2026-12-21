@@ -51,6 +51,7 @@ The viewer's **Setup** page lists every key below with its value and edits the t
 | `startPage` | Page to open when the URL has no query, for example `"needs"` or `"tasks"`. Use a registered `view` name. The default `""` and unknown names keep the usual landing page (today’s plan, or Setup for a new workspace). Explicit links take precedence. |
 | `user` | Name used in agent prompts ("Alex's commentary"). |
 | `port` | Default port. |
+| `navLog` | Record navigation in the local workspace log. Defaults to `true`. Set to `false` to turn logging off. |
 | `exclude` | Folders under the four content roots that the library, watcher, and lint skip, such as a generated issue export. |
 | `people` | People the avatar index can't join on its own: `[{ "names": ["Ada Lovelace"], "emails": ["ada@acme.test"], "github": "ada-acme", "avatar": "https://…" }]`. Every field is optional; `github` picks the GitHub photo and `avatar` overrides it. The index otherwise joins GitHub commit authors, Linear users and, with a Slack user token (`SLACK_TOKEN` or `[slack] TOKEN` in `config.toml`, scopes `users:read` and `users:read.email`), Slack profiles. |
 | `checkInDays` | Days after a waiting task's last update that it comes back as **Check in** when it has no `check_in` date, and how far out **Waiting** in the status menu sets one. Default `7`. |
