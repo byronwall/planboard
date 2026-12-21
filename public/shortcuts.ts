@@ -43,6 +43,7 @@ export const PAGE_SHORTCUTS: Record<string, { title: string; keys: Shortcut[] }>
   routines: { title: "Routines", keys: [
     { id: "next", keys: ["J", "↓"], label: "Next / previous routine", row: "move", shadows: "moves through routines instead of document sections" },
     { id: "previous", keys: ["K", "↑"], row: "move", shadows: "moves through routines instead of document sections" },
+    { id: "closeReader", keys: ["Esc"], label: "Close the reader", shadows: "closes the reader after dialogs and popovers" },
   ] },
   needs: { title: "Needs you", keys: [
     { id: "next", keys: ["J", "↓"], label: "Next / previous stream or review", row: "move", shadows: "walks the inbox, which has no document sections" },

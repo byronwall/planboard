@@ -4,10 +4,12 @@ import { formatDateTime, localTodayKey } from "./dates.ts";
 import { notesFolder, taskFile } from "./layout.ts";
 import { openNotePopover } from "./note-popover.ts";
 import { pageAction } from "./shortcuts.ts";
+import { closest, isPlainClick } from "./shell-dom.ts";
+import { icon } from "./list-ui.ts";
 import { glyph } from "./icons.js";
 
 import type { routineCatalog } from "../routines.ts";
-import type { DocumentSummary } from "../server.ts";
+import type { DocumentSummary, loadDocument } from "../server.ts";
 
 type Routine = Awaited<ReturnType<typeof routineCatalog>>[number];
 type Run = Routine["runs"][number];
@@ -20,7 +22,9 @@ const owners = new Map<string, Routine>(), reports = new Map<string, Run>();
 const date = (value: string) => Number.isFinite(Date.parse(value)) ? formatDateTime(value, "en-US", {dateStyle:"medium", timeStyle:"short"}) : "Date unknown";
 const valid = (value: string) => Number.isFinite(Date.parse(value));
 const short = (value: string) => valid(value) ? formatDateTime(value, "en-US", {month:"short", day:"numeric", timeZone:value.length === 10 ? "UTC" : undefined}) : "Date unknown";
-const link = (path: string, title: string, anchor = "") => `<a class="rt-link markdown-document-link" href="${esc(documentHref(path,anchor))}" data-document-path="${esc(path)}" data-document-anchor="${esc(anchor)}">${esc(title)}</a>`;
+const documentTarget = (path: string, anchor: string) => `href="${esc(documentHref(path,anchor))}" data-document-path="${esc(path)}" data-document-anchor="${esc(anchor)}"`;
+const readTarget = (target: string) => `data-rt-read="${esc(target)}"`;
+const link = (path: string, title: string, anchor = "", read = false) => `<a class="rt-link markdown-document-link" ${documentTarget(path, anchor)}${read ? " " + readTarget(path + (anchor ? "#" + anchor : "")) : ""}>${esc(title)}</a>`;
 const claim = ({ receipt }: Item) => receipt && "decision" in receipt ? receipt : undefined;
 const pending = (a: Item) => !a.receipt || claim(a)?.retry;
 const open = (a: Item) => pending(a) || a.receipt?.broken;
@@ -166,9 +170,9 @@ export function decisionPanel(a: Item, {hint = false} = {}) {
   </div>`;
 }
 
-export function recommendationDetail(s: { recommendation: Recommendation; recap: string }) {
+export function recommendationDetail(s: { recommendation: Recommendation; recap: string }, { showTitle = true } = {}) {
   const a = s.recommendation;
-  return `<header class="nv-detail-head"><h2>${esc(a.title)}</h2>
+  return `<header class="nv-detail-head">${showTitle ? `<h2>${esc(a.title)}</h2>` : ""}
     <div class="nv-line">${link(a.path,a.digest ? sourceLabel(a) : s.recap,a.anchor)}</div></header>
     <div class="nv-body">${a.digest ? `${decisionPanel(a, {hint:true})}<div class="markdown">${renderMarkdown(a.evidence,a.path)}</div>${a.edit ? editText(a.edit) : ""}` : "Check the publication record against the original report."}<div class="nv-inline" hidden></div></div>`;
 }
@@ -245,10 +249,18 @@ async function postDecision(item: Partial<Pick<Item, "key" | "digest" | "title">
 }
 
 export function routinesKey(event: KeyboardEvent, key: string) {
-  const row = document.querySelector(".rt-page [aria-selected=true]");
-  if (!row) return;
   const action = pageAction("routines", key);
   if (!action) return;
+  if (action === "closeReader") {
+    const close = document.querySelector<HTMLButtonElement>(".rt-reader:not([hidden]) [data-rt-close]");
+    if (close) {
+      event.preventDefault();
+      close.click();
+    }
+    return;
+  }
+  const row = document.querySelector(".rt-list [aria-selected=true]");
+  if (!row) return;
   event.preventDefault();
   const next = action === "next" ? row.nextElementSibling : row.previousElementSibling;
   if (next instanceof HTMLElement) next.focus();
@@ -346,7 +358,11 @@ function summary(r: Routine) {
   return {waiting, errors, cover, mark};
 }
 
-const needsLink = (a: Pick<Item, "key">, text: string) => `<a class="rt-link" href="?view=needs&stream=${encodeURIComponent("routine:" + a.key)}" data-needs-stream="routine:${esc(a.key)}">${esc(text)}</a>`;
+const streamTarget = (stream: string) => `href="?view=needs&stream=${encodeURIComponent(stream)}" data-needs-stream="${esc(stream)}"`;
+const needsLink = (a: Pick<Item, "key">, text: string) => {
+  const stream = "routine:" + a.key;
+  return `<a class="rt-link" ${streamTarget(stream)} ${readTarget(stream)}>${esc(text)}</a>`;
+};
 
 // Repeated wording stays one decision per occurrence; group them so a repeat reads as a repeat.
 export function waitingSection(r: Pick<Routine, "id">, waiting: WaitingItem[], expandedKeys = expanded) {
@@ -393,11 +409,12 @@ const strip = (runs: Run[]) => {
   const shown = runs.slice(0, 120).reverse();
   return `<div class="rt-strip" aria-label="Reports, oldest to newest">${shown.map(run => {
     const s = runState(run);
-    return `<a class="rt-cell markdown-document-link" data-state="${s.key}" href="${esc(documentHref(run.path, ""))}" data-document-path="${esc(run.path)}" data-document-anchor="" data-tip="${esc(short(run.published) + " · " + s.label)}" aria-label="${esc(short(run.published) + " · " + s.label)}"></a>`;
+    const label = esc(short(run.published) + " · " + s.label);
+    return `<a class="rt-cell markdown-document-link" data-state="${s.key}" ${documentTarget(run.path, "")} ${readTarget(run.path)} data-tip="${label}" aria-label="${label}"></a>`;
   }).join("")}</div><div class="rt-strip-ends"><span>${esc(short(shown[0]?.published))}${runs.length > shown.length ? ` · last ${shown.length}` : ""}</span><span>${esc(short(runs[0]?.published))}</span></div>`;
 };
 
-function runRow(r: Routine, run: Run) {
+export function runRow(r: Pick<Routine, "title">, run: Run) {
   const s = runState(run);
   const title = run.title.startsWith(r.title + " · ") ? run.title.slice(r.title.length + 3) : run.title;
   // A title that only repeats the date says nothing the date column doesn't.
@@ -405,7 +422,9 @@ function runRow(r: Routine, run: Run) {
   // A report with recommendations reads as how many and the first one; the rest are a click away on the report.
   const detail = run.items.length ? `${plural(run.items.length, "recommendation")}: ${run.items[0].title}${run.items.length > 1 ? ` +${run.items.length - 1}` : ""}` : sameAsDate ? "" : title;
   const day = valid(run.published) ? formatDateTime(run.published, "en-US", {weekday:"short"}) : "";
-  return `<a class="rt-run markdown-document-link${run.history ? " is-history" : ""}" href="${esc(documentHref(run.path, ""))}" data-document-path="${esc(run.path)}" data-document-anchor=""><span class="rt-run-day"><b>${esc(short(run.published))}</b>${esc(day)}</span><span class="rt-run-text">${esc(detail)}</span>${stateMark(s)}</a>`;
+  const row = `<a class="rt-run markdown-document-link${run.history ? " is-history" : ""}" ${documentTarget(run.path, "")} ${readTarget(run.path)}><span class="rt-run-day"><b>${esc(short(run.published))}</b>${esc(day)}</span><span class="rt-run-text">${esc(detail)}</span>${stateMark(s)}</a>`;
+  const bulk = run.items.some(pending) ? bulkActions(run.path, run) : "";
+  return bulk ? `<div class="rt-run-with-actions">${row}${bulk}</div>` : row;
 }
 
 function historySection(r: Routine) {
@@ -432,19 +451,95 @@ function renderInspector(host: HTMLElement, r: Routine) {
   const {waiting, errors, cover} = summary(r);
   const latest = r.runs[0];
   const facts = [r.trigger || "No trigger", r.start && (lifecycle(r) === "upcoming" ? "Starts " : "Since ") + short(r.start), r.end && (lifecycle(r) === "stopped" ? "Stopped " : "Through ") + short(r.end), plural(r.runs.length, "report")].filter(Boolean);
-  const errorRows = errors.map(e => `<div class="rt-signal" data-state="error">${glyph("circle-alert", "rt-glyph")}<span>${e.run ? `${link(e.run.path, short(e.run.published))} · ` : e.item ? `${needsLink(e.item, e.item.title)} · ` : ""}${esc(e.message)}</span></div>`).join("");
+  const errorRows = errors.map(e => `<div class="rt-signal" data-state="error">${glyph("circle-alert", "rt-glyph")}<span>${e.run ? `${link(e.run.path, short(e.run.published), "", true)} · ` : e.item ? `${needsLink(e.item, e.item.title)} · ` : ""}${esc(e.message)}</span></div>`).join("");
   host.dataset.routine = r.id;
-  host.innerHTML = `<header class="rt-head"><div class="rt-head-line"><h2>${esc(r.title)}</h2><span class="rt-head-tools">${link(r.path, "Definition")}${r.prompt ? `<a class="rt-link" href="?view=setup&tab=prompts&item=${encodeURIComponent(r.prompt)}">Setup prompt</a>` : ""}</span></div>
-      <div class="rt-facts">${facts.map(f => `<span>${esc(f)}</span>`).join("")}${latest && !latest.error ? `<span>${link(latest.path, "Latest report · " + short(latest.published))}</span>` : ""}<span class="rt-cover" data-state="${cover.key}"${cover.detail ? ` data-tip="${esc(cover.detail)}"` : ""}>${glyph(cover.icon, "rt-glyph")}${esc(cover.label)}</span></div></header>
+  host.innerHTML = `<header class="rt-head"><div class="rt-head-line"><h2>${esc(r.title)}</h2><span class="rt-head-tools">${link(r.path, "Definition", "", true)}${r.prompt ? `<a class="rt-link" href="?view=setup&tab=prompts&item=${encodeURIComponent(r.prompt)}">Setup prompt</a>` : ""}</span></div>
+      <div class="rt-facts">${facts.map(f => `<span>${esc(f)}</span>`).join("")}${latest && !latest.error ? `<span>${link(latest.path, "Latest report · " + short(latest.published), "", true)}</span>` : ""}<span class="rt-cover" data-state="${cover.key}"${cover.detail ? ` data-tip="${esc(cover.detail)}"` : ""}>${glyph(cover.icon, "rt-glyph")}${esc(cover.label)}</span></div></header>
     ${errorRows ? `<div class="rt-signals">${errorRows}</div>` : ""}
     ${waitingSection(r, waiting)}${editsSection(r)}${historySection(r)}`;
   for (const d of host.querySelectorAll<HTMLDetailsElement>("details[data-edit]")) {
     const edit = d.dataset.edit;
     if (edit) d.addEventListener("toggle", () => d.open ? openEdits.add(edit) : openEdits.delete(edit));
   }
+  selectReaderLinks(host);
 }
 
-export function renderRoutines(root: HTMLElement) {
+type DocumentArticle = (doc: Awaited<ReturnType<typeof loadDocument>>, path: string, prefix: string, options: { reportMeta: boolean }) => string;
+
+function readLocation(target: string) {
+  const hash = owners.has(target) ? -1 : target.lastIndexOf("#");
+  return hash < 0 ? { path:target, anchor:"" } : { path:target.slice(0, hash), anchor:target.slice(hash + 1) };
+}
+
+function selectReaderLinks(inspector: HTMLElement) {
+  const reading = new URL(location.href).searchParams.get("read");
+  const report = reading && !reading.startsWith("routine:") ? readLocation(reading).path : null;
+  for (const link of inspector.querySelectorAll<HTMLAnchorElement>("[data-rt-read]")) {
+    const target = link.dataset.rtRead;
+    if (target === reading || target === report) link.setAttribute("aria-current", "true");
+    else link.removeAttribute("aria-current");
+  }
+}
+
+function setReaderUrl(routine: Routine, target: string) {
+  const url = new URL(location.href);
+  if (target) {
+    url.searchParams.set("routine", routine.id);
+    url.searchParams.set("read", target);
+  } else url.searchParams.delete("read");
+  history.replaceState(history.state, "", url);
+}
+
+function scrollToReaderSection(reader: HTMLElement, anchor: string) {
+  const heading = reader.querySelector("#rt-read-" + CSS.escape(anchor));
+  const header = reader.firstElementChild;
+  if (heading && header) reader.scrollTop += heading.getBoundingClientRect().top - header.getBoundingClientRect().bottom;
+}
+
+// Each opening owns its content element. A response after a close, switch or refresh belongs to a detached element.
+async function readDocument(reader: HTMLElement, content: HTMLElement, path: string, anchor: string, documentArticle: DocumentArticle, keep?: number) {
+  try {
+    const response = await fetch("/api/document?" + new URLSearchParams({ path }));
+    const doc = await response.json();
+    if (!content.isConnected) return;
+    if (!response.ok) throw new Error(doc.error || "Could not read the document.");
+    content.innerHTML = reportHeader(path, {rollup:true}) + documentArticle(doc, path, "rt-read", {reportMeta:false});
+    if (keep !== undefined) reader.scrollTop = keep;
+    else if (anchor) scrollToReaderSection(reader, anchor);
+  } catch (error) {
+    if (content.isConnected) content.textContent = error.message;
+  } finally {
+    if (content.isConnected) {
+      content.removeAttribute("aria-busy");
+      delete reader.dataset.keepScroll;
+    }
+  }
+}
+
+// A live refresh passes the previous body as `held`, so the report stays in place, not "Loading…", until the new copy arrives.
+function renderReader(reader: HTMLElement, routine: Routine, target: string, documentArticle: DocumentArticle, keep?: number, held = "") {
+  const stream = target.startsWith("routine:");
+  const item = stream ? actions(routine).find(a => "routine:" + a.key === target) : undefined;
+  const { path, anchor } = readLocation(target);
+  reader.hidden = stream ? !item : owners.get(path)?.id !== routine.id;
+  reader.dataset.rtRead = reader.hidden ? "" : target;
+  delete reader.dataset.keepScroll;
+  if (reader.hidden) return reader.replaceChildren();
+  const title = item?.title || reportFor(path)?.title || routine.title;
+  const destination = item ? streamTarget(target) : documentTarget(path, anchor);
+  reader.innerHTML = `<header><strong>${esc(title)}</strong><a class="rt-link rt-reader-open${item ? "" : " markdown-document-link"}" ${destination}>Open</a>
+    <button type="button" class="code-icon-button" data-rt-close aria-label="Close reader (Esc)">${icon("fail")}</button></header>
+    ${item ? `<div class="rt-reader-recommendation">${recommendationDetail({recommendation:item, recap:routine.title}, {showTitle:false})}</div>` : `<div class="nv-content" aria-busy="true" aria-live="polite">${held || "Loading…"}</div>`}`;
+  reader.scrollTop = held && keep !== undefined ? keep : 0;
+  if (item) {
+    if (keep !== undefined) reader.scrollTop = keep;
+    return;
+  }
+  if (keep !== undefined) reader.dataset.keepScroll = String(keep);
+  void readDocument(reader, reader.querySelector<HTMLElement>(".nv-content")!, path, anchor, documentArticle, keep);
+}
+
+export function renderRoutines(root: HTMLElement, documentArticle: DocumentArticle) {
   const selected = currentRoutine();
   if (!selected) {
     root.innerHTML = `<div class="rt-empty"><b>No routines yet</b><p>A routine is a folder under <code>reference/</code> whose README declares <code>routine:</code> and a trigger. Its published reports and decisions collect here.</p></div>`;
@@ -452,32 +547,52 @@ export function renderRoutines(root: HTMLElement) {
   }
   const previous = root.querySelector<HTMLElement>(".rt-inspector");
   const keep = previous?.dataset.routine === selected.id ? previous.scrollTop : 0;
+  const initialRead = new URL(location.href).searchParams.get("read") || "";
+  const previousReader = root.querySelector<HTMLElement>(".rt-reader");
+  let keepReader: number | undefined, heldReader = "";
+  if (initialRead && previous?.dataset.routine === selected.id && previousReader?.dataset.rtRead === initialRead) {
+    if (previousReader.dataset.keepScroll !== undefined) keepReader = Number(previousReader.dataset.keepScroll);
+    else if (!previousReader.querySelector("[aria-busy]")) {
+      keepReader = previousReader.scrollTop;
+      heldReader = previousReader.querySelector(".nv-content")?.innerHTML || "";
+    }
+  }
   const listTop = root.querySelector(".rt-list")?.scrollTop || 0;
   root.innerHTML = `<div class="rt-page"><div class="rt-list" role="listbox" aria-label="Routines">${catalog.map(r => {
     const {waiting, mark} = summary(r);
     const last = r.runs[0];
     return `<button type="button" role="option" class="rt-row" aria-selected="${selected === r}" tabindex="${selected === r ? 0 : -1}" data-routine="${esc(r.id)}"><span class="rt-row-mark" data-state="${mark.key}" data-tip="${esc(mark.tip)}">${glyph(mark.icon, "rt-glyph")}</span><span class="rt-row-text"><b>${esc(r.title)}</b><small>${esc(r.trigger || "No trigger")} · ${last ? "last " + esc(short(last.published)) : "no reports"}</small></span><span class="rt-row-n"${waiting.length ? " data-waiting" : ""} data-tip="${waiting.length ? esc(plural(waiting.length, "decision") + " waiting on you") : "Nothing waiting"}">${waiting.length || "–"}</span></button>`;
-  }).join("")}</div><section class="rt-inspector" aria-live="polite"></section></div>`;
+  }).join("")}</div><section class="rt-inspector" aria-live="polite"></section><aside class="rt-reader nv-reader" aria-label="Routines reader" hidden></aside></div>`;
   // The frame runs to the bottom of the window from wherever the page title leaves it.
   // The pane's own bottom padding counts too, so the page itself never scrolls behind the frame.
-  const frame = root.querySelector(".rt-page");
+  const frame = root.querySelector<HTMLElement>(".rt-page");
   if (frame && getComputedStyle(frame).height !== "auto" && innerWidth > 900) {
     root.style.setProperty("--rt-top", `${Math.round(frame.getBoundingClientRect().top + scrollY + 16)}px`);
     const spill = document.documentElement.scrollHeight - innerHeight;
     if (spill > 0) root.style.setProperty("--rt-top", `${Math.round(frame.getBoundingClientRect().top + scrollY + 16 + spill)}px`);
   }
   const inspector = root.querySelector<HTMLElement>(".rt-inspector");
+  const reader = root.querySelector<HTMLElement>(".rt-reader");
   const rows = [...root.querySelectorAll<HTMLElement>("[data-routine]")];
   const list = root.querySelector(".rt-list");
-  if (!list || !inspector) throw new Error("Missing routine controls");
+  if (!frame || !list || !inspector || !reader) throw new Error("Missing routine controls");
   list.scrollTop = listTop;
+  let routine = selected;
+  let returnLink: HTMLAnchorElement | null = null;
+  let firstClick: { x: number; y: number; target: string } | undefined;
   const choose = (r: Routine, change: boolean) => {
+    routine = r;
     for (const row of rows) {
       const active = r.id === row.dataset.routine;
       row.tabIndex = active ? 0 : -1;
       row.setAttribute("aria-selected",String(active));
     }
-    if (change) history.replaceState(history.state,"","?view=routines&routine=" + r.id);
+    if (change) {
+      returnLink = null;
+      firstClick = undefined;
+      history.replaceState(history.state, "", "?" + new URLSearchParams({ view:"routines", routine:r.id }));
+      renderReader(reader, r, "", documentArticle);
+    }
     renderInspector(inspector, r);
     inspector.scrollTop = change ? 0 : keep;
     // A link to one instruction change lands on it, not on the top of the routine.
@@ -486,6 +601,66 @@ export function renderRoutines(root: HTMLElement) {
     if (target && head) inspector.scrollTop = target.offsetTop - head.offsetHeight - 8;
   };
   choose(selected,false);
+  renderReader(reader, selected, initialRead, documentArticle, keepReader, heldReader);
+
+  frame.addEventListener("click", event => {
+    const open = reader.querySelector<HTMLAnchorElement>(".rt-reader-open");
+    const indexLink = closest<HTMLAnchorElement>(event, ".rt-inspector a[data-rt-read]");
+    // The second click can land in the reader when it takes the inspector's place.
+    if (open && firstClick && isPlainClick(event) && event.detail === 2 && firstClick.target === reader.dataset.rtRead &&
+        (indexLink?.dataset.rtRead === firstClick.target ||
+         Math.abs(event.clientX - firstClick.x) <= 4 && Math.abs(event.clientY - firstClick.y) <= 4)) {
+      event.preventDefault();
+      event.stopPropagation();
+      firstClick = undefined;
+      open.click();
+      return;
+    }
+    firstClick = undefined;
+    if (closest(event, ".rt-reader-open")) {
+      // The app's document handler treats modified clicks as plain ones.
+      if (!isPlainClick(event)) event.stopPropagation();
+      return;
+    }
+    if (closest(event, "[data-rt-close]")) {
+      const selected = returnLink?.isConnected ? returnLink : inspector.querySelector<HTMLElement>("[data-rt-read][aria-current=true]");
+      returnLink = null;
+      setReaderUrl(routine, "");
+      renderReader(reader, routine, "", documentArticle);
+      selectReaderLinks(inspector);
+      (selected || list.querySelector<HTMLElement>("[aria-selected=true]"))?.focus({preventScroll:innerWidth > 900});
+      return;
+    }
+    if (indexLink?.dataset.rtRead) {
+      event.stopPropagation();
+      if (!isPlainClick(event) || event.defaultPrevented) return;
+      event.preventDefault();
+      const target = indexLink.dataset.rtRead;
+      returnLink = indexLink;
+      firstClick = event.detail ? { x:event.clientX, y:event.clientY, target } : undefined;
+      if (reader.dataset.rtRead !== target) {
+        setReaderUrl(routine, target);
+        renderReader(reader, routine, target, documentArticle);
+        selectReaderLinks(inspector);
+        if (innerWidth <= 900 && reader.getBoundingClientRect().top < 0) {
+          reader.scrollIntoView({block:"start", behavior:"instant"});
+        }
+      }
+      if (!event.detail) reader.querySelector<HTMLElement>(".rt-reader-open")?.focus({preventScroll:true});
+      return;
+    }
+    const section = closest<HTMLAnchorElement>(event, ".rt-reader .rt-rollup-row > a[data-document-anchor]");
+    const anchor = section?.dataset.documentAnchor, path = section?.dataset.documentPath;
+    if (path && anchor && open && isPlainClick(event)) {
+      event.preventDefault();
+      event.stopPropagation();
+      scrollToReaderSection(reader, anchor);
+      open.href = documentHref(path, anchor);
+      open.dataset.documentAnchor = anchor;
+      reader.dataset.rtRead = path + "#" + anchor;
+      setReaderUrl(routine, reader.dataset.rtRead);
+    }
+  }, {capture:true});
   for (const [i,row] of rows.entries()) {
     row.onfocus = row.onclick = () => { if (row.tabIndex !== 0) choose(catalog[i],true); };
   }

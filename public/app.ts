@@ -1076,7 +1076,7 @@ function renderLibraryPage(view: string) {
   if (view === "routines") {
     elements.chunks.classList.add("routines-page");
     elements.count.textContent = plural(docs.length, "routine");
-    return renderRoutines(elements.chunks);
+    return renderRoutines(elements.chunks, documentArticle);
   }
   const folders = new Map<string, DocumentSummary[]>();
   for (const doc of docs) {
@@ -3162,8 +3162,8 @@ connectPlanning({ documents: () => state.documents, open: (path, anchor = "") =>
 type PeekDialog = HTMLDialogElement & { outbound?: ViewerDocument["outbound"] };
 let peekDialog: PeekDialog | null = null;
 // `anchor` scrolls the peek to that section; Open then opens the document at whichever section is in view.
-function documentArticle(doc: ViewerDocument, path: string, prefix = "peek") {
-  return `<article class="issue-overview-text doc-peek-text">${reportHeader(path)}${doc.chunks.map((chunk, index) => doc.format === "text" ? `<pre class="plain-text">${escapeHtml(chunk.markdown)}</pre>`
+function documentArticle(doc: ViewerDocument, path: string, prefix = "peek", { reportMeta = true } = {}) {
+  return `<article class="issue-overview-text doc-peek-text">${reportMeta ? reportHeader(path) : ""}${doc.chunks.map((chunk, index) => doc.format === "text" ? `<pre class="plain-text">${escapeHtml(chunk.markdown)}</pre>`
       : `${index || chunk.kind !== "overview" ? `<h${Math.min(chunk.level + 1, 4)} id="${prefix}-${escapeHtml(chunk.anchor)}">${escapeHtml(chunk.title)}</h${Math.min(chunk.level + 1, 4)}>` : ""}${sectionDecision(path, chunk.anchor)}<div class="markdown">${renderMarkdownSource(chunk.markdown, path)}</div>`).join("")}</article>`;
 }
 

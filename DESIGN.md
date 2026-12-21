@@ -133,6 +133,8 @@ Use 2px increments for tight spacing. Start with 4px between related marks, 8px 
 
 Use a selected fill for keyboard focus on commands. A filled action darkens on focus. A list keeps its own selected row. Make pointer feedback immediate on rows. Keep control fades between 120ms and 140ms. Reduce motion without losing completion events.
 
+A single click on an index row shows its information in place; leaving the page takes an explicit open. On a list page (Routines, Needs you, Tasks, Activity, Code, Issues, Plans, Slack), clicking a row, a report, a waiting recommendation or a reference to find out what it is selects it and shows it in the page's inspector or reader column, or in a peek over the page; the URL keeps it. A page change takes a double click, an Open button, Enter on an Open control, or a modifier click, and real `href`s stay so those keep working. Act where you see it: the same decision (Queue, Disregard, Feedback, Queue all) works in every place it appears, through the same handler and the same receipt, so no page forces a jump to act.
+
 Use local stacking indices for sticky cells and resize handles. Shared layer tokens order floating menus, previews, notifications, tips and inspection cards. Native popovers and dialogs use the browser top layer.
 
 ## Layout

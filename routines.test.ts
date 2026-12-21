@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { applyEdit, decideRoutine, proposeEdit, publishRun, routineCatalog } from "./routines.ts";
 import { listNotes, closeNote } from "./steps.ts";
-import { waitingSection, inReference, recommendationRows, setRoutines, totals, taskOrigins } from "./public/routines.ts";
+import { runRow, waitingSection, inReference, recommendationRows, setRoutines, totals, taskOrigins } from "./public/routines.ts";
 import { notesFolder, routineIndex, routineRecords, routineReport, taskFile } from "./public/layout.ts";
 import { parseChunks } from "./server.ts";
 import { outboundFields } from "./outbound.ts";
@@ -45,10 +45,39 @@ test("repeated recommendations keep a separate Needs you link even within one mi
   const key = compact.match(/data-rt-more="([^"]+)"/)?.[1];
   assert.ok(key);
   const full = waitingSection(routine, items, new Set([key]));
+  assert.match(full, /data-rt-read="routine:delivery:run-0:retry">Investigate retries<\/a>/);
+  const dates = [...full.matchAll(/data-rt-read="routine:([^"]+)">[^<]+ · (run-\d+) \/ retry<\/a>/g)];
+  assert.deepEqual(dates.map(([, key, run]) => [key, run]), items.map(item => [item.key, item.run]));
   for (const item of items) {
     assert.ok(full.includes("stream=" + encodeURIComponent("routine:" + item.key)));
-    assert.ok(full.includes(item.run + " / retry"));
   }
+});
+
+test("Routines report rows place report-wide decisions beside the report link", async t => {
+  const {root, catalog} = await setup(t);
+  await publishRun(root, "delivery", report());
+  await publishRun(root, "delivery", report("quiet", 0));
+  const list = await catalog();
+  const [routine] = list;
+  const waiting = routine.runs.find(run => run.run === "first");
+  const quiet = routine.runs.find(run => run.run === "quiet");
+  assert.ok(waiting && quiet);
+
+  const row = runRow(routine, waiting);
+  assert.match(row, /class="rt-run markdown-document-link"[^>]*data-rt-read=/);
+  assert.match(row, /<\/a><span class="rt-bulk">/);
+  assert.doesNotMatch(row, /data-tip=/);
+  for (const [action, label] of [["queue", "Queue all 2"], ["disregard", "Disregard all 2"], ["feedback", "Feedback on all 2"]]) {
+    assert.ok(row.includes(`data-rt-all="${action}" data-rt-report="${waiting.path}"`));
+    assert.ok(row.includes(`>${label}</button>`));
+  }
+  assert.doesNotMatch(runRow(routine, quiet), /rt-run-with-actions|data-rt-all/);
+
+  for (const item of waiting.items) await decideRoutine(root, list, {...item, action:"disregard"});
+  const [updated] = await catalog();
+  const decided = updated.runs.find(run => run.run === waiting.run);
+  assert.ok(decided);
+  assert.doesNotMatch(runRow(updated, decided), /rt-run-with-actions|data-rt-all/);
 });
 
 test("routine recommendations reconcile 45 distinct occurrences and independent producer IDs",async t => {
