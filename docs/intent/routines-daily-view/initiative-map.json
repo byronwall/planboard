@@ -530,9 +530,10 @@
         "proof": "Fixture command tests for cache, cap and failure; live smoke; two-day model comparison recorded.",
         "valid_intermediate_state": "Empty summaries.command falls back to recaps.",
         "rollback": "summaries.command empty.",
-        "status": "active",
+        "status": "completed",
         "evidence": [
-          "Phase 1: 099e523 summarizer (summaries.ts, prompts/state-sentence.md, fake summarizer), Focus row sentence and Focus header spend; summaries.test.ts plus 7 related test files, 102 pass; screenshot tasks/TASK-0296/live-entry/m4-state-sentences.png. Model comparison pending."
+          "Phase 1: 099e523 summarizer (summaries.ts, prompts/state-sentence.md, fake summarizer), Focus row sentence and Focus header spend; summaries.test.ts plus 7 related test files, 102 pass; screenshot tasks/TASK-0296/live-entry/m4-state-sentences.png. Model comparison pending.",
+          "Model: Claude Sonnet 5.5, picked by Byron Dec 21 over Haiku 5.5 (Sonnet reads more naturally; about $0.005 a sentence, 20x Haiku, negligible at this volume); prompt tuned in 5e06082 (20 words, result or blocker first, no state word, PR numbers or step counts); smoke on 5 fictional streams: 5 of 5 ok, 2.2 to 3.6 s, $0.026 total; live in the workspace config from Dec 21"
         ]
       },
       {
