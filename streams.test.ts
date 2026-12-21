@@ -6,13 +6,13 @@ import test from "node:test";
 import { requestJson } from "./fixtures/http.ts";
 import { randomUUID } from "node:crypto";
 import { conversationLine, streamScreenshot } from "./agent-session.ts";
-import { bigWorkCounts, draftContext, buildStreams, infoSections, mergeRequest, emptyReport, readReportLine, reports, resolveArtifacts, draftRows, draftPulls, routineLines, streamFiles, streamNames } from "./streams.ts";
+import { bigWorkCounts, draftContext, buildStreams, infoSections, mergeRequest, selectedMergeLayers, emptyReport, readReportLine, reports, resolveArtifacts, draftRows, draftPulls, routineLines, streamFiles, streamNames } from "./streams.ts";
 import { createStreamThreads, openAgentFiles, sampleThreads, type Thread } from "./chat-threads.ts";
 import { prTiming, reviewDrafts, type ReviewNote } from "./code-dashboard.ts";
 import { outboundPreview } from "./public/outbound.ts";
 import { setConfig } from "./public/config.ts";
 import { focusRows } from "./public/focus.ts";
-import { hasWorkflowTrace, newStopState, standaloneDrafts, streamDetail, streamRow, withSent } from "./public/needs-you.ts";
+import { hasWorkflowTrace, newStopState, standaloneDrafts, streamDetail, streamRow, unjoinedRows, withSent } from "./public/needs-you.ts";
 import { prReviewPrompt } from "./public/pr-review.ts";
 
 // buildStreams also accepts sparse PRs for joins. A review card needs dashboard details.
@@ -188,13 +188,20 @@ test("the sample logs join titles, lineage, task, PR and issue status without se
   assert.doesNotMatch(markup(3), /nv-summary|nv-meta/);
   assert.doesNotMatch(JSON.stringify(inventory), /seven-day window/);
   setConfig({ github: { owner: "acme", defaultRepo: "atlas" }, streams: { hideTitles: ["^🔀"] } });
-  const { streams, hidden, reviews: reviewRows } = buildStreams(inventory, {
-    prs, now, documents: [{ task: { id: "TASK-0101", title: "Workspace invites", status: "active" } }],
+  const { streams, hidden, merges, reviews: reviewRows } = buildStreams(inventory, {
+    prs, now, me: "alex", documents: [{ task: { id: "TASK-0101", title: "Workspace invites", status: "active" } }],
     metadata: { "linear:ATL-12": { title: "Fix email", state: "Open", tone: "open", fetchedAt: 1 } },
   });
   const reviews = reviewRows.map(reviewCard);
   assert.deepEqual(hidden, ["Atlas coordination"]);
-  assert.equal(streams.length, 6);
+  assert.equal(streams.length, 7);
+  const merge = merges.find(row => row.number === 425)!;
+  const owner = streams.find(row => row.id === merge.owner)!;
+  assert.equal(owner.suggested, "Keep the default");
+  setConfig({ github: { owner: "acme", defaultRepo: "atlas" }, streams: { hideTitles: ["^🔀"], deliver: "note" } });
+  assert.match(streamDetail(owner, [merge]), /is-pick[\s\S]*Keep the default[\s\S]*data-reply-merge="425">[\s\S]*Reply &amp; merge[\s\S]*What changed/);
+  assert.match(streamDetail({ ...owner, suggested: "" }, [merge]), /data-reply-merge="425" data-tip="Pick a reply first" disabled/);
+  assert.equal(merges.find(row => row.number === 426)?.behindBy, 3);
   const parent = streams.find(s => s.name === "Invite expiry")!;
   assert.equal(parent.from?.name, hidden[0]);
   assert.equal(parent.from?.hidden, true);
@@ -964,6 +971,67 @@ test("Ready to merge joins my approved PRs to tasks and requires clean checks on
   assert.equal(build({}, "").merges.length, 0);
   assert.equal(build({ base: "foundation" }, "alex", [{ ...pr, number: 411, author: "sam", branch: "foundation" }]).merges.length, 0);
   assert.equal(build({ slug: "Acme/other", ci: "" }).merges[0].keys.length, 0);
+});
+
+test("merge ownership prefers waiting, then the latest command and start across stack layers", () => {
+  const pull = {
+    number: 412, slug: "acme/atlas", title: "Invite mailer", state: "OPEN", author: "alex",
+    reviewDecision: "APPROVED", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN",
+    head: "base-head", checkedHead: "base-head", base: "main", branch: "invite-mailer",
+  };
+  const prs = [pull, { ...pull, number: 413, title: "Invite tests", base: pull.branch, branch: "invite-tests" }];
+  function thread(id: string, waiting: boolean, command: number, start: number, number: number) {
+    const { thread, report } = waitingThread();
+    Object.assign(thread, { id, title: id + " invite work", startedAt: asked + start });
+    readReportLine(report, user(`stream: ${id} invite work\nCheck https://github.com/acme/atlas/pull/${number}`, asked + command));
+    if (waiting) readReportLine(report, message([wrap("Continue with the invites?")]));
+    readReportLine(report, message([say("Invite work checked.")]));
+    return thread;
+  }
+  const latestStop = thread("latest", false, -50, -100, 412);
+  const olderCommand = thread("old-command", true, -500, -600, 412);
+  const earlierStart = thread("early-start", true, -300, -900, 412);
+  const owner = thread("owner", true, -300, -800, 413);
+  const build = (completed: Thread[]) => buildStreams({ active: [], completed, issues: [] }, { me: "alex", prs, now: asked + 100 });
+  for (const [threads, expected] of [
+    [[latestStop, olderCommand, earlierStart, owner], owner],
+    [[latestStop, olderCommand, earlierStart], earlierStart],
+    [[latestStop, olderCommand], olderCommand],
+  ] as const) {
+    const { merges: [merge], streams } = build([...threads]);
+    assert.equal(merge.owner, expected.id);
+    assert.equal(streams.find(s => s.id === expected.id)?.merge, merge.id);
+    assert.equal(streams.filter(s => s.merge).length, 1);
+    assert.deepEqual(unjoinedRows([{ id: expected.id }, merge]).map(r => r.id), [expected.id]);
+    assert.deepEqual(unjoinedRows([merge]).map(r => r.id), [merge.id]);
+  }
+  assert.equal(build([]).merges[0].owner, undefined);
+});
+
+test("only the bottom layer's base determines whether a stack needs a branch update", () => {
+  const prs = [1, 2].map(number => ({
+    slug: "acme/atlas", number, title: "Invite layer " + number, state: "OPEN", author: "alex",
+    head: "head" + number, checkedHead: "head" + number, base: number === 1 ? "main" : "layer1", branch: "layer" + number,
+    reviewDecision: "APPROVED", mergeable: "MERGEABLE", mergeStateStatus: "CLEAN", ci: "SUCCESS",
+  }));
+  const [base, top] = prs;
+  const build = (pulls: (typeof base & { behindBy?: number })[], updatedBranches?: Map<string, string>) =>
+    buildStreams({ active: [], completed: [], issues: [] }, { prs: pulls, me: "alex", updatedBranches }).merges;
+  const selection = prs.map(p => [p.number, p.head, p.branch, p.base]);
+  assert.equal(selectedMergeLayers(build([base, { ...top, mergeStateStatus: "BEHIND" }])[0], selection).length, 2);
+  const [behind] = build([{ ...base, behindBy: 3 }, top]);
+  assert.equal(behind.behind, true);
+  assert.equal(behind.behindBy, 3);
+  assert.throws(() => selectedMergeLayers(behind, selection), /readiness changed/);
+  assert.match(streamDetail(behind), /3 commits behind main[\s\S]*Update branch/);
+  assert.doesNotMatch(streamDetail(behind), /data-merge-(?:direct|agent)|data-reply-merge/);
+  const [unknown] = build([{ ...base, mergeStateStatus: "BEHIND" }, top]);
+  assert.match(streamDetail(unknown), /Behind main/);
+  assert.equal(unknown.behindBy, undefined);
+  assert.equal(build([{ ...base, mergeStateStatus: "BEHIND", ci: "FAILURE" }, top]).length, 0);
+  const [checking] = build([base, top], new Map([[behind.id, base.head]]));
+  assert.match(streamDetail(checking), /Awaiting current checks/);
+  assert.throws(() => selectedMergeLayers(checking, selection), /readiness changed/);
 });
 
 test("one agent merge request covers exactly the selected bottom-up prefix and stays queued until the note closes", async t => {

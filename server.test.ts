@@ -26,6 +26,9 @@ test("HTTP routes distinguish methods, exact paths and action families", async (
   }
   assert.deepEqual(await post("/api/code/notes"), { status: 400, body: { error: "Bad pull request." } });
   assert.equal((await post("/api/config")).status, 404);
+  assert.equal((await get("/api/streams/update-branch")).status, 404);
+  assert.equal((await post("/api/streams/update-branch/")).status, 404);
+  assert.equal((await post("/api/streams/update-branch")).status, 403);
   assert.equal((await get("/api/config/")).status, 404);
   assert.deepEqual(await post("/api/outbound/unknown"), { status: 404, body: { error: "Unknown outbound action." } });
   assert.match(String((await post("/api/code/unknown")).body.error), /ENOENT/);

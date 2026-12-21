@@ -40,7 +40,8 @@ test("Needs you invokes the configured merge command only for an explicit, verif
   }));
   await writeFile(join(root, "tasks/TASK-0101/TASK-0101.md"),
     `---\nid: TASK-0101\ntitle: Invite mail\nsummary: Send from the workspace.\nstatus: active\nproject: Atlas\ntags: []\ncreated: 2026-10-12\nupdated: 2026-10-21\nresolves: [https://github.com/${slug}/pull/42]\n---\n\n# Invite mail\n`);
-  await writeFile(join(root, "sample/streams.json"), JSON.stringify({ threads: [], prs, me: "alex" }));
+  await writeFile(join(root, "sample/streams.json"), JSON.stringify({ threads: [], prs: [...prs, { ...prs[0], number: 44, title: "Invite retention",
+    branch: "invite-retention", mergeStateStatus: "BEHIND", behindBy: 3 }], me: "alex" }));
   const legacy = "reference/notes/earlier.md";
   const legacyNote = (status: string) => `---\nnote: ${status}\nblocked: Review the old approval in chat\nmerge_prs: ${slug}#41 ${slug}#42\n---\n\n# Earlier merge\n`;
   await writeFile(join(root, legacy), legacyNote("blocked"));
@@ -92,6 +93,15 @@ console.log(JSON.stringify({
   delete process.env.PLAN_VIEWER_DRY_RUN;
   process.env.PLAN_VIEWER_SAMPLE_STREAMS = join(root, "sample");
   assert.deepEqual((await click()).body, { dryRun: true });
+  const update = { id: `pr:${slug}#44`, head: prs[0].head };
+  const updateBranch = (value = update, from = headers) => requestJson(handleRequest, "/api/streams/update-branch", from, value);
+  assert.equal((await updateBranch(update, { ...headers, origin: "http://localhost:5555" })).status, 403);
+  assert.equal((await updateBranch(update, { ...headers, "content-type": "text/plain" })).status, 415);
+  assert.equal((await updateBranch({ ...update, id: `pr:${slug}#99` })).status, 409);
+  assert.equal((await updateBranch({ ...update, head: "stale" })).status, 409);
+  assert.deepEqual(await updateBranch(), {
+    status: 200, body: { dryRun: true, args: ["pr", "update-branch", "44", "--repo", slug] },
+  });
   delete process.env.PLAN_VIEWER_SAMPLE_STREAMS;
   assert.deepEqual(await calls(), []);
   assert.deepEqual(await readdir(join(root, "reference/notes")), ["earlier.md"]);
@@ -104,6 +114,7 @@ console.log(JSON.stringify({
     for (let i = 0; i < 100 && !(await calls()).length; i++) await setTimeout(10);
     assert.equal((await calls()).length, 1);
     checkError((await click()).body.error, /in progress/);
+    checkError((await updateBranch()).body.error, /in progress/);
   } finally {
     await rm(join(root, "hold"));
   }

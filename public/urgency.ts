@@ -45,13 +45,15 @@ function waitingOnYou(row: SelectionRow): Reason[] {
   if (row.state === "others" && row.requestedOfMe) {
     return [{ key: "review", label: "Review requested", points: 50, detail: [prId({ slug: row.slug, number: row.number }), row.title].filter(Boolean).join(" · ") }];
   }
+  if (row.merge || (row.layers && (row.state === "merge" || row.state === "waiting"))) {
+    return [{ key: "merge", label: row.state === "waiting" && row.mergeNote?.blocked ? "Merge blocked on you" : "PR next step", points: 50, detail: row.mergeNote?.blocked || row.title }];
+  }
   if (row.question?.ask) return [{ key: "question", label: "Question waiting", points: 45, detail: plainInline(row.question.ask.split("\n")[0]) }];
   if (row.id.startsWith("outbound:")) return [{ key: "draft", label: "Draft to review or send", points: 40, detail: row.outbound?.fields.target || row.title }];
   if (row.recommendation?.digest && row.state === "waiting") {
     return row.recommendation.commitment ? [commitmentReason(row.recommendation.commitment)]
       : [{ key: "recommendation", label: "Routine decision waiting", points: 35, detail: row.title }];
   }
-  if (row.layers && row.state === "waiting") return [{ key: "merge", label: "Merge blocked on you", points: 50, detail: row.mergeNote?.blocked || row.title }];
   return [];
 }
 

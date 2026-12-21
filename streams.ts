@@ -475,7 +475,7 @@ export async function resolveArtifacts(root: string, streams: Checked[], documen
 
 type Pr = {
   headAt?: string; ciFinishedAt?: string;
-  head?: string; checkedHead?: string; mergeable?: string; mergeStateStatus?: string;
+  head?: string; checkedHead?: string; mergeable?: string; mergeStateStatus?: string; behindBy?: number;
   reviews?: { login: string; state: string }[];
   slug: string; number: number; title: string; state: string; draft?: boolean; ci?: string; requestedOfMe?: boolean;
   requestedAt?: string; updatedAt?: string; closedAt?: string; author?: string; url?: string; repo?: string; reviewDecision?: string;
@@ -495,6 +495,7 @@ type Data = {
   documents?: { path?: string; modified?: number; task?: Task; pullRequests?: string[] }[];
   prs?: Pr[];
   me?: string;
+  updatedBranches?: ReadonlyMap<string, string>;
   stepFiles?: Map<string, string[]>;
   metadata?: Record<string, LinkMetadata>;
 };
@@ -675,7 +676,7 @@ function pullStack(prs: Pr[]) {
   return { stackParent, stackChildren };
 }
 
-export function buildStreams(inventory: Inventory, { cachedNames = new Map(), suggestions = new Map(), mergeNotes = new Map(), replies = new Map(), drafts = [], documents = [], prs = [], me = "", stepFiles = new Map(), metadata = {}, now = Date.now(), changes = [], runs = [], root = process.cwd() }: Data = {}) {
+export function buildStreams(inventory: Inventory, { cachedNames = new Map(), suggestions = new Map(), mergeNotes = new Map(), replies = new Map(), drafts = [], documents = [], prs = [], me = "", updatedBranches = new Map<string, string>(), stepFiles = new Map(), metadata = {}, now = Date.now(), changes = [], runs = [], root = process.cwd() }: Data = {}) {
   const settings = config().streams;
   const cutoff = streamCutoff(now);
   const modified = new Map(documents.map(doc => [doc.path, doc.modified || 0]));
@@ -870,21 +871,31 @@ export function buildStreams(inventory: Inventory, { cachedNames = new Map(), su
       return note?.openAt ?? (note && !note.blocked ? note.at : 0);
     });
     const commandedAt = Math.max(row.commandedAt, replyNote?.at || 0, ...mergeTimes);
-    return { ...row, commandedAt, replyNote, sinceCommand: commandedAt ? changesSince(row, commandedAt, "your command") : [],
+    return { ...row, merge: undefined as string | undefined, commandedAt, replyNote, sinceCommand: commandedAt ? changesSince(row, commandedAt, "your command") : [],
       children: children.get(row.id) || [], stale: stale(row) };
   });
   const open = prs.filter(pr => pr.state === "OPEN");
   const { stackParent, stackChildren } = pullStack(open);
+  const behind = (pr: Pr) => pr.mergeStateStatus === "BEHIND" || (pr.behindBy ?? 0) > 0;
   function blocker(pr: Pr) {
     if (!me || pr.author?.toLowerCase() !== me.toLowerCase()) return "Another author";
     if (pr.draft) return "Draft";
     if (pr.reviewDecision !== "APPROVED") return "Needs approval";
-    if (!pr.head || pr.head !== pr.checkedHead) return "Awaiting current checks";
+    if (!pr.head || pr.head !== pr.checkedHead || updatedBranches.get("pr:" + prKey(pr)) === pr.head) return "Awaiting current checks";
     if (pr.ci && pr.ci !== "SUCCESS") return words(pr.ci, "");
-    if (pr.mergeable !== "MERGEABLE" || pr.mergeStateStatus !== "CLEAN") return "Not mergeable";
+    if (pr.mergeable !== "MERGEABLE" || !["CLEAN", "BEHIND"].includes(pr.mergeStateStatus || "")) return "Not mergeable";
     return "";
   }
-  const merges = open.filter(pr => !blocker(pr) && !stackParent(pr)).map(pr => {
+  const owners = new Map<string, typeof streams[number]>();
+  const orderedStreams = [...streams].sort((a, b) => Number(b.state === "waiting") - Number(a.state === "waiting")
+    || b.commandedAt - a.commandedAt || b.startedAt - a.startedAt || a.id.localeCompare(b.id));
+  for (const stream of orderedStreams) {
+    for (const ref of streamPulls(stream)) if (!owners.has(ref)) owners.set(ref, stream);
+  }
+  const ownerOrder = new Map(orderedStreams.map((stream, i) => [stream, i]));
+  const checking = (pr: Pr) => updatedBranches.has("pr:" + prKey(pr))
+    && pr.mergeable !== "CONFLICTING" && ["Awaiting current checks", "Pending", "Expected"].includes(blocker(pr));
+  const merges = open.filter(pr => (!blocker(pr) || checking(pr)) && !stackParent(pr)).map(pr => {
     const ref = prKey(pr);
     const chain = [pr];
     let next = stackChildren.get(pr) || [];
@@ -894,11 +905,17 @@ export function buildStreams(inventory: Inventory, { cachedNames = new Map(), su
     }
     const layers = chain.map(layer => ({
       number: layer.number, title: layer.title, branch: layer.branch, base: layer.base, head: layer.head,
-      blocker: blocker(layer), tasks: documents.flatMap(doc => doc.task && doc.pullRequests?.includes(prKey(layer)) ? [doc.task.id] : []),
+      blocker: blocker(layer) || (layer === pr && behind(pr) ? "Behind " + pr.base : ""), tasks: documents.flatMap(doc => doc.task && doc.pullRequests?.includes(prKey(layer)) ? [doc.task.id] : []),
     }));
+    const id = "pr:" + ref;
+    const owner = chain.flatMap(layer => owners.get(prKey(layer)) || [])
+      .sort((a, b) => ownerOrder.get(a)! - ownerOrder.get(b)!)[0];
+    if (owner) owner.merge ??= id;
     const mergeNote = mergeNotes.get(ref);
+    const awaitingChecks = checking(pr);
     return {
-      ...prRef(pr), id: "pr:" + ref, state: mergeNote?.blocked ? "waiting" : mergeNote ? "queued" : "merge", updatedAt: pr.updatedAt, estimated: true,
+      ...prRef(pr), id, owner: owner?.id, behind: !awaitingChecks && behind(pr), behindBy: pr.behindBy, awaitingChecks,
+      state: awaitingChecks ? "queued" : mergeNote?.blocked ? "waiting" : mergeNote ? "queued" : "merge", updatedAt: pr.updatedAt, estimated: true,
       layers, forked: next.length > 1, mergeNote,
       repo: pr.repo, author: pr.author, url: pr.url, additions: pr.additions, deletions: pr.deletions, changedFiles: pr.changedFiles,
       ci: pr.ci, reviewDecision: pr.reviewDecision, branch: pr.branch, base: pr.base, head: pr.head,

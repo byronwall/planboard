@@ -12,12 +12,13 @@ import { formatDateTime } from "./dates.ts";
 import type { FocusRow } from "./focus.ts";
 import { avatar, displayName, icon, iconButton } from "./list-ui.ts";
 import { modelCell } from "./model-cell.ts";
-import { mergeNotes, mergeStatus } from "./needs-merge.ts";
+import { behindLabel, mergeNotes, mergeStatus } from "./needs-merge.ts";
 
 type Streams = ReturnType<typeof buildStreams>;
 type Notes = ReturnType<typeof streamFiles>;
 type Linked = { links?: { path: string; kind: string }[]; paths?: Record<string, string | null>; plans?: Pick<StreamPlan, "id" | "title" | "document">[] };
-export type SessionRow = Streams["streams"][number] & Linked & {
+export type SessionRow = Omit<Streams["streams"][number], "merge"> & Linked & {
+  merge?: string; pairRunning?: boolean;
   sent?: Reply; replyPending?: boolean;
   replyNote?: { at: number; status: string; path: string };
   // A focus stream's state sentence, written by `summaries.command` at its last stop (summaries.ts).
@@ -79,8 +80,8 @@ function replyButton(s: SessionRow, kind: string, label: string, style: string, 
   const selected = sentReply(s.sent, kind, value);
   const off = config().streams.deliver !== "note";
   const tip = kind === "refresh" ? "Refresh will be available with delivery." : replyTip;
-  const disabled = off || s.sent || s.replyPending;
-  const busy = selected && !!s.sent?.pending;
+  const disabled = off || s.sent || s.replyPending || s.pairRunning;
+  const busy = selected && !!s.sent?.pending && !s.pairRunning;
   return `<button class="nv-btn ${style}${selected ? " is-sent" : ""}" data-needs-reply="${kind}" data-reply-key="${key}"${value !== label ? ` data-reply-text="${esc(value)}"` : ""}
     ${disabled ? "disabled" : ""}${off ? ` data-tip="${tip}"` : ""}>${replyContent(label, key, icon, selected, busy)}</button>`;
 }
@@ -197,6 +198,8 @@ function mergeReason(note: NonNullable<MergeItem["mergeNote"]>, base = "") {
 
 export function why(pr: PullRow, pushedAfterChanges = 0) {
   if (!pr.layers) return pushedAfterChanges ? `The author pushed ${pushedAfterChanges} ${plural(pushedAfterChanges, "commit")} after you requested changes` : reviewReason(pr);
+  if (pr.awaitingChecks) return "Awaiting current checks";
+  if (pr.behind) return esc(behindLabel(pr));
   if (pr.mergeResult) return esc(mergeStatus[pr.mergeResult.status]) + " · " + esc(pr.base);
   const { previous, mergeNote } = mergeNotes(pr);
   if (mergeNote) return mergeReason(mergeNote, pr.base);
@@ -252,6 +255,7 @@ function sessionMark(s: SelectionRow) {
 }
 
 function rowMark(s: SelectionRow, fields?: Fields) {
+  if (s.merge) return g("git-merge");
   if (s.workNote) return g("clock");
   if (fields) return outboundIcon(fields.outbound) || g("arrow-up-right");
   if (s.sent) return g(s.sent.pending ? "clock" : "check");
@@ -311,7 +315,7 @@ export function renderRow(s: SelectionRow, me: string | undefined, focus?: Focus
   if (s.recommendation) return recommendationRow(s, scoreMark);
   const fields = s.outbound?.fields;
   const title = s.name || s.title;
-  const done = focus?.mark === "done";
+  const done = focus?.mark === "done" && !s.merge;
   const mark = focus?.mark || "";
   const focusMark = mark && !done ? `<b class="nv-focus-mark is-${mark}">${focusMarks[mark]}</b>` : "";
   const doneMark = `<span class="nv-mark is-done" role="img" aria-label="done">${g("circle-check")}</span>`;
@@ -319,7 +323,7 @@ export function renderRow(s: SelectionRow, me: string | undefined, focus?: Focus
   const sinceText = focus ? `<span class="nv-focus-since" data-tip="${esc(since)}">${esc(since)}</span>` : "";
   const strip = focus && s.bigWork ? bigWorkStrip(s.bigWork) : "";
   return `<tr class="code-row${done ? " nv-focus-done" : ""}" data-stream="${esc(s.id)}" tabindex="-1"><td>
-    <div class="nv-line">${done ? doneMark : `<span class="nv-mark is-${s.sent ? "new" : s.state}" data-tip="${esc(fields ? outboundKindLabel(fields.outbound) : s.workNote ? "Up next note" : s.title)}">${rowMark(s, fields)}</span>`}<span class="nv-name" title="${esc(title)}">${esc(title)}</span>
+    <div class="nv-line">${done ? doneMark : `<span class="nv-mark is-${s.merge ? "merge" : s.sent ? "new" : s.state}" data-tip="${esc(s.merge ? "PR next step · " + s.title : fields ? outboundKindLabel(fields.outbound) : s.workNote ? "Up next note" : s.title)}">${rowMark(s, fields)}</span>`}<span class="nv-name" title="${esc(title)}">${esc(title)}</span>
     ${done ? (strip ? "" : sinceText) : staleMark(s, true) + age(s) + (s.state === "new" ? iconButton("fail", "Dismiss stop", "data-dismiss-stop tabindex=\"-1\"") : "")}${scoreMark}</div>
     ${focus && (!done || strip) ? `<div class="nv-line nv-focus-line">${focusMark}${sinceText}${done ? strip : ""}</div>` : ""}
     ${done ? "" : `
@@ -496,13 +500,14 @@ function questionReplies(s: SessionRow) {
     replyButton(s, "button", action, action === s.suggested ? "is-pick" : "is-secondary", "", i < 9 ? String(i + 1) : "")).join("");
 }
 
-export function sessionDetail(s: SessionRow, steps: string) {
+export function sessionDetail(s: SessionRow, steps: string, merge = "") {
   const running = s.state === "running";
   const replies = questionReplies(s);
   const status = replyStatus(s.sent, running);
   return header(s, keys(s), (running ? "" : sessionOrigin(s)) + kids(s)) + `<div class="nv-body">
     ${running ? "" : question(s.question)}
     ${s.question ? `<div class="nv-actions">${replies}${replyButton(s, "explain", "Explain more", "is-quiet", "message-square", "E")}</div>` : ""}
+    ${merge}
     ${status ? `<div class="nv-status is-sent" role="status">${status}</div>` : ""}
     ${(s.suggestions || []).map(text => `<div class="nv-line nv-suggestion">
       ${g("arrow-right")}<span>Suggested next: <b>${esc(text)}</b> · Up next note</span>

@@ -1299,6 +1299,7 @@ async function readSteps() {
 const chatThreads = createChatThreads();
 const streamThreads = createStreamThreads();
 const merging = new Set<string>();
+const updatedBranches = new Map<string, string>();
 const directMergeConfigured = () => !Array.isArray(config().streams.mergeCommand) || config().streams.mergeCommand.length > 0;
 const removedReviews = new Map<string, number>();
 const summaries = createSummaries(ROOT, () => config().summaries);
@@ -1312,7 +1313,7 @@ async function readMergeRows() {
 async function readStreams() {
   const sample = process.env.PLAN_VIEWER_SAMPLE_STREAMS;
   const [{ documents, routines, suggestions, drafts, stepFiles, mergeNotes, work, replies }, metadata] = await Promise.all([documentIndex(), lookupLinkMetadata.cached()]);
-  const context = { root: ROOT, documents, suggestions, drafts, stepFiles, mergeNotes, replies, metadata, changes: recentChanges, runs: codeDashboard.allRuns() };
+  const context = { root: ROOT, documents, updatedBranches, suggestions, drafts, stepFiles, mergeNotes, replies, metadata, changes: recentChanges, runs: codeDashboard.allRuns() };
   let initiatives: StreamPlan[];
   let result, chatWarning = "", knownPrs = [], focusNow: number | undefined;
   if (sample) {
@@ -1325,10 +1326,15 @@ async function readStreams() {
     result = buildStreams(inventory, { ...context, now, me, documents: documents.map(d => ({ ...d, modified: 0 })), prs: knownPrs });
   } else {
     const [inventory, index, cachedPlans] = await Promise.all([
-      streamThreads().catch(() => { chatWarning = "Chat inventory unavailable"; return {active: [], completed: [], issues: []}; }), codeDashboard.prIndex({ cachedOnly: true }).catch(() => ({ prs: [], me: "" })), plans.streamPlans().catch(() => []),
+      streamThreads().catch(() => { chatWarning = "Chat inventory unavailable"; return {active: [], completed: [], issues: []}; }), codeDashboard.prIndex({ cachedOnly: true }).catch(() => ({ prs: [] as Awaited<ReturnType<typeof codeDashboard.prIndex>>["prs"], me: "" })), plans.streamPlans().catch(() => []),
     ]);
     initiatives = cachedPlans;
     knownPrs = index.prs;
+    for (const [id, oldHead] of updatedBranches) {
+      const pr = index.prs.find(pr => `pr:${pr.slug.toLowerCase()}#${pr.number}` === id);
+      if (pr && (pr.state !== "OPEN" || (pr.head !== oldHead && pr.head === pr.checkedHead &&
+        (!pr.ci || !["PENDING", "EXPECTED"].includes(pr.ci))))) updatedBranches.delete(id);
+    }
     result = buildStreams(inventory, { ...context, prs: index.prs, me: index.me, cachedNames: await streamNames(ROOT, inventory) });
   }
   await resolveArtifacts(ROOT, result.streams, documents, initiatives);
@@ -1472,7 +1478,7 @@ async function mergeStream(request: IncomingMessage, response: ServerResponse) {
   merging.add(key);
   try {
     const row = (await readMergeRows()).find(pr => pr.id === id);
-    if (!row) return json(response, 409, { error: "This PR is no longer ready to merge." });
+    if (!row || updatedBranches.get(id) === row.head) return json(response, 409, { error: "This PR is no longer ready to merge." });
     if (!Array.isArray(selection) || whole !== (!row.forked && row.layers.length === selection.length)) return json(response, 409, { error: "The stack changed. Review the new scope first." });
     if (direct !== directMergeConfigured()) return json(response, 409, { error: "The merge action changed. Reload and review it again." });
     const dryRun = process.env.PLAN_VIEWER_DRY_RUN === "1" || Boolean(process.env.PLAN_VIEWER_SAMPLE_STREAMS);
@@ -1482,6 +1488,33 @@ async function mergeStream(request: IncomingMessage, response: ServerResponse) {
     const saved = await saveNote(ROOT, requestNote);
     viewerWrites.add(saved.path);
     return json(response, 200, { note: saved.path });
+  } finally {
+    merging.delete(key);
+  }
+}
+
+async function updateStreamBranch(request: IncomingMessage, response: ServerResponse) {
+  if (request.headers.origin !== "http://" + request.headers.host) return json(response, 403, { error: "Branch updates require the local viewer." });
+  if (request.headers["content-type"]?.split(";")[0] !== "application/json") return json(response, 415, { error: "Expected JSON." });
+  const { id, head }: Body = await readJson(request);
+  const ref = typeof id === "string" && /^pr:([\w.-]+\/[\w.-]+)#\d+$/.exec(id);
+  if (!ref || typeof head !== "string" || !head) return json(response, 409, { error: "The PR or its head changed. Refresh and review it again." });
+  const key = ref[1].toLowerCase();
+  if (merging.has(key)) return json(response, 409, { error: "A merge or branch update is already in progress." });
+  merging.add(key);
+  try {
+    const row = (await readMergeRows()).find(pr => pr.id === id);
+    if (!row || row.head !== head || !row.behind || updatedBranches.get(id) === head) {
+      return json(response, 409, { error: "The PR or its head changed. Refresh and review it again." });
+    }
+    const args = ["pr", "update-branch", String(row.number), "--repo", row.slug];
+    if (process.env.PLAN_VIEWER_DRY_RUN === "1" || process.env.PLAN_VIEWER_SAMPLE_STREAMS) return json(response, 200, { dryRun: true, args });
+    await ghExec("gh", args, { timeout: 30_000 });
+    updatedBranches.set(id, head);
+    void codeDashboard.load(true).then(() => invalidateMemo()).catch(() => {});
+    return json(response, 200, { status: "updated", message: "Branch updated · checks will run again" });
+  } catch (error) {
+    return json(response, 502, { error: (error as Error).message });
   } finally {
     merging.delete(key);
   }
@@ -1680,6 +1713,7 @@ const routes: Record<string, Handler> = {
     return response.end(bytes);
   }),
   "POST /api/streams/merge": threadsOnly(mergeStream),
+  "POST /api/streams/update-branch": threadsOnly(updateStreamBranch),
   "GET /api/chat-session": sessionsOnly(async (_, response, url) => {
     const session = await readSession(url.searchParams.get("key") || "");
     return session ? json(response, 200, session) : json(response, 404, { error: "No log for this session on this computer." });

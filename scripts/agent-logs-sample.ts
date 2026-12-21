@@ -315,11 +315,23 @@ async function streams() {
     state: i === 0 ? "MERGED" : "OPEN", draft: i >= 3, updatedAt: stamp(now - (12 + i) * 60000),
     reviewDecision: i === 1 ? "APPROVED" : i === 2 ? "REVIEW_REQUIRED" : undefined,
   }));
-  const retryDetails = Object.fromEntries(retryStack.map(pr => [`${pr.slug}#${pr.number}`, {
+  await session("🙋 decide · #425 Invite batch limit", "Verify https://github.com/acme/atlas/pull/425", 14, undefined,
+    { recap: "The new limit passed review and all checks.", ask: "Keep the default batch limit for the rollout?", actions: [{ label: "Keep the default", recommended: true }, "Lower the limit"] },
+    "The limit and its tests are in [#425 Invite batch limit](https://github.com/acme/atlas/pull/425).");
+  const mergePrs = ["Invite batch limit", "Nightly retention rules"].map((title, i) => {
+    const number = 425 + i;
+    const head = String(number).padEnd(40, "0");
+    return { slug: "acme/atlas", number, title, repo: cwd, author: "alex", state: "OPEN",
+      url: `https://github.com/acme/atlas/pull/${number}`, branch: i ? "nightly-retention" : "invite-batch-limit",
+      base: "main", head, checkedHead: head, updatedAt: stamp(now - 9 * 60000), ci: "SUCCESS",
+      reviewDecision: "APPROVED", mergeable: "MERGEABLE", mergeStateStatus: i ? "BEHIND" : "CLEAN", behindBy: i ? 3 : 0,
+      additions: i ? 64 : 38, deletions: i ? 12 : 9, changedFiles: i ? 4 : 3 };
+  });
+  const retryDetails = Object.fromEntries([...retryStack, ...mergePrs].map(pr => [`${pr.slug}#${pr.number}`, {
     ...pr, headSha: "", reviews: [], commits: [], files: [], discussion: [], body: pr.title,
   }]));
   const plans = [{ id: "invites", title: "Workspace invites", document: "reference/invites/README.md", repo: cwd, folder: "docs/intent/invites", pulls: ["acme/atlas#412"] }];
-  await writeFile(join(root, "streams.json"), JSON.stringify({ now, threads, prs: [...prs, ...retryStack], plans, details: { ...details, ...retryDetails }, me: "alex" }, null, 2) + "\n");
+  await writeFile(join(root, "streams.json"), JSON.stringify({ now, threads, prs: [...prs, ...retryStack, ...mergePrs], plans, details: { ...details, ...retryDetails }, me: "alex" }, null, 2) + "\n");
 }
 
 await rm(root, { recursive: true, force: true });

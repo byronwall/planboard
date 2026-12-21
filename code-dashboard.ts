@@ -180,7 +180,7 @@ const prFields = {
   url: optional(str), head: optional(str), base: optional(str), isCrossRepository: optional(bool),
   fromDefault: optional(bool), draft: optional(bool), createdAt: optional(str), closedAt: optional(str), state: optional(str),
   additions: optional(num), deletions: optional(num), changedFiles: optional(num), requestedOfMe: optional(bool),
-  reviewDecision: optional(str), reviewers: optional(arrayOf(str)), ...extras,
+  behindBy: optional(num), reviewDecision: optional(str), reviewers: optional(arrayOf(str)), ...extras,
 };
 const cachedPr = fields({ ...prFields, repo: str, author: str, branch: str, updatedAt: str });
 const samplePr = fields({ ...prFields, repo: optional(str), author: optional(str), branch: optional(str), updatedAt: optional(str), state: str });
@@ -464,8 +464,23 @@ export function createCodeDashboard(root: string) {
       additions: pr.additions, deletions: pr.deletions, changedFiles: pr.changedFiles || 0, requestedOfMe: requestedOfMe.has(pr.number),
       reviewers: (pr.reviewRequests || []).map((request) => request.login || request.name || request.slug || "").filter(Boolean),
     });
+    const prs: ListedPr[] = checked(JSON.parse(all.stdout), arrayOf(ghList), "open PRs").map(shape);
+    const candidates = prs.filter(pr => login && pr.author.toLowerCase() === login.toLowerCase() &&
+      pr.reviewDecision === "APPROVED" && pr.head && pr.base);
+    // The count belongs to this list entry's base and head SHA. Recheck it on each refresh
+    // because the base can advance while the head stays the same.
+    await Promise.all(Array.from({ length: Math.min(STATUS_CONCURRENCY, candidates.length) }, async () => {
+      for (let pr = candidates.shift(); pr; pr = candidates.shift()) {
+        const endpoint = `repos/${slug}/compare/${encodeURIComponent(pr.base!)}...${encodeURIComponent(pr.head!)}`;
+        try {
+          const { stdout } = await exec("gh", ["api", endpoint, "--jq", ".behind_by"], { timeout: 30_000 });
+          const count: unknown = JSON.parse(stdout);
+          if (typeof count === "number" && Number.isSafeInteger(count) && count >= 0) pr.behindBy = count;
+        } catch { /* The merge state can still report BEHIND without a count. */ }
+      }
+    }));
     return {
-      prs: checked(JSON.parse(all.stdout), arrayOf(ghList), "open PRs").map(shape),
+      prs,
       done: checked(JSON.parse(closed.stdout), arrayOf(ghList), "closed PRs").map((pr) => ({ ...shape(pr), requestedOfMe: false, state: pr.state, closedAt: pr.closedAt })),
     };
   }
@@ -491,6 +506,7 @@ export function createCodeDashboard(root: string) {
   // Everything ⌘K needs to find a PR by number without touching the network: open PRs with their CI and reviews,
   // then every other PR from the history. A stale cache refreshes in the background.
   async function prIndex({ cachedOnly = false } = {}) {
+    if (!cachedOnly && !login) login = (await exec("gh", ["api", "user", "--jq", ".login"]).catch(() => ({ stdout: "" }))).stdout.trim();
     const repos = await readRepos();
     const slugs = await repoSlugs(repos);
     const prs: (PrSummary & Partial<ListedPr> & { state: string })[] = [];
@@ -505,7 +521,6 @@ export function createCodeDashboard(root: string) {
       const openNumbers = new Set(open.map((pr) => pr.number));
       prs.push(...open, ...(prHistory.get(slug)?.prs || []).filter((pr) => !openNumbers.has(pr.number)).map((pr) => ({ repo, slug, ...pr, url: `https://github.com/${slug}/pull/${pr.number}` })));
     }
-    if (!cachedOnly && !login) login = (await exec("gh", ["api", "user", "--jq", ".login"]).catch(() => ({ stdout: "" }))).stdout.trim();
     return { prs: await withReviews(prs), me: login, skills: prSkills(), previews: repos.filter(previewFor), runnable: repos.filter(runFor), runs: runs.list(), loading: openPrsLoading.size > 0 || Boolean(scan) };
   }
 

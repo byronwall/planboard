@@ -20,7 +20,8 @@ import { openNewItem, openNotePopover } from "./note-popover.ts";
 import { pageAction } from "./shortcuts.ts";
 import { whenNotSelecting } from "./selection-hold.ts";
 import { checkedMarkup, createReader, modified } from "./needs-reader.ts";
-import { mergeBody, mergeChoices, mergeRows, mergeStatus, directMerges, queuingMerges, requestMerge } from "./needs-merge.ts";
+import { replyAfterMerge } from "./reply-merge.ts";
+import { branchUpdates, mergePairs, mergeBody, mergeChoices, mergeRows, mergeStatus, mergeResults, queuingMerges, requestMerge } from "./needs-merge.ts";
 import {
   artifacts, bigWorkDetail, draftAction, draftReason, expanded, facts, g, header, keys, plural,
   progress, renderRow, replyTip, reviewState, sessionDetail, time, why, type Reply, type SelectionRow, type SessionRow, type DraftRow, type ReviewRow,
@@ -242,7 +243,23 @@ function reviewDetail(pr: ReviewRow) {
     ${review ? artifacts(review) : ""}${history}</div>`;
 }
 
-export function streamDetail(s: SelectionRow) {
+function ownedMerges(id: string) {
+  const rows = data ? mergeRows(data).filter(pr => pr.owner === id) : [];
+  for (const [key, pair] of mergePairs) {
+    if ((pair.accepted || pair.running) && pair.pr.owner === id && !rows.some(pr => pr.id === key)) {
+      rows.push({ ...pair.pr, mergeResult: mergeResults.get(key) ?? pair.pr.mergeResult });
+    }
+  }
+  return rows;
+}
+const actionableMerge = (pr: MergeItem) => pr.state === "merge" || pr.state === "waiting";
+
+export function unjoinedRows<T extends { id: string; owner?: string }>(rows: T[]) {
+  const ids = new Set(rows.map(row => row.id));
+  return rows.filter(row => !row.owner || !ids.has(row.owner));
+}
+
+export function streamDetail(s: SelectionRow, merges = ownedMerges(s.id)) {
   if (s.recommendation) return recommendationDetail(s);
   if (s.workNote !== undefined) return header(s, "", `<button class="nv-more" data-task-peek="${esc(s.workNote)}">Open note</button>`) +
     `<div class="nv-body"><div class="nv-status is-sent">${g("clock")}Awaiting pickup in Up next</div><p class="nv-recap nv-request">${esc(s.recap)}</p>${artifacts(s)}</div>`;
@@ -252,7 +269,13 @@ export function streamDetail(s: SelectionRow) {
     return header(s, facts(s, me), keys(s)) + mergeBody(s, workflow, me);
   }
   if (s.number !== undefined) return reviewDetail(s);
-  return sessionDetail(s, (s.bigWork ? bigWorkDetail(s.bigWork, expandedPulls.has(s.id)) : "") + workflow(s));
+  const pairRunning = merges.some(pr => mergePairs.get(pr.id)?.running);
+  const pendingQuestion = s.state === "waiting" && !!s.question?.actions.length && !s.sent;
+  const merge = merges.map(pr => mergeBody(pr, () => "", myLogin(), {
+    pair: mergePairs.get(pr.id)?.pr.owner === s.id ? mergePairs.get(pr.id) : undefined, picked: s.question?.actions.find(label => label === s.suggested),
+    pendingQuestion, canReply: config().streams.deliver === "note" && !s.sent && !s.replyPending && !pairRunning,
+  })).join("");
+  return sessionDetail({ ...s, pairRunning }, (s.bigWork ? bigWorkDetail(s.bigWork, expandedPulls.has(s.id)) : "") + workflow(s), merge);
 }
 
 type RoutineLine = Awaited<ReturnType<typeof routineLines>>[number];
@@ -311,12 +334,15 @@ export function standaloneDrafts(drafts: DraftRow[], streams: SessionRow[]) {
   return drafts.filter(d => !named.has(d.outbound.path));
 }
 
+function needsUser(s: SelectionRow) {
+  return s.state === "waiting" || s.state === "merge" || s.state === "others" || Boolean(s.merge);
+}
+
 export function needsAttention(filtered: boolean) {
-  if (filtered && page?.items) return page.items.filter(s => s.state === "waiting" || s.state === "merge" || s.state === "others");
+  if (filtered && page?.items) return page.items.filter(needsUser);
   if (!data) return data;
-  const waiting = data.streams.filter(s => s.state === "waiting" && !pendingReply(s, sends));
-  const commitments = commitmentRows(data.routines ?? [], [...mergeRows(data), ...data.streams, ...(data.work || []), ...data.drafts, ...data.reviews]);
-  return [...mergeRows(data).filter(s => s.state === "merge" || s.state === "waiting"), ...waiting, ...recommendationRows(data.routines).filter(s => s.state === "waiting"), ...commitments, ...standaloneDrafts(data.drafts, waiting), ...data.reviews];
+  const focus = new Map((config().streams.focus ? focusRows(data.streams, data.focusNow ?? Date.now()) : []).map(row => [row.id, row]));
+  return unjoinedRows(visibleRows(data, readStored("needs-dismissed"), focus)).filter(needsUser);
 }
 export function needsChatItem() {
   const s = page?.item;
@@ -337,8 +363,15 @@ function load(updateCounts: () => void, force = false) {
       if (!force && page?.root.isConnected && document.querySelector(".note-pop:popover-open, .nv-confirm:popover-open, .nv-page .outbound-form:not([hidden])")) return;
       keepSavedNotes(body.reviews, requested);
       data = body;
-      for (const [id, result] of directMerges) {
-        if (result.status !== "running" && !body.merges?.some(pr => pr.id === id && pr.head === result.head)) directMerges.delete(id);
+      for (const [id, result] of mergeResults) {
+        const current = body.merges?.find(pr => pr.id === id);
+        const pair = mergePairs.get(id);
+        if (pair && !pair.running && (current && current.head !== pair.pr.head ||
+          (body.streams.find(s => s.id === pair.pr.owner)?.stoppedAt ?? 0) > (pair.stoppedAt ?? 0))) mergePairs.delete(id);
+        if (result.status !== "running" && !mergePairs.has(id) && current?.head !== result.head) mergeResults.delete(id);
+      }
+      for (const [id, update] of branchUpdates) {
+        if (update.status !== "running" && !body.merges?.some(pr => pr.id === id && (pr.head === update.head || pr.awaitingChecks))) branchUpdates.delete(id);
       }
       setRoutines(body.routines);
       refreshList(updateCounts);
@@ -351,7 +384,7 @@ function load(updateCounts: () => void, force = false) {
 }
 
 export function needsKey(event: KeyboardEvent, key: string) {
-  if (!page?.root.isConnected) return;
+  if (!page?.root.isConnected || page.root.querySelector(".nv-confirm:popover-open")) return;
   const action = pageAction("needs", key);
   if (action) { event.preventDefault(); page.key(action, event.key.toUpperCase()); }
 }
@@ -417,8 +450,10 @@ function refreshList(updateCounts: () => void) {
 
 function visibleRows(data: NeedsData, dismissed: Record<string, number>, focus: ReadonlyMap<string, FocusRow>) {
   const before = Object.keys(sends).length;
-  const streams = data.streams.map(s => withSent(s, sends));
-  const all: SelectionRow[] = [...mergeRows(data), ...recommendationRows(data.routines), ...streams.filter(s => s.state !== "resolved" || focus.has(s.id)), ...(data.work || []), ...standaloneDrafts(data.drafts, streams), ...data.reviews];
+  const merges = mergeRows(data);
+  const active = new Map(merges.filter(pr => pr.owner && actionableMerge(pr)).map(pr => [pr.owner, pr.id]));
+  const streams = data.streams.map(s => ({ ...withSent(s, sends), merge: active.get(s.id) }));
+  const all: SelectionRow[] = [...merges, ...recommendationRows(data.routines), ...streams.filter(s => s.state !== "resolved" || focus.has(s.id)), ...(data.work || []), ...standaloneDrafts(data.drafts, streams), ...data.reviews];
   // A commitment that no row names gets a row of its own; the named ones raise those rows through the urgency signal.
   all.push(...commitmentRows(data.routines ?? [], [...all, ...streams]));
   if (Object.keys(sends).length !== before) saveSends();
@@ -605,7 +640,8 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
   }
 
   function matches(s: SelectionRow) {
-    const content = [s.sent?.label, s.context?.task, s.context?.purpose, s.context?.after, s.status, s.branch, s.base, s.layers?.map(l => "#" + l.number + " " + l.title), s.state === "merge" && "approved ready to merge", s.review?.doing, s.suggestions, s.rejoins, s.earlier?.map(session => session.title), s.outbound?.fields.outbound, s.outbound?.fields.target, s.outbound && draftAction(s.outbound.fields), s.stale && "stale", s.stale?.reason, s.artifacts?.map(a => "path" in a ? a.path : "url" in a ? a.url : undefined), s.name, s.title, s.question?.ask, s.question?.actions, ...Object.values(s.question?.parts || {}), s.recap, s.doing, s.author, s.number && s.author && personName(s.author),
+    const owned = s.merge ? ownedMerges(s.id).map(pr => [pr.slug, "#" + pr.number, pr.title, pr.branch, pr.base, "approved ready to merge"]) : [];
+    const content = [owned.flat(), s.sent?.label, s.context?.task, s.context?.purpose, s.context?.after, s.status, s.branch, s.base, s.layers?.map(l => "#" + l.number + " " + l.title), s.state === "merge" && "approved ready to merge", s.review?.doing, s.suggestions, s.rejoins, s.earlier?.map(session => session.title), s.outbound?.fields.outbound, s.outbound?.fields.target, s.outbound && draftAction(s.outbound.fields), s.stale && "stale", s.stale?.reason, s.artifacts?.map(a => "path" in a ? a.path : "url" in a ? a.url : undefined), s.name, s.title, s.question?.ask, s.question?.actions, ...Object.values(s.question?.parts || {}), s.recap, s.doing, s.author, s.number && s.author && personName(s.author),
       s.slug, s.number && "#" + s.number, s.from?.name, s.fromPr?.title, s.fromPr && "#" + s.fromPr.number, ...s.keys.flatMap(k => [k.id, k.label])].join(" ").toLowerCase();
     return filter.value.toLowerCase().trim().split(/\s+/).every(word => content.includes(word));
   }
@@ -614,10 +650,16 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
     const filtered = rows.filter(matches).sort((a, b) => time(b) - time(a));
     const byId = new Map(filtered.map(row => [row.id, row]));
     const focused = [...focus.keys()].flatMap(id => byId.get(id) || []);
+    const all = unjoinedRows(filtered);
+    const groupOf = (row: SelectionRow) => focus.has(row.id) ? "focus" : row.merge ? "waiting" : row.state;
+    const forGroup = (rows: SelectionRow[], key: string) => key === "focus"
+      ? focused.filter(row => rows.includes(row))
+      : rows.filter(row => groupOf(row) === key);
     const focusedRows = new Map(rows.filter(row => focus.has(row.id)).map(row => [row.id, row]));
     const commitments = commitmentSignals();
     const lists = Object.entries(groups).map<RowGroup>(([key, name]) => {
-      const list = key === "focus" ? focused : filtered.filter(row => row.state === key && !focus.has(row.id));
+      // Every section reads the joined list, so a PR is one row and each count stays put when the section changes.
+      const list = forGroup(all, key);
       if (key !== "waiting" && key !== "others") return { key, name, rows: list };
       const ranked = list.map(row => {
         const urgency = urgencyOf(row, { focus, focusedRows, commitments });
@@ -628,7 +670,7 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
       return { key, name, sources, rows: (sources ? sources.flatMap(group => group.rows) : ranked.sort(byUrgency)).map(({ row }) => row) };
     });
     const counts: Record<string, number> = Object.fromEntries(lists.map(({ key, rows }) => [key, rows.length]));
-    counts.all = Object.values(counts).reduce((sum, n) => sum + n, 0);
+    counts.all = all.length;
     if (section === "focus" && !config().streams.focus) section = "all";
     for (const button of root.querySelectorAll<HTMLElement>("[data-section]")) {
       const key = button.dataset.section;
@@ -681,7 +723,9 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
     for (const row of table.querySelectorAll<HTMLElement>("[data-stream]")) {
       row.classList.toggle("is-read", readIds.has(row.dataset.stream || ""));
     }
-    const target = items.find(s => s.id === selected || s.earlier?.some(session => session.id === selected));
+    const owner = rows.find(s => s.id === selected)?.owner;
+    const target = items.find(s => s.id === selected || s.earlier?.some(session => session.id === selected))
+      || items.find(s => s.id === owner);
     select(target || items[0], initial || !live, initial && Boolean(stream && target));
     if (position.focused) table.querySelector<HTMLElement>('[aria-selected="true"]')?.focus({ preventScroll: true });
     root.dataset.needsState = "ready";
@@ -704,10 +748,11 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
       });
       const result = await response.json();
       if (!response.ok) throw new Error(result.error || "Could not send reply.");
-      if (result.dryRun) return notify("Dry run. No reply saved.");
+      if (result.dryRun) { notify("Dry run. No reply saved."); return { dryRun: true }; }
       sends[s.id] = { ...entry, path: result.note };
       saveSends();
       notify(`Queued in Up next for ${s.name}.`);
+      return { dryRun: false };
     } finally {
       sending.delete(s.id);
       if (!sends[s.id] && restore && stillAtFallback()) selected = s.id;
@@ -715,60 +760,97 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
     }
   }
 
-  async function mergeDirect(pr: MergeItem, through: number) {
-    if (!pr.head) return notify("Missing PR head. Refresh before merging.", true);
-    if (directMerges.get(pr.id)?.status === "running") return;
-    directMerges.set(pr.id, { head: pr.head, status: "running" });
-    draw(true);
-    let result: { dryRun: true } | { dryRun?: false; status: keyof typeof mergeStatus; message?: string; note?: string };
-    try {
-      result = await requestMerge(pr, through, "direct");
-    } catch (error) {
-      result = { status: "error", message: error.message };
+  async function runMerge(pr: MergeItem, through: number, paired = false) {
+    if (!pr.head || pr.behind || pr.awaitingChecks || mergeResults.get(pr.id)?.status === "running" || queuingMerges.has(pr.id)) {
+      return { status: "error" };
     }
-    if (result.dryRun) {
-      directMerges.delete(pr.id);
-      notify("Dry run. No merge requested.", false, { kind: "info" });
-    } else {
-      const note = result.note;
-      directMerges.set(pr.id, { ...result, head: pr.head });
-      notify(mergeStatus[result.status], ["blocked", "partial", "error"].includes(result.status), {
-        description: result.message,
-        ...(result.status === "pending" && { kind: "info" }),
-        ...(note && { action: { label: "Open follow-up", run: () => peek(note) } }),
-      });
-    }
-    refreshList(updateCounts);
-    if (!result.dryRun && result.status !== "error") void refreshNeeds(updateCounts);
-  }
-
-  async function queueMerge(pr: MergeItem, through: number) {
-    if (pr.mergeNote || queuingMerges.has(pr.id)) return;
     const note = { through, at: Date.now(), pending: true };
     const previous = selected, previousSection = section;
-    queuingMerges.set(pr.id, note);
+    if (!pr.directMerge && !paired) queuingMerges.set(pr.id, note);
+    mergeResults.set(pr.id, { head: pr.head, status: "running" });
     draw(true);
     const fallback = selected;
     try {
-      const result = await requestMerge(pr, through, "agent");
-      if (result.dryRun) return notify("Dry run. No merge requested.");
-      mergeChoices.delete(pr.id);
-      queuingMerges.set(pr.id, { ...note, pending: false, path: result.note });
-      notify(`Merge through #${through} queued in Up next.`);
-      if (page?.root.isConnected) page.draw(true);
-      await refreshNeeds(updateCounts);
+      const result = await requestMerge(pr, through, pr.directMerge ? "direct" : "agent");
+      const status = result.dryRun ? "dryRun" : result.status ?? (result.note ? "queued" : "error");
+      mergeResults.set(pr.id, { ...result, head: pr.head, status });
+      if (!paired) {
+        if (!pr.directMerge && !result.dryRun) {
+          mergeChoices.delete(pr.id);
+          queuingMerges.set(pr.id, { ...note, pending: false, path: result.note });
+        }
+        notify(mergeStatus[status], ["blocked", "partial", "error"].includes(status), {
+          description: result.message,
+          ...(result.note && { action: { label: "Open follow-up", run: () => peek(result.note!) } }),
+        });
+        if (!result.dryRun && result.status !== "error") await refreshNeeds(updateCounts);
+      }
+      return result;
     } catch (error) {
-      notify(error.message, true);
+      const message = (error as Error).message;
+      mergeResults.set(pr.id, { head: pr.head, status: "error", message });
+      if (!paired) notify(message, true);
+      throw error;
     } finally {
-      if (queuingMerges.get(pr.id)?.pending && selected === fallback && previousSection === section) selected = previous;
+      if (queuingMerges.get(pr.id)?.pending && selected === fallback && section === previousSection) selected = previous;
       queuingMerges.delete(pr.id);
       refreshList(updateCounts);
     }
   }
 
+  function selectedMerge(el: Element) {
+    if (view.item?.layers) return view.item;
+    const id = el.closest<HTMLElement>("[data-merge-item]")?.dataset.mergeItem;
+    return view.item && ownedMerges(view.item.id).find(pr => pr.id === id);
+  }
+
+  async function pairReply(s: SelectionRow, pr: MergeItem, through: number) {
+    const label = s.question?.actions.find(action => action === s.suggested);
+    if (!label || s.state !== "waiting" || s.sent || s.replyPending || config().streams.deliver !== "note"
+      || ownedMerges(s.id).some(item => mergePairs.get(item.id)?.running) || mergePairs.get(pr.id)?.accepted) return;
+    const pair = { pr, stoppedAt: s.stoppedAt ?? undefined, running: true, message: "", accepted: false };
+    mergePairs.set(pr.id, pair);
+    await replyAfterMerge(() => runMerge(pr, through, true), () => reply(s, "button", label, s.question?.follow || label),
+      (message, accepted = false) => {
+        pair.message = message;
+        pair.accepted = accepted;
+        refreshList(updateCounts);
+      });
+    pair.running = false;
+    if (mergeResults.get(pr.id)?.status === "dryRun") pair.accepted = false;
+    refreshList(updateCounts);
+    if (pair.accepted) void refreshNeeds(updateCounts);
+  }
+
+  async function updateBranch(pr: MergeItem, el: HTMLButtonElement) {
+    const prior = branchUpdates.get(pr.id)?.status;
+    if (!pr.head || !pr.behind || prior === "running" || prior === "updated") return;
+    const status: NonNullable<ReturnType<typeof branchUpdates.get>> = { head: pr.head, status: "running", message: "" };
+    branchUpdates.set(pr.id, status);
+    el.closest<HTMLElement>("[popover]")?.hidePopover();
+    refreshList(updateCounts);
+    try {
+      const response = await fetch("/api/streams/update-branch", {
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ id: pr.id, head: pr.head }),
+      });
+      const result = await response.json();
+      if (!response.ok) throw new Error(result.error || "Could not update branch.");
+      status.status = result.dryRun ? "dryRun" : "updated";
+      status.message = result.dryRun ? "" : result.message;
+    } catch (error) {
+      status.status = "error";
+      status.message = (error as Error).message;
+    } finally {
+      refreshList(updateCounts);
+    }
+    if (status.status === "updated") void refreshNeeds(updateCounts);
+  }
+
   pane.addEventListener("change", event => {
-    if (!view.item?.layers || !(event.target instanceof HTMLSelectElement) || !event.target.matches(".nv-merge-scope")) return;
-    mergeChoices.set(view.item.id, Number(event.target.value));
+    if (!(event.target instanceof HTMLSelectElement) || !event.target.matches(".nv-merge-scope")) return;
+    const pr = selectedMerge(event.target);
+    if (!pr) return;
+    mergeChoices.set(pr.id, Number(event.target.value));
     select(view.item);
     pane.querySelector<HTMLElement>(".nv-merge-scope")?.focus({ preventScroll: true });
   });
@@ -804,7 +886,9 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
     if (action === "order") return setOrder(order === "urgent" ? "source" : "urgent");
     if (action === "open") return pane.querySelector<HTMLElement>("[data-thread-open]")?.click();
     if (action === "usage") return pane.querySelector<HTMLElement>(".nv-detail-head [data-session-key]")?.click();
-    if (action === "review" && view.item?.number) return pane.querySelector<HTMLElement>("[data-needs-review], [data-needs-draft], [data-merge-preview]")?.click();
+    if (action === "review" && (view.item?.number || view.item?.merge && !pane.querySelector(`[data-reply-key="${key}"]`))) {
+      return pane.querySelector<HTMLElement>("[data-needs-review], [data-needs-draft], [data-merge-preview]")?.click();
+    }
     if (action === "review" || action === "reply") return replyKey(key);
     moveSelection(action);
   }
@@ -861,7 +945,7 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
   function sendReply(el: HTMLButtonElement, s: SelectionRow) {
     const attrs = el.dataset;
     const kind = attrs.needsReply;
-    if (!kind) return;
+    if (!kind || ownedMerges(s.id).some(pr => mergePairs.get(pr.id)?.running)) return;
     if (kind === "comment") return openNotePopover(el, {
       heading: `Comment on ${s.name}`, detail: "Queued in Up next for verbatim delivery", required: true, reply: true,
       placeholder: "Write a reply", notify, save: text => reply(s, kind, text, text),
@@ -915,9 +999,14 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
       }
     } else if ("nvClose" in attrs) reader.read("");
     else if ("report" in attrs) reader.read(reader.target === "report" ? "" : "report");
-    else if (attrs.mergeDirect) {
-      if (event.isTrusted && el instanceof HTMLButtonElement && !el.disabled && view.item?.layers) void mergeDirect(view.item, Number(attrs.mergeDirect));
-    } else if (attrs.mergeAgent && view.item?.layers) void queueMerge(view.item, Number(attrs.mergeAgent));
+    else if (attrs.mergeDirect || attrs.mergeAgent || attrs.replyMerge || "confirmUpdate" in attrs) {
+      const pr = selectedMerge(el);
+      if (!pr || !(el instanceof HTMLButtonElement) || el.disabled || mergePairs.get(pr.id)?.running) return true;
+      if ((attrs.mergeDirect || attrs.replyMerge || "confirmUpdate" in attrs) && !event.isTrusted) return true;
+      if ("confirmUpdate" in attrs) void updateBranch(pr, el);
+      else if (attrs.replyMerge && view.item) void pairReply(view.item, pr, Number(attrs.replyMerge));
+      else void runMerge(pr, Number(attrs.mergeDirect || attrs.mergeAgent)).catch(() => {});
+    }
     else return false;
     return true;
   }

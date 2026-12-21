@@ -208,7 +208,7 @@
 .nv-merge-scope:enabled:hover, .nv-merge-scope:focus-visible { background: var(--selected); border-color: var(--action); outline: none; }
 .nv-merge-scope:enabled:active { background: var(--line); }
 .nv-merge-scope:disabled { cursor: not-allowed; opacity: .45; }
-.nv-actions [data-merge-direct] { width: 11rem; justify-content: center; }
+.nv-actions :is([data-merge-direct], [data-merge-agent]) { width: 11rem; justify-content: center; }
 .nv-merge-feedback { display: flex; align-items: center; gap: var(--space-3); min-height: 24px; color: var(--muted); font-size: var(--type-ui); }
 .nv-merge-feedback span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nv-merge-feedback button { flex: none; }
@@ -575,4 +575,11 @@ body:has(.nv-page) > .note-pop .note-pop-save:active:enabled { background-color:
   .nv-page .code-filter { flex: 1; }
   .nv-head h1 { font-size: var(--type-heading); }
   .nv-head .nv-sub { font-size: var(--type-caption); }
+}
+
+.nv-merge-block { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--space-5); }
+.nv-actions [data-reply-merge] { width: 10rem; justify-content: center; }
+.nv-actions [data-update-branch] { width: 9rem; justify-content: center; }
+@supports (top: anchor(bottom)) {
+  .nv-update-confirm { position-anchor: auto; }
 }
