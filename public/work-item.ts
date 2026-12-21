@@ -1,8 +1,8 @@
 // Work-item data and rendering. The app owns the dialog, focus, URL and graph DOM.
 import { glyph } from "./icons.js";
-import { escapeHtml, inlineMarkdown, relativeDate, renderMarkdown as renderMarkdownSource } from "./markdown.ts";
+import { escapeHtml, inlineMarkdown, markdownHeadingId, relativeDate, renderMarkdown as renderMarkdownSource } from "./markdown.ts";
 import { workStatusLabel, workStatusIcon, isSettled } from "./actions.ts";
-import { MOVE_FILTERS, movePill, promptHtml, stepBodyHtml, stepToggleHtml } from "./steps-page.ts";
+import { MOVE_FILTERS, movePill, promptHtml, stepBodyHtml, stepTitleHtml, stepTitleText, stepToggleHtml } from "./steps-page.ts";
 import type { loadDocument, stepsIndex } from "../server.ts";
 
 type Doc = Awaited<ReturnType<typeof loadDocument>>;
@@ -62,6 +62,38 @@ function workMentions(doc: Doc, id: string, own: string[]) {
   return mentions.filter((m) => m.lines.length);
 }
 
+// The parts of this task a step's title links to (`[the nine questions](#questions-for-byron)`), each in full, so a step
+// that asks for an answer shows what it asks about. A link resolves as the title renders it, so `#anchor`,
+// `TASK-0300.md#anchor` and `../TASK-0300/TASK-0300.md#anchor` all count; a heading below a section's own is cut at the
+// next heading of its level or higher.
+export function linkedSections(doc: Pick<Doc, "path" | "chunks">, title: string) {
+  const anchors = [...inlineMarkdown(title, doc.path).matchAll(/data-document-path="([^"]*)" data-document-anchor="([^"]+)"/g)]
+    .filter(([, path]) => path === doc.path).map(([, , anchor]) => anchor);
+  const sections: { anchor: string; title: string; markdown: string }[] = [];
+  for (const anchor of new Set(anchors)) {
+    const chunk = doc.chunks.find(c => c.anchor === anchor);
+    if (chunk) { sections.push({ anchor, title: chunk.title, markdown: chunk.markdown }); continue; }
+    for (const c of doc.chunks) {
+      const lines = c.markdown.split("\n");
+      const at = lines.findIndex(line => /^#{2,6}\s/.test(line) && markdownHeadingId(line.replace(/^#+\s+/, "")) === anchor);
+      if (at < 0) continue;
+      const level = lines[at].match(/^#+/)![0].length;
+      const end = lines.findIndex((line, i) => i > at && new RegExp(`^#{1,${level}}\\s`).test(line));
+      sections.push({ anchor, title: lines[at].replace(/^#+\s+/, ""), markdown: lines.slice(at + 1, end < 0 ? undefined : end).join("\n").trim() });
+      break;
+    }
+  }
+  return sections;
+}
+
+// The step's title with its links live. A link to a part of this task that the pane shows below scrolls there instead
+// of leaving, so the questions a step asks about are one click away and the reader keeps the step.
+function titleHtml(doc: Doc, title: string) {
+  const shown = new Set(linkedSections(doc, title).map(s => s.anchor));
+  return inlineMarkdown(title, doc.path).replace(/<a class="markdown-document-link" href="[^"]*" data-document-path="([^"]*)" data-document-anchor="([^"]*)">/g,
+    (link, path, anchor) => path === doc.path && shown.has(anchor) ? `<a class="markdown-document-link work-item-title-ref" href="#work-item-linked-${anchor}" data-work-linked="${anchor}">` : link);
+}
+
 const markId = (html: string, id: string) => html.replace(new RegExp(`(?<![\\w.])(${id.replace(/\./g, "\\.")})(?![\\w]|\\.\\w)(?![^<]*>)`, "g"), "<mark>$1</mark>");
 
 export function workItemTree(doc: Doc, node: WorkNode) {
@@ -97,7 +129,7 @@ export function workRail(tree: Tree, railMove: string, stepFor: (id: string) => 
     const step = stepFor(n.id);
     return step && moves?.includes(step.move);
   });
-  const rail = railNodes.length ? railNodes.map(n => `<li><button type="button" class="work-item-rail-row${n === node ? " is-current" : ""}${isSettled(n.status) ? " is-settled" : ""}${railMove === "all" && parents.has(n.id) ? " is-parent" : ""}" style="--depth:${railMove === "all" ? depthOf(n) : 0}" data-work-item="${escapeHtml(n.id)}"${n === node ? ' aria-current="true"' : ' tabindex="-1"'}><code>${escapeHtml(n.id)}</code>${workStatusIcon(n, nodes)}<span>${escapeHtml(n.title)}</span>${noteCount(n)}</button></li>`).join("")
+  const rail = railNodes.length ? railNodes.map(n => `<li><button type="button" class="work-item-rail-row${n === node ? " is-current" : ""}${isSettled(n.status) ? " is-settled" : ""}${railMove === "all" && parents.has(n.id) ? " is-parent" : ""}" style="--depth:${railMove === "all" ? depthOf(n) : 0}" data-work-item="${escapeHtml(n.id)}"${n === node ? ' aria-current="true"' : ' tabindex="-1"'}><code>${escapeHtml(n.id)}</code>${workStatusIcon(n, nodes)}<span>${stepTitleHtml(n.title)}</span>${noteCount(n)}</button></li>`).join("")
     : `<li class="work-item-empty">No steps wait on ${railMove === "you" ? "you" : "an agent"}.</li>`;
   const task = tree.doc.task;
   return `<nav class="work-item-rail" aria-label="Steps">${task ? `<div class="work-item-rail-head">${stepToggleHtml(railMove, null, ["you", "agent", "all"])}</div>` : ""}<ol>${rail}</ol><p><span><kbd>J</kbd><kbd>K</kbd> steps</span><span><kbd>←</kbd><kbd>→</kbd> updates</span><span><kbd>G</kbd> graph</span></p></nav>`;
@@ -123,7 +155,7 @@ function workFacts(tree: Tree, step: Step | undefined, aside: string) {
   const { nodes, node, byId, noteCount } = tree;
   const id = node.id;
   // Every related item (waits on, unblocks, contains) is the same full-title row, so the facts read as one list.
-  const ref = (n: WorkNode) => `<button type="button" class="work-item-ref" data-work-item="${escapeHtml(n.id)}"><code>${escapeHtml(n.id)}</code>${workStatusIcon(n, nodes)}<span>${escapeHtml(n.title)}</span>${noteCount(n)}</button>`;
+  const ref = (n: WorkNode) => `<button type="button" class="work-item-ref" data-work-item="${escapeHtml(n.id)}"><code>${escapeHtml(n.id)}</code>${workStatusIcon(n, nodes)}<span>${stepTitleHtml(n.title)}</span>${noteCount(n)}</button>`;
   const waitsOn = node.deps.map(dep => byId.get(dep)).filter(n => n !== undefined), unblocks = nodes.filter(n => n.deps.includes(id));
   const contained = nodes.filter(n => n.parent === id);
   // The facts: who moves next and why, then the items around this one. One label column, one row style, no rules between.
@@ -146,8 +178,8 @@ function workHeading(tree: Tree, own: string) {
   const offFrontier = node.ready ? "" : ` title="${escapeHtml(`${id} is ${label.toLowerCase()}, not ready: the draft says what it still waits on`)}"`;
   const parent = byId.get(node.parent);
   return `<header class="work-item-heading">
-        <p class="work-item-kicker"><code>${escapeHtml(node.id)}</code>${workStatusIcon(node, nodes)}<span class="work-item-status is-${label.toLowerCase()}">${escapeHtml(label)}</span>${parent ? `<span class="work-item-in">in</span><button type="button" class="work-item-parent" data-work-item="${escapeHtml(parent.id)}" title="${escapeHtml(`${parent.id} · ${parent.title}`)}"><code>${escapeHtml(parent.id)}</code> ${escapeHtml(parent.title)}</button>` : ""}</p>
-        <h2 id="work-item-title">${escapeHtml(node.title)}</h2>
+        <p class="work-item-kicker"><code>${escapeHtml(node.id)}</code>${workStatusIcon(node, nodes)}<span class="work-item-status is-${label.toLowerCase()}">${escapeHtml(label)}</span>${parent ? `<span class="work-item-in">in</span><button type="button" class="work-item-parent" data-work-item="${escapeHtml(parent.id)}" title="${escapeHtml(`${parent.id} · ${stepTitleText(parent.title)}`)}"><code>${escapeHtml(parent.id)}</code> ${stepTitleHtml(parent.title)}</button>` : ""}</p>
+        <h2 id="work-item-title">${titleHtml(tree.doc, node.title)}</h2>
         <div class="work-item-actions">
           ${own}
           <button type="button" class="work-item-agent-button${own || isSettled(node.status) ? " is-secondary" : ""}${frontier}" data-work-agent="run"${offFrontier}>${glyph("play")}Send to agent</button>
@@ -165,18 +197,20 @@ export function workItemDetails(tree: Tree, step: Step | undefined, own: string,
   const mentions = workMentions(doc, id, notes).filter(m => !(action && /^next actions$/i.test(m.source)));
   const { bodyTitle, body, aside } = moveBody(step);
   const facts = workFacts(tree, step, aside);
+  const linked = linkedSections(doc, node.title);
   // Each section has the same heading and the same hairline above it, so the pane reads top to bottom as one rhythm.
-  const section = (title: string, count: number | "", body: string, className = "") => `<section class="work-item-section${className}"><h3>${title}${count === "" ? "" : ` <span>${count}</span>`}</h3>${body}</section>`;
+  const section = (title: string, count: number | "", body: string, className = "", id = "") => `<section class="work-item-section${className}"${id ? ` id="${escapeHtml(id)}"` : ""}><h3>${title}${count === "" ? "" : ` <span>${count}</span>`}</h3>${body}</section>`;
   const mentionCount = mentions.reduce((sum, m) => sum + m.lines.length, 0);
   const mentionHtml = mentions.map(m => `<li><header><button type="button" class="work-item-mention-source" data-work-jump="${escapeHtml(m.chunkId)}">${escapeHtml(m.source)}</button>${m.date ? `<time datetime="${m.date}">${escapeHtml(formatDate(m.date))}</time>` : ""}</header>${m.lines.map(line => `<p>${markId(inlineMarkdown(line, path), id)}</p>`).join("")}</li>`).join("");
   return `<div class="work-item-main" tabindex="-1">
       ${workHeading(tree, own)}
       ${facts ? `<dl class="work-item-facts">${facts}</dl>` : ""}
+      ${linked.map(part => section(`${escapeHtml(part.title)} <a class="markdown-document-link work-item-linked-open" href="?path=${encodeURIComponent(path)}#${escapeHtml(part.anchor)}" data-document-path="${escapeHtml(path)}" data-document-anchor="${escapeHtml(part.anchor)}">Open in task</a>`, "", `<div class="markdown">${renderMarkdownSource(part.markdown, path)}</div>`, " is-linked", `work-item-linked-${part.anchor}`)).join("")}
       ${bodyTitle ? section(bodyTitle, "", body, " is-move") : ""}
       ${notes.length ? section("Updates", notes.length, notes.map(entry => workItemNote(entry, path, formatDate)).join("")) : ""}
       ${action ? section(`Prompt <span class="step-action-title">${escapeHtml(action.title)}</span>`, "", promptHtml(action.prompt, path)) : ""}
       ${mentions.length ? section("Mentioned elsewhere", mentionCount, `<ul class="work-item-mentions">${mentionHtml}</ul>`) : ""}
-      ${!notes.length && !mentions.length && !action && !bodyTitle ? `<p class="work-item-empty">No updates, prompt or mentions yet. An update titled “… (${escapeHtml(id)}):” shows up here.</p>` : ""}
+      ${!notes.length && !mentions.length && !action && !bodyTitle && !linked.length ? `<p class="work-item-empty">No updates, prompt or mentions yet. An update titled “… (${escapeHtml(id)}):” shows up here.</p>` : ""}
     </div>`;
 }
 

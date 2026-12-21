@@ -185,6 +185,37 @@ test("reference lint: step titles on new tasks and diagram labels say what each 
   assert.deepEqual(diagramErrors(good), []);
 });
 
+test("content lint: an open step that points at a numbered question or a counted list links it", async (t) => {
+  const { stepErrors, unlinkedContent } = await import("./check-planning.ts");
+  const { setConfig } = await import("./public/config.ts");
+  const { parseWorkBreakdown } = await import("./public/actions.ts");
+  setConfig({ steps: { groundReferencesFrom: "2026-11-16" } });
+  t.after(() => setConfig({}));
+  assert.equal(unlinkedContent("Answer the nine questions and record them"), "the nine questions");
+  assert.equal(unlinkedContent("Mockups, per the answer to question 8"), "question 8");
+  assert.equal(unlinkedContent('Decide whether the four "Not settled yet" questions stay'), 'the four "Not settled yet" questions');
+  assert.equal(unlinkedContent("Answer the open [scope questions](#questions) and [question 8](#questions)"), "");
+  assert.equal(unlinkedContent("Replace tokens ([cleanup checklist](checklist.md) item 1)"), "", "a number right after a link is that link's");
+  assert.equal(unlinkedContent("Zack's #2504 question 2 on hover warming"), "", "a number right after a reference is that reference's");
+  assert.equal(unlinkedContent("Add two options to the menu"), "");
+  const nodes = parseWorkBreakdown("- W1: Answer the nine questions [open] {decision, S}\n- W2: Answer the [nine questions](#questions) [open] {decision, S}\n- W3: Answer the nine questions [completed]").nodes;
+  assert.deepEqual(stepErrors({ created: "2026-11-16" }, nodes, []).map((e) => e.split(":")[0]), ["W1"], "settled steps are left alone");
+  assert.deepEqual(stepErrors({ created: "2026-11-15" }, nodes, []), [], "older tasks are not checked");
+});
+
+test("work item: a step's title link to a section of its own task brings that section along", async () => {
+  const { linkedSections } = await import("./public/work-item.ts");
+  const doc = { path: "tasks/TASK-0001/TASK-0001.md", chunks: [
+    { anchor: "questions-for-byron", title: "Questions for Byron", markdown: "1. **How far:** all of it?\n2. **Fixture:** which one?" },
+    { anchor: "run-state", title: "Run state", markdown: "### Slice 0\n\nDeployed.\n\n### Slice 1\n\nNot started." },
+  ] } as Parameters<typeof linkedSections>[0];
+  const titles = (title: string) => linkedSections(doc, title).map((s) => [s.title, s.markdown]);
+  assert.deepEqual(titles("Byron answers the [questions](#questions-for-byron)"), [["Questions for Byron", "1. **How far:** all of it?\n2. **Fixture:** which one?"]]);
+  assert.deepEqual(titles("Answer [question 2](TASK-0001.md#questions-for-byron) and [1](#questions-for-byron)"), [["Questions for Byron", "1. **How far:** all of it?\n2. **Fixture:** which one?"]], "one section once, however it is linked");
+  assert.deepEqual(titles("Pick up [slice 0](#slice-0)"), [["Slice 0", "Deployed."]], "a subsection stops at its next sibling");
+  assert.deepEqual(titles("Read [the scope](scope.md) and [elsewhere](../TASK-0002/TASK-0002.md#questions-for-byron)"), [], "other files stay links");
+});
+
 test("voice lint: diagram headings that describe the drawing, leak the brief, or pad with filler", async () => {
   const { diagramErrors, voiceProblems } = await import("./check-planning.ts");
   for (const bad of [

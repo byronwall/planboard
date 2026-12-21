@@ -1788,6 +1788,13 @@ workItemDialog.addEventListener("click", async (event) => {
 });
 
 function followWorkItemLink(event: MouseEvent) {
+  // A title link to a part of the task the pane already shows scrolls the pane to it and keeps the step open.
+  const shown = closest(event, "[data-work-linked]");
+  if (shown) {
+    event.preventDefault();
+    workItemDialog.querySelector(`#work-item-linked-${CSS.escape(shown.dataset.workLinked || "")}`)?.scrollIntoView({ block: "start", behavior: "instant" });
+    return;
+  }
   const jump = closest(event, "[data-work-jump]");
   const documentLink = closest(event, ".markdown-document-link");
   // A link that opens a new tab leaves the dialog where it was; one that navigates here closes it.

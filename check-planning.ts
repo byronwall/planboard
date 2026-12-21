@@ -34,6 +34,16 @@ export function ungroundedReferences(text: string): string[] {
   return words.length >= 2 * references.length ? [] : references;
 }
 
+// Content a step points at by number or count, which a reader has to go find: “question 8”, “item 10”, “the nine
+// questions”, “the four open findings”. Text inside a link's label is already found, and so is a number right after a
+// link or reference that says whose it is (“[checklist](c.md) item 1”, “#2504 question 2”).
+const COUNTED = "(?:\\d+|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)";
+const POINTED = new RegExp(`\\b(?:questions?|items?|findings?|options?|points?) \\d+\\b|\\bthe ${COUNTED} (?:[\\w'’"“”-]+ ){0,3}?(?:questions|items|findings|options|points|leftovers|asks)\\b`, "i");
+export function unlinkedContent(title: string) {
+  const plain = title.replace(/!?\[[^\]]*\]\([^)]*\)/g, " \u0000 ").replace(REFERENCE, " \u0000 ");
+  return plain.replace(new RegExp(`\u0000\\s*,?\\s*(?:${POINTED.source})`, "gi"), " ").match(POINTED)?.[0] || "";
+}
+
 const GROUNDING_HINT = "give each reference two or three words saying what it is (“#2282 lost Settings save reply”, “RAI-55557 · role can't read data”)";
 
 function groundingProblem(label: string) {
@@ -90,6 +100,8 @@ export function stepErrors(task: { created: string } | undefined, nodes: Pick<Wo
   for (const { node, children, choice, standalone } of stepFamilies(nodes)) {
     const problem = ground && groundingProblem(node.title);
     if (problem) errors.push(`${node.id}: ${problem}, so the step reads on its own.`);
+    const pointed = ground && !isSettled(node.status) && unlinkedContent(node.title);
+    if (pointed) errors.push(`${node.id}: “${node.title}” points at “${pointed}” without a link; link the section or file that holds it (\`[${pointed}](#questions-for-byron)\`), so the step opens on it.`);
     if (unknownStepKind(node.kind)) errors.push(`${node.id}: unknown step kind “${node.kind}”. Use one of: ${EDITABLE_KINDS.join(", ")}.`);
     if (node.status === "waiting" && YOURS.has(node.kind)) errors.push(`${node.id}: [waiting] means waiting on someone else; a ${node.kind} step waits on you, so write it [open].`);
     if (choice) {

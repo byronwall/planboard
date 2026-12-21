@@ -450,6 +450,18 @@ div.step-row { cursor: pointer; }
 }
 .work-item-section > h3 > span { color: var(--muted); font-variant-numeric: tabular-nums; }
 .work-item-section .step-action-title { overflow: hidden; color: var(--muted); font-weight: var(--weight-medium); letter-spacing: 0; text-overflow: ellipsis; text-transform: none; white-space: nowrap; }
+/* Links in the step's title read as links, not as the browser's defaults: color only, whole, and a path stays quiet. */
+.work-item-heading h2 a { color: var(--action); text-decoration: none; white-space: nowrap; }
+@media (hover: hover) { .work-item-heading h2 a:hover { color: var(--action-deep); text-decoration: underline; text-decoration-thickness: 1px; text-underline-offset: 3px; } }
+.work-item-heading h2 a:active { color: var(--action-deep); }
+.work-item-heading h2 a svg, .work-item-heading h2 .work-item-title-ref::after { display: none; }
+.work-item-heading h2 code { border-radius: var(--radius-xs); background: var(--quiet-field); padding: 0 var(--space-2); font: var(--weight-medium) .82em var(--font-mono); }
+.work-item-heading h2 a code { color: inherit; }
+/* A section of the task the step's title links to (the questions a decision asks), in full, with a way to its place. */
+.work-item-section > h3 > .work-item-linked-open { margin-left: auto; color: var(--action); font-size: var(--type-ui); font-weight: var(--weight-medium); letter-spacing: 0; text-decoration: none; text-transform: none; }
+@media (hover: hover) { .work-item-section > h3 > .work-item-linked-open:hover { color: var(--action-deep); text-decoration: underline; } }
+.work-item-section > h3 > .work-item-linked-open:active { color: var(--action-deep); }
+.work-item-section.is-linked .markdown > :first-child { margin-top: 0; }
 .work-item-main > .work-item-empty { margin-top: var(--space-12); border-top: 1px solid var(--line); padding-top: 14px; }
 .work-item-empty { margin: var(--space-2) 0; color: var(--muted); font-size: var(--type-ui); }
 
