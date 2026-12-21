@@ -48,6 +48,26 @@ function stepLinks(steps: MergeRow["steps"]) {
 
 const stepIcons: Record<string, string> = { done: "circle-check", current: "circle-dot", next: "circle-dashed", active: "activity", deferred: "circle-pause", unknown: "circle-help" };
 
+export function hasWorkflowTrace(steps: readonly { id: string; deps?: readonly string[] }[]) {
+  const ids = new Set(steps.map(step => step.id));
+  const next = new Map<string, string>();
+  const roots: string[] = [];
+  for (const { id, deps } of steps) {
+    const parents = [...new Set(deps?.filter(dep => dep !== id && ids.has(dep)))];
+    if (!parents.length) roots.push(id);
+    if (parents.length > 1) return true;
+    for (const parent of parents) {
+      if (next.has(parent)) return true;
+      next.set(parent, id);
+    }
+  }
+  if (!next.size) return false;
+  if (roots.length !== 1) return true;
+  let length = 0;
+  for (let id: string | undefined = roots[0]; id !== undefined; id = next.get(id)) length++;
+  return length !== steps.length;
+}
+
 function workflow(s: Pick<MergeRow, "steps" | "keys" | "id">) {
   if (!s.steps?.length) return "";
   const current = s.steps.findIndex(step => step.status === "current");
@@ -55,19 +75,20 @@ function workflow(s: Pick<MergeRow, "steps" | "keys" | "id">) {
   const expanded = expandedSteps.has(s.id);
   const shown = expanded ? s.steps : s.steps.slice(start, start + 8);
   const links = stepLinks(shown);
+  const tracing = hasWorkflowTrace(s.steps);
   // The step's title opens it in the step dialog; the ID beside it traces its connections.
   const task = (s.keys || []).find(k => k.kind === "task")?.id || "";
   const lanes = Math.max(-1, ...links.map(l => l.lane)) + 1;
   const toggle = s.steps.length > 8 ? `<button class="nv-more" data-nv-steps aria-expanded="${expanded}">${expanded ? "Show fewer" : "Show all " + s.steps.length + " steps"}</button>` : "";
-  return `<div class="nv-subhead"><h3 class="nv-label">How we got here</h3><span class="nv-trace" aria-live="polite"></span>${toggle}</div>
-    <div class="nv-steps" role="list" style="--lanes:${lanes}">
-    ${links.map(({ start, end, from, to, lane }) => `<svg class="nv-edge${from > to ? " is-up" : ""}" data-from="${from}" data-to="${to}" style="grid-row:${start + 1}/${end + 1};--lane:${lane}"><path aria-hidden="true"/><path role="button" tabindex="0" aria-label="Trace ${esc(shown[from].id)} to ${esc(shown[to].id)}" aria-pressed="false"/></svg>`).join("")}
+  return `<div class="nv-subhead"><h3 class="nv-label">How we got here</h3>${tracing ? '<span class="nv-trace" aria-live="polite"></span>' : ""}${toggle}</div>
+    <div class="nv-steps" role="list" style="--lanes:${lanes}"${tracing ? " data-trace-workflow" : ""}>
+    ${links.map(({ start, end, from, to, lane }) => `<svg class="nv-edge${from > to ? " is-up" : ""}" data-from="${from}" data-to="${to}" style="grid-row:${start + 1}/${end + 1};--lane:${lane}"><path aria-hidden="true"/>${tracing ? `<path role="button" tabindex="0" aria-label="Trace ${esc(shown[from].id)} to ${esc(shown[to].id)}" aria-pressed="false"/>` : ""}</svg>`).join("")}
     ${shown.map((step, i) => {
       const after = step.deps?.length ? "After " + step.deps.join(", ") : "";
       const files = step.files.map(path => `<button class="nv-more" data-tip="${esc(path)}" data-task-peek="${esc(path)}">${g("file-text")}${esc(path.split("/").pop())}</button>`).join("");
+      const label = `<span class="nv-phase" role="img" aria-label="${esc(step.status)}" data-tip="${esc(step.status)}">${g(stepIcons[step.status] || stepIcons.unknown)}</span>${esc(step.id)}`;
       return `<div role="listitem" data-step-id="${esc(step.id)}" class="nv-step is-${step.status}" style="grid-row:${i + 1}"${step.status === "current" ? ' aria-current="step"' : ""}>
-        <button type="button" class="nv-trace-button" aria-label="Trace ${esc(step.id)} · ${esc(step.status)} · ${esc(plainInline(step.title))}" aria-pressed="false">
-          <span class="nv-phase" data-tip="${esc(step.status)}">${g(stepIcons[step.status] || stepIcons.unknown)}</span>${esc(step.id)}</button>
+        ${tracing ? `<button type="button" class="nv-step-id nv-trace-button" aria-label="Trace ${esc(step.id)} · ${esc(step.status)} · ${esc(plainInline(step.title))}" aria-pressed="false">${label}</button>` : `<span class="nv-step-id">${label}</span>`}
         <div>${task ? `<button type="button" class="nv-step-title is-open" data-open-step="${esc(task + ":" + step.id)}" data-tip="Open ${esc(step.id)} in ${esc(task)}">${esc(plainInline(step.title))}</button>` : `<span class="nv-step-title">${esc(plainInline(step.title))}</span>`}${files}</div>
         ${after ? `<span class="nv-after">${esc(after)}</span>` : ""}</div>`;
     }).join("")}</div>`;
@@ -84,8 +105,8 @@ function traceWorkflow(graph: HTMLElement | null) {
   const size = new ResizeObserver(entries => {
     for (const { target, contentRect: { width, height } } of entries) {
       if (target.matches(".nv-step-title")) {
-        const button = target.closest(".nv-step")?.querySelector<HTMLButtonElement>(".nv-trace-button");
-        if (button) button.title = target.scrollHeight > target.clientHeight ? target.textContent : "";
+        const label = target.closest(".nv-step")?.querySelector<HTMLElement>(".nv-step-id");
+        if (label) label.title = target.scrollHeight > target.clientHeight ? target.textContent : "";
         continue;
       }
       // Leave the 16px status icon and a pixel on either side clear of both paths.
@@ -95,6 +116,7 @@ function traceWorkflow(graph: HTMLElement | null) {
     }
   });
   for (const node of graph.querySelectorAll(".nv-edge, .nv-step-title")) size.observe(node);
+  if (!graph.hasAttribute("data-trace-workflow")) return () => size.disconnect();
   type Part = HTMLElement | SVGSVGElement | null;
   let pinned: Part = null, active: Part | undefined;
   function updateCaption(target: Part, before: Set<HTMLElement>, after: Set<HTMLElement>) {
@@ -142,8 +164,7 @@ function traceWorkflow(graph: HTMLElement | null) {
     reset();
   }
   graph.addEventListener("click", e => {
-    if (e.target instanceof Element && e.target.closest("[data-task-peek]")) return;
-    const target = part(e.target);
+    const target = e.target instanceof Element && part(e.target.closest(".nv-trace-button, path[role=button]"));
     if (target) pin(target);
   });
   graph.addEventListener("keydown", e => {

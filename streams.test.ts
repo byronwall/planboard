@@ -11,7 +11,7 @@ import { createStreamThreads, openAgentFiles, sampleThreads, type Thread } from 
 import { prTiming, reviewDrafts, type ReviewNote } from "./code-dashboard.ts";
 import { outboundPreview } from "./public/outbound.ts";
 import { setConfig } from "./public/config.ts";
-import { newStopState, standaloneDrafts, streamDetail, streamRow, withSent } from "./public/needs-you.ts";
+import { hasWorkflowTrace, newStopState, standaloneDrafts, streamDetail, streamRow, withSent } from "./public/needs-you.ts";
 import { prReviewPrompt } from "./public/pr-review.ts";
 
 // buildStreams also accepts sparse PRs for joins. A review card needs dashboard details.
@@ -93,9 +93,10 @@ test("the sample logs join titles, lineage, task, PR and issue status without se
   const diagram = streamDetail({ ...parent, steps: statuses.map(status => ({ id: status.toUpperCase(), title: "Review invites", status, deps: [], files: [] })) });
   for (const status of statuses) {
     assert.ok(diagram.includes(`data-tip="${status}"><svg`));
-    assert.ok(diagram.includes(`aria-label="Trace ${status.toUpperCase()} · ${status} · Review invites"`));
+    assert.ok(diagram.includes(`data-step-id="${status.toUpperCase()}" class="nv-step is-${status}"`));
     assert.ok(!diagram.includes(`>${status}</span>`));
   }
+  assert.doesNotMatch(diagram, /aria-label="Trace /);
   assert.equal(new Set([...diagram.matchAll(/class="nv-phase"[^>]*>(.*?)<\/span>/g)].map(m => m[1])).size, statuses.length);
   assert.match(parent.question?.parts?.recommendation || "", /Update the email/);
   assert.equal(streams.find(s => s.fromPr)?.artifacts[0].kind, "outbound");
@@ -618,9 +619,26 @@ test("a PR title from metadata is eligible, a GitHub issue and unknown or ambigu
   assert.equal(s.name, "#901 Invite mail");
   assert.doesNotMatch(streamRow({ ...s, question: undefined, recap: "Check #903 ![missing](missing.png)" }), /<img |github\.com\/acme\/atlas\/pull\/903/);
   assert.deepEqual(s.keys.map(k => k.id), ["acme/orbit#901"]);
-  assert.deepEqual(s.steps.map(step => step.id), ["Issue", "PR", "CI", "Review", "Merge"]);
-  assert.deepEqual(s.steps.map(step => step.deps), [[], ["Issue"], ["PR"], ["CI"], ["Review"]]);
+  assert.deepEqual(s.steps.map(step => step.id), ["PR", "CI", "Review", "Merge"]);
+  assert.deepEqual(s.steps.map(step => step.deps), [[], ["PR"], ["CI"], ["Review"]]);
+  assert.doesNotMatch(streamDetail(s), /No issue|aria-label="Trace /);
+  assert.match(streamDetail(s), /class="nv-edge"/);
+  const [review] = buildStreams({ active: [], completed: [], issues: [] }, {
+    me: "acme-reviewer", prs: [{ slug: "acme/orbit", number: 905, title: "ATLAS-42 Invite mail", state: "OPEN", requestedOfMe: true }],
+  }).reviews;
+  assert.equal(review.steps[0].title, "ATLAS-42");
+  assert.deepEqual(review.steps[1].deps, ["Issue"]);
   setConfig({});
+});
+
+test("workflow tracing is available for non-linear dependencies", () => {
+  const a = { id: "A" }, b = { id: "B", deps: ["A"] }, c = { id: "C", deps: ["B"] };
+  assert.equal(hasWorkflowTrace([a, b, c]), false);
+  assert.equal(hasWorkflowTrace([c, b, a]), false);
+  assert.equal(hasWorkflowTrace([a, { id: "B" }]), false);
+  assert.equal(hasWorkflowTrace([a, b, { id: "C", deps: ["A"] }]), true);
+  assert.equal(hasWorkflowTrace([a, b, { id: "C", deps: ["A", "B"] }]), true);
+  assert.equal(hasWorkflowTrace([a, b, { id: "C" }]), true);
 });
 
 test("a running review supersedes the queued note and only other reviewers remain", async () => {

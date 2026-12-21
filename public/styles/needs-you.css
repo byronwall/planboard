@@ -323,27 +323,23 @@
 .nv-phase { position: absolute; z-index: 1; top: 7px; left: -17px; width: 16px; height: 16px; color: var(--muted); border-radius: 50%; }
 .nv-phase svg.nvg { display: block; width: 16px; height: 16px; stroke-width: 2.2; }
 .nv-step-title { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.nv-step-title.is-open { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.nv-step-title.is-open { position: relative; padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
 @media (hover: hover) { .nv-step-title.is-open:hover { color: var(--action-ink); text-decoration: underline; } }
 .nv-step-title.is-open:active { opacity: .75; }
 .nv-after { font-size: var(--type-caption); color: var(--muted); max-width: 15ch; }
 .nv-step.is-traced { background: var(--selected); color: var(--action-ink); }
 .nv-step:is(.is-current, .is-active) .nv-phase { color: var(--action); }
 .nv-step.is-current .nv-phase .nvg { stroke-width: 3; }
-.nv-step.is-done :is(.nv-trace-button, .nv-phase) { color: var(--success); }
+.nv-step.is-done :is(.nv-step-id, .nv-phase) { color: var(--success); }
 .nv-step.is-done .nv-phase circle { fill: currentColor; }
 .nv-step.is-done .nv-phase path { stroke: var(--paper); transform-origin: center; transform: scale(1.5); }
 .nv-trace { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; margin: 0 var(--space-5); font-size: var(--type-caption); color: var(--action-ink); }
-.nv-step.is-before { background: color-mix(in srgb, var(--success-field) 68%, var(--paper)); }
-.nv-step.is-after { background: color-mix(in srgb, var(--selected) 50%, var(--paper)); }
-.nv-trace-button { background: transparent; padding: 0; border: none; font: inherit; font-weight: var(--weight-strong); color: inherit; text-align: left; align-self: start; cursor: pointer; }
-.nv-trace-button::after { content: ""; position: absolute; inset: 0 0 0 -10px; border-radius: var(--radius-sm); }
+.nv-step:is(.is-before, .is-after) { background: color-mix(in srgb, var(--selected) 50%, var(--paper)); }
+.nv-step-id { font: inherit; font-weight: var(--weight-strong); align-self: start; min-height: var(--control-compact); }
+.nv-trace-button { background: transparent; padding: 0; border: none; color: inherit; text-align: left; cursor: pointer; }
+.nv-trace-button::after { content: ""; position: absolute; inset: 0; border-radius: var(--radius-sm); }
 .nv-step .nv-more { position: relative; }
-.nv-trace-button[aria-pressed=true] .nv-phase { box-shadow: 0 0 0 2px var(--action-muted); }
-.nv-step:has(.nv-trace-button:active) { background: var(--line); }
-@media (hover: hover) {
-  .nv-trace-button:hover::after { background: rgb(49 87 213 / 7%); }
-}
+.nv-step:has(.nv-trace-button:active) { background: color-mix(in srgb, var(--selected) 75%, var(--action)); }
 .nv-edge {
   position: absolute; grid-column: 1; top: 15px; right: calc(100% - 9px);
   width: calc((1 + var(--lane)) * var(--pitch) + 28px); height: 100%; overflow: visible;
@@ -352,11 +348,10 @@
 }
 .nv-edge.is-up { transform: scaleY(-1); }
 .nv-edge.is-incoming, .nv-edge.is-outgoing { stroke-width: 2.25; stroke: var(--action); z-index: 1; }
-.nv-edge.is-incoming { stroke: var(--success); }
 .nv-edge:has([aria-pressed=true]) { stroke-width: 3; }
-.nv-edge path:last-child:active { stroke: rgb(49 87 213 / 22%); }
-.nv-edge path:last-child:focus-visible { outline: none; stroke: rgb(49 87 213 / 12%); }
-.nv-edge path:last-child { stroke: transparent; stroke-width: 9; pointer-events: stroke; cursor: pointer; }
+.nv-edge path[role=button]:active { stroke: rgb(49 87 213 / 22%); }
+.nv-edge path[role=button]:focus-visible { outline: none; stroke: rgb(49 87 213 / 12%); }
+.nv-edge path[role=button] { stroke: transparent; stroke-width: 9; pointer-events: stroke; cursor: pointer; }
 @container detail (max-width: 530px) {
   .nv-steps { grid-template-columns: max-content minmax(0, 1fr); }
   .nv-step > div { grid-column: 1 / -1; grid-row: 2; }

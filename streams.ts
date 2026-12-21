@@ -450,13 +450,19 @@ function workflow(task: Task | undefined, files: Map<string, string[]>, pr?: Pr)
   }
   if (!pr) return [];
   const issue = pr.title.match(/\b[A-Z][A-Z0-9]*-\d+\b/)?.[0];
-  const titles = [issue || "No issue", "#" + pr.number, words(pr.ci, "No checks"), words(pr.reviewDecision, "No review"), words(pr.state, "Open")];
+  const stages = [
+    { id: "Issue", title: issue },
+    { id: "PR", title: "#" + pr.number },
+    { id: "CI", title: words(pr.ci, "No checks") },
+    { id: "Review", title: words(pr.reviewDecision, "No review") },
+    { id: "Merge", title: words(pr.state, "Open") },
+  ];
   const merged = pr.state === "MERGED", approved = pr.reviewDecision === "APPROVED";
   const at = merged ? 5 : pr.draft ? 1 : pr.ci && pr.ci !== "SUCCESS" ? 2 : approved ? 4 : 3;
-  return ["Issue", "PR", "CI", "Review", "Merge"].map((id, i, stages) => ({
-    id, deps: i ? [stages[i - 1]] : [], title: titles[i],
-    status: i === at ? "current" : i === 0 && !issue || i === 2 && !pr.ci ? "unknown" : i < at ? "done" : "next", files: [],
-  }));
+  return stages.flatMap(({ id, title }, i) => title ? [{
+    id, deps: i > 1 || (i === 1 && issue) ? [stages[i - 1].id] : [], title,
+    status: i === at ? "current" : i === 2 && !pr.ci ? "unknown" : i < at ? "done" : "next", files: [],
+  }] : []);
 }
 
 // GitHub's enum values (REVIEW_REQUIRED, PENDING) read as sentence case in the steps.
