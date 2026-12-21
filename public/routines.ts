@@ -405,7 +405,7 @@ function runRow(r: Routine, run: Run) {
   // A report with recommendations reads as how many and the first one; the rest are a click away on the report.
   const detail = run.items.length ? `${plural(run.items.length, "recommendation")}: ${run.items[0].title}${run.items.length > 1 ? ` +${run.items.length - 1}` : ""}` : sameAsDate ? "" : title;
   const day = valid(run.published) ? formatDateTime(run.published, "en-US", {weekday:"short"}) : "";
-  return `<a class="rt-run markdown-document-link${run.history ? " is-history" : ""}" href="${esc(documentHref(run.path, ""))}" data-document-path="${esc(run.path)}" data-document-anchor="" data-tip="${esc(date(run.published))}"><span class="rt-run-day"><b>${esc(short(run.published))}</b>${esc(day)}</span><span class="rt-run-text">${esc(detail)}</span>${stateMark(s)}</a>`;
+  return `<a class="rt-run markdown-document-link${run.history ? " is-history" : ""}" href="${esc(documentHref(run.path, ""))}" data-document-path="${esc(run.path)}" data-document-anchor=""><span class="rt-run-day"><b>${esc(short(run.published))}</b>${esc(day)}</span><span class="rt-run-text">${esc(detail)}</span>${stateMark(s)}</a>`;
 }
 
 function historySection(r: Routine) {
