@@ -4,16 +4,16 @@
     "title": "One live entry page: the daily plan, kept current without an agent",
     "slug": "routines-daily-view",
     "scale": "program",
-    "current_phase": "intent",
+    "current_phase": "shape",
     "last_updated": "2026-12-21",
     "summary": "One entry page assembled live and mostly deterministically from what Planboard knows: active streams, what waits on Byron (urgent-first or grouped), what changed, and routine information, with Steps and Outbox retired.",
     "status": "planned",
-    "next_action": "Byron answers round 2 (focus, commitments, first screen, since-last-looked, big-work state); then shape with a live rebuild of one day's plan beside the agent-written one."
+    "next_action": "Byron reads the shape brief; then plan milestone 1 (focus band, read-only) with the first proof."
   },
   "artifacts": {
     "intent_brief": {
       "path": "intent-brief.md",
-      "status": "draft",
+      "status": "current",
       "updated_at": "2026-12-21"
     },
     "brainstorm": {
@@ -23,8 +23,8 @@
     },
     "shape_brief": {
       "path": "shape-brief.md",
-      "status": "not-created",
-      "updated_at": null
+      "status": "draft",
+      "updated_at": "2026-12-21"
     },
     "implementation_plan": {
       "path": "implementation-plan.md",
@@ -66,6 +66,13 @@
       "type": "qa",
       "location": "conversation 2026-12-21",
       "anchor": "round 1, nine questions",
+      "authority": "user"
+    },
+    {
+      "id": "qa-round-2",
+      "type": "qa",
+      "location": "conversation 2026-12-21",
+      "anchor": "round 2, five questions",
       "authority": "user"
     }
   ],
@@ -234,6 +241,51 @@
           "qa-round-1"
         ],
         "confidence": "medium"
+      },
+      {
+        "id": "C19",
+        "statement": "Focus is inferred from Byron's own commands, never declared up front.",
+        "kind": "decision",
+        "sources": [
+          "qa-round-2"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C20",
+        "statement": "Each stream's news is measured from Byron's last command to it; reading never counts.",
+        "kind": "decision",
+        "sources": [
+          "qa-round-2"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C21",
+        "statement": "First screen: focus streams with state, then the top five waiting items.",
+        "kind": "decision",
+        "sources": [
+          "qa-round-2"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C22",
+        "statement": "Big-task state is one sentence plus a count strip, or a mini How we got here when space allows.",
+        "kind": "decision",
+        "sources": [
+          "qa-round-2"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C23",
+        "statement": "A commitments routine feeds asks and promises in as urgency, daily first.",
+        "kind": "decision",
+        "sources": [
+          "qa-round-2"
+        ],
+        "confidence": "high"
       }
     ],
     "themes": [
@@ -247,7 +299,7 @@
       {
         "id": "X1",
         "statement": "planboard-only-agent-flow settles that Needs you replaces today's plan as the start page; this dictation keeps a day view, rebuilt as a live view of routines.",
-        "resolution": "Open: question Q1 decides whether the day page survives as the live routine view or is replaced.",
+        "resolution": "Resolved: one entry page grown from Needs you; the daily plan document runs alongside until replaced.",
         "sources": [
           "S1",
           "S3"
@@ -256,7 +308,7 @@
       {
         "id": "X2",
         "statement": "Urgency depends on today's focus, but the agent-written daily plan that sets the focus is being replaced by a deterministic page.",
-        "resolution": "Round 2 question on who declares focus.",
+        "resolution": "Resolved: focus is inferred from his commands (C19).",
         "sources": [
           "qa-round-1"
         ]
@@ -264,7 +316,7 @@
       {
         "id": "X3",
         "statement": "Commitments made in Slack or prose count as urgent, but finding them needs an agent, against a deterministic page.",
-        "resolution": "Round 2 question on how commitments enter.",
+        "resolution": "Resolved: a routine finds commitments, accepted token spend (C23).",
         "sources": [
           "qa-round-1"
         ]
@@ -272,7 +324,7 @@
       {
         "id": "X4",
         "statement": "One page that has it all versus concise and stable; 55 waiting items plus streams plus routine information is not concise.",
-        "resolution": "Round 2 question on what the first screen holds.",
+        "resolution": "Resolved: first screen is focus band then top five waiting (C21).",
         "sources": [
           "qa-round-1"
         ]
@@ -280,7 +332,7 @@
       {
         "id": "X5",
         "statement": "Midday view leads with what moved since he last looked, but tracking looked-at state is what made New since you looked auto-clear.",
-        "resolution": "Round 2 question on what resets last looked.",
+        "resolution": "Resolved: since your last command replaces since you last looked (C20).",
         "sources": [
           "qa-round-1"
         ]
@@ -311,14 +363,49 @@
     "selected_option": null
   },
   "shape": {
-    "status": "not-started",
-    "appetite": null,
-    "problem": null,
-    "recommended_shape": null,
-    "success_moves": [],
-    "first_proof": null,
-    "rabbit_holes": [],
-    "open_decisions": []
+    "status": "draft",
+    "appetite": "One capability on the existing Needs you page and streams index; no new page, store or core agent call.",
+    "problem": "The agent-written daily plan is the best summary but goes stale as soon as work starts; Needs you is live but has no notion of focus or of change since Byron's last command.",
+    "recommended_shape": "A focus band at the top of Needs you computed from session logs and Planboard actions, then top-five ranked waiting items with a grouped toggle, a routine line, and big-work strips.",
+    "success_moves": [
+      {
+        "id": "SM1",
+        "move": "Compute focus and since-your-command from the streams index's existing session user messages and Planboard actions; no new agent call."
+      },
+      {
+        "id": "SM2",
+        "move": "Ship the focus band read-only first, beside the agent-written daily plan, before touching the daily plan routine."
+      },
+      {
+        "id": "SM3",
+        "move": "Use the session recap or task update as the state sentence, so summaries cost nothing by default."
+      },
+      {
+        "id": "SM4",
+        "move": "Gate token-spending summaries and the commitments routine on the local usage log showing they are read."
+      },
+      {
+        "id": "SM5",
+        "move": "One config key hides the band and restores today's Needs you."
+      }
+    ],
+    "first_proof": {
+      "question": "Does a focus band inferred from Byron's commands match what he calls what I'm working on, with correct since-your-command changes?",
+      "artifact": "Read-only focus band above Waiting on you on real logs for three working days, beside the agent-written daily plan.",
+      "decision_rule": "Matches on at least two of three days: build ranking, routine line and strips on it. Misses streams he cares about: add an explicit pin first."
+    },
+    "rabbit_holes": [
+      "Commands Planboard cannot see (Slack, terminal) never reset a stream.",
+      "Joining a stream's several sessions to one last-command time.",
+      "Agent summaries that churn for streams he never opens."
+    ],
+    "open_decisions": [
+      {
+        "id": "OD1",
+        "question": "Rename Needs you to Today once the focus band ships?",
+        "recommendation": "Rename to Today."
+      }
+    ]
   },
   "implementation": {
     "status": "not-started",
@@ -346,6 +433,11 @@
       "date": "2026-12-21",
       "event": "updated",
       "summary": "Round 1 answers absorbed: one live entry page, deterministic core, dual ordering, urgency signals, Steps and Outbox retire; four conflicts carried to round 2."
+    },
+    {
+      "date": "2026-12-21",
+      "event": "updated",
+      "summary": "Round 2 answers absorbed; intent current; shape drafted with the focus band as first proof."
     }
   ],
   "closure": null,
@@ -391,6 +483,33 @@
           {
             "question": "What has to be true before Steps and Outbox go?",
             "answer": "Nothing; retire them now."
+          }
+        ]
+      },
+      {
+        "round": 2,
+        "theme": "conflicts from round 1",
+        "source": "qa-round-2",
+        "questions": [
+          {
+            "question": "Who sets today's focus?",
+            "answer": "Byron does, by what he chooses to work on; morning focus is everything new plus updates, then it becomes the streams he is acting on."
+          },
+          {
+            "question": "How do asks and promises get onto the page?",
+            "answer": "An agent routine finds them; daily first, more often if cheap."
+          },
+          {
+            "question": "What fits on the first screen, in order?",
+            "answer": "Focus streams with current state, then top five waiting items."
+          },
+          {
+            "question": "What counts as since you last looked?",
+            "answer": "Neither looking nor a clock: what changed since his last command to each stream, plus what now awaits his next command; items leave when done or acted on."
+          },
+          {
+            "question": "What should a big task's current state say?",
+            "answer": "One sentence and a count strip where tight; a mini How we got here where there is vertical room."
           }
         ]
       }

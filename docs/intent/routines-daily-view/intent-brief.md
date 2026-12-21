@@ -2,7 +2,7 @@
 title: "One live entry page: the daily plan, kept current without an agent"
 slug: "routines-daily-view"
 phase: intent
-status: draft
+status: current
 last_updated: "2026-12-21"
 ---
 
@@ -12,7 +12,7 @@ last_updated: "2026-12-21"
 
 Byron wants one page that is his entry point all day: what is going on, what needs him, what changed, with the most important streams on top. Today the closest thing is the agent-written daily plan, and he values it for concrete reasons: it is the most concise summary of everything, it puts the same information in the same place every day, and every line links out to act. Its flaw is time. The moment he starts working it goes stale, he has to remember which lines are live, and new work that appears during the day isn't in it. Rerunning it every half hour would fix that by burning tokens; he wants the same page assembled live, deterministically, from what Planboard already knows, with an agent only where it earns its cost.
 
-The page should feel different first thing in the morning (catch up on what happened) than at midday (what moved, what's next), but it is one page. Routines feed it, and each routine's output is one of three kinds: actions (needs a decision), information (read it), and changes (something moved on work he cares about). Large pieces of work need a coherent current state on that page, not a pile of documents.
+The page should feel different first thing in the morning (catch up on what happened) than at midday (what moved, what's next), but it is one page. What makes it different is Byron's own activity, not a clock. His focus is whatever he is working on: in the morning that is everything new and every update on earlier work; once he picks things and sends agents off, it is those streams. Each stream's state is measured from his last command to it: what changed since he last told it something, and what is now waiting for his next command. Routines feed it, and each routine's output is one of three kinds: actions (needs a decision), information (read it), and changes (something moved on work he cares about). Large pieces of work need a coherent current state on that page, not a pile of documents.
 
 This builds on the running agent-flow initiative (`planboard-only-agent-flow`), which made Needs you the landing page. This one asks what that landing page should become.
 
@@ -26,14 +26,14 @@ This builds on the running agent-flow initiative (`planboard-only-agent-flow`), 
 
 ## The experience you appear to want
 
-He opens Planboard in the morning and sees the streams that matter most, each with its current state and what changed overnight, then what is waiting on him, then the day's routine information, all in fixed places. At midday the same page leads with what moved since he last looked. He can flip the waiting list between urgent-first and grouped-by-source with one key. Anything he clicks shows beside the list. Recurring reports have their own Routines page where he can read and act on them too, without being sent elsewhere.
+He opens Planboard in the morning and sees his focus streams, each with its current state and what changed since his last command to it, then the top five items waiting on him, then the day's routine information, all in fixed places. At midday the focus band holds the streams he sent off that morning, each saying what moved since he sent it and whether it needs his next command. He can flip the waiting list between urgent-first and grouped-by-source with one key. Anything he clicks shows beside the list. Recurring reports have their own Routines page where he can read and act on them too, without being sent elsewhere.
 
 ## Boundaries
 
 ### Must be true
 
 - Acting happens in the context where he found the item; no page forces a jump to "the one place" that item can be decided.
-- Nothing disappears because he looked at it; an item with a fresh update on active work is the last thing that should vanish.
+- Nothing depends on whether he looked at something. A stream's "new" is what changed since his last command to it; an item leaves when the work is done or he acts on it.
 - The page's structure is fixed enough that he knows where to look without reading it all.
 - Urgency comes from: someone is waiting on him; it blocks other work; it has an update on something he is focused on today; someone asked for it (including in Slack) or he said he would do it.
 
@@ -51,6 +51,10 @@ He opens Planboard in the morning and sees the streams that matter most, each wi
 - The waiting list offers both orders: urgent first (the default) and grouped by source, with urgent items first in each group and the most urgent group first; a keyboard shortcut flips between them.
 - The same decision may show on Routines and on the entry page.
 - Routine output is labeled action, information or change; start with a reasonable rule and improve it.
+- Focus is inferred from his own commands (replies, queued work, messages to sessions), never declared up front.
+- A routine finds commitments (asks in Slack, things he promised) and feeds them in as urgency; daily first, more often if cheap.
+- First screen, in order: focus streams with their current state, then the top five waiting items; the rest sits below.
+- A big task's state is one sentence plus a count strip where space is tight, and a mini How we got here where there is vertical room.
 - Token-spending summaries are fine as an experiment, judged by whether he actually reads them.
 - Planboard should log his navigation locally so agents can infer how he uses it, instead of relying on screen recordings.
 
@@ -58,8 +62,7 @@ He opens Planboard in the morning and sees the streams that matter most, each wi
 
 - The entry page assembled from existing indexes: streams, review requests, routine reports, task updates and work breakdowns, PR stack state and session recaps.
 - An "active now" band shaped like Activity's thread graph (streams ordered by their latest update) above a backlog that never ages out of reach.
-- Today's focus declared explicitly (pinned streams or tasks), since urgency depends on it.
-- Commitments ("I said I'd do it", Slack asks) found by a routine and fed in as urgency signals.
+- A stream's one sentence taken from its session's latest recap, and a task's from its latest update, so most summaries need no new agent call.
 - The routine's prompt labels each section's kind when it writes the report.
 - A local, git-ignored usage log (page, row, action, overlay), with a retention cap, read by a routine that reports which surfaces and summaries get used.
 
@@ -70,10 +73,6 @@ He opens Planboard in the morning and sees the streams that matter most, each wi
 - Activity already orders work by latest activity; Needs you lists Waiting on you by time only.
 - Planboard writes no usage log today.
 
-## What still needs your input
-
-The first round's answers left three tensions open; they are asked in the next round.
-
 ## Next step after confirmation
 
-Shape the entry page with a first proof: today's daily plan sections rebuilt live from existing data, side by side with the agent-written version for one day.
+Shape is current: see `shape-brief.md`.
