@@ -489,8 +489,10 @@
         "proof": "Three-day trial recorded in TASK-0296; focus.test.ts; demo screenshot.",
         "valid_intermediate_state": "Band hidden by streams.focus=false; other sections unchanged.",
         "rollback": "streams.focus=false",
-        "status": "planned",
-        "evidence": []
+        "status": "completed",
+        "evidence": [
+          "e2b42e3; streams.test.ts, focus.test.ts, chat-threads.test.ts, setup.test.ts, rail.test.ts, pages.test.ts (56 pass), typecheck; demo screenshot in TASK-0296/live-entry/m1-focus-band.png; 3-day trial W21 pending"
+        ]
       },
       {
         "id": "m2",
