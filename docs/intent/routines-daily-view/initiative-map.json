@@ -530,8 +530,10 @@
         "proof": "Fixture command tests for cache, cap and failure; live smoke; two-day model comparison recorded.",
         "valid_intermediate_state": "Empty summaries.command falls back to recaps.",
         "rollback": "summaries.command empty.",
-        "status": "planned",
-        "evidence": []
+        "status": "active",
+        "evidence": [
+          "Phase 1: 099e523 summarizer (summaries.ts, prompts/state-sentence.md, fake summarizer), Focus row sentence and Focus header spend; summaries.test.ts plus 7 related test files, 102 pass; screenshot tasks/TASK-0296/live-entry/m4-state-sentences.png. Model comparison pending."
+        ]
       },
       {
         "id": "m5",
