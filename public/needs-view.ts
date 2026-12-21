@@ -1,4 +1,4 @@
-import type { buildStreams, streamFiles, draftRows, draftContext, StreamPlan } from "../streams.ts";
+import type { buildStreams, routineLines, streamFiles, draftRows, draftContext, StreamPlan } from "../streams.ts";
 import type { OutboundDraft } from "../outbound.ts";
 import type { PullRequest } from "./code.ts";
 import type { MergeItem } from "./needs-merge.ts";
@@ -33,12 +33,17 @@ type WorkRow = Notes["work"][number];
 export type ReviewRow = Omit<Streams["reviews"][number], "review" | "myNotes"> &
   Pick<PullRequest, "myNotes" | "url" | "repo" | "additions" | "deletions" | "changedFiles"> &
   Linked & { review?: SessionRow };
+type RoutineLine = Awaited<ReturnType<typeof routineLines>>[number];
+type RoutineReportRow = {
+  id: string; title: string; state: "ran"; keys: Key[];
+  recap: string; ranReport: RoutineLine; waitingCount: number;
+};
 type Fields = OutboundDraft["fields"];
 
 // Each variant keeps its own required fields. A field unique to another row is absent.
 type RowKeys<T> = T extends unknown ? keyof T : never;
 type RowVariants<T, K extends PropertyKey = RowKeys<T>> = T extends unknown ? T & { [P in Exclude<K, keyof T>]?: never } : never;
-export type SelectionRow = RowVariants<SessionRow | DraftRow | ReviewRow | MergeItem | WorkRow | RecommendationRow>;
+export type SelectionRow = RowVariants<SessionRow | DraftRow | ReviewRow | MergeItem | WorkRow | RecommendationRow | RoutineReportRow>;
 type PullRow = RowVariants<ReviewRow | MergeItem>;
 
 export const g = (name: string) => glyph(name, "nvg");
@@ -50,6 +55,7 @@ const agentMark = (provider = "", running = false) => {
 };
 const md = (value: string) => inlineMarkdown(value || "", "", true);
 export function time(s: SelectionRow): number {
+  if (s.ranReport) return Date.parse(s.ranReport.published);
   if (s.recommendation || s.workNote) return s.stoppedAt;
   if (s.mergeNote) return s.mergeNote.at;
   if (s.number) return Date.parse(s.requestedAt || s.updatedAt || "");
@@ -107,6 +113,11 @@ function ageLabel(s: SelectionRow) {
 }
 
 function age(s: SelectionRow, detail = false) {
+  if (s.ranReport) {
+    const { published } = s.ranReport;
+    const clock = formatDateTime(published, "en-US", { hour: "numeric", minute: "2-digit" });
+    return `<time class="nv-age" datetime="${esc(published)}">${esc(clock)}</time>`;
+  }
   const at = time(s);
   if (!at) return "";
   const m = Math.max(0, Math.round((Date.now() - at) / 60000));
@@ -255,6 +266,7 @@ function sessionMark(s: SelectionRow) {
 }
 
 function rowMark(s: SelectionRow, fields?: Fields) {
+  if (s.ranReport) return g("calendar-clock");
   if (s.merge) return g("git-merge");
   if (s.workNote) return g("clock");
   if (fields) return outboundIcon(fields.outbound) || g("arrow-up-right");
@@ -263,7 +275,7 @@ function rowMark(s: SelectionRow, fields?: Fields) {
   return sessionMark(s);
 }
 
-function rowMeta(s: SelectionRow, me: string | undefined) {
+function rowMeta(s: Exclude<SelectionRow, RoutineReportRow>, me: string | undefined) {
   if (s.workNote !== undefined) return stateMark("hourglass", "Up next · Awaiting pickup") + artifactCount(s);
   if (s.outbound) return draftState(s.outbound.fields) + keys(s, true);
   if (s.number !== undefined) return facts(s, me);
@@ -292,7 +304,7 @@ function rowSummary(s: SelectionRow) {
   if (s.workNote !== undefined) return esc(workSummary(s));
   if (s.state === "running") return esc(plainInline(s.doing || "Running"));
   if (s.outbound) return esc(plainInline(s.recap)) + draftReason(s.context, true);
-  if (s.recommendation) return esc(s.recap);
+  if (s.recommendation || s.ranReport) return esc(s.recap);
   if (s.number !== undefined) return s.review && !s.reviewDraft ? esc(reviewState(s.review) + " · " + progress(s.review)) : why(s);
   return reportSummary(s);
 }
@@ -326,7 +338,7 @@ export function renderRow(s: SelectionRow, me: string | undefined, focus?: Focus
     <div class="nv-line">${done ? doneMark : `<span class="nv-mark is-${s.merge ? "merge" : s.sent ? "new" : s.state}" data-tip="${esc(s.merge ? "PR next step · " + s.title : fields ? outboundKindLabel(fields.outbound) : s.workNote ? "Up next note" : s.title)}">${rowMark(s, fields)}</span>`}<span class="nv-name" title="${esc(title)}">${esc(title)}</span>
     ${done ? (strip ? "" : sinceText) : staleMark(s, true) + age(s) + (s.state === "new" ? iconButton("fail", "Dismiss stop", "data-dismiss-stop tabindex=\"-1\"") : "")}${scoreMark}</div>
     ${focus && (!done || strip) ? `<div class="nv-line nv-focus-line">${focusMark}${sinceText}${done ? strip : ""}</div>` : ""}
-    ${done ? "" : `
+    ${s.ranReport ? `<div class="nv-line"><span class="nv-by" title="${esc(s.recap)}">${esc(s.recap)}</span>${s.waitingCount ? `<span class="nv-age">${s.waitingCount} in Waiting</span>` : ""}</div>` : done ? "" : `
     <div class="nv-summary">${focus ? focusSummary(s) : rowSummary(s)}</div>
     <div class="nv-line nv-meta">${rowMeta(s, me)}${strip}</div>`}
   </td></tr>`;
@@ -375,7 +387,7 @@ function threadControls(thread: SessionRow | false | undefined, showComment: boo
 
 export function header(s: SelectionRow, middle: string, bottom: string) {
   const title = esc(s.name || s.title);
-  const thread = s.number !== undefined ? s.review : s.workNote === undefined && !s.outbound && !s.recommendation && s;
+  const thread = s.number !== undefined ? s.review : s.workNote === undefined && !s.outbound && !s.recommendation && !s.ranReport && s;
   // The age sits at the top right beside the title in every header, so it never floats on a line of its own.
   return `<header class="nv-detail-head"><div class="nv-line"><h2 data-tip="${title}">${title}</h2>${age(s, true)}${threadControls(thread, !s.number)}</div>
     <div class="nv-line">${middle}</div><div class="nv-line">${s.status ? `<span class="nv-by">${esc(s.status)}</span>` : ""}${bottom}${plans(s.review || s)}</div>${staleMark(s)}</header>`;

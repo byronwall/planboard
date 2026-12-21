@@ -12,7 +12,7 @@ import { prTiming, reviewDrafts, type ReviewNote } from "./code-dashboard.ts";
 import { outboundPreview } from "./public/outbound.ts";
 import { setConfig } from "./public/config.ts";
 import { focusRows } from "./public/focus.ts";
-import { hasWorkflowTrace, newStopState, standaloneDrafts, streamDetail, streamRow, unjoinedRows, withSent } from "./public/needs-you.ts";
+import { hasWorkflowTrace, newStopState, ranTodayRows, standaloneDrafts, streamDetail, streamRow, unjoinedRows, withSent } from "./public/needs-you.ts";
 import { prReviewPrompt } from "./public/pr-review.ts";
 
 // buildStreams also accepts sparse PRs for joins. A review card needs dashboard details.
@@ -390,6 +390,40 @@ test("routine lines use the latest local-day publication and skip unavailable re
     id: routine.id, title: routine.title, ...routine.runs.at(-1),
     sections: [{ heading: "", first: "Summary.", body: "Summary." }],
   })));
+});
+
+test("Ran today rows keep run identity, information summaries and matching Waiting counts", () => {
+  const run = { run: "today", path: "reference/audit/runs/today.md", published: "2026-10-22T12:00:00Z" };
+  const routine = { id: "audit", title: "Daily audit", path: "reference/audit/README.md", errors: [], edits: [], commitments: [],
+    runs: [{ ...run, revision: "v1", title: "Delivery audit report", expected: [], items: [] }],
+  };
+  const line = { ...run, id: routine.id, title: routine.title, sections: [
+    { heading: "Delivery", first: "Checked the queue.", body: "Checked the **queue**." },
+    { heading: "Checks", first: "One check passed.", body: "One check passed." },
+  ] };
+  const waiting = [
+    { key: "audit:today:retry", run: "today" },
+    { key: "audit:today:verify", run: "today" },
+    { key: "audit:yesterday:retry", run: "yesterday" },
+    { key: "other:today:retry", run: "today" },
+    { key: "audit:error:run:today" },
+  ].map(item => ({ recommendation: { title: "Retry", path: run.path, ...item } }));
+  const [row] = ranTodayRows([line], [routine], waiting);
+  assert.equal(row.id, "ran:audit:today");
+  assert.equal(row.recap, "Checked the queue · One check passed");
+  assert.equal(row.waitingCount, 2);
+  const empty = { ...line, sections: [] };
+  assert.equal(ranTodayRows([empty], [routine], [])[0].recap, "Delivery audit report");
+  assert.equal(ranTodayRows([empty], [], [])[0].recap, "Daily audit");
+
+  const html = streamRow(row);
+  assert.match(html, /<tr class="code-row" data-stream="ran:audit:today"/);
+  assert.match(html, /<time[^>]+datetime="2026-10-22T12:00:00Z"/);
+  assert.match(html, /2 in Waiting/);
+  const details = streamDetail(row);
+  assert.match(details, /class="nv-detail-head"[\s\S]*Daily audit[\s\S]*data-open-routine-report>Open report/);
+  assert.match(details, /class="nv-body"[\s\S]*<h3 class="nv-label">Delivery<\/h3>[\s\S]*Checked the <strong>queue<\/strong>/);
+  assert.doesNotMatch(details, /data-(?:thread-open|needs-reply)|popover/);
 });
 
 test("report and recap links, last-turn writes, safe workspace previews and copy-only paths", async t => {

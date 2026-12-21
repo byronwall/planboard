@@ -260,6 +260,12 @@ export function unjoinedRows<T extends { id: string; owner?: string }>(rows: T[]
 }
 
 export function streamDetail(s: SelectionRow, merges = ownedMerges(s.id)) {
+  if (s.ranReport) {
+    const { path, sections } = s.ranReport;
+    const open = `<a class="nv-btn is-quiet" href="${esc(documentHref(path))}" data-open-routine-report>Open report<kbd>O</kbd></a>`;
+    return header(s, open, "") + `<div class="nv-body">${sections.map(({ heading, body }) =>
+      `<section>${heading ? `<h3 class="nv-label">${esc(heading)}</h3>` : ""}<div class="markdown nv-report">${renderMarkdown(body, path)}</div></section>`).join("")}</div>`;
+  }
   if (s.recommendation) return recommendationDetail(s);
   if (s.workNote !== undefined) return header(s, "", `<button class="nv-more" data-task-peek="${esc(s.workNote)}">Open note</button>`) +
     `<div class="nv-body"><div class="nv-status is-sent">${g("clock")}Awaiting pickup in Up next</div><p class="nv-recap nv-request">${esc(s.recap)}</p>${artifacts(s)}</div>`;
@@ -347,6 +353,7 @@ export function needsAttention(filtered: boolean) {
 export function needsChatItem() {
   const s = page?.item;
   if (!s || s.workNote) return null;
+  if (s.ranReport) return docItem(s.ranReport);
   if (s.recommendation) return docItem({path:s.recommendation.path, title:s.name});
   if (s.outbound) return docItem(s.outbound);
   if (s.number) return prItem({ ...s, state: "OPEN" });
@@ -386,6 +393,7 @@ function load(updateCounts: () => void, force = false) {
 export function needsKey(event: KeyboardEvent, key: string) {
   if (!page?.root.isConnected || page.root.querySelector(".nv-confirm:popover-open")) return;
   const action = pageAction("needs", key);
+  if (action === "openReport" && (!page.item?.ranReport || !(event.target instanceof Element) || !event.target.matches("tr[data-stream]"))) return;
   if (action) { event.preventDefault(); page.key(action, event.key.toUpperCase()); }
 }
 
@@ -486,34 +494,22 @@ function tablePosition(table: HTMLTableElement, live: boolean) {
 const orderSwitch = (order: NeedsOrder) => `<span class="nv-order" role="group" aria-label="Waiting order">${([["urgent", "Urgent", "Urgent first · S"], ["source", "By source", "Group by source · S"]] as const)
   .map(([value, label, tip]) => `<button type="button" data-needs-order="${value}" aria-pressed="${order === value}" data-tip="${tip}">${label}</button>`).join("")}</span>`;
 
-function ranTodayGroup(data: NeedsData, waiting: SelectionRow[]) {
-  const lines = data.ranToday ?? [];
-  if (!lines.length) return "";
-  const rows = lines.map((line, index) => {
-    const n = waiting.filter(({ recommendation: item }) =>
+export function ranTodayRows(
+  lines: readonly RoutineLine[],
+  routines: NeedsData["routines"],
+  waiting: readonly Pick<SelectionRow, "recommendation">[],
+) {
+  return lines.map(line => {
+    const waitingCount = waiting.filter(({ recommendation: item }) =>
       item?.key.startsWith(line.id + ":") && "run" in item && item.run === line.run).length;
-    const run = data.routines?.find(r => r.id === line.id)?.runs.find(run => run.run === line.run);
-    const summary = line.sections.map(section => section.first.replace(/\.+$/, "")).filter(Boolean).join(" · ") || run?.title || line.title;
-    const time = formatDateTime(line.published, "en-US", { hour: "numeric", minute: "2-digit" });
-    const target = `nv-ran-report-${index}`;
-    return `<tr class="nv-ran-row"><td>
-      <button type="button" class="nv-ran-line" popovertarget="${target}" style="anchor-name:--${target}">
-        ${g("calendar-clock")}<b>${esc(line.title)}</b><time datetime="${esc(line.published)}">${esc(time)}</time>
-        <span class="nv-ran-summary">${esc(summary)}</span><span class="nv-ran-count">${n ? `${n} in Waiting` : ""}</span>${g("chevron-down")}
-      </button>
-      <div id="${target}" class="nv-ran-popover" popover data-ran-routine="${esc(line.id)}" style="position-anchor:--${target}">
-        ${line.sections.map(({ heading, body }) => `<section>${heading ? `<h3 class="nv-label">${esc(heading)}</h3>` : ""}<div class="markdown">${renderMarkdown(body, line.path)}</div></section>`).join("")}
-        <a class="nv-ran-open markdown-document-link" href="${esc(documentHref(line.path))}" data-document-path="${esc(line.path)}">Open report</a>
-      </div>
-    </td></tr>`;
+    const run = routines?.find(r => r.id === line.id)?.runs.find(run => run.run === line.run);
+    const recap = line.sections.map(section => section.first.replace(/\.+$/, "")).filter(Boolean).join(" · ") || run?.title || line.title;
+    return { id: `ran:${line.id}:${line.run}`, title: line.title, state: "ran" as const, keys: [], recap, ranReport: line, waitingCount };
   });
-  return `<tbody><tr class="nv-group"><th scope="rowgroup">Ran today<span>${lines.length}</span></th></tr>${rows.join("")}</tbody>`;
 }
 
-function renderTable(table: HTMLTableElement, shown: RowGroup[], focus: ReadonlyMap<string, FocusRow>, scores: ReadonlyMap<string, Urgency>, order: NeedsOrder, position: ReturnType<typeof tablePosition>, live: boolean, ranToday: string, spend?: SummarySpend) {
+function renderTable(table: HTMLTableElement, shown: RowGroup[], focus: ReadonlyMap<string, FocusRow>, scores: ReadonlyMap<string, Urgency>, order: NeedsOrder, position: ReturnType<typeof tablePosition>, live: boolean, spend?: SummarySpend) {
   const { scroll, anchor, offset } = position;
-  const openRoutine = table.querySelector<HTMLElement>(".nv-ran-popover:popover-open")?.dataset.ranRoutine;
-  const focusedRoutine = document.activeElement?.closest(".nv-ran-row");
   const rowHtml = (row: SelectionRow) => streamRow(row, focus.get(row.id), scores.get(row.id)?.score);
   const groups = shown.map(({ key, name, rows, sources }) => {
     const header = `<tr class="nv-group"><th scope="rowgroup">${name}<span>${rows.length}</span>${key === "waiting" ? orderSwitch(order) : key === "focus" ? spendMark(spend) : ""}</th></tr>`;
@@ -524,16 +520,9 @@ function renderTable(table: HTMLTableElement, shown: RowGroup[], focus: Readonly
     const fold = (key === "waiting" && rows.length > topWaiting) ? `<tr class="nv-fold"><td>${rows.length - topWaiting} more waiting</td></tr>` : "";
     return `<tbody>${header}${rows.map((row, i) => (i === topWaiting ? fold : "") + rowHtml(row)).join("")}</tbody>`;
   });
-  if (ranToday) groups.splice(shown[0]?.key === "focus" ? 1 : 0, 0, ranToday);
   table.innerHTML = groups.join("") || '<tbody><tr><td>No matching streams</td></tr></tbody>';
   const sameRow = anchor && [...table.querySelectorAll<HTMLTableRowElement>("tr[data-stream]")].find(tr => tr.dataset.stream === anchor.dataset.stream);
   if (table.parentElement) table.parentElement.scrollTop = sameRow ? sameRow.offsetTop - offset : live ? scroll : 0;
-  const panels = [...table.querySelectorAll<HTMLElement>(".nv-ran-popover")];
-  const source = openRoutine ? panels.find(panel => panel.dataset.ranRoutine === openRoutine)?.previousElementSibling : undefined;
-  if (source instanceof HTMLButtonElement) source.click();
-  const focusedId = focusedRoutine?.querySelector<HTMLElement>(".nv-ran-popover")?.dataset.ranRoutine;
-  const restored = focusedId ? panels.find(panel => panel.dataset.ranRoutine === focusedId)?.previousElementSibling : undefined;
-  if (restored instanceof HTMLButtonElement) restored.focus({ preventScroll: true });
 }
 
 export type NeedsHelpers = {
@@ -646,7 +635,7 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
     return filter.value.toLowerCase().trim().split(/\s+/).every(word => content.includes(word));
   }
 
-  function groupRows(rows: SelectionRow[], focus: ReadonlyMap<string, FocusRow>, scores: Map<string, Urgency>) {
+  function groupRows(data: NeedsData, rows: SelectionRow[], focus: ReadonlyMap<string, FocusRow>, scores: Map<string, Urgency>) {
     const filtered = rows.filter(matches).sort((a, b) => time(b) - time(a));
     const byId = new Map(filtered.map(row => [row.id, row]));
     const focused = [...focus.keys()].flatMap(id => byId.get(id) || []);
@@ -670,7 +659,9 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
       return { key, name, sources, rows: (sources ? sources.flatMap(group => group.rows) : ranked.sort(byUrgency)).map(({ row }) => row) };
     });
     const counts: Record<string, number> = Object.fromEntries(lists.map(({ key, rows }) => [key, rows.length]));
-    counts.all = all.length;
+    const reports = ranTodayRows(data.ranToday ?? [], data.routines, lists.find(group => group.key === "waiting")?.rows ?? []).filter(matches);
+    lists.splice(1, 0, { key: "ran", name: "Ran today", rows: reports });
+    counts.all = lists.reduce((total, group) => total + group.rows.length, 0);
     if (section === "focus" && !config().streams.focus) section = "all";
     for (const button of root.querySelectorAll<HTMLElement>("[data-section]")) {
       const key = button.dataset.section;
@@ -712,13 +703,12 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
     const rows = visibleRows(data, dismissed, focus);
     const scores = new Map<string, Urgency>();
     view.urgency = scores;
-    const shown = groupRows(rows, focus, scores);
+    const shown = groupRows(data, rows, focus, scores);
     items = shown.flatMap(group => group.rows);
     view.items = items;
     updateCounts();
     updateSummary(data, rows);
-    const ranToday = section === "all" ? ranTodayGroup(data, shown.find(group => group.key === "waiting")?.rows ?? []) : "";
-    renderTable(table, shown, focus, scores, order, position, live, ranToday, data.summaries);
+    renderTable(table, shown, focus, scores, order, position, live, data.summaries);
     const readIds = new Set(items.filter(item => newStopState(item, seen, dismissed) === "read").map(item => item.id));
     for (const row of table.querySelectorAll<HTMLElement>("[data-stream]")) {
       row.classList.toggle("is-read", readIds.has(row.dataset.stream || ""));
@@ -856,7 +846,7 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
   });
 
   function replyKey(key: string) {
-    if (view.item?.outbound || view.item?.recommendation) return;
+    if (view.item?.outbound || view.item?.recommendation || view.item?.ranReport) return;
     if (config().streams.deliver !== "note") return notify(replyTip);
     return pane.querySelector<HTMLElement>(`[data-reply-key="${key}"]`)?.click();
   }
@@ -884,6 +874,9 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
     if (action === "closeReader") return reader.read("");
     if (action === "filter") return filter.focus();
     if (action === "order") return setOrder(order === "urgent" ? "source" : "urgent");
+    if (action === "openReport" || (action === "open" && view.item?.ranReport)) {
+      return pane.querySelector<HTMLElement>("[data-open-routine-report]")?.click();
+    }
     if (action === "open") return pane.querySelector<HTMLElement>("[data-thread-open]")?.click();
     if (action === "usage") return pane.querySelector<HTMLElement>(".nv-detail-head [data-session-key]")?.click();
     if (action === "review" && (view.item?.number || view.item?.merge && !pane.querySelector(`[data-reply-key="${key}"]`))) {
@@ -1038,10 +1031,9 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
     if (!el) return selectRow(event);
     if (pageControl(event, el)) return;
     const attrs = el.dataset;
-    if (attrs.documentPath && el.closest(".nv-ran-popover") && !modified(event)) {
+    if ("openRoutineReport" in attrs && view.item?.ranReport && !modified(event)) {
       event.preventDefault();
-      el.closest<HTMLElement>(".nv-ran-popover")?.hidePopover();
-      return peek(attrs.documentPath, attrs.documentAnchor);
+      return peek(view.item.ranReport.path);
     }
     if (attrs.needsDraft) return peek(attrs.needsDraft);
     if (attrs.nvPlan) return openPlan(attrs.nvPlan);
