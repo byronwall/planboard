@@ -1,7 +1,7 @@
 import type { loadDocument } from "../server.ts";
 import type { buildStreams, streamFiles, MergeRow } from "../streams.ts";
 import type { MergeItem } from "./needs-merge.ts";
-import { bulkActions, recommendationRows, recommendationDetail, deliverySummary, setRoutines } from "./routines.ts";
+import { bulkActions, commitmentRows, commitmentSignals, recommendationRows, recommendationDetail, deliverySummary, setRoutines } from "./routines.ts";
 import { outboundPanel } from "./outbound.ts";
 import { escapeHtml as esc, plainInline } from "./markdown.ts";
 import { brandMark } from "./icons.js";
@@ -298,7 +298,8 @@ export function needsAttention(filtered: boolean) {
   if (filtered && page?.items) return page.items.filter(s => s.state === "waiting" || s.state === "merge" || s.state === "others");
   if (!data) return data;
   const waiting = data.streams.filter(s => s.state === "waiting" && !pendingReply(s, sends));
-  return [...mergeRows(data).filter(s => s.state === "merge" || s.state === "waiting"), ...waiting, ...recommendationRows(data.routines).filter(s => s.state === "waiting"), ...standaloneDrafts(data.drafts, waiting), ...data.reviews];
+  const commitments = commitmentRows(data.routines ?? [], [...mergeRows(data), ...data.streams, ...(data.work || []), ...data.drafts, ...data.reviews]);
+  return [...mergeRows(data).filter(s => s.state === "merge" || s.state === "waiting"), ...waiting, ...recommendationRows(data.routines).filter(s => s.state === "waiting"), ...commitments, ...standaloneDrafts(data.drafts, waiting), ...data.reviews];
 }
 export function needsChatItem() {
   const s = page?.item;
@@ -401,6 +402,8 @@ function visibleRows(data: NeedsData, dismissed: Record<string, number>, focus: 
   const before = Object.keys(sends).length;
   const streams = data.streams.map(s => withSent(s, sends));
   const all: SelectionRow[] = [...mergeRows(data), ...recommendationRows(data.routines), ...streams.filter(s => s.state !== "resolved" || focus.has(s.id)), ...(data.work || []), ...standaloneDrafts(data.drafts, streams), ...data.reviews];
+  // A commitment that no row names gets a row of its own; the named ones raise those rows through the urgency signal.
+  all.push(...commitmentRows(data.routines ?? [], [...all, ...streams]));
   if (Object.keys(sends).length !== before) saveSends();
   return all.filter(s => newStopState(s, {}, dismissed) !== "dismissed");
 }
@@ -561,11 +564,12 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
     const byId = new Map(filtered.map(row => [row.id, row]));
     const focused = [...focus.keys()].flatMap(id => byId.get(id) || []);
     const focusedRows = new Map(rows.filter(row => focus.has(row.id)).map(row => [row.id, row]));
+    const commitments = commitmentSignals();
     const lists = Object.entries(groups).map<RowGroup>(([key, name]) => {
       const list = key === "focus" ? focused : filtered.filter(row => row.state === key && !focus.has(row.id));
       if (key !== "waiting" && key !== "others") return { key, name, rows: list };
       const ranked = list.map(row => {
-        const urgency = urgencyOf(row, { focus, focusedRows });
+        const urgency = urgencyOf(row, { focus, focusedRows, commitments });
         scores.set(row.id, urgency);
         return { row, score: urgency.score };
       });

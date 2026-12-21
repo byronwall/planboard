@@ -1021,7 +1021,7 @@ test("routine recommendations and chat questions with the same wording keep inde
   const { recommendationRows } = await import("./public/routines.ts");
   const run = { run: "first", path: "reference/delivery/runs/first.md", revision: "v1", published: "2026-10-21T08:00:00Z" };
   const [row] = recommendationRows([{
-    id: "delivery", title: "Delivery", path: "reference/delivery/README.md", errors: [], edits: [],
+    id: "delivery", title: "Delivery", path: "reference/delivery/README.md", errors: [], edits: [], commitments: [],
     runs: [{ ...run, title: "Retry report", expected: ["batch"], items: [{
       ...run, id: "batch", key: "delivery:first:batch", title: chat.question.ask, routine: "delivery",
       digest: "abc", evidence: "Retry logs", anchor: "recommendation-batch", feedback: [],
