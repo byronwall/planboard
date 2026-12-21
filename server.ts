@@ -919,11 +919,11 @@ async function dispatchToCodex(body: Body, requestId: string) {
   dispatchLog(requestId, "received", { path, scope, chunkId });
   const commentary = fieldText(body.commentary), copy = body.copy === true, note = body.note === true;
   const images = await saveHandoffImages(Array.isArray(body.images) ? body.images : []);
-  const openDraft = async (title: string, prompt: string, step = "", itemTask = "") => {
+  const openDraft = async (title: string, prompt: string, step = "", item?: ChatItem) => {
     if (copy) return { accepted: true, prompt: withImages(prompt, images) };
     if (note) {
-      const task = taskOfPath(path) || itemTask;
-      const saved = await saveNote(ROOT, { commentary: commentary || title, prompt, source: path, task, step, images });
+      const task = taskOfPath(path) || item?.task;
+      const saved = await saveNote(ROOT, { commentary: commentary || title, prompt, source: path, task, step, item: item?.ref, images });
       viewerWrites.add(saved.path);
       dispatchLog(requestId, "note-saved", { note: saved.path });
       return { accepted: true, note: saved.path };
@@ -955,7 +955,7 @@ async function dispatchToCodex(body: Body, requestId: string) {
     const subject = chatItem(body.item);
     const prompt = buildItemPrompt(subject, commentary, await context());
     dispatchLog(requestId, "validated", { ...details, kind: subject.kind, ref: subject.ref });
-    return openDraft(subject.title, prompt, "", subject.task);
+    return openDraft(subject.title, prompt, "", subject);
   }
   if (scope === "global") {
     const prompt = buildGlobalCodexPrompt(commentary, await context());
@@ -1309,7 +1309,7 @@ async function readMergeRows() {
 }
 async function readStreams() {
   const sample = process.env.PLAN_VIEWER_SAMPLE_STREAMS;
-  const [{ documents, routines, suggestions, drafts, stepFiles, mergeNotes, work, replies }, metadata] = await Promise.all([documentIndex(), lookupLinkMetadata.cached()]);
+  const [{ documents, routines, suggestions, drafts, stepFiles, mergeNotes, work, itemNotes, replies }, metadata] = await Promise.all([documentIndex(), lookupLinkMetadata.cached()]);
   const context = { root: ROOT, documents, updatedBranches, suggestions, drafts, stepFiles, mergeNotes, replies, metadata, changes: recentChanges, runs: codeDashboard.allRuns() };
   let initiatives: StreamPlan[];
   let result, chatWarning = "", knownPrs = [], focusNow: number | undefined;
@@ -1347,7 +1347,7 @@ async function readStreams() {
   const streams = focus && config().summaries.command.length
     ? await attachFocusSentences(result.streams, focusRows(result.streams, focusNow ?? Date.now()), summaries)
     : result.streams;
-  return { ...result, streams, summaries: summaries.status(focus), directMerge: directMergeConfigured(), routines, ranToday: await routineLines(ROOT, routines, focusNow ?? Date.now()), chatWarning, reviews, drafts: rows, work, focusNow };
+  return { ...result, streams, summaries: summaries.status(focus), directMerge: directMergeConfigured(), routines, ranToday: await routineLines(ROOT, routines, focusNow ?? Date.now()), chatWarning, reviews, drafts: rows, work, itemNotes, focusNow };
 }
 
 // Code's normal open action accepts a worktree directory. A file must itself

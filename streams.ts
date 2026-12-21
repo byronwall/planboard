@@ -203,17 +203,23 @@ function queuedWork(path: string, contents: string, at: number) {
 
 export function streamFiles(files: { path: string; contents: string; modified: number }[]) {
   const work: ReturnType<typeof queuedWork>[] = [];
+  const itemNotes: { path: string; title: string; at: number; key: string }[] = [];
   const replies = new Map<string, { path: string; at: number; status: string }>();
   const mergeNotes = new Map<string, { path: string; through: number; at: number; openAt?: number; claimed?: string; blocked?: string }>();
   const suggestions = new Map<string, string[]>(), drafts: OutboundDraft[] = [];
   const stepFiles = new Map<string, string[]>();
   function readNote(path: string, contents: string, modified: number) {
-    const { note, to, suggest, kind, merge_prs, claimed, blocked, deliver, "new-work": newWork } = outboundFields(contents);
+    const { note, to, suggest, kind, merge_prs, claimed, blocked, deliver, source, item, "new-work": newWork } = outboundFields(contents);
     // Closing a note changes its mtime. Match older browser receipts by the original save time.
     const stamp = path.match(/\/(\d{4}-\d\d-\d\d)-(\d\d)(\d\d)(\d\d)-/);
     const at = stamp ? Date.parse(stamp[1] + "T" + stamp.slice(2).join(":")) : modified;
     if (to && deliver === "verbatim" && at > (replies.get(to)?.at || 0)) replies.set(to, { path, at, status: note });
     if (note !== "open" && note !== "blocked") return;
+    const key = item?.trim() || source?.trim();
+    if (key && kind !== "agent-flag" && newWork !== "true" && !merge_prs && !(to && deliver === "verbatim")) {
+      const title = contents.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "").match(/^# (.+)/m)?.[1].trim() || "Note";
+      itemNotes.push({ path, title, at, key });
+    }
     if (merge_prs) {
       const refs = merge_prs.trim().split(/\s+/);
       const through = Number(refs.at(-1)?.split("#")[1]);
@@ -238,7 +244,7 @@ export function streamFiles(files: { path: string; contents: string; modified: n
       if (draft && ["draft", "ready", "failed"].includes(draft.fields.status)) drafts.push(draft);
     }
   }
-  return { suggestions, drafts, stepFiles, mergeNotes, work, replies };
+  return { suggestions, drafts, stepFiles, mergeNotes, work, itemNotes, replies };
 }
 
 type Step = Pick<WorkNode, "id" | "title" | "status"> & Partial<Pick<WorkNode, "deps" | "ready" | "parent">>;

@@ -107,6 +107,16 @@ test("Up next adds and removes the next flag without touching kind, size or prer
   assert.throws(() => withStepFlag(TASK, "W99", "next", true), /W99/);
 });
 
+test("saveNote writes an item reference on one line when supplied", async t => {
+  const root = await mkdtemp(join(tmpdir(), "item-notes-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const params = { commentary: "Check retries", prompt: "Review the retries." };
+  const item = await saveNote(root, { ...params, item: "acme/atlas#\r\n12" });
+  const plain = await saveNote(root, params);
+  assert.match(await readFile(join(root, item.path), "utf8"), /^item: acme\/atlas#12$/m);
+  assert.doesNotMatch(await readFile(join(root, plain.path), "utf8"), /^item:/m);
+});
+
 test("a saved note keeps its prompt and images, waits under Up next, and leaves the list once done", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "notes-"));
   t.after(() => rm(root, { recursive: true, force: true }));

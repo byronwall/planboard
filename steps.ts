@@ -546,7 +546,7 @@ export type NoteText = string | { text: string; from: string }[];
 
 // `step` (`TASK-0101 W2.1`) ties the note to a step: a decision voiced over, or direction for one step. While the note
 // is open it stands in for that step, so the step leaves its mover's list.
-export async function saveNote(root: string, { commentary, prompt: text, source = "", task = "", step = "", images = [] as string[], delivery, newWork, mergeRefs, routine }: { routine?: { stem: string; key: string }; commentary: string; prompt: NoteText; mergeRefs?: string[]; delivery?: Delivery; newWork?: boolean; source?: string; task?: string; step?: string; images?: string[] }, now = new Date()) {
+export async function saveNote(root: string, { commentary, prompt: text, source = "", task = "", step = "", item = "", images = [] as string[], delivery, newWork, mergeRefs, routine }: { routine?: { stem: string; key: string }; commentary: string; prompt: NoteText; mergeRefs?: string[]; delivery?: Delivery; newWork?: boolean; source?: string; task?: string; step?: string; item?: string; images?: string[] }, now = new Date()) {
   // The heading keeps link labels only: a link cut off at 90 characters would leave half a target behind.
   const title = commentary.trim().split("\n")[0].replace(/!?\[([^\]]*)\]\([^)]*\)/g, "$1").replace(/\s+/g, " ").slice(0, 90) || "Note";
   const slug = title.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "").slice(0, 48) || "note";
@@ -563,7 +563,8 @@ export async function saveNote(root: string, { commentary, prompt: text, source 
     kept.push(to);
   }
   const path = `${folder}/${stem}.md`;
-  const front = [`note: open`, `created: ${now.toLocaleString("sv-SE").slice(0, 16)}`, source && `source: ${source}`, task && `task: ${task}`, step && `step: ${step}`,
+  const ref = item.replace(/[\r\n\u2028\u2029]/g, "").trim();
+  const front = [`note: open`, `created: ${now.toLocaleString("sv-SE").slice(0, 16)}`, source && `source: ${source}`, task && `task: ${task}`, step && `step: ${step}`, ref && `item: ${ref}`,
     routine && `origin: ${routine.key}`, newWork && "new-work: true", mergeRefs && `merge_prs: ${mergeRefs.join(" ")}`, delivery && `to: ${delivery.to}\ndeliver: verbatim\nkind: ${delivery.kind}`].filter(Boolean).join("\n");
   const prompt = (typeof text === "string" ? [{ text, from: source }] : text).map((piece) => relinkFrom(piece.text, piece.from, path)).join("\n");
   const body = kept.length ? `${prompt}\n\nAttached images (pasted with the note; open each file to view it):\n${kept.map((file) => `- ${file}`).join("\n")}` : prompt;

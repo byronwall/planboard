@@ -9,7 +9,7 @@ import { agentName, config } from "./config.ts";
 import { formatDateTime, localTodayKey, ago } from "./dates.ts";
 import { focusRows, type FocusRow } from "./focus.ts";
 import { byUrgency, groupBySource, urgencyOf, type Urgency } from "./urgency.ts";
-import { chatThreadItem, docItem, prItem } from "./chat-item.ts";
+import { chatThreadItem, docItem, prItem, type ChatItem } from "./chat-item.ts";
 import { avatar, icon } from "./list-ui.ts";
 import { hideTip, showTip } from "./feedback.ts";
 import { reviewLoop } from "./review-scope.ts";
@@ -266,7 +266,7 @@ export function streamDetail(s: SelectionRow, merges = ownedMerges(s.id)) {
     return header(s, open, "") + `<div class="nv-body">${sections.map(({ heading, body }) =>
       `<section>${heading ? `<h3 class="nv-label">${esc(heading)}</h3>` : ""}<div class="markdown nv-report">${renderMarkdown(body, path)}</div></section>`).join("")}</div>`;
   }
-  if (s.recommendation) return recommendationDetail(s);
+  if (s.recommendation) return recommendationDetail(s, { renderHeader: source => header(s, source, "") });
   if (s.workNote !== undefined) return header(s, "", `<button class="nv-more" data-task-peek="${esc(s.workNote)}">Open note</button>`) +
     `<div class="nv-body"><div class="nv-status is-sent">${g("clock")}Awaiting pickup in Up next</div><p class="nv-recap nv-request">${esc(s.recap)}</p>${artifacts(s)}</div>`;
   if (s.outbound) return header(s, keys(s), "") + `<div class="nv-body">${draftReason(s.context)}${outboundPanel(s.outbound, { showBody: true, showStep: false })}</div>`;
@@ -289,6 +289,7 @@ type RoutineLine = Awaited<ReturnType<typeof routineLines>>[number];
 type NeedsData = Pick<ReturnType<typeof buildStreams>, "merges" | "hidden"> & {
   streams: SessionRow[]; drafts: DraftRow[]; reviews: ReviewRow[];
   work: ReturnType<typeof streamFiles>["work"]; routines: Parameters<typeof recommendationRows>[0];
+  itemNotes: ReturnType<typeof streamFiles>["itemNotes"];
   directMerge: boolean; chatWarning: string; focusNow?: number; summaries?: SummarySpend; ranToday?: RoutineLine[];
 };
 type SummarySpend = { on: boolean; calls: number; cap: number; capped: boolean; paused: boolean; inputTokens: number; outputTokens: number; costUsd: number };
@@ -351,14 +352,24 @@ export function needsAttention(filtered: boolean) {
   const focus = new Map((config().streams.focus ? focusRows(data.streams, data.focusNow ?? Date.now()) : []).map(row => [row.id, row]));
   return unjoinedRows(visibleRows(data, readStored("needs-dismissed"), focus)).filter(needsUser);
 }
-export function needsChatItem() {
-  const s = page?.item;
+export const needsChatItem = () => rowChatItem(page?.item);
+
+export function rowChatItem(s: SelectionRow | null | undefined) {
   if (!s || s.workNote) return null;
   if (s.ranReport) return docItem(s.ranReport);
   if (s.recommendation) return docItem({path:s.recommendation.path, title:s.name});
   if (s.outbound) return docItem(s.outbound);
   if (s.number) return prItem({ ...s, state: "OPEN" });
   return { ...chatThreadItem({ title: s.title, link: s.url || "" }), facts: [s.question?.ask, s.recap, s.doing].filter(Boolean).join("\n") };
+}
+
+export const noteKey = (item: ChatItem | null | undefined) => item?.ref || item?.path || "";
+
+export function withItemNotes(row: SelectionRow, notes: NeedsData["itemNotes"] = []): SelectionRow {
+  const key = noteKey(rowChatItem(row));
+  if (!key) return row;
+  const matches = notes.filter(note => note.key === key).sort((a, b) => b.at - a.at);
+  return matches.length ? { ...row, notes: matches } : row;
 }
 
 function load(updateCounts: () => void, force = false) {
@@ -466,7 +477,7 @@ function visibleRows(data: NeedsData, dismissed: Record<string, number>, focus: 
   // A commitment that no row names gets a row of its own; the named ones raise those rows through the urgency signal.
   all.push(...commitmentRows(data.routines ?? [], [...all, ...streams]));
   if (Object.keys(sends).length !== before) saveSends();
-  return all.filter(s => newStopState(s, {}, dismissed) !== "dismissed");
+  return all.filter(s => newStopState(s, {}, dismissed) !== "dismissed").map(row => withItemNotes(row, data.itemNotes));
 }
 
 type NeedsOrder = "urgent" | "source";
@@ -661,7 +672,8 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
       return { key, name, sources, rows: (sources ? sources.flatMap(group => group.rows) : ranked.sort(byUrgency)).map(({ row }) => row) };
     });
     const counts: Record<string, number> = Object.fromEntries(lists.map(({ key, rows }) => [key, rows.length]));
-    const reports = ranTodayRows(data.ranToday ?? [], data.routines, lists.find(group => group.key === "waiting")?.rows ?? []).filter(matches);
+    const reports = ranTodayRows(data.ranToday ?? [], data.routines, lists.find(group => group.key === "waiting")?.rows ?? [])
+      .filter(matches).map(row => withItemNotes(row, data.itemNotes));
     lists.splice(1, 0, { key: "ran", name: "Ran today", rows: reports });
     counts.all = lists.reduce((total, group) => total + group.rows.length, 0);
     if (section === "focus" && !config().streams.focus) section = "all";

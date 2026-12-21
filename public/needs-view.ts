@@ -43,7 +43,9 @@ type Fields = OutboundDraft["fields"];
 // Each variant keeps its own required fields. A field unique to another row is absent.
 type RowKeys<T> = T extends unknown ? keyof T : never;
 type RowVariants<T, K extends PropertyKey = RowKeys<T>> = T extends unknown ? T & { [P in Exclude<K, keyof T>]?: never } : never;
-export type SelectionRow = RowVariants<SessionRow | DraftRow | ReviewRow | MergeItem | WorkRow | RecommendationRow | RoutineReportRow>;
+export type SelectionRow = RowVariants<SessionRow | DraftRow | ReviewRow | MergeItem | WorkRow | RecommendationRow | RoutineReportRow> & {
+  notes?: Pick<Notes["itemNotes"][number], "path" | "title" | "at">[];
+};
 type PullRow = RowVariants<ReviewRow | MergeItem>;
 
 export const g = (name: string) => glyph(name, "nvg");
@@ -247,16 +249,26 @@ function receiptState(receipt: RecommendationRow["recommendation"]["receipt"]) {
   return receipt.broken ? stateMark("circle-alert", status, "danger") : stateMark("circle-help", status);
 }
 
-function recommendationRow(s: RecommendationRow, scoreMark: string) {
+function noteMark(s: Pick<SelectionRow, "notes">) {
+  const notes = s.notes;
+  if (!notes?.length) return "";
+  const label = notes.length === 1 ? "Note" : `${notes.length} notes`;
+  const titles = notes.map(note => note.title).join("\n");
+  const tip = `Note awaiting pickup in Up next${notes.length === 1 ? " · " : "\n"}${titles}`;
+  return `<button type="button" class="nv-more nv-note-mark" data-task-peek="${esc(notes[0].path)}" data-tip="${esc(tip)}">${g("clock")}${label}</button>`;
+}
+
+function recommendationRow(s: RecommendationRow & Pick<SelectionRow, "notes">, scoreMark: string) {
   const a = s.recommendation;
   const edit = "edit" in a && a.edit;
   const kind = edit ? "Instruction change" : a.digest ? "Recommendation" : "Delivery error";
   const state = receiptState(a.receipt);
   const valid = a.digest || edit;
+  const summary = esc(a.digest ? sourceLabel(a) : s.recap);
   return `<tr class="code-row" data-stream="${esc(s.id)}" tabindex="-1"><td>
       <div class="nv-line"><span class="nv-mark is-${valid ? s.state : "error"}" data-tip="${esc(kind)}" aria-label="${esc(kind)}" role="img">${g(valid ? "workflow" : "circle-alert")}</span><span class="nv-name">${esc(s.name)}</span>${a.published ? age(s) : ""}${scoreMark}</div>
-      <div class="nv-summary">${esc(a.digest ? sourceLabel(a) : s.recap)}</div>
-      ${state ? `<div class="nv-line nv-meta">${state}</div>` : ""}
+      ${state ? `<div class="nv-summary">${summary}</div>` : ""}
+      <div class="nv-line nv-meta">${state || `<span class="nv-by">${summary}</span>`}${noteMark(s)}</div>
     </td></tr>`;
 }
 
@@ -335,13 +347,15 @@ export function renderRow(s: SelectionRow, me: string | undefined, focus?: Focus
   const sinceTip = focus?.folded.length ? `${since}\nFinished: ${focus.folded.map(child => child.name).join(", ")}` : since;
   const sinceText = focus ? `<span class="nv-focus-since" data-tip="${esc(sinceTip)}">${esc(since)}</span>` : "";
   const strip = focus && s.bigWork ? bigWorkStrip(s.bigWork) : "";
+  const note = noteMark(s);
+  const compactNote = done && note ? `<span class="nv-meta nv-compact-meta">${note}</span>` : "";
   return `<tr class="code-row${done ? " nv-focus-done" : ""}" data-stream="${esc(s.id)}" tabindex="-1"><td>
     <div class="nv-line">${done ? doneMark : `<span class="nv-mark is-${s.merge ? "merge" : s.sent ? "new" : s.state}" data-tip="${esc(s.merge ? "PR next step · " + s.title : fields ? outboundKindLabel(fields.outbound) : s.workNote ? "Up next note" : s.title)}">${rowMark(s, fields)}</span>`}<span class="nv-name" title="${esc(title)}">${esc(title)}</span>
-    ${done ? (strip ? "" : sinceText) : staleMark(s, true) + age(s) + (s.state === "new" ? iconButton("fail", "Dismiss stop", "data-dismiss-stop tabindex=\"-1\"") : "")}${scoreMark}</div>
-    ${focus && (!done || strip) ? `<div class="nv-line nv-focus-line">${focusMark}${sinceText}${done ? strip : ""}</div>` : ""}
-    ${s.ranReport ? `<div class="nv-line"><span class="nv-by" title="${esc(s.recap)}">${esc(s.recap)}</span>${s.waitingCount ? `<span class="nv-age">${s.waitingCount} in Waiting</span>` : ""}</div>` : done ? "" : `
+    ${done ? (strip ? "" : sinceText + compactNote) : staleMark(s, true) + age(s) + (s.state === "new" ? iconButton("fail", "Dismiss stop", "data-dismiss-stop tabindex=\"-1\"") : "")}${scoreMark}</div>
+    ${focus && (!done || strip) ? `<div class="nv-line nv-focus-line">${focusMark}${sinceText}${done ? strip + compactNote : ""}</div>` : ""}
+    ${s.ranReport ? `<div class="nv-line nv-meta"><span class="nv-by" title="${esc(s.recap)}">${esc(s.recap)}</span>${s.waitingCount ? `<span class="nv-age">${s.waitingCount} in Waiting</span>` : ""}${note}</div>` : done ? "" : `
     <div class="nv-summary">${focus ? focusSummary(s) : rowSummary(s)}</div>
-    <div class="nv-line nv-meta">${rowMeta(s, me)}${strip}</div>`}
+    <div class="nv-line nv-meta">${rowMeta(s, me)}${strip}${note}</div>`}
   </td></tr>`;
 }
 
@@ -391,7 +405,7 @@ export function header(s: SelectionRow, middle: string, bottom: string) {
   const thread = s.number !== undefined ? s.review : s.workNote === undefined && !s.outbound && !s.recommendation && !s.ranReport && s;
   // The age sits at the top right beside the title in every header, so it never floats on a line of its own.
   return `<header class="nv-detail-head"><div class="nv-line"><h2 data-tip="${title}">${title}</h2>${age(s, true)}${threadControls(thread, !s.number)}</div>
-    <div class="nv-line">${middle}</div><div class="nv-line">${s.status ? `<span class="nv-by">${esc(s.status)}</span>` : ""}${bottom}${plans(s.review || s)}</div>${staleMark(s)}</header>`;
+    <div class="nv-line">${middle}</div><div class="nv-line">${s.status ? `<span class="nv-by">${esc(s.status)}</span>` : ""}${bottom}${plans(s.review || s)}${noteMark(s)}</div>${staleMark(s)}</header>`;
 }
 
 export const expanded = new Set<string>();

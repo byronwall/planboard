@@ -226,10 +226,11 @@ export function decisionPanel(a: Item, {hint = false} = {}) {
   </div>`;
 }
 
-export function recommendationDetail(s: { recommendation: Recommendation; recap: string }, { showTitle = true } = {}) {
+export function recommendationDetail(s: { recommendation: Recommendation; recap: string }, { showTitle = true, renderHeader }: { showTitle?: boolean; renderHeader?: (source: string) => string } = {}) {
   const a = s.recommendation;
-  return `<header class="nv-detail-head">${showTitle ? `<h2>${esc(a.title)}</h2>` : ""}
-    <div class="nv-line">${link(a.path,a.digest ? sourceLabel(a) : s.recap,a.anchor)}</div></header>
+  const source = link(a.path,a.digest ? sourceLabel(a) : s.recap,a.anchor);
+  return `${renderHeader ? renderHeader(source) : `<header class="nv-detail-head">${showTitle ? `<h2>${esc(a.title)}</h2>` : ""}
+    <div class="nv-line">${source}</div></header>`}
     <div class="nv-body">${a.digest ? `${decisionPanel(a, {hint:true})}<div class="markdown">${renderMarkdown(a.evidence,a.path)}</div>${a.edit ? editText(a.edit) : ""}` : "Check the publication record against the original report."}<div class="nv-inline" hidden></div></div>`;
 }
 

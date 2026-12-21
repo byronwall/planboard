@@ -12,7 +12,7 @@ import { prTiming, reviewDrafts, type ReviewNote } from "./code-dashboard.ts";
 import { outboundPreview } from "./public/outbound.ts";
 import { setConfig } from "./public/config.ts";
 import { focusRows } from "./public/focus.ts";
-import { hasWorkflowTrace, newStopState, ranTodayRows, standaloneDrafts, streamDetail, streamRow, unjoinedRows, withSent } from "./public/needs-you.ts";
+import { hasWorkflowTrace, newStopState, noteKey, ranTodayRows, rowChatItem, standaloneDrafts, streamDetail, streamRow, unjoinedRows, withItemNotes, withSent } from "./public/needs-you.ts";
 import { prReviewPrompt } from "./public/pr-review.ts";
 
 // buildStreams also accepts sparse PRs for joins. A review card needs dashboard details.
@@ -1180,6 +1180,51 @@ test("open new work survives a reload with its screenshots and excludes closed n
   assert.match(streamRow(work[0]), /class="nv-state"[^>]*data-tip="Up next · Awaiting pickup"/);
   assert.match(streamDetail(work[0]), /data-image-path="reference\/notes\/invite-1.png"/);
   assert.doesNotMatch(streamDetail(work[0]), /Open thread|data-needs-reply|\/workspace/);
+});
+
+test("item notes index open and blocked notes by item or source, excluding other note types", () => {
+  const source = "tasks/TASK-0101/pilot-email.md", ref = "acme/atlas#12";
+  const note = (id: string, fields: string, status = "open") => ({
+    path: `tasks/TASK-0101/notes/${id}.md`, modified: 42,
+    contents: `---\nnote: ${status}\n${fields}\n---\n\n# ${id}\n\nFollow up.`,
+  });
+  const sourced = note("Check pilot wording", `source: ${source}`);
+  const referenced = note("Check retry behavior", `source: ${source}\nitem: ${ref}`, "blocked");
+  const { itemNotes } = streamFiles([
+    sourced, referenced, note("done", `source: ${source}`, "done"),
+    note("closed", `item: ${ref}`, "closed"), note("no key", ""),
+    ...["kind: agent-flag", "new-work: true", `merge_prs: ${ref}`, "to: test\ndeliver: verbatim"]
+      .map((fields, index) => note(`excluded-${index}`, `item: ${ref}\n${fields}`)),
+  ]);
+  assert.deepEqual(itemNotes, [
+    { path: sourced.path, title: "Check pilot wording", at: 42, key: source },
+    { path: referenced.path, title: "Check retry behavior", at: 42, key: ref },
+  ]);
+});
+
+test("Needs you matches notes to the same draft and PR targets as C", () => {
+  const path = "tasks/TASK-0101/pilot-email.md";
+  const { drafts } = streamFiles([{
+    path, modified: 1, contents: "---\noutbound: email\nstatus: ready\nsend: manual\n---\n# Pilot email",
+  }]);
+  const [draft] = draftRows(drafts);
+  const pr = { slug: "acme/atlas", number: 12, title: "Retry invites", state: "OPEN", requestedOfMe: true,
+    repo: "/repos/atlas", url: "https://github.com/acme/atlas/pull/12", additions: 5, deletions: 2, changedFiles: 1 };
+  const review = reviewCard(buildStreams({ active: [], completed: [], issues: [] }, { prs: [pr] }).reviews[0]);
+  const older = { path: "reference/notes/wording.md", title: "Check wording", at: 2, key: path };
+  const newest = { path: "reference/notes/recipient.md", title: "Check recipient", at: 4, key: path };
+  const retry = { path: "reference/notes/retry.md", title: "Check retry", at: 3, key: "acme/atlas#12" };
+  const notes = [older, newest, retry];
+  assert.equal(noteKey(rowChatItem(draft)), newest.key);
+  assert.equal(noteKey(rowChatItem(review)), retry.key);
+  const markedDraft = withItemNotes(draft, notes);
+  assert.deepEqual(markedDraft.notes, [newest, older]);
+  assert.deepEqual(withItemNotes(review, notes).notes, [retry]);
+  assert.match(streamRow(markedDraft), /nv-meta[^\n]*data-task-peek="reference\/notes\/recipient\.md"[^>]*data-tip="[^"]*Check recipient\nCheck wording"[^>]*>[\s\S]*2 notes<\/button>/);
+  const detail = streamDetail(markedDraft);
+  assert.match(detail, /<header[^>]*>[\s\S]*data-task-peek="reference\/notes\/recipient\.md"[\s\S]*<\/header>/);
+  for (const action of ["copy", "open-mark", "open-feedback", "drop"]) assert.ok(detail.includes(`data-outbound-action="${action}"`));
+  assert.doesNotMatch(streamRow(withItemNotes(draft, [retry])), /nv-note-mark/);
 });
 
 test("closing the matching reply retires the old question, including legacy receipts", () => {
