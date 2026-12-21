@@ -26,6 +26,12 @@
 .nv-page button[data-new-work]:focus-visible { color: var(--on-action); background: var(--action-deep); }
 .nv-page .code-filter { height: var(--control-height); }
 .nv-page .code-segment { flex: none; max-width: 100%; flex-wrap: wrap; height: auto; }
+/* Urgent / By source: quiet text buttons in the Waiting on you header, the height of its caption line. */
+.nv-group .nv-order { float: right; margin: 0; display: inline-flex; gap: var(--space-3); color: inherit; font-weight: var(--weight-medium); }
+.nv-order button { border: 0; padding: 0; background: none; font: inherit; line-height: inherit; color: var(--action); cursor: pointer; }
+.nv-order button[aria-pressed=true] { color: var(--body-ink); cursor: default; }
+@media (hover: hover) { .nv-order button[aria-pressed=false]:hover { color: var(--action-deep); } }
+.nv-order button:focus-visible { outline: none; color: var(--action-deep); }
 .nv-page .code-filter input { min-width: 0; }
 .nv-page .code-filter:focus-within { box-shadow: none; }
 /* A section with nothing in it reads quieter, without changing its size. */
@@ -47,7 +53,21 @@
   color: var(--body-ink); background: var(--hover-field); border-bottom: 0;
   box-shadow: inset 0 -1px 0 var(--line);
 }
-/* A row reached by J/K or a deep link scrolls clear of the sticky header. */
+/* Only stream rows participate in selection and keyboard movement. */
+.nv-fold td, .nv-source th {
+  padding: var(--space-2) var(--space-5) var(--space-2) 34px;
+  border-bottom: 1px solid var(--line); text-align: left; font-size: var(--type-caption);
+}
+.nv-fold td { color: var(--muted); }
+.nv-source th { color: var(--body-ink); background: var(--desk); font-weight: var(--weight-medium); }
+.nv-source th > div { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); }
+.nv-source th > div > span:first-child { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.nv-source .rt-bulk { flex: none; }
+.nv-score {
+  flex: 0 0 3ch; text-align: right; line-height: 18px; font-size: var(--type-caption);
+  font-variant-numeric: tabular-nums; color: var(--muted);
+}
+
 
 .nv-group span { margin-left: 6px; color: var(--muted); font-weight: var(--weight-medium); font-variant-numeric: tabular-nums; }
 .nv-page .code-row td { padding: var(--space-3) var(--space-5) 5px 34px; transition: none; }

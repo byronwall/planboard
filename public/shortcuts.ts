@@ -49,6 +49,7 @@ export const PAGE_SHORTCUTS: Record<string, { title: string; keys: Shortcut[] }>
     { id: "next", keys: ["J", "↓"], label: "Next / previous stream or review", row: "move", shadows: "walks the inbox, which has no document sections" },
     { id: "previous", keys: ["K", "↑"], row: "move", shadows: "walks the inbox, which has no document sections" },
     { id: "filter", keys: ["F"], label: "Filter streams and reviews" },
+    { id: "order", keys: ["S"], label: "Urgent first ⇄ grouped by source" },
     { id: "open", keys: ["O"], label: "Open the selected thread" },
     { id: "usage", keys: ["U"], label: "Token use and tool calls", hint: "the session analysis for the selected thread" },
     { id: "closeReader", keys: ["Esc"], label: "Unpin a focused step trace or close the reader" },

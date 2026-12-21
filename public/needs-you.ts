@@ -1,13 +1,14 @@
 import type { loadDocument } from "../server.ts";
 import type { buildStreams, streamFiles, MergeRow } from "../streams.ts";
 import type { MergeItem } from "./needs-merge.ts";
-import { recommendationRows, recommendationDetail, deliverySummary, setRoutines } from "./routines.ts";
+import { bulkActions, recommendationRows, recommendationDetail, deliverySummary, setRoutines } from "./routines.ts";
 import { outboundPanel } from "./outbound.ts";
 import { escapeHtml as esc, plainInline } from "./markdown.ts";
 import { brandMark } from "./icons.js";
 import { agentName, config } from "./config.ts";
 import { formatDateTime, localTodayKey, ago } from "./dates.ts";
 import { focusRows, type FocusRow } from "./focus.ts";
+import { byUrgency, groupBySource, urgencyOf, type Urgency } from "./urgency.ts";
 import { chatThreadItem, docItem, prItem } from "./chat-item.ts";
 import { avatar, icon } from "./list-ui.ts";
 import { hideTip, showTip } from "./feedback.ts";
@@ -23,7 +24,7 @@ import {
   progress, renderRow, replyTip, reviewState, sessionDetail, time, why, type Reply, type SelectionRow, type SessionRow, type DraftRow, type ReviewRow,
 } from "./needs-view.ts";
 
-export const streamRow = (s: SelectionRow, focus?: FocusRow) => renderRow(s, myLogin(), focus);
+export const streamRow = (s: SelectionRow, focus?: FocusRow, score?: number) => renderRow(s, myLogin(), focus, score);
 
 const groups = { focus: "Focus", merge: "Ready to merge", waiting: "Waiting on you", others: "From others", new: "New since you looked", running: "Running", queued: "Waiting on agent" };
 const sections = { all: "All", ...groups };
@@ -234,7 +235,7 @@ type NeedsView = {
   draw: (live?: boolean) => void;
   key: (action: string, key: string) => void;
   item: SelectionRow | null;
-  items?: SelectionRow[];
+  items?: SelectionRow[]; urgency?: ReadonlyMap<string, Urgency>;
   detail?: string;
   links?: string;
   disconnect?: () => void;
@@ -373,6 +374,20 @@ function visibleRows(data: NeedsData, dismissed: Record<string, number>, focus: 
   return all.filter(s => newStopState(s, {}, dismissed) !== "dismissed");
 }
 
+type NeedsOrder = "urgent" | "source";
+const orderKey = "needs-order";
+const topWaiting = 5;
+type RowGroup = { key: string; name: string; rows: SelectionRow[]; sources?: ReturnType<typeof groupBySource> };
+
+function savedOrder(): NeedsOrder {
+  try { return localStorage.getItem(orderKey) === "source" ? "source" : "urgent"; } catch { return "urgent"; }
+}
+
+export function needsScore(key: string) {
+  const urgency = page?.root.isConnected && key.startsWith("needs:") && page.urgency?.get(key.slice(6));
+  if (urgency) return { score: urgency.score, scoreParts: urgency.reasons, heading: `Why it ranks ${urgency.score}`, totalLabel: "Urgency" };
+}
+
 function tablePosition(table: HTMLTableElement, live: boolean) {
   const scroll = table.parentElement?.scrollTop ?? 0;
   const focused = document.activeElement?.closest("tr[data-stream]");
@@ -381,11 +396,22 @@ function tablePosition(table: HTMLTableElement, live: boolean) {
   return { scroll, focused, anchor, offset };
 }
 
-function renderTable(table: HTMLTableElement, shown: [string, string, SelectionRow[]][], focus: ReadonlyMap<string, FocusRow>, position: ReturnType<typeof tablePosition>, live: boolean) {
+// The order applies to Waiting on you, so its switch sits in that group's header, where it acts.
+const orderSwitch = (order: NeedsOrder) => `<span class="nv-order" role="group" aria-label="Waiting order">${([["urgent", "Urgent", "Urgent first · S"], ["source", "By source", "Group by source · S"]] as const)
+  .map(([value, label, tip]) => `<button type="button" data-needs-order="${value}" aria-pressed="${order === value}" data-tip="${tip}">${label}</button>`).join("")}</span>`;
+
+function renderTable(table: HTMLTableElement, shown: RowGroup[], focus: ReadonlyMap<string, FocusRow>, scores: ReadonlyMap<string, Urgency>, order: NeedsOrder, position: ReturnType<typeof tablePosition>, live: boolean) {
   const { scroll, anchor, offset } = position;
-  table.innerHTML = shown.map(([, name, list]) =>
-    `<tbody><tr class="nv-group"><th scope="rowgroup">${name}<span>${list.length}</span></th></tr>${list.map(row => streamRow(row, focus.get(row.id))).join("")}</tbody>`
-  ).join("") || '<tbody><tr><td>No matching streams</td></tr></tbody>';
+  const rowHtml = (row: SelectionRow) => streamRow(row, focus.get(row.id), scores.get(row.id)?.score);
+  table.innerHTML = shown.map(({ key, name, rows, sources }) => {
+    const header = `<tr class="nv-group"><th scope="rowgroup">${name}<span>${rows.length}</span>${key === "waiting" ? orderSwitch(order) : ""}</th></tr>`;
+    if (sources) return `<tbody>${header}${sources.map(source => {
+      const actions = source.report ? bulkActions(source.report, undefined, false) : "";
+      return `<tr class="nv-source"><th><div><span title="${esc(source.title)}">${esc(source.title)}</span>${actions}</div></th></tr>${source.rows.map(({ row }) => rowHtml(row)).join("")}`;
+    }).join("")}</tbody>`;
+    const fold = (key === "waiting" && rows.length > topWaiting) ? `<tr class="nv-fold"><td>${rows.length - topWaiting} more waiting</td></tr>` : "";
+    return `<tbody>${header}${rows.map((row, i) => (i === topWaiting ? fold : "") + rowHtml(row)).join("")}</tbody>`;
+  }).join("") || '<tbody><tr><td>No matching streams</td></tr></tbody>';
   const sameRow = anchor && [...table.querySelectorAll<HTMLTableRowElement>("tr[data-stream]")].find(tr => tr.dataset.stream === anchor.dataset.stream);
   if (table.parentElement) table.parentElement.scrollTop = sameRow ? sameRow.offsetTop - offset : live ? scroll : 0;
 }
@@ -408,6 +434,7 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
   const requested = params.get("section");
   let section = requested === "drafts" ? "waiting" : requested && Object.hasOwn(sections, requested) ? requested : "all";
   let selected = stream, items: SelectionRow[] = [];
+  let order = savedOrder();
   container.innerHTML = `<div class="nv-page" data-needs-state="loading">
     <header class="nv-head"><h1>Needs you</h1><span class="nv-sub"></span></header>
     <div class="code-toolbar"><div class="code-toolbar-row">
@@ -494,14 +521,23 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
     return filter.value.toLowerCase().trim().split(/\s+/).every(word => content.includes(word));
   }
 
-  function groupRows(rows: SelectionRow[], focus: ReadonlyMap<string, FocusRow>) {
+  function groupRows(rows: SelectionRow[], focus: ReadonlyMap<string, FocusRow>, scores: Map<string, Urgency>) {
     const filtered = rows.filter(matches).sort((a, b) => time(b) - time(a));
     const byId = new Map(filtered.map(row => [row.id, row]));
     const focused = [...focus.keys()].flatMap(id => byId.get(id) || []);
-    const lists = Object.entries(groups).map<[string, string, SelectionRow[]]>(([key, name]) => [
-      key, name, key === "focus" ? focused : filtered.filter(s => s.state === key && !focus.has(s.id)),
-    ]);
-    const counts: Record<string, number> = Object.fromEntries(lists.map(([key,,list]) => [key, list.length]));
+    const focusedRows = new Map(rows.filter(row => focus.has(row.id)).map(row => [row.id, row]));
+    const lists = Object.entries(groups).map<RowGroup>(([key, name]) => {
+      const list = key === "focus" ? focused : filtered.filter(row => row.state === key && !focus.has(row.id));
+      if (key !== "waiting" && key !== "others") return { key, name, rows: list };
+      const ranked = list.map(row => {
+        const urgency = urgencyOf(row, { focus, focusedRows });
+        scores.set(row.id, urgency);
+        return { row, score: urgency.score };
+      });
+      const sources = key === "waiting" && order === "source" ? groupBySource(ranked) : undefined;
+      return { key, name, sources, rows: (sources ? sources.flatMap(group => group.rows) : ranked.sort(byUrgency)).map(({ row }) => row) };
+    });
+    const counts: Record<string, number> = Object.fromEntries(lists.map(({ key, rows }) => [key, rows.length]));
     counts.all = Object.values(counts).reduce((sum, n) => sum + n, 0);
     if (section === "focus" && !config().streams.focus) section = "all";
     for (const button of root.querySelectorAll<HTMLElement>("[data-section]")) {
@@ -512,7 +548,7 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
       count.textContent = String(counts[key]);
       count.toggleAttribute("data-zero", !counts[key]);
     }
-    const shown = lists.filter(([key,,list]) => list.length && (section === "all" || key === section));
+    const shown = lists.filter(({ key, rows }) => rows.length && (section === "all" || key === section));
     return shown;
   }
 
@@ -542,12 +578,14 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
     const focus = new Map((config().streams.focus ? focusRows(data.streams, data.focusNow ?? Date.now()) : [])
       .map(row => [row.id, row]));
     const rows = visibleRows(data, dismissed, focus);
-    const shown = groupRows(rows, focus);
-    items = shown.flatMap(([, , list]) => list);
+    const scores = new Map<string, Urgency>();
+    view.urgency = scores;
+    const shown = groupRows(rows, focus, scores);
+    items = shown.flatMap(group => group.rows);
     view.items = items;
     updateCounts();
     updateSummary(data, rows);
-    renderTable(table, shown, focus, position, live);
+    renderTable(table, shown, focus, scores, order, position, live);
     const readIds = new Set(items.filter(item => newStopState(item, seen, dismissed) === "read").map(item => item.id));
     for (const row of table.querySelectorAll<HTMLElement>("[data-stream]")) {
       row.classList.toggle("is-read", readIds.has(row.dataset.stream || ""));
@@ -658,10 +696,21 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
     table.querySelector<HTMLElement>('[aria-selected="true"]')?.focus({ preventScroll: true });
   }
 
+  function setOrder(next: NeedsOrder) {
+    if (order === next) return;
+    order = next;
+    try { localStorage.setItem(orderKey, order); } catch {}
+    for (const button of root.querySelectorAll<HTMLElement>("[data-needs-order]")) {
+      button.setAttribute("aria-pressed", String(button.dataset.needsOrder === order));
+    }
+    draw();
+  }
+
   function key(action: string, key: string) {
     hideTip();
     if (action === "closeReader") return reader.read("");
     if (action === "filter") return filter.focus();
+    if (action === "order") return setOrder(order === "urgent" ? "source" : "urgent");
     if (action === "open") return pane.querySelector<HTMLElement>("[data-thread-open]")?.click();
     if (action === "usage") return pane.querySelector<HTMLElement>(".nv-detail-head [data-session-key]")?.click();
     if (action === "review" && view.item?.number) return pane.querySelector<HTMLElement>("[data-needs-review], [data-needs-draft], [data-merge-preview]")?.click();
@@ -686,6 +735,10 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
     const target = event.target.closest<HTMLElement>("[data-tip]");
     if (target?.dataset.tip) showTip(target); else hideTip();
   });
+  root.addEventListener("focusin", event => {
+    if (event.target instanceof HTMLElement && event.target.matches(".nv-order [data-tip]")) showTip(event.target);
+  });
+  root.addEventListener("focusout", hideTip);
   root.addEventListener("pointerleave", hideTip);
   root.addEventListener("scroll", hideTip, true);
 
@@ -757,7 +810,8 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
   // Direct merges require a trusted click on an enabled button.
   function pageControl(event: MouseEvent, el: HTMLElement) {
     const attrs = el.dataset;
-    if (attrs.section && section !== attrs.section) {
+    if (attrs.needsOrder === "urgent" || attrs.needsOrder === "source") setOrder(attrs.needsOrder);
+    else if (attrs.section && section !== attrs.section) {
       section = attrs.section;
       draw();
     } else if ("dismissStop" in attrs) {

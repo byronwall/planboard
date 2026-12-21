@@ -222,11 +222,12 @@ function reportRollup(path: string, run: Run) {
   return `<nav class="rt-rollup-wrap" aria-label="Recommendations in this report"><ol class="rt-rollup">${shown.map(a => rollupRow(path, a)).join("")}</ol>${more}</nav>`;
 }
 // Report-wide actions sit at the right of the report's meta line, when there are two or more to act on.
-function bulkActions(path: string, run: Run) {
+export function bulkActions(path: string, run = reportFor(path), includeFeedback = true) {
+  if (!run) return "";
   const ready = run.items.filter(queueable), feedbackCount = run.items.filter(commentable).length;
-  if (feedbackCount < 2) return "";
+  if (feedbackCount < 2 || (!includeFeedback && ready.length < 2)) return "";
   const bulk = (action: string, label: string, tip: string, primary = false) => `<button type="button" class="rt-btn${primary ? " is-primary" : ""}" data-rt-all="${action}" data-rt-report="${esc(path)}" title="${esc(tip)}">${label}</button>`;
-  return `<span class="rt-bulk">${ready.length > 1 ? bulk("queue", `Queue all ${ready.length}`, "Queue every waiting recommendation as an Up next note", true) + bulk("disregard", `Disregard all ${ready.length}`, "Close every waiting recommendation in this report") : ""}${bulk("feedback", `Feedback on all ${feedbackCount}`, "One comment saved on every recommendation in this report; decisions stay open")}</span>`;
+  return `<span class="rt-bulk">${ready.length > 1 ? bulk("queue", `Queue all ${ready.length}`, "Queue every waiting recommendation as an Up next note", true) + bulk("disregard", `Disregard all ${ready.length}`, "Close every waiting recommendation in this report") : ""}${includeFeedback ? bulk("feedback", `Feedback on all ${feedbackCount}`, "One comment saved on every recommendation in this report; decisions stay open") : ""}</span>`;
 }
 
 export function reportHeader(path: string, {rollup = false} = {}) {

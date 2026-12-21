@@ -704,6 +704,26 @@ test("open suggestions follow the current session and standalone drafts use the 
   setConfig({});
 });
 
+test("stream and outbound draft blocks follow their own step through open dependents", () => {
+  const { thread, report } = waitingThread();
+  thread.title = "TASK-0101 Workspace invites";
+  report.ask = "Notify the pilot group?";
+  const documents = [{ task: { id: "TASK-0101", title: "Workspace invites", status: "active", work: [
+    { id: "W1", title: "Notify pilot", status: "active" },
+    { id: "W2", title: "Enable flag", status: "open", deps: ["W1"] },
+    { id: "W3", title: "Verify rollout", status: "waiting", deps: ["W2"] },
+    { id: "W4", title: "Check limits", status: "completed", deps: ["W1"] },
+  ] } }];
+  const drafts = streamFiles([{
+    path: "tasks/TASK-0101/notify.md", modified: asked,
+    contents: "---\noutbound: email\nstep: TASK-0101 W2\nstatus: ready\ntarget: Acme support\n---\n# Notify pilot\nWelcome",
+  }]).drafts;
+  const { streams: [stream] } = buildStreams({ active: [], completed: [thread], issues: [] }, { documents });
+  const [draft] = draftRows(drafts, documents);
+  assert.deepEqual(stream.blocks, { count: 2, steps: ["W2 Enable flag", "W3 Verify rollout"] });
+  assert.deepEqual(draft.blocks, { count: 1, steps: ["W3 Verify rollout"] });
+});
+
 test("status topics use the subject, steps follow dependencies and a draft can be approved from the pane", () => {
   setConfig({ outbound: { send: ["test-sender"] } });
   const { thread, report } = waitingThread();

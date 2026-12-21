@@ -200,7 +200,10 @@ export function createReader(root: HTMLElement, pane: HTMLElement, currentItem: 
       read(path + (attrs.documentAnchor ? "#" + attrs.documentAnchor : ""));
       return true;
     }
-    if (attrs.documentPath && el.matches(".rt-link") && !event.metaKey && !event.ctrlKey) {
+    const narrowDocument = !wide() && event.button === 0 && !modified(event) &&
+      el.matches(".markdown-document-link, .rt-link") && !/\.draft$/i.test(path);
+    const routineLink = wide() && el.matches(".rt-link") && !event.metaKey && !event.ctrlKey;
+    if (attrs.documentPath && (narrowDocument || routineLink)) {
       event.preventDefault();
       event.stopPropagation();
       peek(path, attrs.documentAnchor);

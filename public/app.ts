@@ -29,7 +29,7 @@ import { copyPrompt, hideTip, onTipPointerOver, showTip } from "./feedback.ts";
 import { connectPlanning } from "./planning.ts";
 import { codeKey, codeFieldKey, TABS as CODE_TABS, cachedPrIndex, commitLinkMatch, diffSize, installCommitCards, codeChatItem, prChatItem, loadPrIndex, openCommit, openPrOverlay, openWorktreeOverlay, openServers, prefetchPr, reloadCode, renderCodePage } from "./code.ts";
 import { issuesKey, issuesFieldKey, TABS as ISSUE_TABS, cachedIssues, isMyIssue, issueChatItem, loadIssues, openIssue, renderIssuesPage } from "./issues.ts";
-import { needsKey, needsAttention, needsChatItem, needsOutboundBody, refreshNeeds, renderNeeds, watchNeeds } from "./needs-you.ts";
+import { needsKey, needsScore, needsAttention, needsChatItem, needsOutboundBody, refreshNeeds, renderNeeds, watchNeeds } from "./needs-you.ts";
 import { renderChatThreads } from "./chat-threads.ts";
 import { openSession, setSessionNotice } from "./session.ts";
 import { activityKey, activityFieldKey, activityChatItem, renderActivityPage } from "./activity.ts";
@@ -2308,7 +2308,7 @@ type StepsData = Awaited<ReturnType<typeof stepsIndex>>;
 type Step = StepsData["steps"][number];
 let stepsData: StepsData | null = null;
 const stepByKey = (key: string) => stepsData?.steps.find((step) => stepKey(step) === key);
-attachScorePopover(stepByKey);
+attachScorePopover(key => key.startsWith("needs:") ? needsScore(key) : stepByKey(key));
 const stepsOutboundBody = (path: string) => stepsData?.drafts?.find((draft) => draft.path === path)?.body || "";
 const stepsParams = () => new URLSearchParams(location.search);
 // The Steps table's grouping is remembered per browser (a URL `&group=` wins), since it is a way of working, not a view of one moment.

@@ -1,6 +1,7 @@
 import { recordOrEmpty } from "./json-guards.ts";
 import type { ReviewDraft } from "./code-dashboard.ts";
 import { claudeMessage, string, type ClaudeMessage, type ConversationMessage, type Fields } from "./agent-logs.ts";
+import { downstreamSteps } from "./steps.ts";
 import type { WorkNode } from "./public/actions.ts";
 import type { Thread, Inventory } from "./chat-threads.ts";
 import type { LinkMetadata } from "./link-metadata.ts";
@@ -184,8 +185,19 @@ export function streamFiles(files: { path: string; contents: string; modified: n
 type Step = Pick<WorkNode, "id" | "title" | "status"> & Partial<Pick<WorkNode, "deps" | "ready" | "parent">>;
 type Task = { id: string; title: string; status: string; work?: Step[] };
 
+function blockedSteps(task: Task | undefined, id: string | undefined) {
+  const work = task?.work || [];
+  if (!id || !work.some(step => step.id === id)) return { count: 0, steps: [] };
+  const titles = new Map(work.map(step => [step.id, step.title]));
+  const steps = downstreamSteps(work.map(step => ({ ...step, parent: step.parent || "", deps: step.deps || [] })), id)
+    .map(id => id + " " + titles.get(id));
+  return { count: steps.length, steps };
+}
+
+const draftStepId = (draft: OutboundDraft) => draft.fields.step?.trim().split(/\s+/).at(-1);
+
 export function draftContext(draft: OutboundDraft, task?: Task) {
-  const f = draft.fields, id = f.step?.trim().split(/\s+/).at(-1);
+  const f = draft.fields, id = draftStepId(draft);
   const step = task?.work?.find(item => item.id === id);
   const next = task?.work?.filter(item => id && item.deps?.includes(id) && item.status !== "completed");
   return {
@@ -234,7 +246,7 @@ export function draftRows(drafts: OutboundDraft[], documents: Data["documents"] 
     return {
       id: "outbound:" + draft.path, state: "waiting", name: draft.title, title: draft.title,
       recap: draft.body.split("\n")[0] || draft.title, stoppedAt: draft.modified, outbound: draft,
-      artifacts: draftPaths(draft, root), context: draftContext(draft, task),
+      artifacts: draftPaths(draft, root), context: draftContext(draft, task), blocks: blockedSteps(task, draftStepId(draft)),
       keys: [...draftPulls(draft, prs), { kind: "task", id, label: task?.title, state: task?.status }],
     };
   });
@@ -699,11 +711,12 @@ export function buildStreams(inventory: Inventory, { cachedNames = new Map(), su
     const pull = chips.find(k => k.kind === "pr");
     const primaryPr = pr || (pull && pulls.get(prKey(pull)));
     const artifacts = references([source, t.title, ...(task?.work || []).map(step => step.title)].join("\n"), report, root, t.cwd, ports);
+    const steps = workflow(task, stepFiles, primaryPr);
     appendDrafts(artifacts, earlier);
     for (const chip of chips.slice(STREAM_HEADER_KEYS)) if (chip.kind === "pr" && chip.slug && prKey(chip) !== key) artifacts.push(chip);
     return {
       id, ...streamHeading(name, subject), emoji, title: t.title, url: t.url, state: turn.state,
-      steps: workflow(task, stepFiles, primaryPr),
+      steps, blocks: task && blockedSteps(task, steps.find(step => step.status === "current")?.id),
       provider: t.provider, model: t.model, effort: t.effort, subagent: t.kind === "subagent", session: t.session, tokens: t.tokens,
       parentSession, startedBy, messages: turn.messages,
       startedAt: sessionStart(t), stoppedAt: turn.stoppedAt, from, askedAt: report.askedAt,
@@ -811,7 +824,7 @@ export function buildStreams(inventory: Inventory, { cachedNames = new Map(), su
       .sort((a, b) => Number(b.state === "running") - Number(a.state === "running") || b.startedAt - a.startedAt)[0];
     const parent = stackParent(pr);
     return {
-      ...prRef(pr), id: "pr:" + prKey(pr), state: "others", requestedAt: pr.requestedAt || pr.updatedAt, estimated: !pr.requestedAt, updatedAt: pr.updatedAt,
+      ...prRef(pr), id: "pr:" + prKey(pr), state: "others", requestedOfMe: true, requestedAt: pr.requestedAt || pr.updatedAt, estimated: !pr.requestedAt, updatedAt: pr.updatedAt,
       repo: pr.repo, author: pr.author || "", url: pr.url, additions: pr.additions, deletions: pr.deletions, changedFiles: pr.changedFiles,
       ci: pr.ci, reviewDecision: pr.reviewDecision, draft: pr.draft, branch: pr.branch, myNotes: pr.myNotes,
       // The draft outlives its session and can come from a different entry point than Start review.

@@ -206,14 +206,14 @@ function receiptState(receipt: RecommendationRow["recommendation"]["receipt"]) {
   return receipt.broken ? stateMark("circle-alert", status, "danger") : stateMark("circle-help", status);
 }
 
-function recommendationRow(s: RecommendationRow) {
+function recommendationRow(s: RecommendationRow, scoreMark: string) {
   const a = s.recommendation;
   const edit = "edit" in a && a.edit;
   const kind = edit ? "Instruction change" : a.digest ? "Recommendation" : "Delivery error";
   const state = receiptState(a.receipt);
   const valid = a.digest || edit;
   return `<tr class="code-row" data-stream="${esc(s.id)}" tabindex="-1"><td>
-      <div class="nv-line"><span class="nv-mark is-${valid ? s.state : "error"}" data-tip="${esc(kind)}" aria-label="${esc(kind)}" role="img">${g(valid ? "workflow" : "circle-alert")}</span><span class="nv-name">${esc(s.name)}</span>${a.published ? age(s) : ""}</div>
+      <div class="nv-line"><span class="nv-mark is-${valid ? s.state : "error"}" data-tip="${esc(kind)}" aria-label="${esc(kind)}" role="img">${g(valid ? "workflow" : "circle-alert")}</span><span class="nv-name">${esc(s.name)}</span>${a.published ? age(s) : ""}${scoreMark}</div>
       <div class="nv-summary">${esc(a.digest ? sourceLabel(a) : s.recap)}</div>
       ${state ? `<div class="nv-line nv-meta">${state}</div>` : ""}
     </td></tr>`;
@@ -269,8 +269,9 @@ function rowSummary(s: SelectionRow) {
 // The row's own mark already shows waiting or running; the focus mark is the words.
 const focusMarks = { waiting: "needs your next command", running: "running", done: "done" } as const;
 
-export function renderRow(s: SelectionRow, me: string | undefined, focus?: FocusRow) {
-  if (s.recommendation) return recommendationRow(s);
+export function renderRow(s: SelectionRow, me: string | undefined, focus?: FocusRow, score?: number) {
+  const scoreMark = score == null ? "" : `<span class="nv-score" data-score-step="needs:${esc(s.id)}" aria-label="Urgency ${score} of 99">${score}</span>`;
+  if (s.recommendation) return recommendationRow(s, scoreMark);
   const fields = s.outbound?.fields;
   const title = s.name || s.title;
   const done = focus?.mark === "done";
@@ -281,7 +282,7 @@ export function renderRow(s: SelectionRow, me: string | undefined, focus?: Focus
   const sinceText = focus ? `<span class="nv-focus-since" data-tip="${esc(since)}">${esc(since)}</span>` : "";
   return `<tr class="code-row${done ? " nv-focus-done" : ""}" data-stream="${esc(s.id)}" tabindex="-1"><td>
     <div class="nv-line">${done ? doneMark : `<span class="nv-mark is-${s.sent ? "new" : s.state}" data-tip="${esc(fields ? outboundKindLabel(fields.outbound) : s.workNote ? "Up next note" : s.title)}">${rowMark(s, fields)}</span>`}<span class="nv-name" title="${esc(title)}">${esc(title)}</span>
-    ${done ? sinceText : staleMark(s, true) + age(s) + (s.state === "new" ? iconButton("fail", "Dismiss stop", "data-dismiss-stop tabindex=\"-1\"") : "")}</div>
+    ${done ? sinceText : staleMark(s, true) + age(s) + (s.state === "new" ? iconButton("fail", "Dismiss stop", "data-dismiss-stop tabindex=\"-1\"") : "")}${scoreMark}</div>
     ${done ? "" : `${focus ? `<div class="nv-line nv-focus-line">${focusMark}${sinceText}</div>` : ""}
     <div class="nv-summary">${rowSummary(s)}</div>
     <div class="nv-line nv-meta">${rowMeta(s, me)}</div>`}

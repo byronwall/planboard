@@ -66,7 +66,9 @@ export const scoreHtml = (step: Step) => `<span class="step-score is-${tierOf(st
 
 // The waterfall: one row per part, its bar stepping from the running total before it to the one after (a gain in the
 // accent, a loss in red, nothing as a tick), its signed points, and a detail line where one helps; the total last.
-export function scoreWaterfallHtml(step: Pick<Step, "score" | "scoreParts">) {
+type ScoreBreakdown = { score: number; scoreParts?: { label: string; points: number; detail?: string }[]; heading?: string; totalLabel?: string };
+
+export function scoreWaterfallHtml(step: ScoreBreakdown) {
   const parts = step.scoreParts || [];
   let run = 0;
   const steps = parts.map((part) => { const from = run; run += part.points; return { ...part, from, to: run }; });
@@ -76,13 +78,13 @@ export function scoreWaterfallHtml(step: Pick<Step, "score" | "scoreParts">) {
   const signed = (n: number) => n > 0 ? `+${n}` : n < 0 ? `−${-n}` : "0";
   const rows = steps.map((s) => `<div class="score-wf-row${s.points ? "" : " is-zero"}"><span class="score-wf-label">${escapeHtml(s.label)}</span>${bar(s.from, s.to, s.points > 0 ? "up" : s.points < 0 ? "down" : "none")}<span class="score-wf-pts">${signed(s.points)}</span>${s.detail ? `<ul class="score-wf-detail">${s.detail.split("\n").map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ul>` : ""}</div>`).join("");
   const clamp = run !== step.score ? `<ul class="score-wf-detail"><li>${run > 99 ? `${run}, capped at 99` : `${run}, floored at 0`}</li></ul>` : "";
-  return `<div class="score-wf"><header>Why it scores ${step.score ?? 0}</header>${rows}<div class="score-wf-row is-total"><span class="score-wf-label">Priority</span>${bar(0, step.score ?? 0, "total")}<span class="score-wf-pts">${step.score ?? 0}</span>${clamp}</div></div>`;
+  return `<div class="score-wf"><header>${escapeHtml(step.heading ?? `Why it scores ${step.score ?? 0}`)}</header>${rows}<div class="score-wf-row is-total"><span class="score-wf-label">${escapeHtml(step.totalLabel ?? "Priority")}</span>${bar(0, step.score ?? 0, "total")}<span class="score-wf-pts">${step.score ?? 0}</span>${clamp}</div></div>`;
 }
 
 // One shared popover for every score on the page (rows, the inspector, the step dialog): it opens on hover of a score, or
 // when keyboard focus lands on a row with one, sits beside the score inside the viewport, and closes on leave, blur,
 // scroll or Esc. It is a top-layer popover, so it shows over dialogs and never moves the page.
-export function attachScorePopover(lookup: (key: string) => Step | undefined) {
+export function attachScorePopover(lookup: (key: string) => ScoreBreakdown | undefined) {
   const pop = previewPanel("score-pop", close);
   pop.role = "tooltip";
   let current: HTMLElement | null = null, hideTimer = 0;
@@ -109,7 +111,7 @@ export function attachScorePopover(lookup: (key: string) => Step | undefined) {
     if (!event.target.matches?.(":focus-visible")) return;
     // Form controls in a row (the next-move select, checkboxes) are not the score: focusing one hides the card, never opens it.
     if (event.target.matches("select, input, textarea, [contenteditable]")) { if (current) close(); return; }
-    const el = event.target.closest("tr, .step-row, .step-priority")?.querySelector<HTMLElement>("[data-score-step]");
+    const el = event.target.closest<HTMLElement>("[data-score-step]") || event.target.closest("tr, .step-row, .step-priority")?.querySelector<HTMLElement>("[data-score-step]");
     if (el) show(el); else if (current) close();
   });
   document.addEventListener("focusout", (event) => { if (current && !(event.relatedTarget instanceof Element && event.relatedTarget.closest("tr, .step-row, .step-priority")?.contains(current))) leave(); });
