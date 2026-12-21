@@ -502,8 +502,10 @@
         "proof": "Ordering tests with reasons; screenshots of both orders; shortcuts.test.ts.",
         "valid_intermediate_state": "Old Waiting order remains available as grouped view.",
         "rollback": "Revert the ordering commit.",
-        "status": "planned",
-        "evidence": []
+        "status": "completed",
+        "evidence": [
+          "afae8ab; urgency.test.ts, streams.test.ts, shortcuts/pages/rail/focus/routines/steps tests (113 pass), typecheck; TASK-0296 live-entry/m2-urgent-first.png, m2-by-source.png"
+        ]
       },
       {
         "id": "m3",
