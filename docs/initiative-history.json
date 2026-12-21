@@ -36,5 +36,31 @@
       "Opt individual real producers in after comparing their raw results with published sections. Scheduling and proof of missed triggers remain external.",
       "Revisit explicit delegation after sustained human review. Keep external script edits under their own approval process."
     ]
+  },
+  {
+    "title": "One live entry page: the daily plan, kept current without an agent",
+    "slug": "routines-daily-view",
+    "outcome": "completed",
+    "retired_at": "2026-12-21",
+    "summary": "Needs you is the live entry page: a Focus band of streams the user commanded in the last two working days, each with what changed since that command and a model-written state sentence; Ran today lines for routines published today; Waiting on you ranked by urgency (someone waiting, blocked steps, touches Focus, commitments) with the top five first, or grouped by source with S; big-work PR strips; review requests drawn as their review loop; a commitments item kind in routine reports; local navigation log; routine schedules run by one runner. Inspected at e2721ac on main, clean apart from this retirement's own edits (docs/configuration.md example command, changeset, history record).",
+    "reason": "All five milestones shipped on main (m1 e2b42e3, m2 afae8ab, m3 8f3dc04 and 0a29ea7, m4 099e523 and 5e06082, m5 a7f9619), with the Routines reader and review loop (1b1260f, d986b1c), the navigation log (709cc36) and routine schedules (30763e5) alongside. Standing approval: shipping the last milestone authorizes retirement. Scope changes by the user: Claude Sonnet 5.5 for state sentences without a model comparison; the mini How we got here for big work became a PR list; Steps and Outbox retirement left to its own step.",
+    "documentation": [
+      "docs/guide.md",
+      "docs/configuration.md",
+      "docs/setup.md",
+      "AGENTS.md"
+    ],
+    "revision": "e2721ac",
+    "follow_ups": [
+      "Finish the three-day focus band trial (Dec 21 to 23) in the workspace: record match or miss each day; add an explicit focus pin only if Focus misses streams the user cares about.",
+      "Keep or remove the commitments routine after its first scheduled runs (from Dec 22 07:00); confirm a runner run publishes or records a failure.",
+      "Watch state sentence length on real recaps (22 to 32 words against the prompt's 20); tighten prompts/state-sentence.md or the workspace override rather than switching models. Check the daily spend from tmp/summaries-log.jsonl.",
+      "Close what the agent-written daily plan still has that Needs you lacks: team work since the last working day, unanswered reviewer comments and own PRs with no reviewer, the Slack rundown and to-dos, GitHub and Jira activity on the entry page, a line for every active task (not only commanded streams), proposed new tasks, and Ran today lines for the morning plan's other checks once each publishes as a routine report.",
+      "Move the morning plan's steps onto routine schedules and make the daily plan a routine that runs last in the workspace, then retire the agent-written daily plan.",
+      "Retire the Steps and Outbox pages.",
+      "Label routine report sections action, information or change (below the cut line).",
+      "Decide whether Needs you is renamed Today.",
+      "Big work: group a stream's documents by the activity that produced them (not built)."
+    ]
   }
 ]
