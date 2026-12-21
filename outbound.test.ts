@@ -219,8 +219,32 @@ test("a failed workspace check prevents approval and sending", async (t) => {
   assert.equal(await readFile(join(root, path), "utf8"), PR_DRAFT);
 });
 
-test("Mark ready checks a draft without approving or sending and shows revision controls", async t => {
+test("a finished draft approves in one click: the readiness check runs first and a failure sends nothing", async t => {
   const text = setOutboundFields(PR_DRAFT, { status: "draft", send: "--review request-changes" });
+  const root = await workspace(t, text);
+  const path = "tasks/TASK-0001/comment.md", sha = outboundHash(text);
+  t.after(() => setConfig({}));
+  setConfig({ outbound: { send: ["never-run-send"] } });
+  const draft = draftFromText(path, text);
+  assert.ok(draft);
+  const html = outboundPanel(draft);
+  assert.match(html, /data-outbound-action="approve">Approve and post as request changes/);
+  assert.match(html, /Ready for you/);
+  assert.doesNotMatch(html, /Mark ready/);
+  setConfig({ outbound: { send: ["never-run-send"], check: [process.execPath, "-e", "console.error('missing review evidence'); process.exit(1)"] } });
+  await assert.rejects(approveOutbound(root, path, sha), /missing review evidence/);
+  assert.equal(await readFile(join(root, path), "utf8"), text);
+  const file = join(root, path);
+  setConfig({ outbound: {
+    check: [process.execPath, "-e", "process.exit(0)"],
+    send: [process.execPath, "-e", `const fs=require("fs");const f=${JSON.stringify(file)};fs.writeFileSync(f,fs.readFileSync(f,"utf8").replace("status: approved","status: sent"))`],
+  } });
+  const sent = await approveOutbound(root, path, sha);
+  assert.equal(sent.draft.fields.status, "sent");
+});
+
+test("Mark ready checks a draft that waits on other work without approving or sending", async t => {
+  const text = setOutboundFields(PR_DRAFT, { status: "draft", waits: "the fix landing", send: "--review request-changes" });
   const root = await workspace(t, text);
   const path = "tasks/TASK-0001/comment.md", sha = outboundHash(text);
   t.after(() => setConfig({}));

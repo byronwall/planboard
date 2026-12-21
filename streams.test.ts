@@ -425,7 +425,7 @@ test("report and recap links, last-turn writes, safe workspace previews and copy
   assert.match(streamDetail(streams[0]), /nv-draft[\s\S]*nv-thumbs[\s\S]*Running[\s\S]*notes.md/);
   const outbound = arts.find(a => a.kind === "outbound")!;
   const preview = outboundPreview(outbound.draft);
-  assert.match(preview, /draft · not sent/);
+  assert.match(preview, /Ready for you/); // a draft with no waits: is finished text
   assert.match(preview, /idempotency key/);
   assert.match(preview, /acme\/atlas\/pull\/412/);
   assert.doesNotMatch(preview, /data-outbound-action|<form/);

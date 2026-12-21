@@ -137,7 +137,12 @@ export async function readyOutbound(root: string, path: string, sha: string) {
 // With `outbound.approve` the workspace's one command does all of it (check, record, send, follow-through note), the
 // same command an agent runs when the user approves the draft in chat; `followedThrough` tells the server not to write
 // a second note.
+// A finished draft (status draft, nothing it waits on) goes straight to approval: one click runs the readiness
+// check, then approves and sends, so the user never has to Mark ready first.
 export async function approveOutbound(root: string, path: string, sha: string) {
+  const first = await readDraft(root, path);
+  const before = outboundFields(first.text);
+  if (before.status === "draft" && !before.waits && before.send !== "manual") await readyOutbound(root, path, sha);
   const { absolute, text } = await readDraft(root, path);
   const fields = outboundFields(text);
   if (!["ready", "failed"].includes(fields.status)) throw new Error(`This draft is ${fields.status || "not ready"}, so it can't be approved.`);

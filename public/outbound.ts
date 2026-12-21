@@ -13,6 +13,8 @@ const STATUS: Record<string, [string, string]> = {
   draft: ["Drafting", "open"], ready: ["Ready for you", "due"], revise: ["Being revised", "deferred"], approved: ["Sending", "active"],
   sent: ["Sent", "completed"], failed: ["Didn't send", "failed"], dropped: ["Dropped", "open"],
 };
+// A draft that waits on nothing is finished text: it reads as Ready for you and approves in one click.
+const shownStatus = (f: { status?: string; waits?: string }) => f.status === "draft" && !f.waits ? "ready" : f.status || "";
 const REVIEW_VERDICTS = {
   approve: { value: "approve", label: "Approval", actionLabel: "approval", title: "GitHub will record an approving review." },
   "request-changes": { value: "request-changes", label: "Request changes", actionLabel: "request changes", title: "GitHub will record a review requesting changes." },
@@ -76,13 +78,13 @@ function controls(draft: OutboundDraft, verdict: ReturnType<typeof reviewVerdict
   const { outbound } = config();
   const drop = `<button type="button" class="outbound-quiet" data-outbound-action="drop">Drop</button>`;
   const back = (label = "Send back") => `<button type="button" class="outbound-secondary" data-outbound-action="open-feedback">${label}</button>`;
-  if (f.status === "draft") {
+  // A draft that waits on other work keeps Mark ready; any other draft is approved and sent in one click.
+  if (f.status === "draft" && f.waits) {
     const finish = outbound.revise.length && f.dry_run !== "true" ? "Finish with agent" : "Send back";
     const actions = `<button type="button" class="outbound-primary" data-outbound-action="ready">Mark ready</button>` + back(finish) + drop;
-    const hint = f.waits ? "Waits on " + f.waits : outbound.check.length ? "Mark ready runs the workspace checks. Sending requires a separate approval." : "Mark ready moves this draft to approval without sending it.";
-    return { actions, note: `<p class="outbound-note" data-ready-hint role="status">${escapeHtml(hint)}</p>` };
+    return { actions, note: `<p class="outbound-note" data-ready-hint role="status">${escapeHtml("Waits on " + f.waits)}</p>` };
   }
-  if (f.status !== "ready" && f.status !== "failed") return { actions: "", note: statusNote(f) };
+  if (f.status !== "draft" && f.status !== "ready" && f.status !== "failed") return { actions: "", note: statusNote(f) };
 
   const send = (label: string, title = "") => {
     const enabled = outbound.approve.length > 0 || outbound.send.length > 0;
@@ -103,7 +105,8 @@ function controls(draft: OutboundDraft, verdict: ReturnType<typeof reviewVerdict
 
 // Needs you gets just the display fields, without send commands, forms or approval actions.
 export function outboundPreview(draft: Pick<OutboundDraft, "fields" | "path" | "title" | "body">) {
-  const { outbound, target, status } = draft.fields;
+  const { outbound, target } = draft.fields;
+  const status = shownStatus(draft.fields);
   const label = status === "draft" ? "draft · not sent" : STATUS[status]?.[0] || status || "No status";
   return `<section class="nv-draft"><div class="nv-draft-head">
     <span>${outboundIcon(outbound)}${escapeHtml(outboundKindLabel(outbound))}</span>
@@ -122,7 +125,7 @@ const progress = {
 // `showBody` adds the exact text that will go (the Steps inspector); the draft page shows it in its own sections.
 export function outboundPanel(draft: OutboundDraft, { showBody = false, showStep = true } = {}) {
   const f = draft.fields;
-  const [label, tone] = STATUS[f.status] || [f.status || "No status", "open"];
+  const [label, tone] = STATUS[shownStatus(f)] || [f.status || "No status", "open"];
   const verdict = reviewVerdict(draft);
   const { actions, note } = controls(draft, verdict);
   const busy = pending.get(draft.path);
