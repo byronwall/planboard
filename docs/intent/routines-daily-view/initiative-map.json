@@ -1,0 +1,254 @@
+{
+  "schema_version": "0.5.0",
+  "initiative": {
+    "title": "Routines as the daily view, Needs you as the one action list",
+    "slug": "routines-daily-view",
+    "scale": "program",
+    "current_phase": "intent",
+    "last_updated": "2026-12-21",
+    "summary": "Routines become the unit of recurring information; the day page becomes a live view of routines split into information and actions; Needs you becomes the one action list, grouped by origin and ranked by urgency; big work summarizes itself.",
+    "status": "planned",
+    "next_action": "Byron answers the three intent questions; then shape with a first proof on one large real task and one routine split into information and actions."
+  },
+  "artifacts": {
+    "intent_brief": {
+      "path": "intent-brief.md",
+      "status": "draft",
+      "updated_at": "2026-12-21"
+    },
+    "brainstorm": {
+      "path": "brainstorm.md",
+      "status": "not-requested",
+      "updated_at": null
+    },
+    "shape_brief": {
+      "path": "shape-brief.md",
+      "status": "not-created",
+      "updated_at": null
+    },
+    "implementation_plan": {
+      "path": "implementation-plan.md",
+      "status": "not-created",
+      "updated_at": null
+    }
+  },
+  "sources": [
+    {
+      "id": "S1",
+      "type": "transcript",
+      "location": "Context Recorder session 2026-12-21_08-39-28 (workspace task feedback ledger)",
+      "anchor": "blocks B01-B18, marks 001-006",
+      "authority": "user"
+    },
+    {
+      "id": "S2",
+      "type": "repo",
+      "location": "public/routines.ts, public/needs-you.ts, public/review-scope.ts, steps.ts",
+      "anchor": "ca75caf",
+      "authority": "repo"
+    },
+    {
+      "id": "S3",
+      "type": "doc",
+      "location": "docs/intent/planboard-only-agent-flow/intent-brief.md",
+      "anchor": "What seems settled",
+      "authority": "user"
+    },
+    {
+      "id": "S4",
+      "type": "doc",
+      "location": "docs/initiative-history.json",
+      "anchor": "reference-and-recurring-work",
+      "authority": "repo"
+    }
+  ],
+  "intent": {
+    "claims": [
+      {
+        "id": "C1",
+        "statement": "Needs you is the action surface that wins; Steps and Outbox fold into it once it groups and ranks.",
+        "kind": "decision",
+        "sources": [
+          "S1"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C2",
+        "statement": "Needs you holds actions; Activity stays the place for what changed; updates such as New since you looked don't belong in Needs you.",
+        "kind": "goal",
+        "sources": [
+          "S1"
+        ],
+        "confidence": "medium"
+      },
+      {
+        "id": "C3",
+        "statement": "Needs you groups items by origin (same routine report, same task) with a do-all per group.",
+        "kind": "goal",
+        "sources": [
+          "S1"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C4",
+        "statement": "Needs you ranks by urgency and recency instead of one flat time-sorted list.",
+        "kind": "goal",
+        "sources": [
+          "S1"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C5",
+        "statement": "A review request shows the review loop (review, author pushes, review) so Byron can tell it is ready for re-review.",
+        "kind": "goal",
+        "sources": [
+          "S1",
+          "S2"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C6",
+        "statement": "A click on an index row shows info in place; leaving the page needs an explicit open.",
+        "kind": "constraint",
+        "sources": [
+          "S1"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C7",
+        "statement": "Nothing auto-clears because it was looked at.",
+        "kind": "constraint",
+        "sources": [
+          "S1"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C8",
+        "statement": "Daily plan sections become routines; the day page becomes a live view of routines grouped by unresolved and relevant.",
+        "kind": "goal",
+        "sources": [
+          "S1"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C9",
+        "statement": "Routines split explicitly into information and actions.",
+        "kind": "goal",
+        "sources": [
+          "S1"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C10",
+        "statement": "Big work (a 20-30 PR stack under agent review, hundreds of documents) summarizes what is ongoing, done, planned and next, with documents grouped by the activity that produced them, without Byron requesting it.",
+        "kind": "goal",
+        "sources": [
+          "S1"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C11",
+        "statement": "Each section-to-routine mapping is workspace configuration, not Planboard code.",
+        "kind": "constraint",
+        "sources": [
+          "S2",
+          "S3"
+        ],
+        "confidence": "medium"
+      },
+      {
+        "id": "C12",
+        "statement": "Information-versus-action split declared by the routine report format.",
+        "kind": "example",
+        "sources": [
+          "S1"
+        ],
+        "confidence": "low"
+      }
+    ],
+    "themes": [
+      "one action list",
+      "routines as information unit",
+      "live day view",
+      "big work self-summary",
+      "stay on the page"
+    ],
+    "conflicts": [
+      {
+        "id": "X1",
+        "statement": "planboard-only-agent-flow settles that Needs you replaces today's plan as the start page; this dictation keeps a day view, rebuilt as a live view of routines.",
+        "resolution": "Open: question Q1 decides whether the day page survives as the live routine view or is replaced.",
+        "sources": [
+          "S1",
+          "S3"
+        ]
+      }
+    ],
+    "human_questions": [
+      {
+        "id": "Q1",
+        "question": "Does the day page replace the daily plan document outright, or keep a short hand-written part above the live routine view?",
+        "status": "open"
+      },
+      {
+        "id": "Q2",
+        "question": "Who marks a routine section as information or action: the routine prompt when it writes the report, or a Planboard rule?",
+        "status": "open"
+      },
+      {
+        "id": "Q3",
+        "question": "For big work, is the first target one giant task summarized by a routine, or a general view every task gets?",
+        "status": "open"
+      }
+    ]
+  },
+  "brainstorm": {
+    "status": "not-requested",
+    "requested_count": 7,
+    "options": [],
+    "selected_option": null
+  },
+  "shape": {
+    "status": "not-started",
+    "appetite": null,
+    "problem": null,
+    "recommended_shape": null,
+    "success_moves": [],
+    "first_proof": null,
+    "rabbit_holes": [],
+    "open_decisions": []
+  },
+  "implementation": {
+    "status": "not-started",
+    "repository_snapshot": {
+      "root": null,
+      "revision": null,
+      "worktree_status": null,
+      "subsystems": [],
+      "test_commands": [],
+      "deployment_surfaces": []
+    },
+    "dependencies": [],
+    "fast_local_loop": null,
+    "milestones": [],
+    "cut_line": [],
+    "open_decisions": []
+  },
+  "history": [
+    {
+      "date": "2026-12-21",
+      "event": "created",
+      "summary": "Intent recovered from the Dec 21 Routines and Needs you debrief recording; fixes routed to the agent-flow initiative's task, direction recorded here."
+    }
+  ],
+  "closure": null
+}
