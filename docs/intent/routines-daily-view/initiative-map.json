@@ -1,14 +1,14 @@
 {
   "schema_version": "0.5.0",
   "initiative": {
-    "title": "Routines as the daily view, Needs you as the one action list",
+    "title": "One live entry page: the daily plan, kept current without an agent",
     "slug": "routines-daily-view",
     "scale": "program",
     "current_phase": "intent",
     "last_updated": "2026-12-21",
-    "summary": "Routines become the unit of recurring information; the day page becomes a live view of routines split into information and actions; Needs you becomes the one action list, grouped by origin and ranked by urgency; big work summarizes itself.",
+    "summary": "One entry page assembled live and mostly deterministically from what Planboard knows: active streams, what waits on Byron (urgent-first or grouped), what changed, and routine information, with Steps and Outbox retired.",
     "status": "planned",
-    "next_action": "Byron answers the three intent questions; then shape with a first proof on one large real task and one routine split into information and actions."
+    "next_action": "Byron answers round 2 (focus, commitments, first screen, since-last-looked, big-work state); then shape with a live rebuild of one day's plan beside the agent-written one."
   },
   "artifacts": {
     "intent_brief": {
@@ -60,13 +60,20 @@
       "location": "docs/initiative-history.json",
       "anchor": "reference-and-recurring-work",
       "authority": "repo"
+    },
+    {
+      "id": "qa-round-1",
+      "type": "qa",
+      "location": "conversation 2026-12-21",
+      "anchor": "round 1, nine questions",
+      "authority": "user"
     }
   ],
   "intent": {
     "claims": [
       {
         "id": "C1",
-        "statement": "Needs you is the action surface that wins; Steps and Outbox fold into it once it groups and ranks.",
+        "statement": "One entry page holds it all (streams, actions, changes, routine information); Steps and Outbox retire now.",
         "kind": "decision",
         "sources": [
           "S1"
@@ -75,12 +82,12 @@
       },
       {
         "id": "C2",
-        "statement": "Needs you holds actions; Activity stays the place for what changed; updates such as New since you looked don't belong in Needs you.",
+        "statement": "Superseded by C13: Byron wants updates and actions on one entry page rather than split between Needs you and Activity.",
         "kind": "goal",
         "sources": [
           "S1"
         ],
-        "confidence": "medium"
+        "confidence": "low"
       },
       {
         "id": "C3",
@@ -93,7 +100,7 @@
       },
       {
         "id": "C4",
-        "statement": "Needs you ranks by urgency and recency instead of one flat time-sorted list.",
+        "statement": "The waiting list has two orders, urgent-first (default) and grouped-by-source with urgent first inside and across groups, flipped by one key.",
         "kind": "goal",
         "sources": [
           "S1"
@@ -139,7 +146,7 @@
       },
       {
         "id": "C9",
-        "statement": "Routines split explicitly into information and actions.",
+        "statement": "Routine output is labeled action, information or change; start with a reasonable rule and improve it.",
         "kind": "goal",
         "sources": [
           "S1"
@@ -173,6 +180,60 @@
           "S1"
         ],
         "confidence": "low"
+      },
+      {
+        "id": "C13",
+        "statement": "A single entry page is the goal: the live daily plan, stable structure, concise, every line actionable, different emphasis morning versus midday.",
+        "kind": "goal",
+        "sources": [
+          "qa-round-1"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C14",
+        "statement": "The page is assembled deterministically with minimal agent help; token-spending summaries are acceptable as a measured trial.",
+        "kind": "constraint",
+        "sources": [
+          "qa-round-1"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C15",
+        "statement": "Urgency signals: someone waiting on Byron; blocks other work; an update on today's focus; asked for by others (Slack) or promised by Byron.",
+        "kind": "goal",
+        "sources": [
+          "qa-round-1"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C16",
+        "statement": "The same decision may appear on several pages when each page is independently useful; acting must not require navigating away.",
+        "kind": "decision",
+        "sources": [
+          "qa-round-1"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C17",
+        "statement": "No backlog bankruptcy; items with fresh updates on active work must stay most visible; the backlog stays reachable.",
+        "kind": "constraint",
+        "sources": [
+          "qa-round-1"
+        ],
+        "confidence": "high"
+      },
+      {
+        "id": "C18",
+        "statement": "Planboard logs navigation locally so agents can infer usage and judge whether summaries are read.",
+        "kind": "goal",
+        "sources": [
+          "qa-round-1"
+        ],
+        "confidence": "medium"
       }
     ],
     "themes": [
@@ -191,18 +252,50 @@
           "S1",
           "S3"
         ]
+      },
+      {
+        "id": "X2",
+        "statement": "Urgency depends on today's focus, but the agent-written daily plan that sets the focus is being replaced by a deterministic page.",
+        "resolution": "Round 2 question on who declares focus.",
+        "sources": [
+          "qa-round-1"
+        ]
+      },
+      {
+        "id": "X3",
+        "statement": "Commitments made in Slack or prose count as urgent, but finding them needs an agent, against a deterministic page.",
+        "resolution": "Round 2 question on how commitments enter.",
+        "sources": [
+          "qa-round-1"
+        ]
+      },
+      {
+        "id": "X4",
+        "statement": "One page that has it all versus concise and stable; 55 waiting items plus streams plus routine information is not concise.",
+        "resolution": "Round 2 question on what the first screen holds.",
+        "sources": [
+          "qa-round-1"
+        ]
+      },
+      {
+        "id": "X5",
+        "statement": "Midday view leads with what moved since he last looked, but tracking looked-at state is what made New since you looked auto-clear.",
+        "resolution": "Round 2 question on what resets last looked.",
+        "sources": [
+          "qa-round-1"
+        ]
       }
     ],
     "human_questions": [
       {
         "id": "Q1",
         "question": "Does the day page replace the daily plan document outright, or keep a short hand-written part above the live routine view?",
-        "status": "open"
+        "status": "answered"
       },
       {
         "id": "Q2",
         "question": "Who marks a routine section as information or action: the routine prompt when it writes the report, or a Planboard rule?",
-        "status": "open"
+        "status": "answered"
       },
       {
         "id": "Q3",
@@ -248,7 +341,59 @@
       "date": "2026-12-21",
       "event": "created",
       "summary": "Intent recovered from the Dec 21 Routines and Needs you debrief recording; fixes routed to the agent-flow initiative's task, direction recorded here."
+    },
+    {
+      "date": "2026-12-21",
+      "event": "updated",
+      "summary": "Round 1 answers absorbed: one live entry page, deterministic core, dual ordering, urgency signals, Steps and Outbox retire; four conflicts carried to round 2."
     }
   ],
-  "closure": null
+  "closure": null,
+  "question_rounds": {
+    "rounds": [
+      {
+        "round": 1,
+        "theme": "entry page, judgment, spend, duplication, ordering, urgency, exit, kinds, retirement",
+        "source": "qa-round-1",
+        "questions": [
+          {
+            "question": "What is the first screen of the day?",
+            "answer": "One single entry page that has it all; may feel different morning versus midday."
+          },
+          {
+            "question": "Was the daily plan valuable for its contents or its judgment?",
+            "answer": "Both: concise, stable structure, links out; but stale the moment work starts. Wants it live and deterministic without token churn."
+          },
+          {
+            "question": "How much may Planboard spend on its own to keep summaries current?",
+            "answer": "Acceptable if the quality is there; try it and judge whether the tokens were worth it."
+          },
+          {
+            "question": "Where are a routine's recommendations decided?",
+            "answer": "Duplication across independently useful pages is fine; never force navigation to act."
+          },
+          {
+            "question": "When grouping and urgency disagree, which wins?",
+            "answer": "Both orders: urgent-first default, grouped second, one key flips. Also log usage locally to infer journeys."
+          },
+          {
+            "question": "What makes something urgent?",
+            "answer": "Someone waiting, blocks work, an update on today's focus, asked by others or promised."
+          },
+          {
+            "question": "How does anything leave the list?",
+            "answer": "No bankruptcy; active updates must not vanish; backlog is real; the Activity graph shows active work well but loses the backlog."
+          },
+          {
+            "question": "Information, action, and the third kind?",
+            "answer": "Actions, information, changes; pick a reasonable rule and improve it."
+          },
+          {
+            "question": "What has to be true before Steps and Outbox go?",
+            "answer": "Nothing; retire them now."
+          }
+        ]
+      }
+    ]
+  }
 }

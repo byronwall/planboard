@@ -1,78 +1,79 @@
 ---
-title: "Routines as the daily view, Needs you as the one action list"
+title: "One live entry page: the daily plan, kept current without an agent"
 slug: "routines-daily-view"
 phase: intent
 status: draft
 last_updated: "2026-12-21"
 ---
 
-# Routines as the daily view, Needs you as the one action list
+# One live entry page: the daily plan, kept current without an agent
 
 ## My read
 
-Byron wants Planboard to be the first place he checks each day, and to answer three questions there without him having to ask an agent: what happened, what needs me, and what is going on with the big work. The pieces exist but are spread out. The daily plan is an agent-written document that is mostly the output of recurring jobs (reviews and merges, what teammates did, a monitoring audit, a nightly canary, task catch-up). Routines already presents recurring reports well. Needs you, Steps and Outbox each list things to act on.
+Byron wants one page that is his entry point all day: what is going on, what needs him, what changed, with the most important streams on top. Today the closest thing is the agent-written daily plan, and he values it for concrete reasons: it is the most concise summary of everything, it puts the same information in the same place every day, and every line links out to act. Its flaw is time. The moment he starts working it goes stale, he has to remember which lines are live, and new work that appears during the day isn't in it. Rerunning it every half hour would fix that by burning tokens; he wants the same page assembled live, deterministically, from what Planboard already knows, with an agent only where it earns its cost.
 
-The direction he dictated: routines become the unit of recurring information, and the day page becomes a live view of routines grouped by what is unresolved and relevant, not an agent's essay. Each routine separates information (read it, nothing to do) from actions (needs a decision). Actions land in Needs you, which becomes the one action list and needs strong opinions: grouped by where items came from, ranked by urgency, and showing how each item got here. Large pieces of work, like a 30-PR stack being restacked and reviewed, should summarize themselves: what is ongoing, what was done, the plan and where it's headed.
+The page should feel different first thing in the morning (catch up on what happened) than at midday (what moved, what's next), but it is one page. Routines feed it, and each routine's output is one of three kinds: actions (needs a decision), information (read it), and changes (something moved on work he cares about). Large pieces of work need a coherent current state on that page, not a pile of documents.
 
-This builds on the running agent-flow initiative (`planboard-only-agent-flow`), which made Needs you the landing page for work streams. This one is about how recurring information and big work are organized around it.
+This builds on the running agent-flow initiative (`planboard-only-agent-flow`), which made Needs you the landing page. This one asks what that landing page should become.
 
 ## What matters most
 
-- One opinionated place to act: grouped by origin, ordered by urgency, with the history that explains each item.
-- Recurring information arrives as routines, read in place, with nothing to act on kept separate from what needs him.
-- The day is a live view of today's routines, not a document an agent wrote once in the morning.
-- Big work explains itself without Byron commissioning diagrams.
-- Reading something never takes him off the page he is on.
+- One entry page with a stable structure: the same kind of information in the same place every day, concise, every line a link to act.
+- Live: it is never stale, and new work appears without anyone rerunning anything.
+- Deterministic by default; agent tokens spent only where a trial shows they were worth it.
+- Active work stays in front of him; a backlog item stays findable; neither crowds out the other.
+- He can act where he sees something. The same decision may appear on several pages if each page is useful on its own.
 
 ## The experience you appear to want
 
-He opens the day. Each routine that ran shows as a line: the information ones as a short summary he can expand in place, the action ones as a count that leads into Needs you. In Needs you, one retro report's eight recommendations sit together as one group he can queue in one click; one task's drafts sit together; the top of the list is what is most urgent, and a review request says "you asked for changes, the author pushed twice since, ready for re-review". For a giant task he sees its current state and the path behind it, with its documents grouped by the activity that produced them. Clicking a row anywhere shows it beside the list; leaving the page takes an explicit open.
+He opens Planboard in the morning and sees the streams that matter most, each with its current state and what changed overnight, then what is waiting on him, then the day's routine information, all in fixed places. At midday the same page leads with what moved since he last looked. He can flip the waiting list between urgent-first and grouped-by-source with one key. Anything he clicks shows beside the list. Recurring reports have their own Routines page where he can read and act on them too, without being sent elsewhere.
 
 ## Boundaries
 
 ### Must be true
 
-- A click on a row of an index page shows that row's information in place; navigation needs an explicit open.
-- Information items never pose as actions, and actions never hide inside information.
-- Nothing clears itself because he looked at it; he dismisses things.
-- The day view is computed from routine reports that already exist; it doesn't depend on an agent rewriting a daily document.
+- Acting happens in the context where he found the item; no page forces a jump to "the one place" that item can be decided.
+- Nothing disappears because he looked at it; an item with a fresh update on active work is the last thing that should vanish.
+- The page's structure is fixed enough that he knows where to look without reading it all.
+- Urgency comes from: someone is waiting on him; it blocks other work; it has an update on something he is focused on today; someone asked for it (including in Slack) or he said he would do it.
 
 ### Must be avoided
 
-- A flat list where every item has the same weight.
-- A second action list beside Needs you (today's Steps and Outbox are what this retires).
-- Summaries that hold only because Byron asked for them that day.
-- Tooltips stacked on hover cards, and other noise on hover.
+- A document that is right at 7:30 and wrong by 10.
+- A summary churned out for things he never checks.
+- Declaring backlog bankruptcy.
+- Pages that list items without the context to act (Steps and Outbox today).
 
 ## What seems settled
 
-- Needs you is the surface that wins; Steps and Outbox fold into it once it groups and ranks.
-- Activity stays the place for "what changed"; Needs you holds actions only.
-- Each section of today's daily plan becomes a routine, and overlapping ones merge: everything about what other people did (chat, code review, tracker) is one routine. Sections with no value left are dropped. The mapping is the workspace's, not Planboard's.
-- A report's Queue all belongs on Routines too.
-- The PR How we got here flow is the right model for showing the path; it needs to work for giant work and for review loops.
+- One entry page is the goal, rather than separate pages for updates and actions.
+- Steps and Outbox retire now; he rarely opens them, finds them overwhelming and short of context, and keeping them alive costs code.
+- The waiting list offers both orders: urgent first (the default) and grouped by source, with urgent items first in each group and the most urgent group first; a keyboard shortcut flips between them.
+- The same decision may show on Routines and on the entry page.
+- Routine output is labeled action, information or change; start with a reasonable rule and improve it.
+- Token-spending summaries are fine as an experiment, judged by whether he actually reads them.
+- Planboard should log his navigation locally so agents can infer how he uses it, instead of relying on screen recordings.
 
 ## Possibilities, not decisions
 
-- A routine report declares which of its sections are information and which are recommendations, extending the existing recommendation format.
-- Needs you ranking reuses the Steps priority score (task priority, in today's plan, unblocks).
-- Big-work summaries come from what already exists: task updates, the work breakdown, PR stack state and session recaps, refreshed by a routine rather than on request.
-- Documents grouped under the step or session that produced them, using the `step:` front matter Steps already reads.
-- The day view replaces the daily plan document, or the document shrinks to Byron's own notes for the day.
+- The entry page assembled from existing indexes: streams, review requests, routine reports, task updates and work breakdowns, PR stack state and session recaps.
+- An "active now" band shaped like Activity's thread graph (streams ordered by their latest update) above a backlog that never ages out of reach.
+- Today's focus declared explicitly (pinned streams or tasks), since urgency depends on it.
+- Commitments ("I said I'd do it", Slack asks) found by a routine and fed in as urgency signals.
+- The routine's prompt labels each section's kind when it writes the report.
+- A local, git-ignored usage log (page, row, action, overlay), with a retention cap, read by a routine that reports which surfaces and summaries get used.
 
 ## Current reality that matters
 
-- Routines already reads report inventories and recommendations and tracks each decision (`routines.ts`, `public/routines.ts`); the retired `reference-and-recurring-work` initiative built it.
+- Routines already reads report inventories and recommendations and tracks each decision (`routines.ts`, `public/routines.ts`).
 - The daily plan is written by the workspace's Daily plan routine prompt; its sections are the workspace's choice, not Planboard code.
-- Needs you lists Waiting on you as one time-sorted list; Steps has a priority score Needs you doesn't use.
-- Review state already knows when the author pushed after Byron's review (`public/review-scope.ts`), but the card doesn't say it.
+- Activity already orders work by latest activity; Needs you lists Waiting on you by time only.
+- Planboard writes no usage log today.
 
 ## What still needs your input
 
-1. Does the day page replace the daily plan document outright, or keep a short hand-written part (goal of the day, your own notes) above the live routine view?
-2. Who decides which part of a routine is information and which is action: the routine's prompt when it writes the report, or a rule in Planboard?
-3. For big work, is the first target one giant task (a 20-PR stack under agent review) summarized well by a routine, or a general view every task gets?
+The first round's answers left three tensions open; they are asked in the next round.
 
 ## Next step after confirmation
 
-Shape the work with the first proof on one large real task and one routine split into information and actions, after the Dec 21 fixes land in the agent-flow initiative.
+Shape the entry page with a first proof: today's daily plan sections rebuilt live from existing data, side by side with the agent-written version for one day.
