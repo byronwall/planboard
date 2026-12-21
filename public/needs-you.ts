@@ -7,6 +7,7 @@ import { escapeHtml as esc, plainInline } from "./markdown.ts";
 import { brandMark } from "./icons.js";
 import { agentName, config } from "./config.ts";
 import { formatDateTime, localTodayKey, ago } from "./dates.ts";
+import { focusRows, type FocusRow } from "./focus.ts";
 import { chatThreadItem, docItem, prItem } from "./chat-item.ts";
 import { avatar, icon } from "./list-ui.ts";
 import { hideTip, showTip } from "./feedback.ts";
@@ -22,9 +23,9 @@ import {
   progress, renderRow, replyTip, reviewState, sessionDetail, time, why, type Reply, type SelectionRow, type SessionRow, type DraftRow, type ReviewRow,
 } from "./needs-view.ts";
 
-export const streamRow = (s: SelectionRow) => renderRow(s, myLogin());
+export const streamRow = (s: SelectionRow, focus?: FocusRow) => renderRow(s, myLogin(), focus);
 
-const groups = { merge: "Ready to merge", waiting: "Waiting on you", others: "From others", new: "New since you looked", running: "Running", queued: "Waiting on agent" };
+const groups = { focus: "Focus", merge: "Ready to merge", waiting: "Waiting on you", others: "From others", new: "New since you looked", running: "Running", queued: "Waiting on agent" };
 const sections = { all: "All", ...groups };
 const expandedSteps = new Set<string>();
 
@@ -226,7 +227,7 @@ export function streamDetail(s: SelectionRow) {
 type NeedsData = Pick<ReturnType<typeof buildStreams>, "merges" | "hidden"> & {
   streams: SessionRow[]; drafts: DraftRow[]; reviews: ReviewRow[];
   work: ReturnType<typeof streamFiles>["work"]; routines: Parameters<typeof recommendationRows>[0];
-  directMerge: boolean; chatWarning: string;
+  directMerge: boolean; chatWarning: string; focusNow?: number;
 };
 type NeedsView = {
   root: Element;
@@ -364,10 +365,10 @@ function refreshList(updateCounts: () => void) {
   else updateCounts();
 }
 
-function visibleRows(data: NeedsData, dismissed: Record<string, number>) {
+function visibleRows(data: NeedsData, dismissed: Record<string, number>, focus: ReadonlyMap<string, FocusRow>) {
   const before = Object.keys(sends).length;
   const streams = data.streams.map(s => withSent(s, sends));
-  const all: SelectionRow[] = [...mergeRows(data), ...recommendationRows(data.routines), ...streams.filter(s => s.state !== "resolved"), ...(data.work || []), ...standaloneDrafts(data.drafts, streams), ...data.reviews];
+  const all: SelectionRow[] = [...mergeRows(data), ...recommendationRows(data.routines), ...streams.filter(s => s.state !== "resolved" || focus.has(s.id)), ...(data.work || []), ...standaloneDrafts(data.drafts, streams), ...data.reviews];
   if (Object.keys(sends).length !== before) saveSends();
   return all.filter(s => newStopState(s, {}, dismissed) !== "dismissed");
 }
@@ -380,10 +381,10 @@ function tablePosition(table: HTMLTableElement, live: boolean) {
   return { scroll, focused, anchor, offset };
 }
 
-function renderTable(table: HTMLTableElement, shown: [string, string, SelectionRow[]][], position: ReturnType<typeof tablePosition>, live: boolean) {
+function renderTable(table: HTMLTableElement, shown: [string, string, SelectionRow[]][], focus: ReadonlyMap<string, FocusRow>, position: ReturnType<typeof tablePosition>, live: boolean) {
   const { scroll, anchor, offset } = position;
   table.innerHTML = shown.map(([, name, list]) =>
-    `<tbody><tr class="nv-group"><th scope="rowgroup">${name}<span>${list.length}</span></th></tr>${list.map(streamRow).join("")}</tbody>`
+    `<tbody><tr class="nv-group"><th scope="rowgroup">${name}<span>${list.length}</span></th></tr>${list.map(row => streamRow(row, focus.get(row.id))).join("")}</tbody>`
   ).join("") || '<tbody><tr><td>No matching streams</td></tr></tbody>';
   const sameRow = anchor && [...table.querySelectorAll<HTMLTableRowElement>("tr[data-stream]")].find(tr => tr.dataset.stream === anchor.dataset.stream);
   if (table.parentElement) table.parentElement.scrollTop = sameRow ? sameRow.offsetTop - offset : live ? scroll : 0;
@@ -412,7 +413,7 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
     <div class="code-toolbar"><div class="code-toolbar-row">
       <button type="button" class="nv-btn is-primary" data-new-work>${g("plus")}New item</button>
       <div class="code-segment" role="group" aria-label="Section">${Object.entries(sections).map(([key, name]) =>
-        `<button data-section="${key}">${name} <span class="code-count"></span></button>`).join("")}</div>
+        `<button data-section="${key}"${key === "focus" && !config().streams.focus ? " hidden" : ""}>${name} <span class="code-count"></span></button>`).join("")}</div>
       <label class="code-filter">${g("search")}<input type="search" aria-label="Filter streams, tasks, PRs" placeholder="Filter streams, tasks, PRs"></label>
     </div></div>
     <div class="nv-split">
@@ -493,11 +494,16 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
     return filter.value.toLowerCase().trim().split(/\s+/).every(word => content.includes(word));
   }
 
-  function groupRows(rows: SelectionRow[]) {
+  function groupRows(rows: SelectionRow[], focus: ReadonlyMap<string, FocusRow>) {
     const filtered = rows.filter(matches).sort((a, b) => time(b) - time(a));
-    const lists = Object.entries(groups).map<[string, string, SelectionRow[]]>(([key, name]) => [key, name, filtered.filter(s => s.state === key)]);
+    const byId = new Map(filtered.map(row => [row.id, row]));
+    const focused = [...focus.keys()].flatMap(id => byId.get(id) || []);
+    const lists = Object.entries(groups).map<[string, string, SelectionRow[]]>(([key, name]) => [
+      key, name, key === "focus" ? focused : filtered.filter(s => s.state === key && !focus.has(s.id)),
+    ]);
     const counts: Record<string, number> = Object.fromEntries(lists.map(([key,,list]) => [key, list.length]));
     counts.all = Object.values(counts).reduce((sum, n) => sum + n, 0);
+    if (section === "focus" && !config().streams.focus) section = "all";
     for (const button of root.querySelectorAll<HTMLElement>("[data-section]")) {
       const key = button.dataset.section;
       button.setAttribute("aria-pressed", String(key === section));
@@ -533,13 +539,15 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
     hideTip();
     const initial = root.dataset.needsState === "loading";
     const position = tablePosition(table, live);
-    const rows = visibleRows(data, dismissed);
-    const shown = groupRows(rows);
+    const focus = new Map((config().streams.focus ? focusRows(data.streams, data.focusNow ?? Date.now()) : [])
+      .map(row => [row.id, row]));
+    const rows = visibleRows(data, dismissed, focus);
+    const shown = groupRows(rows, focus);
     items = shown.flatMap(([, , list]) => list);
     view.items = items;
     updateCounts();
     updateSummary(data, rows);
-    renderTable(table, shown, position, live);
+    renderTable(table, shown, focus, position, live);
     const readIds = new Set(items.filter(item => newStopState(item, seen, dismissed) === "read").map(item => item.id));
     for (const row of table.querySelectorAll<HTMLElement>("[data-stream]")) {
       row.classList.toggle("is-read", readIds.has(row.dataset.stream || ""));

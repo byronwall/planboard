@@ -6,7 +6,7 @@ import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { emptyReport, firstPull, questionParts, readReportLine, reports, running } from "./streams.ts";
 import {
-  children, claudeDesktop, desktopSessionFiles, claudeMessage, claudeSettings, claudeTitle, codexQuery, codexResponse, codexSettings, fileInfo, parseRecord, string, threadSpawn,
+  children, claudeDesktop, desktopSessionFiles, claudeMessage, claudeSettings, claudeTitle, codexInput, codexQuery, codexResponse, codexSettings, fileInfo, parseRecord, string, threadSpawn,
   type ClaudeBlock, type ClaudeDesktop, type ClaudeMessage, type ConversationMessage, type Fields,
 } from "./agent-logs.ts";
 import { conversationLine } from "./agent-session.ts";
@@ -51,7 +51,12 @@ type CodexIndexRow = Pick<AgentDetails, "tokens" | "model" | "effort" | "role" |
   origin?: string;
 };
 
-type Turn = { state: Thread["state"]; updatedAt: number; decision?: { closing: string; parts: Record<string, string> } };
+type Turn = { state: Thread["state"]; updatedAt: number; commandedAt?: number; decision?: { closing: string; parts: Record<string, string> } };
+
+function codexCommandTime(event: Fields) {
+  return event.type === "event_msg" && codexInput(recordOrEmpty(event.payload))?.kind === "typed"
+    ? Date.parse(string(event.timestamp)) || 0 : 0;
+}
 
 function claudeProcess(row: Fields) {
   return {
@@ -184,6 +189,7 @@ async function lastCodexTurn(path: string, size: number, forStreams: boolean): P
     // Walk backwards to the most recent turn edge. Keep long tool results as bytes and only decode candidate events.
     const chunkSize = 64 * 1024;
     let partial = Buffer.alloc(0);
+    let decisionTurn: Turn | undefined;
     for (let end = size; end > 0;) {
       const start = Math.max(0, end - chunkSize);
       const chunk = Buffer.allocUnsafe(end - start);
@@ -194,15 +200,26 @@ async function lastCodexTurn(path: string, size: number, forStreams: boolean): P
         const newline = lineEnd > 1 ? block.lastIndexOf(10, lineEnd - 2) : -1;
         if (newline === -1 && start > 0) break;
         const line = block.subarray(newline + 1, lineEnd);
-        const turn = turnEdge(line, forStreams, start + lineEnd === size);
-        if (turn) return turn;
+        if (!decisionTurn) {
+          const turn = turnEdge(line, forStreams, start + lineEnd === size);
+          if (turn?.decision) decisionTurn = turn;
+          else if (turn) return turn;
+        } else if (line.subarray(0, 256).includes('"type":"user_message"')) {
+          // For a stopped decision, the live conversation reader will no longer see this prompt.
+          // Its timestamp and type are in the prefix even if a long prompt was split across chunks.
+          const header = line.subarray(0, 256).toString();
+          if (/"type":"event_msg","payload":\{"type":"user_message"/.test(header)) {
+            const commandedAt = Date.parse(/"timestamp":"([^"]+)"/.exec(header)?.[1] || "");
+            if (commandedAt > 0) return { ...decisionTurn, commandedAt };
+          }
+        }
         lineEnd = newline + 1;
       }
       // If a record spans a chunk, retain its beginning next time. Only event records of interest need decoding.
       partial = block.subarray(0, Math.min(lineEnd, forStreams ? 4 * chunkSize : 300));
       end = start;
     }
-    return null;
+    return decisionTurn || null;
   } finally { await file.close(); }
 }
 
@@ -270,16 +287,18 @@ function codexThread(row: CodexIndexRow, turn: Turn, live: string | undefined, m
 }
 
 // A pending decision takes priority over background work, even after the writer closes.
-function includeStream(thread: Thread, turn: Turn, live: string | undefined) {
+function includeStream(thread: Thread, turn: Turn, live: string | undefined, exec: boolean) {
   if (turn.decision && thread.kind !== "subagent") {
     const { parts, closing } = turn.decision;
     const suggested = "Follow recommendation";
     reports.set(thread, { ...emptyReport(), closing, recap: parts.context,
-      ask: parts.choice, actions: [suggested], suggested, askedAt: turn.updatedAt, stoppedAt: turn.updatedAt });
+      ask: parts.choice, actions: [suggested], suggested, askedAt: turn.updatedAt, stoppedAt: turn.updatedAt,
+      commandedAt: exec ? 0 : turn.commandedAt || 0 });
     return true;
   }
   if (!live || thread.state === "completed") return false;
   logPaths.set(thread, live);
+  if (exec) codexExecRuns.add(thread);
   return true;
 }
 
@@ -325,7 +344,7 @@ async function codexThreads(home: string, files: LiveFiles | null, turns: TurnCa
 
     const tasks = live && files ? await liveTasks(id, live, info.size, files, turn) : [];
     const thread = codexThread(row, turn, live, info.mtimeMs, tasks);
-    if (forStreams && !includeStream(thread, turn, live)) return null;
+    if (forStreams && !includeStream(thread, turn, live, /^"?exec"?$/.test(row.source) || row.originator === "codex_exec")) return null;
     return thread;
   }
   async function load(id: string) {
@@ -532,15 +551,17 @@ async function readAppended(path: string, entry: { offset: number }, size: numbe
   } finally { await file.close(); }
 }
 
-function startsTurn(line: string) {
-  if (!line.includes('"user"') || line.includes('"tool_result"')) return false;
-  try { return readReportLine(emptyReport(), parseRecord(line)) === true; }
-  catch { return false; } // A partially written record cannot start a turn.
+function turnStart(line: string) {
+  if (!line.includes('"user"') || line.includes('"tool_result"')) return;
+  const report = emptyReport();
+  try { if (readReportLine(report, parseRecord(line)) === true) return report; }
+  catch { /* A partially written record cannot start a turn. */ }
 }
 
 // A cold Needs you scan needs the latest turn (including writes before wrap_up), not lifetime token totals.
 // Walk back in blocks to a real prompt. Tool results and compaction summaries are also "user" records.
 // Read through the first real prompt for stream names and review attribution, even if the brief spans blocks.
+const COMMAND_LOOKBACK = 16 * 1024 * 1024;
 async function lastTurnOffset(path: string, size: number, report: ReturnType<typeof emptyReport>) {
   const block = 64 * 1024;
   if (size <= block) return 0;
@@ -554,7 +575,10 @@ async function lastTurnOffset(path: string, size: number, report: ReturnType<typ
     }
     if (report.sdk) return size;
     const suffix: Buffer[] = [];
+    let offset: number | undefined;
     for (let end = size; end > 0;) {
+      // Past the last turn, look this far further back for the user's last command, then give up.
+      if (offset !== undefined && offset - end > COMMAND_LOOKBACK) break;
       const start = Math.max(0, end - block);
       const { buffer } = await file.read(Buffer.alloc(end - start), 0, end - start, start);
       // Large tool results can span many blocks. Join a split line only once.
@@ -566,13 +590,20 @@ async function lastTurnOffset(path: string, size: number, report: ReturnType<typ
         const left = chunk.lastIndexOf(10, right - 1);
         if (left < 0) break;
         const line = chunk.toString("utf8", left + 1, right);
-        if (startsTurn(line)) return start + left + 1;
+        const turn = turnStart(line);
+        if (turn) {
+          offset ??= start + left + 1;
+          if (turn.commandedAt) {
+            report.commandedAt = Math.max(report.commandedAt, turn.commandedAt);
+            return offset;
+          }
+        }
         right = left;
       }
       suffix.push(chunk.subarray(0, right + 1));
       end = start;
     }
-    return 0;
+    return offset ?? 0;
   } finally { await file.close(); }
 }
 
@@ -614,6 +645,14 @@ function readTranscriptLine(entry: Transcript, line: string, streams: boolean) {
   if (line.includes("<task-notification>")) {
     for (const match of line.matchAll(/<tool-use-id>(toolu_\w+)<\/tool-use-id>/g)) entry.tasks.delete(match[1]);
     for (const match of line.matchAll(/<task-id>([\w-]+)<\/task-id>/g)) entry.tasks.delete(entry.aliases.get(match[1]) || "");
+    if (streams) {
+      // A typed prompt can quote a notification verbatim.
+      const turn = turnStart(line);
+      if (turn?.commandedAt) {
+        try { readReportLine(entry.report, parseRecord(line)); }
+        catch { /* malformed record */ }
+      }
+    }
     return;
   }
   if (!line.includes('"assistant"') && !line.includes('"user"') && !(streams && line.includes('"sdk-cli"'))) return;
@@ -730,11 +769,12 @@ async function claudeUsage(threads: Thread[], config: string, cache: UsageCache,
 }
 
 const logPaths = new WeakMap<Thread, string>();
+const codexExecRuns = new WeakSet<Thread>();
 
 // Separate from the latest-turn report. Read only active logs, incrementally, and
 // discard the private conversation as soon as the session stops.
 function conversationReader() {
-  const cache = new Map<string, { offset: number; messages: ConversationMessage[]; model?: string; effort?: string }>();
+  const cache = new Map<string, { offset: number; messages: ConversationMessage[]; model?: string; effort?: string; commandedAt: number }>();
   return async (threads: Thread[]) => {
     const live = new Set<string>();
     for (const t of threads) {
@@ -745,11 +785,14 @@ function conversationReader() {
       const info = await fileInfo(path);
       if (!info) continue;
       const hit = cache.get(path);
-      const entry = hit && hit.offset <= info.size ? hit : { offset: 0, messages: [] };
+      const entry = hit && hit.offset <= info.size ? hit : { offset: 0, messages: [], commandedAt: 0 };
       await readAppended(path, entry, info.size, line => {
         try {
           const event = parseRecord(line);
           if (event.isSidechain) return;
+          if (t.provider === "Codex" && t.kind !== "subagent" && !codexExecRuns.has(t)) {
+            entry.commandedAt = Math.max(entry.commandedAt, codexCommandTime(event));
+          }
           if (event.type === "assistant") {
             const { model, effort } = claudeSettings(event);
             if (model && model !== "<synthetic>") {
@@ -779,6 +822,7 @@ function conversationReader() {
       t.effort = entry.effort || t.effort;
       const report = reports.get(t) || emptyReport();
       report.messages = entry.messages.slice();
+      if (t.provider === "Codex") report.commandedAt = entry.commandedAt;
       if (!report.firstPr && report.messages[0]?.role === "user") {
         report.firstPr = firstPull(report.messages[0].text);
       }

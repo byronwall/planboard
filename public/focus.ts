@@ -1,0 +1,57 @@
+import { localDayStart, relativeTime } from "./dates.ts";
+
+const FOCUS_WORKING_DAYS = 2;
+const list = new Intl.ListFormat("en");
+
+type Stream = {
+  id: string;
+  state: string;
+  commandedAt?: number;
+  sinceCommand?: string[];
+  doneAt?: number | null;
+  stoppedAt?: number | null;
+};
+
+export type FocusRow = {
+  id: string;
+  commandedAt: number;
+  mark: "waiting" | "running" | "done" | "";
+  since: string;
+};
+
+const order: Record<FocusRow["mark"], number> = { waiting: 0, running: 1, "": 2, done: 3 };
+
+function focusCutoff(now: number) {
+  const time = new Date(now);
+  const date = new Date(localDayStart(now));
+  for (let remaining = FOCUS_WORKING_DAYS; remaining > 0;) {
+    date.setDate(date.getDate() - 1);
+    if (date.getDay() !== 0 && date.getDay() !== 6) remaining--;
+  }
+  return date.setHours(time.getHours(), time.getMinutes(), time.getSeconds(), time.getMilliseconds());
+}
+
+export function focusRows(rows: readonly Stream[], now: number): FocusRow[] {
+  const today = localDayStart(now);
+  const cutoff = focusCutoff(now);
+  const commandedToday = rows.some(({ commandedAt = 0 }) => commandedAt >= today && commandedAt <= now);
+  const focus: FocusRow[] = [];
+  for (const { id, state, commandedAt = 0, sinceCommand = [], doneAt, stoppedAt } of rows) {
+    if (!Number.isFinite(commandedAt) || commandedAt <= 0 || commandedAt < cutoff || commandedAt > now) continue;
+    if (doneAt != null) {
+      if (doneAt > commandedAt && doneAt >= today && doneAt <= now) {
+        focus.push({ id, commandedAt, mark: "done", since: "done since your command" });
+      }
+      continue;
+    }
+    const stopped = stoppedAt != null && stoppedAt > commandedAt;
+    const running = state === "running";
+    if (!commandedToday && !stopped && !running && !sinceCommand.length) continue;
+    const mark = stopped && state === "waiting" ? "waiting" : running ? "running" : "";
+    // The row's summary line already shows the stop's recap; say only that it stopped.
+    const changes = sinceCommand.length ? list.format(sinceCommand) : stopped ? `stopped ${relativeTime(stoppedAt!, now)}` : "no changes yet";
+    const since = `since your command ${relativeTime(commandedAt, now)}: ${changes}`;
+    focus.push({ id, commandedAt, mark, since });
+  }
+  return focus.sort((a, b) => order[a.mark] - order[b.mark] || b.commandedAt - a.commandedAt);
+}

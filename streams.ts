@@ -18,7 +18,7 @@ const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
 export const emptyReport = () => ({
   messages: [] as ConversationMessage[], latest: "",
   names: [] as string[], firstPr: null as string | null, recap: "", ask: "", actions: [] as string[], suggested: "",
-  closing: "", doing: "", stoppedAt: 0, askedAt: 0, wrapped: false, sdk: false, written: new Set<string>(),
+  closing: "", doing: "", stoppedAt: 0, askedAt: 0, commandedAt: 0, wrapped: false, sdk: false, written: new Set<string>(),
 });
 type Report = ReturnType<typeof emptyReport>;
 // Keep reports off the serialized Chat Threads inventory. The streams scan only needs the latest turn.
@@ -29,17 +29,23 @@ export const firstPull = (prompt: string) =>
   /\b([\w.-]+\/[\w.-]+#\d+)\b/.exec(prompt)?.[1] ||
   /\breview(?:\s+(?:PR|of|on|pull request))?\s+(#\d+)\b/i.exec(prompt)?.[1] || "";
 
-function userTurn(report: Report, { blocks, content }: ClaudeMessage) {
-  if (blocks.some(p => p.type === "tool_result")) return;
+function userTurn(report: Report, event: Fields, { blocks, content }: ClaudeMessage) {
   const prompt = Array.isArray(content) ? blocks.filter(p => p.type === "text").map(p => p.text).join("\n") : text(content);
-  if (!prompt || prompt.startsWith("<")) return; // tool results and harness notifications
+  const body = prompt.trim().replace(/^(?:<system-reminder>[\s\S]*?<\/system-reminder>\s*)+/, "");
+  const realTurn = !event.isMeta && !event.isSidechain && !blocks.some(p => p.type === "tool_result");
+  const command = realTurn && body && !/^(?:This session is being continued from a previous conversation|\[Request interrupted by user)/.test(body) &&
+    (Object.hasOwn(event, "turnOrigin") ? event.turnOrigin === "human" || event.turnOrigin === "sdk"
+      : !/^(?:<(?:task-notification|side-sessions-event|scheduled-task|cross-session-message|local-command-stdout|command-name)|Background \(from the session that started this one\))/.test(body));
+  if (!command && (!realTurn || !prompt || prompt.startsWith("<"))) return;
   // Only the first real prompt can name a stream or start a review. Never keep the prompt itself.
+  const namedPrompt = command ? body : prompt;
   const names = report.firstPr === null ? [...new Set(
-    [...prompt.matchAll(/^[ \t]*stream:[ \t]*(.+)$/gim)].flatMap(m => m[1].split("+").map(text).filter(Boolean))
+    [...namedPrompt.matchAll(/^[ \t]*stream:[ \t]*(.+)$/gim)].flatMap(m => m[1].split("+").map(text).filter(Boolean))
   )].slice(0, 2) : report.names;
-  const firstPr = report.firstPr ?? firstPull(prompt);
-  Object.assign(report, emptyReport(), { names, firstPr, sdk: report.sdk });
-  return true; // a real user turn, also the boundary for the initial tail read
+  const firstPr = report.firstPr ?? firstPull(namedPrompt);
+  const commandedAt = Math.max(report.commandedAt, command ? Date.parse(string(event.timestamp)) || 0 : 0);
+  Object.assign(report, emptyReport(), { names, firstPr, commandedAt, sdk: report.sdk });
+  return true; // a turn boundary for the initial tail read
 }
 
 function wrapUp(report: Report, input: Fields, timestamp: string) {
@@ -60,11 +66,10 @@ function wrapUp(report: Report, input: Fields, timestamp: string) {
 }
 
 export function readReportLine(report: Report, event: Fields, message = claudeMessage(event)) {
-  if (event.isSidechain) return;
-  if (event.entrypoint === "sdk-cli") report.sdk = true;
-  if (event.isMeta || event.isCompactSummary) return;
-  if (event.type === "user") return userTurn(report, message);
-  if (event.type !== "assistant") return;
+  if (!event.isSidechain && event.entrypoint === "sdk-cli") report.sdk = true;
+  if (event.isCompactSummary) return;
+  if (event.type === "user") return userTurn(report, event, message);
+  if (event.isSidechain || event.isMeta || event.type !== "assistant") return;
   const timestamp = string(event.timestamp);
   for (const part of message.blocks) {
     if (part.type === "tool_use") {
@@ -139,7 +144,7 @@ function queuedWork(path: string, contents: string, at: number) {
 export function streamFiles(files: { path: string; contents: string; modified: number }[]) {
   const work: ReturnType<typeof queuedWork>[] = [];
   const replies = new Map<string, { path: string; at: number; status: string }>();
-  const mergeNotes = new Map<string, { path: string; through: number; at: number; claimed?: string; blocked?: string }>();
+  const mergeNotes = new Map<string, { path: string; through: number; at: number; openAt?: number; claimed?: string; blocked?: string }>();
   const suggestions = new Map<string, string[]>(), drafts: OutboundDraft[] = [];
   const stepFiles = new Map<string, string[]>();
   function readNote(path: string, contents: string, modified: number) {
@@ -152,7 +157,10 @@ export function streamFiles(files: { path: string; contents: string; modified: n
     if (merge_prs) {
       const refs = merge_prs.trim().split(/\s+/);
       const through = Number(refs.at(-1)?.split("#")[1]);
-      for (const ref of refs) mergeNotes.set(ref, { path, through, at, claimed, blocked: note === "blocked" ? blocked || "Review the request" : undefined });
+      for (const ref of refs) {
+        const openAt = Math.max(mergeNotes.get(ref)?.openAt || 0, note === "open" ? at || 0 : 0);
+        mergeNotes.set(ref, { path, through, at, openAt, claimed, blocked: note === "blocked" ? blocked || "Review the request" : undefined });
+      }
     }
     if (note === "blocked" || kind === "agent-flag") return;
     if (newWork === "true" && !merge_prs) work.push(queuedWork(path, contents, at));
@@ -399,7 +407,7 @@ type Pr = {
   head?: string; checkedHead?: string; mergeable?: string; mergeStateStatus?: string;
   reviews?: { login: string; state: string }[];
   slug: string; number: number; title: string; state: string; draft?: boolean; ci?: string; requestedOfMe?: boolean;
-  requestedAt?: string; updatedAt?: string; author?: string; url?: string; repo?: string; reviewDecision?: string;
+  requestedAt?: string; updatedAt?: string; closedAt?: string; author?: string; url?: string; repo?: string; reviewDecision?: string;
   additions?: number; deletions?: number; changedFiles?: number; myNotes?: unknown[]; myDrafts?: ReviewDraft[]; base?: string; branch?: string;
   reviewers?: string[]; fromDefault?: boolean; isCrossRepository?: boolean;
 };
@@ -407,6 +415,7 @@ type Data = {
   cachedNames?: Map<string, string[]>;
   suggestions?: Map<string, string[]>;
   mergeNotes?: ReturnType<typeof streamFiles>["mergeNotes"];
+  replies?: ReturnType<typeof streamFiles>["replies"];
   drafts?: OutboundDraft[];
   now?: number;
   root?: string;
@@ -492,17 +501,17 @@ function sessionGroups(threads: Thread[], labels: (t: Thread) => string[]) {
 
 type StreamKey = PullRef | { kind: "task" | "issue"; id: string; label?: string; state?: string; service?: string };
 
-function pullChanges(refs: Set<string>, pulls: Map<string, Pr>, asked: number) {
+function pullChanges(refs: Set<string>, pulls: Map<string, Pr>, after: number, baseline: string) {
   const reasons: string[] = [];
   for (const key of refs) {
     const pr = pulls.get(key);
     if (!pr) continue;
     const prefix = refs.size > 1 ? key + " " : "";
-    if (Date.parse(pr.headAt || "") > asked) reasons.push(prefix + "PR head moved");
+    if (Date.parse(pr.headAt || "") > after) reasons.push(prefix + "PR head moved");
     const finished = Date.parse(pr.ciFinishedAt || "");
-    if (finished > asked && ["SUCCESS", "FAILURE", "ERROR"].includes(pr.ci || "")) {
-      const minutes = Math.round((finished - asked) / 60000);
-      reasons.push(prefix + "CI finished " + (pr.ci === "SUCCESS" ? "green" : "red") + " " + (minutes || "<1") + " min after it asked");
+    if (finished > after && ["SUCCESS", "FAILURE", "ERROR"].includes(pr.ci || "")) {
+      const minutes = Math.round((finished - after) / 60000);
+      reasons.push(prefix + "CI finished " + (pr.ci === "SUCCESS" ? "green" : "red") + " " + (minutes || "<1") + " min after " + baseline);
     }
   }
   return reasons;
@@ -572,7 +581,7 @@ function pullStack(prs: Pr[]) {
   return { stackParent, stackChildren };
 }
 
-export function buildStreams(inventory: Inventory, { cachedNames = new Map(), suggestions = new Map(), mergeNotes = new Map(), drafts = [], documents = [], prs = [], me = "", stepFiles = new Map(), metadata = {}, now = Date.now(), changes = [], runs = [], root = process.cwd() }: Data = {}) {
+export function buildStreams(inventory: Inventory, { cachedNames = new Map(), suggestions = new Map(), mergeNotes = new Map(), replies = new Map(), drafts = [], documents = [], prs = [], me = "", stepFiles = new Map(), metadata = {}, now = Date.now(), changes = [], runs = [], root = process.cwd() }: Data = {}) {
   const settings = config().streams;
   const cutoff = streamCutoff(now);
   const modified = new Map(documents.map(doc => [doc.path, doc.modified || 0]));
@@ -585,7 +594,7 @@ export function buildStreams(inventory: Inventory, { cachedNames = new Map(), su
   for (const [key, meta] of Object.entries(metadata)) {
     const match = /^github:([\w.-]+\/[\w.-]+)#(\d+)$/.exec(key);
     if (!match || !meta?.pr) continue; // GitHub issue numbers share the same namespace
-    const pr = { slug: match[1], number: Number(match[2]), title: meta.title, state: meta.state.toUpperCase(), ci: meta.pr.checks, reviewDecision: meta.pr.review };
+    const pr = { slug: match[1], number: Number(match[2]), title: meta.title, state: meta.state.toUpperCase(), updatedAt: meta.when, ci: meta.pr.checks, reviewDecision: meta.pr.review };
     const id = prKey(pr);
     if (!pulls.has(id)) pulls.set(id, pr);
   }
@@ -688,12 +697,13 @@ export function buildStreams(inventory: Inventory, { cachedNames = new Map(), su
     const task = tasks.get(chips.find(k => k.kind === "task" && tasks.has(k.id))?.id || "");
     const subject = task || pr || chips.find(k => k.kind === "pr" && k.label) || chips.find(k => k.label);
     const pull = chips.find(k => k.kind === "pr");
+    const primaryPr = pr || (pull && pulls.get(prKey(pull)));
     const artifacts = references([source, t.title, ...(task?.work || []).map(step => step.title)].join("\n"), report, root, t.cwd, ports);
     appendDrafts(artifacts, earlier);
     for (const chip of chips.slice(STREAM_HEADER_KEYS)) if (chip.kind === "pr" && chip.slug && prKey(chip) !== key) artifacts.push(chip);
     return {
       id, ...streamHeading(name, subject), emoji, title: t.title, url: t.url, state: turn.state,
-      steps: workflow(task, stepFiles, pr || (pull && pulls.get(prKey(pull)))),
+      steps: workflow(task, stepFiles, primaryPr),
       provider: t.provider, model: t.model, effort: t.effort, subagent: t.kind === "subagent", session: t.session, tokens: t.tokens,
       parentSession, startedBy, messages: turn.messages,
       startedAt: sessionStart(t), stoppedAt: turn.stoppedAt, from, askedAt: report.askedAt,
@@ -703,8 +713,18 @@ export function buildStreams(inventory: Inventory, { cachedNames = new Map(), su
         id: member.id, title: member.title, url: member.url, session: member.session, stoppedAt: running(member) ? null : stoppedAt(member),
       })),
       fromPr, doing: turn.doing, question: turn.question, suggested: turn.suggested, recap: turn.recap, closing: turn.closing, keys: chips,
+      commandedAt: Math.max(0, ...members.map(member => reports.get(member)?.commandedAt || 0)),
+      doneAt: completionTime(primaryPr, task, members, turn),
     };
   });
+  function completionTime(pr: Pr | undefined, task: Task | undefined, members: Thread[], turn: ReturnType<typeof streamTurn>) {
+    const dates: number[] = [];
+    if (pr && ["MERGED", "CLOSED"].includes(pr.state)) dates.push(Date.parse(pr.closedAt || pr.updatedAt || "") || 0);
+    if (task?.status === "completed") dates.push(modified.get(taskFile(task.id)) || 0);
+    // An idle session is not done: Thread "completed" means its turn ended. Archived sessions leave the index.
+    const known = dates.filter(at => at > 0);
+    return known.length ? Math.min(...known) : dates.length ? 0 : null;
+  }
   const children = new Map<string, { id: string; name: string; state: string }[]>();
   for (const { id, name, state, from } of rows) {
     if (!from) continue;
@@ -720,17 +740,14 @@ export function buildStreams(inventory: Inventory, { cachedNames = new Map(), su
   }
   const saves = new Map<string, number[]>();
   for (const change of changes) append(saves, change.path, change.at);
-  function stale(row: typeof rows[number]) {
-    if (!row.question) return;
-    const asked = row.askedAt || row.stoppedAt;
-    if (!asked) return;
-    const since = (times: number[] = []) => times.filter(at => at > asked).length;
-    const reasons = pullChanges(streamPulls(row), pulls, asked);
+  function changesSince(row: typeof rows[number], after: number, baseline: string) {
+    const since = (times: number[] = []) => times.filter(at => at > after).length;
+    const reasons = pullChanges(streamPulls(row), pulls, after, baseline);
     const files = new Set(row.keys.flatMap(k => k.kind === "task" ? [taskFile(k.id)] : []));
     for (const ref of row.artifacts) if (ref.kind === "path" && taskOfPath(ref.path)) files.add(ref.path);
     for (const path of files) {
       const count = since(saves.get(path));
-      if (count || (modified.get(path) || 0) > asked) {
+      if (count || (modified.get(path) || 0) > after) {
         const task = taskOfPath(path);
         const name = path === taskFile(task) ? task : path.split("/").pop();
         reasons.push(name + " changed" + (count > 1 ? " " + count + " times" : ""));
@@ -738,9 +755,24 @@ export function buildStreams(inventory: Inventory, { cachedNames = new Map(), su
     }
     const finished = since(stops.get(row.id));
     if (finished) reasons.push(finished + (finished === 1 ? " stream" : " streams") + " it started finished");
+    return reasons;
+  }
+  function stale(row: typeof rows[number]) {
+    const asked = row.askedAt || row.stoppedAt;
+    if (!row.question || !asked) return;
+    const reasons = changesSince(row, asked, "it asked");
     if (reasons.length) return { reason: new Intl.ListFormat("en").format(reasons) };
   }
-  const streams = rows.map(row => ({ ...row, children: children.get(row.id) || [], stale: stale(row) }));
+  const streams = rows.map(row => {
+    const replyNote = replies.get(row.id);
+    const mergeTimes = [...streamPulls(row)].map(ref => {
+      const note = mergeNotes.get(ref);
+      return note?.openAt ?? (note && !note.blocked ? note.at : 0);
+    });
+    const commandedAt = Math.max(row.commandedAt, replyNote?.at || 0, ...mergeTimes);
+    return { ...row, commandedAt, replyNote, sinceCommand: commandedAt ? changesSince(row, commandedAt, "your command") : [],
+      children: children.get(row.id) || [], stale: stale(row) };
+  });
   const open = prs.filter(pr => pr.state === "OPEN");
   const { stackParent, stackChildren } = pullStack(open);
   function blocker(pr: Pr) {

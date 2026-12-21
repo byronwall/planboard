@@ -19,7 +19,8 @@ const path = positionals[0] ?? "/";
 
 const workspace = process.env.PLANNING_ROOT ? resolve(process.env.PLANNING_ROOT) : await mkdtemp(join(tmpdir(), "plan-viewer-check-"));
 if (!process.env.PLANNING_ROOT) await cp(join(repo, "examples/workspace"), workspace, { recursive: true });
-const server = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", join(repo, "server.ts")], { env: { ...process.env, PLANNING_ROOT: workspace, PLAN_VIEWER_PORT: "0" }, stdio: ["ignore", "pipe", "inherit"] });
+const sample = process.env.PLAN_VIEWER_SAMPLE_STREAMS || (!process.env.PLANNING_ROOT ? join(repo, "examples/agent-logs") : undefined);
+const server = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", join(repo, "server.ts")], { env: { ...process.env, PLANNING_ROOT: workspace, PLAN_VIEWER_PORT: "0", PLAN_VIEWER_SAMPLE_STREAMS: sample }, stdio: ["ignore", "pipe", "inherit"] });
 const base = await new Promise<string>((done) => server.stdout.on("data", (chunk) => { const url = /is ready .* at (\S+)/.exec(chunk)?.[1]; if (url) done(url); }));
 
 const browser = await chromium.launch({ channel: "chrome", args: ["--use-mock-keychain", "--password-store=basic"] });

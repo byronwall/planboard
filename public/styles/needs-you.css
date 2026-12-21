@@ -78,6 +78,16 @@
 }
 .nv-summary span { color: var(--muted); }
 .nv-summary .nv-sent-row { color: var(--action-ink); }
+.nv-focus-line { height: 18px; margin-top: var(--space-1); }
+.nv-focus-since {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+  color: var(--muted); font-size: var(--type-caption); font-variant-numeric: tabular-nums;
+}
+.nv-focus-mark { flex: none; font-size: var(--type-caption); font-weight: 600; color: var(--muted); }
+.nv-focus-mark.is-waiting { color: var(--action-ink); }
+.nv-focus-mark::after { content: "·"; margin-left: var(--space-1); font-weight: 400; color: var(--muted); }
+.nv-focus-done :is(.nv-name, .nv-mark) { color: var(--muted); }
+.nv-focus-done .nv-focus-since { flex: none; }
 .nv-meta { height: 24px; overflow: hidden; white-space: nowrap; }
 .nv-meta .nv-prfacts { flex-wrap: nowrap; white-space: nowrap; gap: var(--space-4); }
 .nv-meta .nv-cistate { overflow: hidden; min-width: 0; }

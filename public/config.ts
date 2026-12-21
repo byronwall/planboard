@@ -10,7 +10,7 @@ type Config = {
   people: { names?: string[]; emails?: string[]; github?: string; avatar?: string }[];
   github: { owner: string; defaultRepo: string; repos: string[] };
   trackers: { prefix: string; service: string; url: string }[];
-  streams: { days: number; deliver: string; mergeCommand: string[]; hideTitles: string[]; titlePattern: string };
+  streams: { days: number; focus: boolean; deliver: string; mergeCommand: string[]; hideTitles: string[]; titlePattern: string };
   code: {
     reposFile: string; checkoutsDir: string; prNotesDir: string; worktreeDir: string;
     editor: string[]; terminal: { label: string; command: string[] };
@@ -62,6 +62,7 @@ export const DEFAULT_CONFIG: Config = {
   trackers: [],
   streams: {
     days: 3,
+    focus: true,
     deliver: "",
     mergeCommand: [],
     hideTitles: [],
@@ -209,6 +210,10 @@ export function validateConfig(value: unknown) {
   }
   checkObject(value, CONFIG_FILE);
   checkLists(value.outbound, `${CONFIG_FILE} outbound`, Object.keys(DEFAULT_CONFIG.outbound), true);
+  if (value.streams !== undefined) {
+    checkObject(value.streams, `${CONFIG_FILE} streams`);
+    if (value.streams.focus !== undefined && typeof value.streams.focus !== "boolean") throw new Error(`${CONFIG_FILE} streams.focus must be a boolean`);
+  }
   if (value.navLog !== undefined && typeof value.navLog !== "boolean") throw new Error(`${CONFIG_FILE} navLog must be a boolean`);
   checkLists(value.steps, `${CONFIG_FILE} steps`, ["start", "run"], true);
   checkLists(value.slack, `${CONFIG_FILE} slack`, ["codex"], true);

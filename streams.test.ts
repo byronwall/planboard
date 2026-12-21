@@ -11,6 +11,7 @@ import { createStreamThreads, openAgentFiles, sampleThreads, type Thread } from 
 import { prTiming, reviewDrafts, type ReviewNote } from "./code-dashboard.ts";
 import { outboundPreview } from "./public/outbound.ts";
 import { setConfig } from "./public/config.ts";
+import { focusRows } from "./public/focus.ts";
 import { hasWorkflowTrace, newStopState, standaloneDrafts, streamDetail, streamRow, withSent } from "./public/needs-you.ts";
 import { prReviewPrompt } from "./public/pr-review.ts";
 
@@ -28,6 +29,113 @@ function reviewCard(row: ReturnType<typeof buildStreams>["reviews"][number]) {
 const wrap = (ask: string) => ({ type: "tool_use", name: "mcp__ccd_turn__wrap_up", input: { ask, recap: "Recap", actions: ["Continue", "Pause"] } });
 const say = (text: string) => ({ type: "text", text });
 const message = (content: unknown, type = "assistant") => ({ type, timestamp: "2026-10-22T12:00:00Z", message: { content } });
+const user = (content: unknown, at: number, event = {}) => ({
+  ...message(content, "user"), timestamp: new Date(at).toISOString(), ...event,
+});
+
+test("stream commands take the newest member turn, reply note or open merge note", () => {
+  const { thread, report } = waitingThread();
+  setConfig({ github: { owner: "acme", defaultRepo: "atlas" } });
+  const older = { ...thread, id: "older", startedAt: asked - 300_000 };
+  const previous = emptyReport();
+  reports.set(older, previous);
+  readReportLine(previous, user("stream: Invite expiry\nReview #412", asked - 300_000));
+  readReportLine(report, user("stream: Invite expiry\nCheck the expiry policy", asked - 200_000, { turnOrigin: "human" }));
+  readReportLine(report, user("Proceed with the tests", asked - 100_000, { turnOrigin: "sdk" }));
+  readReportLine(report, message([wrap("Merge #412?")]));
+  const inventory = { active: [], completed: [older, thread], issues: [] };
+  const pr = { slug: "acme/atlas", number: 412, title: "Invite expiry", state: "OPEN" };
+  const row = (notes: Parameters<typeof buildStreams>[1] = {}) => buildStreams(inventory, { now: asked + 120_000, prs: [pr], ...notes }).streams[0];
+  assert.equal(row().commandedAt, asked - 100_000);
+  assert.deepEqual(row().earlier.map(t => t.id), [older.id]);
+  const replies = new Map([[thread.id, { path: "reference/notes/reply.md", at: asked + 10_000, status: "open" }]]);
+  assert.equal(row({ replies }).commandedAt, asked + 10_000);
+  assert.equal(row({ replies }).replyNote, replies.get(thread.id));
+  const notes = (status: string) => streamFiles([{ path: "reference/notes/merge.md", modified: asked + 20_000,
+    contents: `---\nnote: ${status}\nmerge_prs: acme/atlas#412\n---\n` }]);
+  assert.equal(row({ ...notes("open"), replies }).commandedAt, asked + 20_000);
+  assert.equal(row({ ...notes("blocked"), replies }).commandedAt, asked + 10_000);
+});
+
+test("Claude commands accept typed wrappers and exclude harness events in new and old logs", () => {
+  const harness = [
+    [ "<task-notification>Finished</task-notification>", "task_notification" ],
+    [ "<side-sessions-event>Spawned</side-sessions-event>", "host_synthetic" ],
+    [ "<scheduled-task>Check the previews</scheduled-task>", "scheduled" ],
+    [ "<cross-session-message>Review the rollout</cross-session-message>", "peer" ],
+    [ "Background (from the session that started this one)\nCheck the preview", "host_synthetic" ],
+    [ "<local-command-stdout>Output</local-command-stdout>", "host_synthetic" ],
+    [ "<command-name>/clear</command-name>", "host_synthetic" ],
+    [ "This session is being continued from a previous conversation", "human" ],
+    [ "[Request interrupted by user]", "human" ],
+  ];
+  for (const [prompt, turnOrigin] of harness) {
+    for (const fields of [{ turnOrigin }, {}]) {
+      const report = emptyReport();
+      const event = user(prompt, asked + 10_000, fields);
+      readReportLine(report, event);
+      assert.equal(report.commandedAt, 0, prompt);
+      readReportLine(report, user("Check the previews", asked, { turnOrigin: "human" }));
+      readReportLine(report, event);
+      assert.equal(report.commandedAt, asked, prompt);
+    }
+  }
+  for (const [prompt, fields] of [
+    ["Compacted context", { isCompactSummary: true, turnOrigin: "human" }],
+    ["A tool report", { isMeta: true }],
+    ["A subagent turn", { isSidechain: true }],
+    [[{ type: "tool_result" }, say("Finished")], {}],
+  ] as const) {
+    const report = emptyReport();
+    readReportLine(report, user(prompt, asked, fields));
+    assert.equal(report.commandedAt, 0);
+  }
+  for (const prompt of [
+    "<system-reminder>Review #99\nstream: Noise</system-reminder>\nstream: Invite expiry\nReview #412",
+    "<pasted_content title=\"Invite policy\">Check expiry</pasted_content>",
+    "<command-message>Check expiry</command-message>",
+    "<!-- reply 2 -->\nCheck expiry",
+  ]) {
+    const report = emptyReport();
+    readReportLine(report, message([wrap("Old?")]));
+    assert.equal(readReportLine(report, user(prompt, asked, { turnOrigin: "human" })), true);
+    assert.equal(report.commandedAt, asked);
+    assert.equal(report.ask, "");
+    if (prompt.startsWith("<system-reminder>")) {
+      assert.deepEqual(report.names, ["Invite expiry"]);
+      assert.equal(report.firstPr, "#412");
+    }
+  }
+});
+
+test("only typed Codex turns in interactive top-level threads command a stream", async t => {
+  const home = await mkdtemp(join(tmpdir(), "acme-focus-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const codexHome = join(home, ".codex");
+  const dir = join(codexHome, "sessions/2026/10/22");
+  await mkdir(dir, { recursive: true });
+  const ids = Array.from({ length: 3 }, (_, i) => `00000000-0000-4000-8000-00000000000${i + 1}`);
+  const paths = ids.map(id => join(dir, `rollout-2026-10-22T12-00-00-${id}.jsonl`));
+  const sources = ["vscode", { subagent: { thread_spawn: { parent_thread_id: ids[0] } } }, "exec"];
+  const line = (type: string, payload: object, at = asked) => JSON.stringify({
+    type, payload, timestamp: new Date(at).toISOString(),
+  }) + "\n";
+  for (const [i, path] of paths.entries()) {
+    await writeFile(path, line("session_meta", { id: ids[i], cwd: "/acme", source: sources[i] }) +
+      line("event_msg", { type: "task_started" }) + line("event_msg", { type: "user_message", message: "Check the invites" }, asked + 1) +
+      line("event_msg", { type: "item_completed", item: { type: "UserMessage", content: [{ type: "text", text: "Check the invites" }] } }, asked + 2));
+  }
+  const scan = createStreamThreads({ home, codexHome, claudeConfig: join(home, ".claude"),
+    readLiveFiles: async () => openAgentFiles(["p123", "ccodex", ...paths.flatMap((path, i) => [`f${i + 4}`, "au", "n" + path])].join("\n")) });
+  const commands = async () => new Map(buildStreams(await scan()).streams.map(row => [row.id, row.commandedAt]));
+  assert.deepEqual(await commands(), new Map(ids.map((id, i) => [id, i ? 0 : asked + 1])));
+  assert.deepEqual(await commands(), new Map(ids.map((id, i) => [id, i ? 0 : asked + 1])), "incremental reads retain command times");
+  await appendFile(paths[0], line("event_msg", { type: "task_complete", last_agent_message:
+    "**Context:** The tests passed.\n**Choice:** Ship?\n**Implication:** The preview will change.\n**Recommend:** Ship." }, asked + 3000));
+  const stopped = buildStreams(await scan()).streams.find(row => row.id === ids[0]);
+  assert.equal(stopped?.state, "waiting");
+  assert.equal(stopped.commandedAt, asked + 1);
+});
 
 test("only the latest wrap and following assistant text survive, until the next user turn", () => {
   const report = emptyReport();
@@ -61,6 +169,23 @@ test("the sample logs join titles, lineage, task, PR and issue status without se
   const root = "examples/agent-logs";
   const { threads, prs, now } = JSON.parse(await readFile(root + "/streams.json", "utf8"));
   const inventory = await sampleThreads(root + "/claude", threads);
+  // A completed task makes its stream done; an idle session alone does not.
+  const completed = { path: "tasks/TASK-0103/TASK-0103.md", modified: now - 60_000, task: { id: "TASK-0103", title: "Dashboard cold start", status: "completed" } };
+  const sample = buildStreams(inventory, { now, prs, documents: [completed] }).streams;
+  const focus = focusRows(sample, now);
+  assert.equal(focusRows(buildStreams(inventory, { now, prs }).streams, now).find(row => row.id === threads[3].id)?.mark, "", "an idle session is not done");
+  assert.equal(focus.find(row => row.id === threads[1].id)?.commandedAt, threads[1].startedAt, "later harness turns leave the original command time");
+  assert.equal(focus.find(row => row.id === threads[1].id)?.mark, "waiting");
+  assert.equal(focus.find(row => row.id === threads[4].id)?.mark, "running");
+  const markup = (index: number) => {
+    const id = threads[index].id;
+    const row = sample.find(row => row.id === id)!;
+    return streamRow(row, focus.find(item => item.id === id));
+  };
+  assert.match(markup(1), /is-waiting">needs your next command<\/b>[\s\S]+since your command/);
+  assert.match(markup(4), /is-running">running<\/b>[\s\S]+since your command/);
+  assert.match(markup(3), /nv-focus-done[\s\S]+done since your command/);
+  assert.doesNotMatch(markup(3), /nv-summary|nv-meta/);
   assert.doesNotMatch(JSON.stringify(inventory), /seven-day window/);
   setConfig({ github: { owner: "acme", defaultRepo: "atlas" }, streams: { hideTitles: ["^🔀"] } });
   const { streams, hidden, reviews: reviewRows } = buildStreams(inventory, {
@@ -166,8 +291,10 @@ test("Needs you reads Desktop beyond 50, drops archived and SDK runs, and keeps 
     }));
     const file = join(folder, cliSessionId + ".jsonl");
     if (!n) waiting = file;
-    const prefix = n ? "" : line(message("Review https://github.com/acme/atlas/pull/105\n" + "x".repeat(140000) + "\nstream: Invite audit", "user")) +
-      line(message([say("x".repeat(160000))])) + line(message("Check again", "user"));
+    const prefix = n ? "" : line(user("Review https://github.com/acme/atlas/pull/105\n" + "x".repeat(140000) + "\nstream: Invite audit", now - 6 * 86400000 - 3000)) +
+      line(message([say("x".repeat(160000))])) +
+      line(user("<pasted_content>Check again</pasted_content>", now - 6 * 86400000 - 2000, { turnOrigin: "human" })) +
+      line(user("Background (from the session that started this one)\nCheck expiry", now - 6 * 86400000 - 1000));
     await writeFile(file, prefix + line({ ...message([n === 1 || n >= 4 ? say("Done") : wrap("Ready?")]),
       timestamp: new Date(lastActivityAt).toISOString(), entrypoint: n === 3 ? "sdk-cli" : "claude-desktop" }));
   }
@@ -176,6 +303,7 @@ test("Needs you reads Desktop beyond 50, drops archived and SDK runs, and keeps 
   const result = buildStreams(await scan(), { now });
   assert.equal(result.streams.length, 55);
   assert.equal(result.streams.find(s => s.name === "Invite audit")?.fromPr?.number, 105);
+  assert.equal(result.streams.find(s => s.name === "Invite audit")?.commandedAt, now - 6 * 86400000 - 2000);
   assert.ok(result.streams.every(s => !["Session 1", "Session 2", "Session 3"].includes(s.name)));
   setConfig({ streams: { days: 7 } });
   assert.equal(buildStreams(await scan(), { now }).streams.length, 56);
@@ -258,6 +386,27 @@ test("staleness uses the ask time, PR head and terminal CI, named task saves and
   assert.equal(reason({ changes: [0, 1, 2, 3].map(n => ({ path, at: asked + n })) }), "TASK-0101 changed 3 times and 1 stream it started finished");
   report.ask = "";
   assert.equal(reason(), undefined);
+});
+
+test("since-command changes share the question signals with an independent baseline", () => {
+  setConfig({ github: { owner: "acme", defaultRepo: "atlas" } });
+  const { thread, report } = waitingThread();
+  const tenMinutes = 600_000;
+  report.commandedAt = asked - 2 * tenMinutes;
+  readReportLine(report, message([wrap("Merge #412?")]));
+  const child = { ...thread, id: "child", parent: thread.id, updatedAt: asked - tenMinutes };
+  const path = "tasks/TASK-0101/TASK-0101.md";
+  const date = new Date(asked - tenMinutes).toISOString();
+  const pr = { slug: "acme/atlas", number: 412, title: "Invite expiry", state: "OPEN", headAt: date, ci: "SUCCESS", ciFinishedAt: date };
+  const inventory = { active: [], completed: [thread, child], issues: [] };
+  const data = { now: asked + 1, prs: [pr], changes: [{ path, at: asked - tenMinutes }] };
+  const main = (input: Parameters<typeof buildStreams>[1]) => buildStreams(inventory, input).streams.find(s => s.id === thread.id)!;
+  const row = main(data);
+  assert.equal(row.stale, undefined);
+  assert.deepEqual(row.sinceCommand, ["PR head moved", "CI finished green 10 min after your command", "TASK-0101 changed", "1 stream it started finished"]);
+  assert.equal(main({ ...data, prs: [{ ...pr, state: "MERGED", closedAt: date }] }).doneAt, Date.parse(date));
+  assert.equal(main({ ...data, documents: [{ path, modified: asked - 1,
+    task: { id: "TASK-0101", title: "Invite expiry", status: "completed" } }] }).doneAt, asked - 1);
 });
 
 test("PR cache dates only completed checks, preserving a force-push to an older head", () => {

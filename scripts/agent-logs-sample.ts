@@ -28,7 +28,7 @@ type Tool = {
   name: string; input: Record<string, unknown>; size?: number; ms?: number; result?: string; error?: boolean;
   spawn?: Spawn; onResult?: (id: string, at: number) => void;
 };
-type Step = { user?: string; text?: string; tools?: Tool[]; gap?: number; effort?: string; compact?: number; model?: string };
+type Step = { user?: string; turnOrigin?: string; text?: string; tools?: Tool[]; gap?: number; effort?: string; compact?: number; model?: string };
 type LogEntry = { type: string; [key: string]: unknown };
 
 function claudeLog(cwd: string, sessionId: string, steps: { start: number; context: number; list: Step[] }, { sidechain = false, effort = "medium", prefix = sessionId.slice(0, 4) } = {}) {
@@ -44,7 +44,7 @@ function claudeLog(cwd: string, sessionId: string, steps: { start: number; conte
     if (step.user) {
       t += step.gap ?? between(20, 90) * 1000;
       cold = Boolean(step.gap);
-      records.push({ ...base, type: "user", timestamp: stamp(t), message: { role: "user", content: step.user } });
+      records.push({ ...base, type: "user", turnOrigin: step.turnOrigin, timestamp: stamp(t), message: { role: "user", content: step.user } });
       if (step.effort) level = step.effort;
       continue;
     }
@@ -255,9 +255,14 @@ async function streams() {
   async function session(title: string, user: string, minutes: number, parent: string | undefined, wrap: { recap: string; ask?: string; actions?: (string | { label: string; recommended: boolean })[] } | null, closing: string | null, description?: string | null, writes: string[] = []) {
     const cliId = `5e55a0c1-0103-4a11-9c3e-ac0e0000020${threads.length}`;
     const id = "local_" + cliId, startedAt = now - minutes * 60000;
-    const list: Step[] = [{ user, gap: 0 }];
+    const list: Step[] = [{ user, turnOrigin: "human", gap: 0 }];
     if (wrap && closing) list.push({ tools: [...writes.map(file_path => ({ name: "Write", input: { file_path }, result: "ok", ms: 300 })), { name: "mcp__ccd_turn__wrap_up", input: wrap, result: "ok" }] }, { text: closing });
     if (description) list.push({ text: description }, { tools: [{ name: "Bash", input: { description, command: "npm run test:invites" } }] });
+    // These later harness turns must leave the invite policy's command time and question intact.
+    if (writes.length) list.push(
+      { user: "<task-notification>Preview build finished.</task-notification>", turnOrigin: "task_notification", gap: 30_000 },
+      { user: "<system-reminder>Atlas coordination update</system-reminder>\nBackground (from the session that started this one)\nReview the invite expiry policy.", gap: 30_000 },
+    );
     const { records, end } = claudeLog(cwd, cliId, { start: startedAt, context: 4000, list });
     if (description) records.pop(); // still running
     await writeFile(join(folder, cliId + ".jsonl"), records.map(r => JSON.stringify(r)).join("\n") + "\n");

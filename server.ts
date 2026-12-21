@@ -1309,11 +1309,12 @@ async function readMergeRows() {
 async function readStreams() {
   const sample = process.env.PLAN_VIEWER_SAMPLE_STREAMS;
   const [{ documents, routines, suggestions, drafts, stepFiles, mergeNotes, work, replies }, metadata] = await Promise.all([documentIndex(), lookupLinkMetadata.cached()]);
-  const context = { root: ROOT, documents, suggestions, drafts, stepFiles, mergeNotes, metadata, changes: recentChanges, runs: codeDashboard.allRuns() };
+  const context = { root: ROOT, documents, suggestions, drafts, stepFiles, mergeNotes, replies, metadata, changes: recentChanges, runs: codeDashboard.allRuns() };
   let initiatives: StreamPlan[];
-  let result, chatWarning = "", knownPrs = [];
+  let result, chatWarning = "", knownPrs = [], focusNow: number | undefined;
   if (sample) {
     const { threads, prs, now, plans: samplePlans, me } = JSON.parse(await readFile(join(sample, "streams.json"), "utf8"));
+    focusNow = now;
     const inventory = await sampleThreads(join(sample, "claude"), threads);
     // Checkout mtimes aren't events in the fictional session timeline.
     initiatives = samplePlans || [];
@@ -1336,7 +1337,7 @@ async function readStreams() {
   });
   const rows = draftRows(drafts, documents, ROOT, knownPrs);
   await resolveArtifacts(ROOT, rows, documents, initiatives);
-  return { ...result, directMerge: directMergeConfigured(), routines, chatWarning, reviews, drafts: rows, work, streams: result.streams.map(s => ({ ...s, replyNote: replies.get(s.id) })) };
+  return { ...result, directMerge: directMergeConfigured(), routines, chatWarning, reviews, drafts: rows, work, focusNow };
 }
 
 // Code's normal open action accepts a worktree directory. A file must itself
