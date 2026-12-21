@@ -37,6 +37,17 @@ test("boot, Back/Forward and the live refresh route pages only through VIEWS", (
   assert.match(refresh, /if \(state\.view !== "document"\) \{[^}]*VIEWS\[state\.view\]/);
 });
 
+// The tab title and Recently viewed name a page through visitResult, which falls back to the daily plan's title.
+test("every page has a name for the tab title and Recently viewed", () => {
+  const names = source.match(/^const visitPages(?:\s*:[^=\n]+)?\s*=\s*\{[\s\S]*?^\};/m)?.[0];
+  assert.ok(names, "found visitPages");
+  const views = [...table.matchAll(/^ {2}"?([\w-]+)"?: \{/gm)].map((match) => match[1]);
+  assert.ok(views.includes("chat-threads"));
+  for (const view of views.filter((view) => !["tasks", "code", "issues"].includes(view))) {
+    assert.ok(names.includes(`"${view}": [`), `${view} is missing from visitPages`);
+  }
+});
+
 test("a bad settings reload preserves the previous commands and document links", async t => {
   const saved = config();
   const root = await mkdtemp(join(tmpdir(), "planboard-reload-"));

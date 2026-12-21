@@ -46,7 +46,7 @@ The viewer's **Setup** page lists every key below with its value and edits the t
 
 | Key | Meaning |
 | --- | --- |
-| `title` | Browser tab title, startup banner, and the name agent handoffs give the viewer. |
+| `title` | Startup banner, the name agent handoffs give the viewer, and the browser tab title until a page loads (then the tab names the page). |
 | `sidebarPages` | Pages listed in the sidebar, by `view` name, for example `["needs", "activity", "tasks", "steps", "code", "routines"]` (the default). Every other page sits under **More**, in the sidebar's own order; Outbox is `outbox`. A page hidden because its integration is off (Issues, Slack) stays hidden in either place. |
 | `startPage` | Page to open when the URL has no query, for example `"needs"` or `"tasks"`. Use a registered `view` name. The default `""` and unknown names keep the usual landing page (today’s plan, or Setup for a new workspace). Explicit links take precedence. |
 | `user` | Name used in agent prompts ("Alex's commentary"). |

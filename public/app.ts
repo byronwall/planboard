@@ -4755,6 +4755,7 @@ function recordVisit() {
   visits = [{ key, href: url.pathname + url.search + url.hash, at: Date.now() }, ...visits.filter((visit) => visit.key !== key)].slice(0, 30);
   try { localStorage.setItem(VISITS_KEY, JSON.stringify(visits)); } catch {}
   if (state.documents.length) renderFavorites(); // before boot loads documents, titles aren't known yet
+  syncTabTitle();
 }
 for (const method of ["pushState", "replaceState"] as const) {
   const original = history[method].bind(history);
@@ -4861,6 +4862,7 @@ const visitPages: Record<string, [string, string, string]> = {
   "plans": ["initiative", "Plans", "Initiatives by repo and status"],
   "needs": ["needs", "Needs you", "Agent decisions and review requests"],
   "chat-threads": ["chats", "Chat Threads", "Codex and Claude"],
+  "steps": ["list", "Steps", "Open steps by next move"],
   "setup": ["settings", "Setup", "Integrations and settings"],
   "slack": ["slack", "Slack", "Linked threads"],
   "activity": ["activity", "Activity", "Everything that changed"],
@@ -4884,6 +4886,7 @@ function visitResult(href: string): ResultRow {
   if (view === "code") return page(codePageIcon(params.get("tab") || ""), "Code", CODE_TABS[optionKey(CODE_TABS, params.get("tab"), "prs")] || "Pull requests");
   if (view === "issues") return page("issue", "Issues", ISSUE_TABS[optionKey(ISSUE_TABS, params.get("tab"), "all")] || "All");
   if (Object.hasOwn(visitPages, view)) return page(...visitPages[view]);
+  if (view === "steps" && params.get("kind") === "outbound") return page("list", "Outbox", "Drafts waiting to be sent");
   if (view in LIBRARY_VIEWS) return page("reference", LIBRARY_VIEWS[view].title, LIBRARY_VIEWS[view].intro);
   const path = params.get("path") || homePath();
   // A work item dialog (`?item=`) is its own place, not the task behind it.
@@ -4894,6 +4897,31 @@ function visitResult(href: string): ResultRow {
 }
 
 // Goes back to a recorded URL through the same routes as Back/Forward, then reopens its overview if it had one.
+// The tab title names what the address shows, so tabs and the browser's Back menu tell places apart: the open overview,
+// else the page with its tab or selected row, else the document. The browser files the title under the current history
+// entry, so it follows every address change (recordVisit) and, through the observer, a name that loads after it.
+const TITLE_SELECTION: Record<string, string> = { needs: "stream", plans: "sel", routines: "routine", slack: "thread", steps: "select", tasks: "task" };
+const htmlText = (html: string) => Object.assign(document.createElement("span"), { innerHTML: html }).textContent.replace(/\s+/g, " ").trim();
+function tabTitle() {
+  const query = params();
+  const { title, detail } = visitResult(location.href);
+  const overlay = overlayOf(query);
+  if (overlay) return htmlText(overlay.page ? `${detail} · ${title}` : title);
+  const view = query.get("view") || "";
+  if (!VIEWS[view]) return htmlText(title);
+  if (view === "code" || view === "issues") return htmlText(`${title} · ${detail}`);
+  const selected = query.get(TITLE_SELECTION[view]) && PAGE_CHAT_ITEMS[view]?.();
+  return [view === "tasks" ? "Tasks" : htmlText(title), selected && selected.title].filter(Boolean).join(" · ");
+}
+function syncTabTitle() {
+  if (!state.documents.length) return; // before boot loads documents, the workspace's own title stands
+  let title = "";
+  try { title = tabTitle(); } catch {} // a hand-edited address can name an overview that doesn't parse
+  title ||= config().title;
+  if (document.title !== title) document.title = title;
+}
+new MutationObserver(syncTabTitle).observe(document.body, { childList: true, subtree: true });
+
 function resumeVisit(href: string) {
   const url = new URL(href, location.href);
   const samePage = pageKey(url) === pageKey(location);
