@@ -11,7 +11,7 @@ import { createStreamThreads, openAgentFiles, sampleThreads, type Thread } from 
 import { prTiming, reviewDrafts, type ReviewNote } from "./code-dashboard.ts";
 import { outboundPreview } from "./public/outbound.ts";
 import { setConfig } from "./public/config.ts";
-import { standaloneDrafts, streamDetail, streamRow, withSent } from "./public/needs-you.ts";
+import { newStopState, standaloneDrafts, streamDetail, streamRow, withSent } from "./public/needs-you.ts";
 import { prReviewPrompt } from "./public/pr-review.ts";
 
 // buildStreams also accepts sparse PRs for joins. A review card needs dashboard details.
@@ -845,6 +845,16 @@ test("routine recommendations and chat questions with the same wording keep inde
   assert.doesNotMatch(streamDetail(row), /data-needs-reply/);
   assert.match(streamDetail(row), /#recommendation-batch/);
   assert.match(streamDetail(row), /data-rt-action="queue"/);
+});
+
+test("reading a stop keeps it visible until dismissed, and a later stop returns unread", () => {
+  const stop = { id: "acme-thread", state: "new", stoppedAt: 10 };
+  const seen = { [stop.id]: 10 };
+  assert.equal(newStopState(stop, {}, {}), "unread");
+  assert.equal(newStopState(stop, seen, {}), "read");
+  assert.equal(newStopState(stop, seen, seen), "dismissed");
+  assert.equal(newStopState({ ...stop, state: "running", stoppedAt: null }, seen, seen), undefined);
+  assert.equal(newStopState({ ...stop, stoppedAt: 20 }, seen, seen), "unread");
 });
 
 test("removing a reviewer uses the cached GitHub login and hides the card only after confirmation", async () => {

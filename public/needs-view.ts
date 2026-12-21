@@ -9,7 +9,7 @@ import { brandMark, glyph } from "./icons.js";
 import { config, STREAM_HEADER_KEYS } from "./config.ts";
 import { taskFile } from "./layout.ts";
 import { formatDateTime } from "./dates.ts";
-import { avatar, displayName } from "./list-ui.ts";
+import { avatar, displayName, iconButton } from "./list-ui.ts";
 import { modelCell } from "./model-cell.ts";
 import { mergeNotes, mergeStatus } from "./needs-merge.ts";
 
@@ -271,7 +271,7 @@ export function renderRow(s: SelectionRow, me: string | undefined) {
   const title = s.name || s.title;
   return `<tr class="code-row" data-stream="${esc(s.id)}" tabindex="-1"><td>
     <div class="nv-line"><span class="nv-mark is-${s.sent ? "new" : s.state}" data-tip="${esc(fields ? outboundKindLabel(fields.outbound) : s.workNote ? "Up next note" : s.title)}">${rowMark(s, fields)}</span><span class="nv-name" title="${esc(title)}">${esc(title)}</span>
-    ${staleMark(s, true)}${age(s)}</div>
+    ${staleMark(s, true)}${age(s)}${s.state === "new" ? iconButton("fail", "Dismiss stop", "data-dismiss-stop tabindex=\"-1\"") : ""}</div>
     <div class="nv-summary">${rowSummary(s)}</div>
     <div class="nv-line nv-meta">${rowMeta(s, me)}</div>
   </td></tr>`;

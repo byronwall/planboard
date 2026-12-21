@@ -299,9 +299,19 @@ export function watchNeeds(updateCounts: () => void) {
 
 const storageKey = "needs-seen";
 function readStored(key: "needs-sent"): Record<string, Reply>;
-function readStored(): Record<string, number>;
+function readStored(key?: "needs-dismissed"): Record<string, number>;
 function readStored(key = storageKey) {
   try { return JSON.parse(localStorage.getItem(key) || "{}") || {}; } catch { return {}; }
+}
+
+function saveStopTimes(key: string, times: Record<string, number>) {
+  try { localStorage.setItem(key, JSON.stringify(times)); } catch {}
+}
+
+export function newStopState(s: Pick<SelectionRow, "id" | "state" | "stoppedAt">, seen: Record<string, number>, dismissed: Record<string, number>) {
+  if (s.state !== "new" || s.stoppedAt == null) return;
+  if (dismissed[s.id] >= s.stoppedAt) return "dismissed";
+  return seen[s.id] >= s.stoppedAt ? "read" : "unread";
 }
 const sending = new Map<string, Reply>();
 let sends: Record<string, Reply> = {};
@@ -333,13 +343,12 @@ function refreshList(updateCounts: () => void) {
   else updateCounts();
 }
 
-function visibleRows(data: NeedsData, seen: Record<string, number>) {
+function visibleRows(data: NeedsData, dismissed: Record<string, number>) {
   const before = Object.keys(sends).length;
   const streams = data.streams.map(s => withSent(s, sends));
   const all: SelectionRow[] = [...mergeRows(data), ...recommendationRows(data.routines), ...streams.filter(s => s.state !== "resolved"), ...(data.work || []), ...standaloneDrafts(data.drafts, streams), ...data.reviews];
   if (Object.keys(sends).length !== before) saveSends();
-  const rows = all.filter(s => s.state !== "new" || !seen[s.id] || (s.stoppedAt != null && seen[s.id] < s.stoppedAt));
-  return { all, rows };
+  return all.filter(s => newStopState(s, {}, dismissed) !== "dismissed");
 }
 
 function tablePosition(table: HTMLTableElement, live: boolean) {
@@ -369,14 +378,10 @@ export type NeedsHelpers = {
   openDiagram: (path: string) => void;
 };
 
-// Snapshot seen times on entry. Reading a row never pulls it out from under the cursor during this visit.
 export function renderNeeds(container: HTMLElement, { updateCounts, notify, openIssue, openPlan, documentArticle, peek, openDiagram }: NeedsHelpers) {
   const params = new URLSearchParams(location.search);
-  const seen = readStored();
-  // Keep the requested report in its section across refreshes, even after
-  // opening it recorded a seen time on the preceding visit.
+  let seen = readStored(), dismissed = readStored("needs-dismissed");
   const stream = params.get("stream");
-  if (stream) delete seen[stream];
   const since = Number(seen.visit) || Date.now();
   const requested = params.get("section");
   let section = requested === "drafts" ? "waiting" : requested && Object.hasOwn(sections, requested) ? requested : "all";
@@ -412,10 +417,14 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
   view.disconnect = () => { stopTrace?.(); reader.disconnect(); };
 
   function highlightRow(reveal: boolean) {
+    const read = view.item && newStopState(view.item, seen, dismissed) === "read";
     for (const tr of table.querySelectorAll<HTMLElement>("[data-stream]")) {
       const active = tr.dataset.stream === selected;
+      if (active && read) tr.classList.add("is-read");
       tr.setAttribute("aria-selected", String(active));
       tr.tabIndex = active ? 0 : -1;
+      const dismiss = tr.querySelector<HTMLButtonElement>("[data-dismiss-stop]");
+      if (dismiss) dismiss.tabIndex = active ? 0 : -1;
       if (active && reveal) tr.scrollIntoView({ block: "nearest", behavior: "instant" });
     }
   }
@@ -442,17 +451,18 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
     if (url.href !== location.href) history.replaceState(history.state, "", url);
   }
 
-  function select(item: SelectionRow | null = null, reveal = false, live = false) {
+  function select(item: SelectionRow | null = null, reveal = false, markRead = false) {
     const changed = view.item?.id !== item?.id || view.item?.stoppedAt !== item?.stoppedAt;
     if (view.item && view.item.id !== item?.id) reader.clear();
     selected = item?.id ?? null;
     view.item = item;
+    if (markRead && item?.state === "new" && item.stoppedAt != null && !document.hidden) {
+      seen = { ...seen, ...readStored(), [item.id]: item.stoppedAt };
+      saveStopTimes(storageKey, seen);
+    }
     highlightRow(reveal);
     updateDetail(item, changed);
     reader.showReader();
-    if (item?.state === "new" && !document.hidden && (!live || changed || reveal)) {
-      try { localStorage.setItem(storageKey, JSON.stringify({ ...readStored(), visit: Date.now(), [item.id]: item.stoppedAt })); } catch {}
-    }
     syncLocation();
   }
 
@@ -482,7 +492,7 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
   function updateSummary(data: NeedsData, rows: SelectionRow[]) {
     const saving = sending.size + [...queuingMerges.values()].filter(note => note.pending).length;
     const queued = saving ? `<b>${saving}</b> queuing…` : "";
-    const cutoff = Math.min(since, ...rows.filter(s => s.state === "new" && s.stoppedAt).map(time));
+    const cutoff = Math.min(since, ...rows.filter(s => newStopState(s, seen, dismissed) === "unread").map(time));
     const clock = formatDateTime(cutoff, "en-US", { ...(localTodayKey(new Date(cutoff)) !== localTodayKey() && { month: "short", day: "numeric" }), hour: "numeric", minute: "2-digit" });
     // The section buttons carry the counts; the line under the title says only what they can't: routine reports,
     // warnings, hidden threads and replies still saving.
@@ -502,17 +512,19 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
     hideTip();
     const initial = root.dataset.needsState === "loading";
     const position = tablePosition(table, live);
-    const { rows, all } = visibleRows(data, seen);
+    const rows = visibleRows(data, dismissed);
     const shown = groupRows(rows);
     items = shown.flatMap(([, , list]) => list);
     view.items = items;
     updateCounts();
     updateSummary(data, rows);
     renderTable(table, shown, position, live);
-    // A deep link or a child's "from" can still open a previously read report.
-    const matchesSelection = (s: SelectionRow) => s.id === selected || s.earlier?.some(session => session.id === selected);
-    const target = items.find(matchesSelection) || (!filter.value && section === "all" && all.find(matchesSelection));
-    select(target || items[0], initial || !live, live && !initial);
+    const readIds = new Set(items.filter(item => newStopState(item, seen, dismissed) === "read").map(item => item.id));
+    for (const row of table.querySelectorAll<HTMLElement>("[data-stream]")) {
+      row.classList.toggle("is-read", readIds.has(row.dataset.stream || ""));
+    }
+    const target = items.find(s => s.id === selected || s.earlier?.some(session => session.id === selected));
+    select(target || items[0], initial || !live, initial && Boolean(stream && target));
     if (position.focused) table.querySelector<HTMLElement>('[aria-selected="true"]')?.focus({ preventScroll: true });
     root.dataset.needsState = "ready";
   }
@@ -613,7 +625,7 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
     const index = items.findIndex(s => s.id === selected);
     const next = items[index + (action === "next" ? 1 : -1)];
     if (!next) return;
-    select(next, true);
+    select(next, true, true);
     table.querySelector<HTMLElement>('[aria-selected="true"]')?.focus({ preventScroll: true });
   }
 
@@ -719,6 +731,14 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
     if (attrs.section && section !== attrs.section) {
       section = attrs.section;
       draw();
+    } else if ("dismissStop" in attrs) {
+      const id = el.closest<HTMLElement>("[data-stream]")?.dataset.stream;
+      const item = items.find(s => s.id === id && s.state === "new");
+      if (item?.stoppedAt != null) {
+        dismissed = { ...dismissed, ...readStored("needs-dismissed"), [item.id]: item.stoppedAt };
+        saveStopTimes("needs-dismissed", dismissed);
+        draw(true);
+      }
     } else if ("nvClose" in attrs) reader.read("");
     else if ("report" in attrs) reader.read(reader.target === "report" ? "" : "report");
     else if (attrs.mergeDirect) {
@@ -761,10 +781,11 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
   function selectRow(event: MouseEvent) {
     if (modified(event) || !(event.target instanceof Element)) return;
     const tr = event.target.closest<HTMLElement>("tr[data-stream]");
-    if (tr && tr.dataset.stream !== selected) select(items.find(item => item.id === tr.dataset.stream));
+    if (tr) select(items.find(item => item.id === tr.dataset.stream), false, true);
   }
 
-  try { localStorage.setItem(storageKey, JSON.stringify({ ...readStored(), visit: Date.now() })); } catch {}
+  seen.visit = Date.now();
+  saveStopTimes(storageKey, seen);
   if (data) draw();
   load(updateCounts);
 }
