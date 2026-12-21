@@ -24,7 +24,7 @@ import { whenNotSelecting } from "./selection-hold.ts";
 import { delimitedTable, documentHref, escapeHtml, inlineMarkdown, isSlackLink, markdownOutline, renderChatLinks, renderMarkdown as renderMarkdownSource, renderUpdates, SERVICE_ICONS, sessionKey } from "./markdown.ts";
 import { GLOBAL_SHORTCUTS, OVERLAY_SHORTCUTS, PAGE_SHORTCUTS, editableField, overlayFor, modKey } from "./shortcuts.ts";
 import { activePopover, routeKey, type PageKeys } from "./keyboard.ts";
-import { icon, setPeople } from "./list-ui.ts";
+import { handleAvatarError, icon, setPeople } from "./list-ui.ts";
 import { copyPrompt, hideTip, onTipPointerOver, showTip } from "./feedback.ts";
 import { connectPlanning } from "./planning.ts";
 import { codeKey, codeFieldKey, TABS as CODE_TABS, cachedPrIndex, commitLinkMatch, diffSize, installCommitCards, codeChatItem, prChatItem, loadPrIndex, openCommit, openPrOverlay, openWorktreeOverlay, openServers, prefetchPr, reloadCode, renderCodePage } from "./code.ts";
@@ -5077,6 +5077,7 @@ try {
 } catch {}
 arrangeRail();
 // Before the first render, so every avatar starts with the reconciled picture; answers from the server's cache.
+document.addEventListener("error", handleAvatarError, true);
 await fetch("/api/people").then((response) => response.json()).then((body) => setPeople(body.people)).catch(() => {});
 installCommitCards({ showNotice });
 // Before boot, which records the visit: the brief leaves the URL for this tab's storage.

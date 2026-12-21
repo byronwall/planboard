@@ -8,7 +8,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { config } from "./public/config.ts";
-import { normalName } from "./public/labels.ts";
+import { githubAppSlug, normalName } from "./public/labels.ts";
 import { linearClient } from "./linear.ts";
 import { arrayOf, bool, checked, fields, maybe, str } from "./json-guards.ts";
 import { slackApi } from "./link-metadata.ts";
@@ -62,9 +62,10 @@ export function reconcile(sources: Source[]): Person[] {
     group.name ||= source.name;
     groups.set(root, group);
   }
+  const apps = new Set(sources.flatMap(source => githubAppSlug(source.login || "") || []));
   return [...groups.values()].map(({ ids, login = "", slack, avatar, name }) => ({
     keys: [...new Set(ids)], login, name: name ?? "",
-    avatar: slack || (login ? `https://github.com/${encodeURIComponent(login)}.png?size=64` : avatar ?? ""),
+    avatar: githubAppSlug(login) || apps.has(login.toLowerCase()) ? "" : slack || (login ? `https://github.com/${encodeURIComponent(login)}.png?size=64` : avatar ?? ""),
   })).filter((person) => person.avatar);
 }
 
@@ -78,7 +79,7 @@ async function githubSources(repos: () => Promise<string[]>, slug: (repo: string
       const { stdout } = await exec("gh", ["api", `repos/${name}/commits?per_page=100&page=${page}`, "--jq", "[.[] | {login: .author.login, email: .commit.author.email, name: .commit.author.name}]"], { maxBuffer: 16 << 20 }).catch(() => ({ stdout: "[]" }));
       const commits = checked(JSON.parse(stdout || "[]"), commitsPage, "GitHub authors");
       for (const { login, email, name } of commits) {
-        if (login && !/\[bot\]$/.test(login)) out.push(source({ github: login, emails: [email], names: [name] }));
+        if (login) out.push(githubAppSlug(login) ? source({ github: login }) : source({ github: login, emails: [email], names: [name] }));
       }
       if (commits.length < 100) break;
     }

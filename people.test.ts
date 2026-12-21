@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createPeople, reconcile } from "./people.ts";
 import { normalName } from "./public/labels.ts";
+import { avatar } from "./public/list-ui.ts";
 import { config, setConfig } from "./public/config.ts";
 
 test("one person across GitHub, Linear and Jira gets one picture", () => {
@@ -18,6 +19,13 @@ test("one person across GitHub, Linear and Jira gets one picture", () => {
   assert.equal(ada?.avatar, "https://github.com/ada-acme.png?size=64"); // GitHub beats Linear
   assert.equal(people.find((person) => person.keys.includes("e:bo@acme.test"))?.avatar, "https://linear.test/bo.png");
   assert.equal(normalName("José  Núñez"), "jose nunez");
+});
+
+test("GitHub apps use initials for bot logins and known bare aliases", () => {
+  const logins = ["app/acme-ci", "acme-ci[bot]", "acme-ci"];
+  for (const login of logins) assert.match(avatar(login), />AC<\/span>$/);
+  assert.match(avatar("ada-acme"), /github\.com\/ada-acme\.png/);
+  assert.deepEqual(reconcile(logins.map(login => ({ ids: [`l:${login}`], login }))), []);
 });
 
 test("a Slack photo wins over GitHub", () => {
