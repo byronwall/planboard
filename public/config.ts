@@ -11,6 +11,7 @@ type Config = {
   github: { owner: string; defaultRepo: string; repos: string[] };
   trackers: { prefix: string; service: string; url: string }[];
   streams: { days: number; focus: boolean; deliver: string; mergeCommand: string[]; hideTitles: string[]; titlePattern: string };
+  summaries: { command: string[]; dailyCap: number; concurrency: number; timeoutSeconds: number };
   code: {
     reposFile: string; checkoutsDir: string; prNotesDir: string; worktreeDir: string;
     editor: string[]; terminal: { label: string; command: string[] };
@@ -99,6 +100,7 @@ export const DEFAULT_CONFIG: Config = {
     // `worktree` (run in the repo, `{branch}` filled) checks out a PR that has no worktree yet. null hides the button.
     run: null,
   },
+  summaries: { command: [], dailyCap: 200, concurrency: 2, timeoutSeconds: 60 },
   issues: {
     // JQL for the Issues page; empty hides the page. Read through `command` (acli), already signed in.
     jql: "",
@@ -178,6 +180,7 @@ const merge = (overrides: Overrides = {}): Config => ({
   ...DEFAULT_CONFIG,
   ...overrides,
   streams: { ...DEFAULT_CONFIG.streams, ...overrides.streams },
+  summaries: { ...DEFAULT_CONFIG.summaries, ...overrides.summaries },
   github: { ...DEFAULT_CONFIG.github, ...overrides.github },
   code: { ...DEFAULT_CONFIG.code, ...overrides.code },
   diagrams: { ...DEFAULT_CONFIG.diagrams, ...overrides.diagrams },
@@ -215,6 +218,20 @@ export function validateConfig(value: unknown) {
     if (value.streams.focus !== undefined && typeof value.streams.focus !== "boolean") throw new Error(`${CONFIG_FILE} streams.focus must be a boolean`);
   }
   if (value.navLog !== undefined && typeof value.navLog !== "boolean") throw new Error(`${CONFIG_FILE} navLog must be a boolean`);
+  checkLists(value.summaries, `${CONFIG_FILE} summaries`, ["command"], true);
+  if (value.summaries !== undefined) {
+    checkObject(value.summaries, `${CONFIG_FILE} summaries`);
+    for (const [key, min] of [["dailyCap", 0], ["concurrency", 1]] as const) {
+      const count = value.summaries[key];
+      if (count !== undefined && (typeof count !== "number" || !Number.isSafeInteger(count) || count < min)) {
+        throw new Error(`${CONFIG_FILE} summaries.${key} must be an integer of at least ${min}`);
+      }
+    }
+    const timeout = value.summaries.timeoutSeconds;
+    if (timeout !== undefined && (typeof timeout !== "number" || !Number.isFinite(timeout) || timeout < 0.001 || timeout * 1000 > 2 ** 31 - 1)) {
+      throw new Error(`${CONFIG_FILE} summaries.timeoutSeconds must be a positive deadline supported by Node timers`);
+    }
+  }
   checkLists(value.steps, `${CONFIG_FILE} steps`, ["start", "run"], true);
   checkLists(value.slack, `${CONFIG_FILE} slack`, ["codex"], true);
   if (value.issues !== undefined) {

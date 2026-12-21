@@ -7,6 +7,7 @@
     { "prefix": "ATL", "service": "linear", "url": "https://linear.app/acme/issue/{id}" },
     { "prefix": "OPS", "service": "jira", "url": "https://acme.atlassian.net/browse/{id}" }
   ],
+  "summaries": { "command": ["node", "--experimental-strip-types", "../../../../fixtures/summaries/fake-summarizer.ts"] },
   "issues": {
     "jql": "component = Atlas",
     "command": ["node", "--experimental-strip-types", "../../fixtures/jira/fake-acli.ts"],

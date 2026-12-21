@@ -258,8 +258,23 @@ export function streamDetail(s: SelectionRow) {
 type NeedsData = Pick<ReturnType<typeof buildStreams>, "merges" | "hidden"> & {
   streams: SessionRow[]; drafts: DraftRow[]; reviews: ReviewRow[];
   work: ReturnType<typeof streamFiles>["work"]; routines: Parameters<typeof recommendationRows>[0];
-  directMerge: boolean; chatWarning: string; focusNow?: number;
+  directMerge: boolean; chatWarning: string; focusNow?: number; summaries?: SummarySpend;
 };
+type SummarySpend = { on: boolean; calls: number; cap: number; capped: boolean; paused: boolean; inputTokens: number; outputTokens: number; costUsd: number };
+
+const count = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 1 });
+const dollars = new Intl.NumberFormat("en", { style: "currency", currency: "USD", maximumSignificantDigits: 2 });
+// The day's state sentence spend, at the right of the Focus header: calls, then cost (or tokens when the command reports
+// no cost), and why calls stopped when they have.
+function spendMark(spend?: SummarySpend) {
+  if (!spend?.on) return "";
+  const tokens = spend.inputTokens + spend.outputTokens;
+  const used = spend.costUsd > 0 ? dollars.format(spend.costUsd) : tokens ? `${count.format(tokens)} tokens` : "";
+  const why = spend.capped ? "daily cap reached" : spend.paused ? "paused after failures" : "";
+  const label = [`${spend.calls} ${spend.calls === 1 ? "sentence" : "sentences"} today`, used, why].filter(Boolean).join(" · ");
+  const tip = `State sentences today: ${spend.calls} of ${spend.cap} calls, ${count.format(spend.inputTokens)} tokens in, ${count.format(spend.outputTokens)} out, ${dollars.format(spend.costUsd)} reported`;
+  return `<span class="nv-spend" data-tip="${esc(tip)}">${esc(label)}</span>`;
+}
 type NeedsView = {
   root: Element;
   draw: (live?: boolean) => void;
@@ -434,11 +449,11 @@ function tablePosition(table: HTMLTableElement, live: boolean) {
 const orderSwitch = (order: NeedsOrder) => `<span class="nv-order" role="group" aria-label="Waiting order">${([["urgent", "Urgent", "Urgent first · S"], ["source", "By source", "Group by source · S"]] as const)
   .map(([value, label, tip]) => `<button type="button" data-needs-order="${value}" aria-pressed="${order === value}" data-tip="${tip}">${label}</button>`).join("")}</span>`;
 
-function renderTable(table: HTMLTableElement, shown: RowGroup[], focus: ReadonlyMap<string, FocusRow>, scores: ReadonlyMap<string, Urgency>, order: NeedsOrder, position: ReturnType<typeof tablePosition>, live: boolean) {
+function renderTable(table: HTMLTableElement, shown: RowGroup[], focus: ReadonlyMap<string, FocusRow>, scores: ReadonlyMap<string, Urgency>, order: NeedsOrder, position: ReturnType<typeof tablePosition>, live: boolean, spend?: SummarySpend) {
   const { scroll, anchor, offset } = position;
   const rowHtml = (row: SelectionRow) => streamRow(row, focus.get(row.id), scores.get(row.id)?.score);
   table.innerHTML = shown.map(({ key, name, rows, sources }) => {
-    const header = `<tr class="nv-group"><th scope="rowgroup">${name}<span>${rows.length}</span>${key === "waiting" ? orderSwitch(order) : ""}</th></tr>`;
+    const header = `<tr class="nv-group"><th scope="rowgroup">${name}<span>${rows.length}</span>${key === "waiting" ? orderSwitch(order) : key === "focus" ? spendMark(spend) : ""}</th></tr>`;
     if (sources) return `<tbody>${header}${sources.map(source => {
       const actions = source.report ? bulkActions(source.report, undefined, false) : "";
       return `<tr class="nv-source"><th><div><span title="${esc(source.title)}">${esc(source.title)}</span>${actions}</div></th></tr>${source.rows.map(({ row }) => rowHtml(row)).join("")}`;
@@ -624,7 +639,7 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
     view.items = items;
     updateCounts();
     updateSummary(data, rows);
-    renderTable(table, shown, focus, scores, order, position, live);
+    renderTable(table, shown, focus, scores, order, position, live, data.summaries);
     const readIds = new Set(items.filter(item => newStopState(item, seen, dismissed) === "read").map(item => item.id));
     for (const row of table.querySelectorAll<HTMLElement>("[data-stream]")) {
       row.classList.toggle("is-read", readIds.has(row.dataset.stream || ""));

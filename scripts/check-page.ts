@@ -6,7 +6,7 @@
 // never depends on a shared server another session may have restarted. Prints console errors, the --eval result as
 // JSON, and where the screenshot went. Drives installed Google Chrome, like scripts/screenshots.ts.
 import { spawn } from "node:child_process";
-import { cp, mkdtemp } from "node:fs/promises";
+import { cp, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -18,7 +18,13 @@ const { values, positionals } = parseArgs({ allowPositionals: true, options: { s
 const path = positionals[0] ?? "/";
 
 const workspace = process.env.PLANNING_ROOT ? resolve(process.env.PLANNING_ROOT) : await mkdtemp(join(tmpdir(), "plan-viewer-check-"));
-if (!process.env.PLANNING_ROOT) await cp(join(repo, "examples/workspace"), workspace, { recursive: true });
+if (!process.env.PLANNING_ROOT) {
+  await cp(join(repo, "examples/workspace"), workspace, { recursive: true });
+  const settingsPath = join(workspace, "config/viewer.json");
+  const config = JSON.parse(await readFile(settingsPath, "utf8"));
+  config.summaries.command = [process.execPath, "--experimental-strip-types", join(repo, "fixtures/summaries/fake-summarizer.ts")];
+  await writeFile(settingsPath, JSON.stringify(config, null, 2));
+}
 const sample = process.env.PLAN_VIEWER_SAMPLE_STREAMS || (!process.env.PLANNING_ROOT ? join(repo, "examples/agent-logs") : undefined);
 const server = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", join(repo, "server.ts")], { env: { ...process.env, PLANNING_ROOT: workspace, PLAN_VIEWER_PORT: "0", PLAN_VIEWER_SAMPLE_STREAMS: sample }, stdio: ["ignore", "pipe", "inherit"] });
 const base = await new Promise<string>((done) => server.stdout.on("data", (chunk) => { const url = /is ready .* at (\S+)/.exec(chunk)?.[1]; if (url) done(url); }));

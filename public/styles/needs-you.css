@@ -69,6 +69,7 @@
 }
 
 
+.nv-group .nv-spend { float: right; margin: 0; color: var(--muted); font-weight: var(--weight-medium); }
 .nv-group span { margin-left: 6px; color: var(--muted); font-weight: var(--weight-medium); font-variant-numeric: tabular-nums; }
 .nv-page .code-row td { padding: var(--space-3) var(--space-5) 5px 34px; transition: none; }
 .nv-line { display: flex; min-width: 0; align-items: center; gap: var(--space-4); }

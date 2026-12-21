@@ -17,6 +17,8 @@ import { CodexDesktopClient, taskTitle, withImages } from "./codex-desktop.ts";
 import { createLinkMetadataStore, slackChannelNames } from "./link-metadata.ts";
 import { createCodeDashboard, githubImage } from "./code-dashboard.ts";
 import { buildStreams, mergeRequest, selectedMergeLayers, resolveArtifacts, draftRows, streamFiles, streamNames, type StreamPlan, type MergeRow } from "./streams.ts";
+import { focusRows } from "./public/focus.ts";
+import { attachFocusSentences, createSummaries } from "./summaries.ts";
 import { runMergeCommand } from "./merge-command.ts";
 import { createChatThreads, createStreamThreads, sampleThreads } from "./chat-threads.ts";
 import { createSessionReader, streamScreenshot } from "./agent-session.ts";
@@ -1299,6 +1301,7 @@ const streamThreads = createStreamThreads();
 const merging = new Set<string>();
 const directMergeConfigured = () => !Array.isArray(config().streams.mergeCommand) || config().streams.mergeCommand.length > 0;
 const removedReviews = new Map<string, number>();
+const summaries = createSummaries(ROOT, () => config().summaries);
 const streamsIndex = memo(readStreams, todayPath, 15_000);
 async function readMergeRows() {
   // The merge action needs the current PR rows and task links, even when the chat inventory is unavailable.
@@ -1337,7 +1340,11 @@ async function readStreams() {
   });
   const rows = draftRows(drafts, documents, ROOT, knownPrs);
   await resolveArtifacts(ROOT, rows, documents, initiatives);
-  return { ...result, directMerge: directMergeConfigured(), routines, chatWarning, reviews, drafts: rows, work, focusNow };
+  const focus = config().streams.focus;
+  const streams = focus && config().summaries.command.length
+    ? await attachFocusSentences(result.streams, focusRows(result.streams, focusNow ?? Date.now()), summaries)
+    : result.streams;
+  return { ...result, streams, summaries: summaries.status(focus), directMerge: directMergeConfigured(), routines, chatWarning, reviews, drafts: rows, work, focusNow };
 }
 
 // Code's normal open action accepts a worktree directory. A file must itself

@@ -20,6 +20,8 @@ type Linked = { links?: { path: string; kind: string }[]; paths?: Record<string,
 export type SessionRow = Streams["streams"][number] & Linked & {
   sent?: Reply; replyPending?: boolean;
   replyNote?: { at: number; status: string; path: string };
+  // A focus stream's state sentence, written by `summaries.command` at its last stop (summaries.ts).
+  sentence?: { text: string; at: number; model: string | null };
 };
 type Message = NonNullable<SessionRow["messages"]>[number];
 type Artifact = SessionRow["artifacts"][number];
@@ -266,6 +268,16 @@ function rowSummary(s: SelectionRow) {
   return reportSummary(s);
 }
 
+// A focus row leads with its state sentence once one is written for its last stop; a running row keeps its live line,
+// and until a sentence arrives (or without a summary command) the row shows its usual summary in the same place.
+function focusSummary(s: SelectionRow) {
+  const sentence = "sentence" in s && s.state !== "running" ? s.sentence : undefined;
+  if (!sentence) return rowSummary(s);
+  const recap = plainInline(("recap" in s && s.recap) || "");
+  const tip = recap ? `Recap: ${recap}` : "Written at the last stop";
+  return `<span class="nv-sentence" data-sentence data-tip="${esc(tip)}">${esc(sentence.text)}</span>`;
+}
+
 // The row's own mark already shows waiting or running; the focus mark is the words.
 const focusMarks = { waiting: "needs your next command", running: "running", done: "done" } as const;
 
@@ -284,7 +296,7 @@ export function renderRow(s: SelectionRow, me: string | undefined, focus?: Focus
     <div class="nv-line">${done ? doneMark : `<span class="nv-mark is-${s.sent ? "new" : s.state}" data-tip="${esc(fields ? outboundKindLabel(fields.outbound) : s.workNote ? "Up next note" : s.title)}">${rowMark(s, fields)}</span>`}<span class="nv-name" title="${esc(title)}">${esc(title)}</span>
     ${done ? sinceText : staleMark(s, true) + age(s) + (s.state === "new" ? iconButton("fail", "Dismiss stop", "data-dismiss-stop tabindex=\"-1\"") : "")}${scoreMark}</div>
     ${done ? "" : `${focus ? `<div class="nv-line nv-focus-line">${focusMark}${sinceText}</div>` : ""}
-    <div class="nv-summary">${rowSummary(s)}</div>
+    <div class="nv-summary">${focus ? focusSummary(s) : rowSummary(s)}</div>
     <div class="nv-line nv-meta">${rowMeta(s, me)}</div>`}
   </td></tr>`;
 }
