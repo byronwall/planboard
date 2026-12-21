@@ -8,7 +8,7 @@ type Config = {
   title: string; startPage: string; sidebarPages: string[]; user: string; port: number;
   exclude: string[]; checkInDays: number; traceUrl: string; navLog: boolean;
   people: { names?: string[]; emails?: string[]; github?: string; avatar?: string }[];
-  github: { owner: string; defaultRepo: string; repos: string[] };
+  github: { owner: string; defaultRepo: string; repos: (string | RepoRef)[] };
   trackers: { prefix: string; service: string; url: string }[];
   streams: { days: number; focus: boolean; deliver: string; mergeCommand: string[]; hideTitles: string[]; titlePattern: string };
   summaries: { command: string[]; dailyCap: number; concurrency: number; timeoutSeconds: number };
@@ -56,7 +56,8 @@ export const DEFAULT_CONFIG: Config = {
     owner: "",
     // Repository a bare `#1234` or bare commit SHA belongs to; empty leaves them as text.
     defaultRepo: "",
-    // Repositories written as `<repo>#1234` or `<repo>@<sha>` in documents (matched case-insensitively).
+    // Repositories written as `<repo>#1234`, `<repo>@<sha>` or `<repo> <sha>` in documents (matched case-insensitively): a name
+    // under `owner`, or a reference repo `{ name, slug?, path? }` that lives under another owner or only on this machine.
     repos: [],
   },
   // Issue keys such as `ABC-123`: { prefix, service: "linear" | "jira" | other, url: "https://…/{id}" }.
@@ -178,6 +179,10 @@ export const DEFAULT_CONFIG: Config = {
   routines: { runner: "" },
 };
 
+// A repository documents name that isn't `owner/<name>`: `slug` is its GitHub `owner/repo` (none for a local-only repo when `path`
+// is given), `path` its checkout, for commits that are not on GitHub or not in a tracked checkout.
+export type RepoRef = { name: string; slug?: string; path?: string };
+
 type Overrides = { [K in keyof Config]?: Config[K] extends unknown[] ? Config[K] : Partial<Config[K]> };
 const merge = (overrides: Overrides = {}): Config => ({
   ...DEFAULT_CONFIG,
@@ -242,6 +247,19 @@ export function validateConfig(value: unknown) {
     if (value.routines.runner !== undefined && typeof value.routines.runner !== "string") throw new Error(`${CONFIG_FILE} routines.runner must be a string`);
   }
   checkLists(value.slack, `${CONFIG_FILE} slack`, ["codex"], true);
+  if (value.github !== undefined) {
+    checkObject(value.github, `${CONFIG_FILE} github`);
+    const repos = value.github.repos;
+    if (repos !== undefined && !Array.isArray(repos)) throw new Error(`${CONFIG_FILE} github.repos must be an array`);
+    for (const repo of repos || []) {
+      if (typeof repo === "string") continue;
+      const where = `${CONFIG_FILE} github.repos entry ${JSON.stringify(repo)}`;
+      checkObject(repo, where);
+      if (typeof repo.name !== "string" || !/^[\w.-]+$/.test(repo.name)) throw new Error(`${where} needs a name made of letters, digits, '.', '_' or '-'`);
+      if (repo.slug !== undefined && (typeof repo.slug !== "string" || !/^[\w.-]+\/[\w.-]+$/.test(repo.slug))) throw new Error(`${where} slug must be owner/repo`);
+      if (repo.path !== undefined && (typeof repo.path !== "string" || !repo.path.trim())) throw new Error(`${where} path must be a non-empty string`);
+    }
+  }
   if (value.issues !== undefined) {
     checkObject(value.issues, `${CONFIG_FILE} issues`);
     checkLists(value.issues.linear, `${CONFIG_FILE} issues.linear`, ["teams"], false);
@@ -272,13 +290,31 @@ export function referenceConfig() {
 
 function buildReferences() {
   const { github, trackers } = current;
-  const repos = Object.fromEntries([github.defaultRepo, ...github.repos].filter(Boolean).map((name) => [name.toLowerCase(), name]));
+  const entries: RepoRef[] = [github.defaultRepo, ...github.repos].filter(Boolean).map((repo) => typeof repo === "string" ? { name: repo } : repo);
+  const repos: Record<string, string> = {};
+  const slugs: Record<string, string> = {};
+  const paths: Record<string, string> = {};
+  for (const { name, slug, path } of entries) {
+    const key = name.toLowerCase();
+    if (key in repos) continue;
+    repos[key] = name;
+    // A local-only repo (a path and no slug) has no GitHub page; any other name lives under `owner` unless its slug says otherwise.
+    slugs[key] = slug || (path || !github.owner ? "" : `${github.owner}/${name}`);
+    if (path) paths[key] = path;
+  }
+  const bySlug = Object.fromEntries(Object.entries(slugs).filter(([, slug]) => slug).map(([key, slug]) => [slug.toLowerCase(), repos[key]]));
+  // Slugs outside `owner`, so a GitHub link to one counts as a mention of its repository.
+  const foreign = Object.values(slugs).filter((slug) => slug && !(github.owner && slug.toLowerCase().startsWith(`${github.owner.toLowerCase()}/`)));
   return {
     owner: github.owner,
     defaultRepo: github.defaultRepo,
     repos,
+    slugs,
+    paths,
+    bySlug,
     // Never empty, so the regexes it joins still compile; `(?!)` matches nothing.
     repoNames: Object.values(repos).map(escapeRegExp).join("|") || "(?!)",
+    foreignSlugs: foreign.map(escapeRegExp).join("|") || "(?!)",
     ownerPattern: github.owner ? `(?:${escapeRegExp(github.owner)}/)?` : "",
     trackers: trackers.filter((tracker) => /^[A-Z][A-Z0-9]*$/.test(tracker.prefix)),
     defaultSlug: github.owner && github.defaultRepo ? `${github.owner}/${github.defaultRepo}` : "",
@@ -286,7 +322,8 @@ function buildReferences() {
   };
 }
 
-export const githubSlug = (repo: string) => `${current.github.owner}/${repo}`;
+// A configured repository's GitHub slug ("" for a local-only one); any other name is taken to live under `github.owner`.
+export const githubSlug = (repo: string) => referenceConfig().slugs[repo.toLowerCase()] ?? (current.github.owner ? `${current.github.owner}/${repo}` : "");
 
 // The desktop agent every handoff opens in, chosen in the library rail and kept per browser.
 export const AGENTS = { codex: "Codex", claude: "Claude" };

@@ -97,7 +97,7 @@ if (args.has("--warm")) {
   const refs = referenceConfig();
   const bare = (text: string) => [
     ...(refs.defaultSlug ? [...text.matchAll(/(?:^|[^\w&/#])#(\d{3,})\b/g)].map(([, n]) => `github:${refs.defaultSlug}#${n}`) : []),
-    ...[...text.matchAll(new RegExp(`(?:^|[^\\w/-])${refs.ownerPattern}(${refs.repoNames})#(\\d+)\\b`, "gi"))].map(([, repo, n]) => `github:${githubSlug(refs.repos[repo.toLowerCase()])}#${n}`),
+    ...[...text.matchAll(new RegExp(`(?:^|[^\\w/-])${refs.ownerPattern}(${refs.repoNames})#(\\d+)\\b`, "gi"))].flatMap(([, repo, n]) => githubSlug(refs.repos[repo.toLowerCase()]) ? [`github:${githubSlug(refs.repos[repo.toLowerCase()])}#${n}`] : []),
     ...refs.trackers.flatMap((tracker) => [...text.matchAll(new RegExp(`(?<![\\w/-])${tracker.prefix}-(\\d+)(?![\\w-]|\\.\\w)`, "g"))].map(([, n]) => `${tracker.service}:${tracker.prefix}-${n}`)),
   ];
   const keys = [...new Set(files.flatMap(({ text }) => [...[...text.matchAll(/https:\/\/[^\s)>\]"'`]+/g)].map(([href]) => metadataKey(href)), ...bare(stripCode(text).replace(/\[[^\]]*\]\([^)]*\)/g, "").replace(/`[^`\n]*`/g, ""))]).filter(Boolean))];

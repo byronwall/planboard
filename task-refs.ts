@@ -20,9 +20,8 @@ const PR = /^github:([^@]+)#(\d+)$/;
 const issueId = (key: string) => key.match(/^(?:jira|linear):(.+)$/i)?.[1].toUpperCase();
 // How a ref is written back into front matter: `repo#N` for a configured repository, else the PR's URL.
 function prRef(slug: string, number: number) {
-  const { owner, repos, defaultRepo } = referenceConfig();
-  const [prOwner, repo] = slug.split("/");
-  const name = prOwner.toLowerCase() === (owner || "").toLowerCase() && repos[repo.toLowerCase()];
+  const { bySlug, defaultRepo } = referenceConfig();
+  const name = bySlug[slug.toLowerCase()];
   return name ? (name === defaultRepo ? `#${number}` : `${name}#${number}`) : `https://github.com/${slug}/pull/${number}`;
 }
 

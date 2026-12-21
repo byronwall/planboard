@@ -74,21 +74,23 @@ function documentLink(link: { path: string; anchor: string }, label: string, cla
 // one of `github.repos`, `<PREFIX>-1234` an issue in a configured tracker, and `TASK-0001` a planning task. IDs must stand alone,
 // not sit inside branch names or paths; text is already HTML-escaped, so skip `&#39;`-style entities.
 
-// Commits: `<repo>@052702c8234c` names its repository explicitly (GitHub's own autolink form). A bare SHA belongs to the repository of the
-// nearest earlier PR reference or GitHub link in the same paragraph, else the default repository. Bare SHAs need a digit and a letter so
-// words and numbers stay text.
+// Commits: `<repo>@052702c8234c` names its repository explicitly (GitHub's own autolink form), and so does a repository name right before
+// the SHA (`planboard 5e06082`, `planboard \`5e06082\``). A bare SHA belongs to the repository of the nearest earlier reference or GitHub
+// link in the same paragraph, else the default repository. Bare SHAs need a digit and a letter so words and numbers stay text.
 const SHA = /^[0-9a-f]{7,40}$/;
 const isCommitSha = (sha: string, qualified?: string) => SHA.test(sha) && (qualified || (/\d/.test(sha) && /[a-f]/.test(sha)));
 
-let patterns: { refs: ReturnType<typeof referenceConfig>; mention: RegExp; commit: RegExp; codeCommit: RegExp } | null = null;
+let patterns: { refs: ReturnType<typeof referenceConfig>; mention: RegExp; commit: RegExp; codeCommit: RegExp; before: RegExp } | null = null;
 function referencePatterns() {
   const refs = referenceConfig();
   if (patterns?.refs === refs) return patterns;
   const owner = refs.owner ? escapeRegExp(refs.owner) : "[\\w.-]+";
   patterns = {
     refs,
-    mention: new RegExp(`github\\.com/${owner}/(${refs.repoNames})\\b|\\b(${refs.repoNames})[#@]|(?:^|[^\\w&/#])#\\d{3,}\\b`, "gi"),
-    commit: new RegExp(`(^|[^\\w/@#&.-])(?:${refs.ownerPattern}(${refs.repoNames})@)?([0-9a-f]{7,40})(?![\\w-])`, "gi"),
+    // Groups: a repository under `owner` linked on GitHub, another reference repo's slug, `<repo>#`/`<repo>@`, a name right before a SHA.
+    mention: new RegExp(`github\\.com/${owner}/(${refs.repoNames})\\b|github\\.com/(${refs.foreignSlugs})\\b|\\b(${refs.repoNames})[#@]|\\b(${refs.repoNames})\\s+\`?(?=[0-9a-f]{7,40}(?![\\w-]))|(?:^|[^\\w&/#])#\\d{3,}\\b`, "gi"),
+    commit: new RegExp(`(^|[^\\w/@#&.-])(?:${refs.ownerPattern}(${refs.repoNames})(@|\\s+))?([0-9a-f]{7,40})(?![\\w-])`, "gi"),
+    before: new RegExp(`(?:^|[^\\w/@#&.-])(${refs.repoNames})\\s+$`, "i"),
     codeCommit: new RegExp(`^(?:${refs.ownerPattern}(${refs.repoNames})@)?([0-9a-f]{7,40})$`, "i"),
   };
   return patterns;
@@ -97,8 +99,10 @@ function referencePatterns() {
 function commitRepo(textBefore: string) {
   const { mention, refs } = referencePatterns();
   const found = [...textBefore.matchAll(mention)].pop();
-  if (!found?.[1] && !found?.[2] && home) return home;
-  return refs.repos[(found?.[1] || found?.[2] || refs.defaultRepo).toLowerCase()] || "";
+  const name = found?.[1] || found?.[3] || found?.[4];
+  const viaSlug = found?.[2] && refs.bySlug[found[2].toLowerCase()];
+  if (!name && !viaSlug && home) return home;
+  return viaSlug || refs.repos[(name || refs.defaultRepo).toLowerCase()] || "";
 }
 
 // While a PR's own text renders, its bare `#N` and SHAs belong to that PR's repository (`owner/repo`), as on GitHub,
@@ -108,11 +112,18 @@ export function withCommitRepo(slug: string, render: () => string) {
   home = slug;
   try { return render(); } finally { home = ""; }
 }
-// A repository name from the config, or a whole `owner/repo` slug.
+// A repository name from the config, or a whole `owner/repo` slug; "" for a local-only reference repo.
 const repoSlug = (repo: string) => repo.includes("/") ? repo : githubSlug(repo);
 
+// A commit in a repository with no GitHub page (a reference repo with only a `path`) opens in the app's diff overlay.
+export const localCommitHref = (repo: string, sha: string) => `#commit=${repo}@${sha}`;
+
 function commitLink(repo: string, sha: string, label: string) {
-  return repo ? externalLink(`https://github.com/${repoSlug(repo)}/commit/${sha}`, label) : label;
+  const slug = repo && repoSlug(repo);
+  if (slug) return externalLink(`https://github.com/${slug}/commit/${sha}`, label);
+  if (!repo || !referenceConfig().paths[repo.toLowerCase()]) return label;
+  const [shown, tip] = clipLabel(label);
+  return `<a class="markdown-external-link markdown-commit-link" href="${escapeHtml(localCommitHref(repo, sha))}"${tip}>${withIcon(glyph("git-commit-horizontal", "service-icon is-stroke"), shown)}&#8288;</a>&#8288;`;
 }
 
 // Trace IDs: 32 hex characters (OpenTelemetry's form) is a trace, never an abbreviated commit. They link through `traceUrl`.
@@ -121,12 +132,15 @@ const traceLink = (id: string, label: string) => referenceConfig().traceUrl ? ex
 
 function linkifyCommits(html: string, textBefore: string, bare: boolean) {
   const { commit, refs } = referencePatterns();
-  return html.replace(commit, (match, lead, repoName, sha, offset) => {
+  return html.replace(commit, (match, lead, repoName, sep, sha, offset) => {
     if (!repoName && TRACE.test(sha)) return lead + traceLink(sha, sha);
-    if (!isCommitSha(sha, repoName)) return match;
+    // `planboard 5e06082` keeps the name as written and links the SHA, which must look like one (a digit and a letter).
+    const spaced = repoName && sep !== "@";
+    if (!isCommitSha(sha, spaced ? "" : repoName)) return match;
     const repo = repoName ? refs.repos[repoName.toLowerCase()] : bare && commitRepo(textBefore + html.slice(0, offset));
     if (!repo) return match;
     const short = sha.slice(0, 8);
+    if (spaced) return match.slice(0, match.length - sha.length) + commitLink(repo, sha, short);
     return `${lead}${commitLink(repo, sha, repoName ? `${repo}@${short}` : short)}`;
   });
 }
@@ -142,7 +156,7 @@ const linkList = (first: string, rest: string, link: (n: string, label: string) 
 export function pullRequestRefs(text: string, bareSlug?: string) {
   const { refs } = referencePatterns();
   const found = [...text.matchAll(/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/g)].map(([, slug, n]) => `${slug}#${n}`);
-  const add = (repo: string, n: string, rest: string) => [n, ...slashListItems(rest).map((item) => item.replace("#", ""))].forEach((item) => found.push(`${repoSlug(repo)}#${item}`));
+  const add = (repo: string, n: string, rest: string) => repoSlug(repo) && [n, ...slashListItems(rest).map((item) => item.replace("#", ""))].forEach((item) => found.push(`${repoSlug(repo)}#${item}`));
   for (const [, name, n, rest] of text.matchAll(new RegExp(`(?:^|[^\\w/-])${refs.ownerPattern}(${refs.repoNames})#(\\d+)${LIST}`, "gi"))) add(refs.repos[name.toLowerCase()], n, rest);
   if (bareSlug || refs.defaultSlug) for (const [, n, rest] of text.matchAll(new RegExp(`(?:^|[^\\w&;/#])#(\\d{3,})${LIST}`, "g"))) add(bareSlug || refs.defaultRepo, n, rest);
   return [...new Set(found.map((ref) => ref.toLowerCase()))];
@@ -150,7 +164,7 @@ export function pullRequestRefs(text: string, bareSlug?: string) {
 
 function linkifyReferences(html: string, textBefore = "", bare = true) {
   const { refs } = referencePatterns();
-  const pull = (repo: string) => (n: string, label: string) => externalLink(`https://github.com/${repoSlug(repo)}/pull/${n}`, label);
+  const pull = (repo: string) => (n: string, label: string) => repoSlug(repo) ? externalLink(`https://github.com/${repoSlug(repo)}/pull/${n}`, label) : label;
   const task = (n: string, label: string) => documentLink({ path: taskFile(`TASK-${n.padStart(4, "0")}`), anchor: "" }, label);
   let output = linkifyCommits(html, textBefore, bare)
     .replace(new RegExp(`(^|[^\\w/-])${refs.ownerPattern}(${refs.repoNames})#(\\d+)${LIST}`, "gi"), (_, lead, name, n, rest) => {
@@ -193,7 +207,8 @@ function emphasize(text: string, hold: (html: string) => string) {
 function inlineCommit(code: string, before: string, bare: boolean) {
   const commit = code.match(referencePatterns().codeCommit);
   if (!commit || !isCommitSha(commit[2], commit[1])) return "";
-  const repo = commit[1] ? referenceConfig().repos[commit[1].toLowerCase()] : bare && commitRepo(before);
+  const named = !commit[1] && before.match(referencePatterns().before)?.[1];
+  const repo = commit[1] || named ? referenceConfig().repos[(commit[1] || named as string).toLowerCase()] : bare && commitRepo(before);
   if (!repo) return "";
   return commitLink(repo, commit[2], `<code>${commit[1] ? `${repo}@` : ""}${commit[2].slice(0, 8)}</code>`);
 }

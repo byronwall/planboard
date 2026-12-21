@@ -20,7 +20,7 @@ import { brandMark, glyph } from "./icons.js";
 import { commitItem, prItem, worktreeItem } from "./chat-item.ts";
 import { installPickers, picker, toggleValue, type Picker } from "./code-pickers.ts";
 import { isTaskFile } from "./layout.ts";
-import { agentApp, agentName as appName, config, escapeRegExp, withNote } from "./config.ts";
+import { agentApp, agentName as appName, config, referenceConfig, withNote } from "./config.ts";
 import { decorate, lineClasses, markWords } from "./word-diff.ts";
 import {
   diffFileLink, fileMatcher, fileSelection, fileSig, fileTree, fileType, isGenerated, parsePatch, treeWalk,
@@ -3575,9 +3575,19 @@ const defaultFirst = (branches: string[]) => [...branches].sort((a, b) => Number
 
 // ---------- commit hover cards (whole app) ----------
 
-// Any commit link (github.com/<github.owner>/<repo>/commit/<sha>) gets a hover card with a terse summary; clicking the
-// card opens the diff overlay. A manual popover, so it also sits above an open dialog.
-export const commitLinkMatch = (href: string) => config().github.owner && href?.match(new RegExp(`github\\.com/${escapeRegExp(config().github.owner)}/([\\w.-]+)/commit/([0-9a-f]{7,40})`));
+// Any commit link gets a hover card with a terse summary; clicking the card opens the diff overlay. A manual popover, so it also
+// sits above an open dialog. Commit links are github.com/<github.owner>/<repo>/commit/<sha>, a configured reference repo's
+// github.com/<slug>/commit/<sha>, or a local-only repo's in-app `#commit=<repo>@<sha>`; each answers [link, repo name, sha].
+export function commitLinkMatch(href: string): [string, string, string] | null {
+  const local = href?.match(/#commit=([\w.-]+)@([0-9a-f]{7,40})$/);
+  if (local) return [local[0], local[1], local[2]];
+  const github = href?.match(/github\.com\/([\w.-]+)\/([\w.-]+)\/commit\/([0-9a-f]{7,40})/);
+  if (!github) return null;
+  const named = referenceConfig().bySlug[`${github[1]}/${github[2]}`.toLowerCase()];
+  if (named) return [github[0], named, github[3]];
+  const owner = config().github.owner;
+  return owner && github[1].toLowerCase() === owner.toLowerCase() ? [github[0], github[2], github[3]] : null;
+}
 const summaries = new Map<string, CommitSummary>();
 let card: HTMLDivElement | null = null;
 let cardFor: HTMLAnchorElement | null = null;

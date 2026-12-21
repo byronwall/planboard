@@ -9,7 +9,7 @@ import { reviewActions, type NoteAction } from "./public/review-actions.ts";
 import { fillPrompt } from "./prompts.ts";
 import { createLocalRuns } from "./local-runs.ts";
 import { createPrNotes } from "./pr-notes.ts";
-import { config, withNote } from "./public/config.ts";
+import { config, githubSlug as referenceSlug, referenceConfig, withNote } from "./public/config.ts";
 import { githubAuthor, graphqlPages, pullRequests } from "./github.ts";
 import { arrayOf, bool, cacheEntries, checked, fields, isRecord, maybe, nullable, num, optional, str, type Checked, type Guard } from "./json-guards.ts";
 import { memo } from "./memo.ts";
@@ -1079,10 +1079,14 @@ export function createCodeDashboard(root: string) {
     return { body: body.trim(), files };
   }
 
-  // A commit named from a planning document (`<repo>@abc1234`) lives in the tracked checkout of that name, else
-  // `code.checkoutsDir`/<name>; its GitHub slug is `github.owner`/<name>. The Code view passes a tracked path and slug instead.
+  // A commit named from a planning document (`<repo>@abc1234`) lives in a reference repo's `path`, else the tracked checkout of
+  // that name, else `code.checkoutsDir`/<name>; its GitHub slug is the reference repo's, else `github.owner`/<name>. The Code view
+  // passes a tracked path and slug instead.
+  const home = (path: string) => path.replace(/^~(?=\/|$)/, process.env.HOME || "");
   async function repoByName(name: string) {
     if (!/^[\w.-]+$/.test(name) || name.startsWith(".")) throw new Error("Bad repository name.");
+    const configured = referenceConfig().paths[name.toLowerCase()];
+    if (configured && existsSync(join(home(configured), ".git"))) return home(configured);
     const tracked = (await readRepos()).find((repo) => repo.split("/").pop()?.toLowerCase() === name.toLowerCase());
     const guess = join(config().code.checkoutsDir.replace(/^~(?=\/|$)/, process.env.HOME || ""), name);
     return tracked || (existsSync(join(guess, ".git")) ? guess : "");
@@ -1091,7 +1095,7 @@ export function createCodeDashboard(root: string) {
   async function commitTarget(params: URLSearchParams) {
     const sha = checkSha(params.get("sha") || "");
     const name = params.get("name") || "";
-    let slug = params.get("slug") || (name && config().github.owner ? `${config().github.owner}/${name}` : "");
+    let slug = params.get("slug") || (name ? referenceSlug(name) : "");
     if (slug && !/^[\w.-]+\/[\w.-]+$/.test(slug)) slug = "";
     const repo = name ? await repoByName(name) : knownPath(params.get("repo") || "");
     return { repo, slug, sha };
