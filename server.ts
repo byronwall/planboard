@@ -1355,14 +1355,34 @@ async function openEditorFile(path: string) {
   return { opened: true };
 }
 
+export function createReviewerRemoval(gh: (args: string[]) => Promise<string>, hidden: Map<string, number>) {
+  let login = "";
+  return async (slug: string, number: number) => {
+    login ||= (await gh(["api", "user", "--jq", ".login"])).trim();
+    if (!login) throw new Error("Could not find your GitHub login.");
+    await gh(reviewerRemovalArgs(slug, number, login));
+    const { reviewRequests } = JSON.parse(await gh(["pr", "view", String(number), "--repo", slug, "--json", "reviewRequests"]));
+    if (!Array.isArray(reviewRequests)) throw new Error("Could not verify the GitHub review requests.");
+    if (reviewRequests.some(request => request?.login?.toLowerCase() === login.toLowerCase())) {
+      throw new Error(`GitHub still shows @${login} as a requested reviewer.`);
+    }
+    hidden.set("pr:" + slug.toLowerCase() + "#" + number, Date.now() + 10 * 60_000);
+  };
+}
+
+function reviewerRemovalArgs(slug: string, number: number, login: string) {
+  return ["pr", "edit", String(number), "--repo", slug, "--remove-reviewer", login];
+}
+
+const ghExec = promisify(execFile);
+const removeGitHubReviewer = createReviewerRemoval(async args => (await ghExec("gh", args, { timeout: 30_000 })).stdout, removedReviews);
+
 async function removeReviewer(slug: string, number: number) {
   if (!Number.isSafeInteger(number) || number < 1) throw new Error("Bad pull request.");
-  const args = ["pr", "edit", String(number), "--repo", slug, "--remove-reviewer", "@me"];
-  if (process.env.PLAN_VIEWER_DRY_RUN === "1" || process.env.PLAN_VIEWER_SAMPLE_STREAMS) return { dryRun: true, args };
+  if (process.env.PLAN_VIEWER_DRY_RUN === "1" || process.env.PLAN_VIEWER_SAMPLE_STREAMS) return { dryRun: true, args: reviewerRemovalArgs(slug, number, "acme-reviewer") };
   const id = "pr:" + slug.toLowerCase() + "#" + number;
   if (!(await streamsIndex()).reviews.some(r => r.id === id)) throw new Error("This review is no longer requested.");
-  await promisify(execFile)("gh", args, { timeout: 30_000 });
-  removedReviews.set(id, Date.now() + 10 * 60_000);
+  await removeGitHubReviewer(slug, number);
   codeDashboard.load(true).then(() => invalidateMemo()).catch(() => {});
   return { removed: true };
 }

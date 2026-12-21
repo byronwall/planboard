@@ -434,7 +434,7 @@ test("stream replies write addressed Up next notes verbatim, with a no-write dry
   process.env.PLAN_VIEWER_DRY_RUN = "1";
   const removal = await requestJson(handleRequest, "/api/code/remove-reviewer", { host: "localhost" }, { slug: "acme/atlas", number: 412 });
   assert.equal(removal.status, 200);
-  assert.deepEqual(removal.body, { dryRun: true, args: ["pr", "edit", "412", "--repo", "acme/atlas", "--remove-reviewer", "@me"] });
+  assert.deepEqual(removal.body, { dryRun: true, args: ["pr", "edit", "412", "--repo", "acme/atlas", "--remove-reviewer", "acme-reviewer"] });
   const comment = "  Keep {question} verbatim.\n\n[Notes](./notes.md)  ";
   const preview = await postNote("comment", comment);
   assert.equal(preview.dryRun, true);
@@ -845,6 +845,28 @@ test("routine recommendations and chat questions with the same wording keep inde
   assert.doesNotMatch(streamDetail(row), /data-needs-reply/);
   assert.match(streamDetail(row), /#recommendation-batch/);
   assert.match(streamDetail(row), /data-rt-action="queue"/);
+});
+
+test("removing a reviewer uses the cached GitHub login and hides the card only after confirmation", async () => {
+  const { createReviewerRemoval } = await import("./server.ts");
+  const calls: string[][] = [];
+  const hidden = new Map<string, number>();
+  let reviewRequests = [{ login: "Acme-Reviewer" }, { login: "other-reviewer" }];
+  const remove = createReviewerRemoval(async args => {
+    calls.push(args);
+    if (args[0] === "api") return "acme-reviewer\n";
+    if (args[1] === "view") return JSON.stringify({ reviewRequests });
+    return "";
+  }, hidden);
+  const edit = ["pr", "edit", "412", "--repo", "acme/atlas", "--remove-reviewer", "acme-reviewer"];
+  const view = ["pr", "view", "412", "--repo", "acme/atlas", "--json", "reviewRequests"];
+  await assert.rejects(remove("acme/atlas", 412), /GitHub still shows @acme-reviewer/);
+  assert.deepEqual(calls, [["api", "user", "--jq", ".login"], edit, view]);
+  assert.equal(hidden.size, 0);
+  reviewRequests = [{ login: "other-reviewer" }];
+  await remove("acme/atlas", 412);
+  assert.deepEqual(calls.slice(3), [edit, view]);
+  assert.ok((hidden.get("pr:acme/atlas#412") ?? 0) > Date.now());
 });
 
 test("a draft names the pull request it goes to, so its number opens the PR overview", () => {
