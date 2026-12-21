@@ -4,7 +4,7 @@ import { mkdtemp, readFile, rm, writeFile, mkdir } from "node:fs/promises";
 import { readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { CONFIG_DOC, integrationPrompt, listConfigFiles, probeIntegrations, readConfigFile, settingKeys, settingMeanings, settingPrompt, setupData, writeSetting, type Deps } from "./setup.ts";
+import { CONFIG_DOC, integrationPrompt, listConfigFiles, probeIntegrations, readConfigFile, routinePrompt, settingKeys, settingMeanings, settingPrompt, setupData, writeSetting, type Deps } from "./setup.ts";
 import { DEFAULT_CONFIG, setConfig } from "./public/config.ts";
 
 const deps = (codes: Record<string, number>): Deps => ({
@@ -105,4 +105,28 @@ test("every setting has a meaning in docs/configuration.md", () => {
   const missing = settingKeys().filter((key) => !meanings[key] && !Object.keys(meanings).some((name) => name.startsWith(`${key}.`)));
   assert.deepEqual(missing, [], "document these keys in docs/configuration.md");
   assert.ok(settingKeys().length >= Object.keys(DEFAULT_CONFIG).length);
+});
+
+test("Setup shows the routine runner's state and fills its scheduled task prompt", async t => {
+  const root = await mkdtemp(join(tmpdir(), "setup-routines-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const runner = async (name = "") => (await probeIntegrations(root, { ...DEFAULT_CONFIG, routines: { runner: name } }, deps({})))
+    .find(row => row.id === "routines")!;
+  const unused = await runner();
+  assert.deepEqual([unused.state, unused.detail], ["unused", "No routine has a schedule"]);
+  await mkdir(join(root, "reference/audit"), { recursive: true });
+  await writeFile(join(root, "reference/audit/README.md"), "---\nroutine: audit\nschedule: weekdays 07:00\n---\n# Audit\n");
+  const missing = await runner();
+  assert.deepEqual([missing.state, missing.detail], ["missing", "1 scheduled routine and no runner"]);
+  const prompt = routinePrompt(root, DEFAULT_CONFIG, "routine-runner", "2026-10-20", "");
+  assert.match(prompt, /routine due --json/);
+  assert.ok(prompt.includes(root));
+  assert.ok(integrationPrompt(root, missing).endsWith("Use this as the scheduled task's prompt:\n\n" + prompt));
+  const ok = await runner("Workspace routines");
+  assert.deepEqual([ok.state, ok.detail], ["ok", "Scheduled task: Workspace routines"]);
+  const data = await setupData(root, { raw: {}, cfg: DEFAULT_CONFIG }, deps({}));
+  assert.ok(data.prompts.some(prompt => prompt.id === "routine-runner" && prompt.routine));
+  await mkdir(join(root, "config/prompts"), { recursive: true });
+  await writeFile(join(root, "config/prompts/routine-runner.md"), "Custom runner from {root} using {cli}.");
+  assert.ok(integrationPrompt(root, missing).includes(`Custom runner from ${root} using `));
 });

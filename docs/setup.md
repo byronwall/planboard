@@ -71,12 +71,12 @@ Ask the person to reload the viewer. It opens today's plan, with the task as a c
 
 ## Publishing reports
 
-An existing scheduler, script or agent owns execution. Start with one producer in a disposable workspace. Create `reference/delivery-audit/README.md` with the following content and put instructions or a link to them below the title.
+Start with one routine in a disposable workspace. Create `reference/delivery-audit/README.md` with the following content and put instructions or a link to them below the title.
 
 ```markdown
 ---
 routine: delivery-audit
-trigger: After every deployment
+schedule: weekdays 07:00
 start: 2026-10-01
 ---
 
@@ -85,14 +85,18 @@ start: 2026-10-01
 Compare invitation latency with the previous release.
 ```
 
-The folder matches `routine`. IDs use lowercase letters, digits and hyphens, start with a letter or digit and take at most 64 characters. Reserve `notes` for workspace notes and the run IDs `edit` and `error` for system records. Optional fields include `start` and `end` (inclusive ISO dates), `expected` (one run ID to check) and `prompt` (an existing workspace prompt name such as `daily-plan`, without its extension). A trigger describes when the external producer runs. Planboard does not start a schedule.
+The folder matches `routine`. IDs use lowercase letters, digits and hyphens, start with a letter or digit and take at most 64 characters. Reserve `notes` for workspace notes and the run IDs `edit` and `error` for system records. Optional fields include `start` and `end` (inclusive ISO dates), `expected` (one run ID to check) and `prompt` (an existing workspace prompt name such as `daily-plan`, without its extension). Declare `schedule` or a free-text `trigger`. A schedule uses `weekdays` (Monday to Friday) or `daily` followed by unique 24-hour `HH:MM` times separated by commas or spaces, as in `daily 07:00, 13:00`. Times and date bounds use the local time zone of the process. Use `after: <id> [<id>…]` to order routines when they are due together. Each ID must name a registered routine, and dependencies must be acyclic. Planboard orders the due list so the runner attempts each prerequisite first. A routine without `schedule` keeps its existing producer and can use `expected` to check for a specific report.
+
+In **Setup → Integrations → Routine runner**, use **Set up…** to prepare one scheduled agent task that runs the **Routine runner** prompt in the workspace folder. Set it to run hourly across the working day on weekdays (cron `0 7-17 * * 1-5`), or often enough to cover every configured day and time before the next slot takes over. Record the task's name in `routines.runner` in `config/viewer.json`. Planboard owns the slot calculation and the scheduled agent task executes the work. Add or move routines by editing their workspace definitions. Use `config/prompts/routine-runner.md` to override the runner prompt.
+
+From the workspace, `planboard routine due` lists the most recent elapsed slot today for each scheduled routine when that slot still needs a run. Use `--at <iso>` to check a specific time and `--json` to get the run ID, slot with local offset, README path and exact publish and fail commands. Use a run ID of `YYYY-MM-DD` for a single daily time or `YYYY-MM-DD-HHMM` for several times per day. A valid publication under that ID closes the slot, as does a live report published at or after the slot. The runner uses `planboard routine fail <id> <run>` with JSON stdin such as `{"message":"Connector unavailable"}` if it cannot finish a report. This writes an idempotent `records/failure-<run>.json` receipt, closes the slot and surfaces a delivery error until a later report publishes.
 
 Pipe the producer’s original JSON into `planboard routine publish delivery-audit` from the workspace. A minimal example follows.
 
 ```json
 {
-  "run": "release-7",
-  "published": "2026-10-21T08:00:00Z",
+  "run": "2026-10-21",
+  "published": "2026-10-21T08:00:00-04:00",
   "revision": "v2",
   "title": "Invitation delivery after release 7",
   "summary": "Two batches were slow.",

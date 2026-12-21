@@ -14,7 +14,7 @@ const HELP = `Usage: planboard <command> [args], run from a planning workspace (
   next [--json]                             print the steps flagged Up next, for an agent thread
   refs [TASK-NNNN … | --all]                list PRs and issues missing from tasks' tracks:/resolves: lines
   follow-up "<TASK-NNNN W1.2>" --did "…"    save a finished step's follow-through note (--source, --result, --by viewer|chat)
-  routine publish|propose|apply <id>        publish a run, propose an edit (JSON stdin) or apply an approved digest
+  routine publish|propose|apply|due|fail   publish a run, manage edits, list due slots or record a failure
   nav-log [--day YYYY-MM-DD] [--json]        read one local day of navigation (defaults to today)
   migrate [--write]                         move this workspace to the current folder layout (dry run without --write)`;
 const [command = "serve", ...args] = process.argv.slice(2);

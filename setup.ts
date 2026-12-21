@@ -13,14 +13,14 @@ import { configValue } from "./link-metadata.ts";
 import { checked, fields, isRecord, str } from "./json-guards.ts";
 import { linearClient } from "./linear.ts";
 import { fillPrompt, listPrompts } from "./prompts.ts";
+import { outboundFields } from "./outbound.ts";
+import { CLI } from "./routine-files.ts";
+import { readRoutineIndexes } from "./routines.ts";
 import { DEFAULT_CONFIG, validateConfig } from "./public/config.ts";
 import { CONFIG_DIR, CONFIG_FILE, configPath, taskFile } from "./public/layout.ts";
 
 const VIEWER = fileURLToPath(new URL(".", import.meta.url));
 export const CONFIG_DOC = join(VIEWER, "docs", "configuration.md");
-// The command that runs the viewer, for prompts: npx for an npm install, this checkout's cli.ts for a clone.
-const CLI = VIEWER.includes("/node_modules/") ? "npx planboard" : `node ${join(VIEWER, "cli.ts")}`;
-
 export type Run = (command: string, args: string[]) => Promise<{ code: number; out: string }>;
 export type Deps = { run: Run; env: Record<string, string | undefined>; linear: (root: string) => Promise<string>; exists: (path: string) => boolean };
 
@@ -85,6 +85,13 @@ export async function probeIntegrations(root: string, cfg: typeof DEFAULT_CONFIG
       const result = await deps.run(command, [...args, "--version"]);
       return result.code === 127 ? { state: "unused", detail: `${command} is not installed, so .draft diagrams show as links` } : { state: "ok", detail: firstLine(result.out) || command };
     },
+    routines: async () => {
+      const runner = cfg.routines.runner.trim();
+      if (runner) return { state: "ok", detail: `Scheduled task: ${runner}` };
+      const count = (await readRoutineIndexes(root)).filter(file => outboundFields(file.contents).schedule !== undefined).length;
+      return count ? { state: "missing", detail: `${count} scheduled ${count === 1 ? "routine" : "routines"} and no runner` }
+        : { state: "unused", detail: "No routine has a schedule" };
+    },
     agents: async () => {
       const apps = ["Codex", "Claude"].filter((app) => deps.exists(`/Applications/${app}.app`));
       return apps.length ? { state: "ok", detail: `${apps.join(" and ")} installed` } : { state: "missing", detail: "Neither Codex nor Claude is installed in /Applications" };
@@ -107,13 +114,15 @@ const INTEGRATIONS = [
     how: "Install the Codex CLI if it is missing and confirm its Slack connector is signed in. Then set `slack.codex` to `[\"codex\", \"app-server\"]` in config/viewer.json.", check: "codex --version" },
   { id: "draftably", label: "draftably", enables: "Embedded .draft diagrams and the Diagrams page's pictures", docs: "diagrams.command",
     how: "Install the draftably CLI so it is on the PATH of the viewer's server, or set `diagrams.command` in config/viewer.json to its absolute path.", check: "draftably --version" },
+  { id: "routines", label: "Routine runner", enables: "Routines with a schedule run on their own", docs: "routines.runner",
+    how: "Create one scheduled task in the agent app that runs the Routine runner prompt in the workspace folder. Set it to run hourly through working hours on weekdays (cron `0 7-17 * * 1-5`) or as often as the earliest and latest routine slots need. Then set `routines.runner` in config/viewer.json to the task's name.", check: `${CLI} routine due` },
   { id: "agents", label: "Agent apps", enables: "Every launch button that opens a Codex or Claude chat", docs: "",
     how: "Install Codex or Claude Desktop in /Applications and sign in.", check: "ls /Applications" },
 ];
 
 // One row per key: top-level keys, and the keys one level inside each settings group.
 export type Setting = { key: string; kind: string; value: unknown; fallback: unknown; set: boolean; meaning: string; restart: boolean };
-const GROUPS = new Set(["github", "code", "issues", "diagrams", "outbound", "steps", "slack"]);
+const GROUPS = new Set(["github", "code", "issues", "diagrams", "outbound", "steps", "slack", "routines"]);
 const RESTART = new Set(["port", "code.reposFile", "code.prNotesDir"]);
 const kindOf = (value: unknown) => value === null ? "null" : Array.isArray(value) ? "array" : typeof value;
 export const SCALAR = new Set(["string", "number", "boolean"]);
@@ -197,6 +206,7 @@ const docLine = `The viewer's settings are documented in ${CONFIG_DOC}.`;
 
 // The prompt a helper hands to the agent: what is wrong, what it turns on, and how to fix it without handling secrets.
 export function integrationPrompt(root: string, integration: Integration) {
+  const runner = integration.id === "routines" ? `\n\nUse this as the scheduled task's prompt:\n\n${fillPrompt(root, "routine-runner", { root, cli: CLI })}` : "";
   return `Set up ${integration.label} for the Planboard workspace at ${root}.
 
 Current state: ${integration.state === "ok" ? "working" : integration.state === "missing" ? "not working" : "not set up"} (${integration.detail}).
@@ -204,7 +214,7 @@ It turns on: ${integration.enables}.
 ${integration.docs ? `Related settings in ${CONFIG_FILE}: ${integration.docs}.\n` : ""}
 What to do: ${integration.how}
 
-${docLine} Sign-ins and tokens belong to the user: ask them to run a sign-in or paste a token themselves, and never write a token into a tracked file or repeat it back. Check the result with ${integration.check}, then tell the user to press Recheck on the viewer's Setup page.`;
+${docLine} Sign-ins and tokens belong to the user: ask them to run a sign-in or paste a token themselves, and never write a token into a tracked file or repeat it back. Check the result with ${integration.check}, then tell the user to press Recheck on the viewer's Setup page.${runner}`;
 }
 
 export function settingPrompt(root: string, setting: Setting) {

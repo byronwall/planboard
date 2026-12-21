@@ -1,6 +1,6 @@
 ---
 routine: delivery-audit
-trigger: Weekdays at 08:00
+schedule: weekdays 08:00
 start: 2026-10-01
 ---
 

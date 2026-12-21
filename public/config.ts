@@ -32,6 +32,7 @@ type Config = {
     followUp: boolean; requireSizeFrom: string; groundReferencesFrom: string; forbiddenInPrompts: string[];
   };
   slack: { codex: string[]; people: string };
+  routines: { runner: string };
 };
 export const DEFAULT_CONFIG: Config = {
   // Browser tab and startup banner.
@@ -173,6 +174,8 @@ export const DEFAULT_CONFIG: Config = {
     // finds the whole company. Empty skips it.
     people: "",
   },
+  // The one scheduled agent task that runs the Routine runner prompt; empty when none is installed.
+  routines: { runner: "" },
 };
 
 type Overrides = { [K in keyof Config]?: Config[K] extends unknown[] ? Config[K] : Partial<Config[K]> };
@@ -185,6 +188,7 @@ const merge = (overrides: Overrides = {}): Config => ({
   code: { ...DEFAULT_CONFIG.code, ...overrides.code },
   diagrams: { ...DEFAULT_CONFIG.diagrams, ...overrides.diagrams },
   slack: { ...DEFAULT_CONFIG.slack, ...overrides.slack },
+  routines: { ...DEFAULT_CONFIG.routines, ...overrides.routines },
   outbound: { ...DEFAULT_CONFIG.outbound, ...overrides.outbound },
   steps: { ...DEFAULT_CONFIG.steps, ...overrides.steps },
   issues: { ...DEFAULT_CONFIG.issues, ...overrides.issues, triage: { ...DEFAULT_CONFIG.issues.triage, ...overrides.issues?.triage }, linear: { ...DEFAULT_CONFIG.issues.linear, ...overrides.issues?.linear } },
@@ -233,6 +237,10 @@ export function validateConfig(value: unknown) {
     }
   }
   checkLists(value.steps, `${CONFIG_FILE} steps`, ["start", "run"], true);
+  if (value.routines !== undefined) {
+    checkObject(value.routines, `${CONFIG_FILE} routines`);
+    if (value.routines.runner !== undefined && typeof value.routines.runner !== "string") throw new Error(`${CONFIG_FILE} routines.runner must be a string`);
+  }
   checkLists(value.slack, `${CONFIG_FILE} slack`, ["codex"], true);
   if (value.issues !== undefined) {
     checkObject(value.issues, `${CONFIG_FILE} issues`);

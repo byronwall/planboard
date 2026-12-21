@@ -1,6 +1,7 @@
 import { plural } from "./labels.ts";
 import { documentHref, escapeHtml as esc, renderMarkdown } from "./markdown.ts";
 import { formatDateTime, localTodayKey } from "./dates.ts";
+import { lastSlot, nextSlot, parseSchedule, scheduleLabel, slotPublication, slotRunId } from "./routine-schedule.ts";
 import { notesFolder, taskFile, taskOfPath } from "./layout.ts";
 import { openNotePopover } from "./note-popover.ts";
 import { pageAction } from "./shortcuts.ts";
@@ -12,7 +13,9 @@ import { sharedKeys, type CommitmentSignal, type KeyedRow } from "./urgency.ts";
 import type { routineCatalog } from "../routines.ts";
 import type { DocumentSummary, loadDocument } from "../server.ts";
 
-type Routine = Awaited<ReturnType<typeof routineCatalog>>[number];
+type CatalogRoutine = Awaited<ReturnType<typeof routineCatalog>>[number];
+// A recorded demo payload can predate failure receipts.
+type Routine = Omit<CatalogRoutine, "failures"> & Partial<Pick<CatalogRoutine, "failures">>;
 type Run = Routine["runs"][number];
 type Item = Run["items"][number];
 type WaitingItem = Pick<Item, "id" | "title" | "key" | "run" | "published" | "receipt" | "edit">;
@@ -390,8 +393,28 @@ const expanded = new Set<string>(), openEdits = new Set<string>();
 const SHOWN = 8;
 const lifecycle = (r: Routine) => r.end && r.end < localTodayKey() ? "stopped" : r.start && r.start > localTodayKey() ? "upcoming" : "active";
 
+const slotLabel = (slot: Date) => formatDateTime(slot, "en-GB", {
+  weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+}).replace(",", "");
+const triggerLabel = (r: Routine, schedule = parseSchedule(r.schedule ?? "")) => schedule ? scheduleLabel(schedule) : r.trigger || "No trigger";
+
 // A missing report or an unconfirmed trigger never reads as fine: no expectation means unknown, not ok.
-function coverage(r: Routine) {
+function coverage(r: Routine, now = new Date()) {
+  const schedule = parseSchedule(r.schedule ?? "");
+  if (schedule) {
+    const slot = lastSlot(schedule, now, r);
+    if (!slot) {
+      const next = nextSlot(schedule, now, r);
+      return {key:"quiet", icon:"calendar-clock", label:next ? "First slot " + slotLabel(next) : "No upcoming slot"};
+    }
+    const prefix = "Last slot " + slotLabel(slot);
+    const id = slotRunId(schedule, slot);
+    const run = slotPublication(slot, id, r.runs);
+    if (run) return {key:"ok", icon:"calendar-clock", label:`${prefix} · published ${date(run.published)}`};
+    const failure = r.failures?.find(entry => entry.run === id);
+    if (failure) return {key:"error", icon:"circle-alert", label:`${prefix} · failed: ${failure.message}`};
+    return {key:"warn", icon:"clock", label:`${prefix} · not run`, detail:"No run published for this slot"};
+  }
   if (!r.expected) return {key:"unknown", icon:"circle-help", label:"Schedule coverage unknown", detail:"No expected run is declared, so a missed trigger cannot show here"};
   const run = r.runs.find(x => x.run === r.expected);
   if (!run) return {key:"warn", icon:"clock", label:`Expected ${r.expected} · unconfirmed`, detail:"No report with that run ID has been published"};
@@ -399,14 +422,14 @@ function coverage(r: Routine) {
   return {key:"ok", icon:"calendar-clock", label:`Expected ${r.expected} · published ${short(run.published)}`};
 }
 
-function summary(r: Routine) {
+function summary(r: Routine, now?: Date) {
   const waiting = actions(r).filter(open);
   const errors: { message: string; run?: Run; item?: Item }[] = [...r.errors.map(message => ({message})),
     ...r.runs.flatMap(run => run.error ? [{message:run.error, run}] : []),
     ...actions(r).flatMap(a => a.receipt?.broken ? [{message:a.receipt.status, item:a}] : [])];
-  const cover = coverage(r);
+  const cover = coverage(r, now);
   const mark = errors.length ? {key:"error", icon:"circle-alert", tip:plural(errors.length, "delivery error")} :
-    cover.key === "warn" ? {key:"warn", icon:"clock", tip:cover.label} :
+    cover.key === "warn" || cover.key === "error" ? {key:cover.key, icon:cover.icon, tip:cover.label} :
     lifecycle(r) === "stopped" ? {key:"quiet", icon:"circle-pause", tip:"Stopped " + r.end} :
     lifecycle(r) === "upcoming" ? {key:"quiet", icon:"calendar", tip:"Starts " + r.start} :
     {key:"quiet", icon:"calendar-clock", tip:cover.label};
@@ -503,9 +526,12 @@ function historySection(r: Routine) {
 }
 
 function renderInspector(host: HTMLElement, r: Routine) {
-  const {waiting, errors, cover} = summary(r);
+  const now = new Date();
+  const {waiting, errors, cover} = summary(r, now);
   const latest = r.runs[0];
-  const facts = [r.trigger || "No trigger", r.start && (lifecycle(r) === "upcoming" ? "Starts " : "Since ") + short(r.start), r.end && (lifecycle(r) === "stopped" ? "Stopped " : "Through ") + short(r.end), plural(r.runs.length, "report")].filter(Boolean);
+  const schedule = parseSchedule(r.schedule ?? "");
+  const next = schedule && nextSlot(schedule, now, r);
+  const facts = [triggerLabel(r, schedule), next ? "Next " + slotLabel(next) : undefined, r.start && (lifecycle(r) === "upcoming" ? "Starts " : "Since ") + short(r.start), r.end && (lifecycle(r) === "stopped" ? "Stopped " : "Through ") + short(r.end), plural(r.runs.length, "report")].filter(Boolean);
   const errorRows = errors.map(e => `<div class="rt-signal" data-state="error">${glyph("circle-alert", "rt-glyph")}<span>${e.run ? `${link(e.run.path, short(e.run.published), "", true)} · ` : e.item ? `${needsLink(e.item, e.item.title)} · ` : ""}${esc(e.message)}</span></div>`).join("");
   host.dataset.routine = r.id;
   host.innerHTML = `<header class="rt-head"><div class="rt-head-line"><h2>${esc(r.title)}</h2><span class="rt-head-tools">${link(r.path, "Definition", "", true)}${r.prompt ? `<a class="rt-link" href="?view=setup&tab=prompts&item=${encodeURIComponent(r.prompt)}">Setup prompt</a>` : ""}</span></div>
@@ -597,7 +623,7 @@ function renderReader(reader: HTMLElement, routine: Routine, target: string, doc
 export function renderRoutines(root: HTMLElement, documentArticle: DocumentArticle) {
   const selected = currentRoutine();
   if (!selected) {
-    root.innerHTML = `<div class="rt-empty"><b>No routines yet</b><p>A routine is a folder under <code>reference/</code> whose README declares <code>routine:</code> and a trigger. Its published reports and decisions collect here.</p></div>`;
+    root.innerHTML = `<div class="rt-empty"><b>No routines yet</b><p>A routine is a folder under <code>reference/</code> whose README declares <code>routine:</code> and a schedule or trigger. Its published reports and decisions collect here.</p></div>`;
     return;
   }
   const previous = root.querySelector<HTMLElement>(".rt-inspector");
@@ -616,7 +642,7 @@ export function renderRoutines(root: HTMLElement, documentArticle: DocumentArtic
   root.innerHTML = `<div class="rt-page"><div class="rt-list" role="listbox" aria-label="Routines">${catalog.map(r => {
     const {waiting, mark} = summary(r);
     const last = r.runs[0];
-    return `<button type="button" role="option" class="rt-row" aria-selected="${selected === r}" tabindex="${selected === r ? 0 : -1}" data-routine="${esc(r.id)}"><span class="rt-row-mark" data-state="${mark.key}" data-tip="${esc(mark.tip)}">${glyph(mark.icon, "rt-glyph")}</span><span class="rt-row-text"><b>${esc(r.title)}</b><small>${esc(r.trigger || "No trigger")} · ${last ? "last " + esc(short(last.published)) : "no reports"}</small></span><span class="rt-row-n"${waiting.length ? " data-waiting" : ""} data-tip="${waiting.length ? esc(plural(waiting.length, "decision") + " waiting on you") : "Nothing waiting"}">${waiting.length || "–"}</span></button>`;
+    return `<button type="button" role="option" class="rt-row" aria-selected="${selected === r}" tabindex="${selected === r ? 0 : -1}" data-routine="${esc(r.id)}"><span class="rt-row-mark" data-state="${mark.key}" data-tip="${esc(mark.tip)}">${glyph(mark.icon, "rt-glyph")}</span><span class="rt-row-text"><b>${esc(r.title)}</b><small>${esc(triggerLabel(r))} · ${last ? "last " + esc(short(last.published)) : "no reports"}</small></span><span class="rt-row-n"${waiting.length ? " data-waiting" : ""} data-tip="${waiting.length ? esc(plural(waiting.length, "decision") + " waiting on you") : "Nothing waiting"}">${waiting.length || "–"}</span></button>`;
   }).join("")}</div><section class="rt-inspector" aria-live="polite"></section><aside class="rt-reader nv-reader" aria-label="Routines reader" hidden></aside></div>`;
   // The frame runs to the bottom of the window from wherever the page title leaves it.
   // The pane's own bottom padding counts too, so the page itself never scrolls behind the frame.

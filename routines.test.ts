@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
-import { applyEdit, decideRoutine, proposeEdit, publishRun, routineCatalog, routineErrors } from "./routines.ts";
+import { applyEdit, decideRoutine, proposeEdit, publishRun, routineCatalog, routineErrors, scheduleErrors } from "./routines.ts";
 import { listNotes, closeNote } from "./steps.ts";
 import { commitmentRows, commitmentSignals, recommendationDetail, runRow, waitingSection, inReference, recommendationRows, setRoutines, totals, taskOrigins } from "./public/routines.ts";
 import { notesFolder, routineIndex, routineRecords, routineReport, taskFile } from "./public/layout.ts";
@@ -31,7 +31,7 @@ async function setup(t: TestContext) {
   const register = (id: string, extra="") => put(routineIndex(id), `---\nroutine: ${id}\ntrigger: On deployment\n${extra}---\n# Delivery\n`);
   await register("delivery");
   await put(taskFile(task),`---\nid: ${task}\nstatus: active\n---\n# Delivery`);
-  const cli = (args: string[], body?: ReturnType<typeof report>) => execFileSync(process.execPath,["--experimental-strip-types","cli.ts",...args],{env:{...process.env,PLANNING_ROOT:root},input:JSON.stringify(body),encoding:"utf8"});
+  const cli = (args: string[], body?: ReturnType<typeof report> | {message: string}) => execFileSync(process.execPath,["--experimental-strip-types","cli.ts",...args],{env:{...process.env,PLANNING_ROOT:root},input:JSON.stringify(body),encoding:"utf8"});
   return {root,read,put,files,catalog,register,cli};
 }
 
@@ -349,4 +349,73 @@ test("commitment decisions survive new wording and the latest valid report repla
 
   await publishRun(root, "delivery", { ...report("quiet", 0), published:"2026-10-25T08:00:00Z" });
   assert.deepEqual((await catalog())[0].commitments, []);
+});
+
+test("routine due prints the current slot and closes it after an exact or later publication", async t => {
+  const { cli, register } = await setup(t);
+  await register("audit", "schedule: weekdays 07:00\n");
+  const args = ["routine", "due", "--at", "2026-10-20T08:00:00"];
+  const [entry] = JSON.parse(cli([...args, "--json"]));
+  assert.equal(entry.id, "audit");
+  assert.equal(entry.title, "Delivery");
+  assert.equal(entry.run, "2026-10-20");
+  assert.equal(entry.readme, routineIndex("audit"));
+  assert.match(entry.slot, /^2026-10-20T07:00:00[+-]\d\d:\d\d$/);
+  assert.equal(Date.parse(entry.slot), new Date(2026, 9, 20, 7).getTime());
+  assert.match(entry.publish, / routine publish audit$/);
+  assert.match(entry.fail, / routine fail audit 2026-10-20$/);
+  assert.deepEqual(JSON.parse(cli([...args, "--json"])).map((row: {id: string}) => row.id), ["audit"]);
+  assert.equal(cli(args).trim(), "audit  2026-10-20  slot 07:00  reference/audit/README.md");
+
+  cli(["routine", "publish", "audit"], { ...report(entry.run), published: new Date(2026, 9, 20, 6).toISOString() });
+  assert.deepEqual(JSON.parse(cli([...args, "--json"])), []);
+  assert.equal(cli(args).trim(), "Nothing is due.");
+  cli(["routine", "publish", "audit"], { ...report("another"), published: new Date(2026, 9, 21, 8).toISOString() });
+  assert.deepEqual(JSON.parse(cli(["routine", "due", "--json", "--at", "2026-10-21T08:30:00"])), []);
+});
+
+test("routine fail closes a slot idempotently and a later publication clears the delivery error", async t => {
+  const { cli, register, catalog, read } = await setup(t);
+  await register("audit", "schedule: daily 07:00\n");
+  const args = ["routine", "due", "--at", "2026-10-20T08:00:00", "--json"];
+  const [entry] = JSON.parse(cli(args));
+  const fail = ["routine", "fail", "audit", entry.run];
+  const path = cli(fail, { message: "  Tool\nunavailable  " }).trim();
+  assert.equal(path, "reference/audit/records/failure-2026-10-20.json");
+  const saved = await read(path);
+  assert.equal(cli(fail, { message: "Different failure" }).trim(), path);
+  assert.equal(await read(path), saved);
+  assert.deepEqual(JSON.parse(cli(args)), []);
+  const audit = async () => (await catalog()).find(routine => routine.id === "audit")!;
+  assert.deepEqual((await audit()).errors, ["Run 2026-10-20 failed: Tool unavailable"]);
+  const later = new Date(Date.parse(JSON.parse(saved).at) + 1000).toISOString();
+  cli(["routine", "publish", "audit"], { ...report("later"), published: later });
+  assert.deepEqual((await audit()).errors, []);
+  assert.equal((await audit()).failures.length, 1);
+});
+
+test("routine due orders today's work by after even when a prerequisite has a later slot", async t => {
+  const { cli, register } = await setup(t);
+  await register("b", "schedule: daily 07:00\nafter: a\n");
+  await register("a", "schedule: daily 08:00\n");
+  const rows = JSON.parse(cli(["routine", "due", "--json", "--at", "2026-10-20T09:00:00"]));
+  assert.deepEqual(rows.map((row: {id: string}) => row.id), ["a", "b"]);
+});
+
+test("routine lint validates local schedule fields and cross-routine dependencies", async t => {
+  const { catalog, put, register } = await setup(t);
+  const path = routineIndex("a");
+  const definition = (extra: string) => `---\nroutine: a\n${extra}\n---\n# Audit\n`;
+  assert.deepEqual(routineErrors(path, definition("schedule: weekly 07:00")), ["Invalid schedule."]);
+  assert.deepEqual(routineErrors(path, definition("schedule: daily 07:00\nafter: a")), ["Invalid after list."]);
+  const valid = definition("schedule: daily 07:00\nafter: b missing");
+  assert.deepEqual(routineErrors(path, valid), []);
+  await put(path, valid);
+  await register("b", "schedule: daily 07:00\nafter: a\n");
+  const routines = await catalog();
+  assert.equal(routines.find(routine => routine.id === "a")?.trigger, "Daily at 07:00");
+  assert.deepEqual(scheduleErrors(routines), [
+    { path: routineIndex("b"), message: "after cycle: a → b → a" },
+    { path, message: "after names unknown routine missing" },
+  ]);
 });

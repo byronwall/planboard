@@ -3,10 +3,13 @@ import { createHash, randomUUID } from "node:crypto";
 import { readdir, rename, unlink, writeFile } from "node:fs/promises";
 import { configPath, notesFolder, routineDir, routineId, routineIndex, routineRecords, routineReport, taskFile } from "./public/layout.ts";
 import { outboundFields, type OutboundFields } from "./outbound.ts";
-import { createOnce, localPath, readLocal } from "./routine-files.ts";
+import { CLI, createOnce, localPath, readLocal } from "./routine-files.ts";
 import { saveNote } from "./steps.ts";
 import { slackThreadRef } from "./slack-thread.ts";
 import { resolveMarkdownLink } from "./public/markdown-links.ts";
+
+import { localTodayKey } from "./public/dates.ts";
+import { orderByAfter, parseSchedule, scheduleLabel, slotRan, slotRunId, slotTime, todaySlot } from "./public/routine-schedule.ts";
 
 const sha = (value: string) => createHash("sha256").update(value).digest("hex");
 const taskId = (id: string) => typeof id === "string" && /^TASK-\d{4}$/.test(id);
@@ -39,8 +42,13 @@ type CommitmentItem = Item & { commitment: Commitment };
 type Edit = { prompt: string; before: string; after: string; rationale: string; created: string; applied?: string; firstRun?: string; stale?: boolean };
 type Run = { run: string; path: string; title: string; published: string; revision: string; expected: string[]; items: Item[]; error?: string; history?: boolean };
 
-type Routine = {
+type Failure = { run: string; at: string; message: string };
+type RoutineDefinition = {
   id: string; title: string; path: string; trigger?: string; start?: string; end?: string; prompt?: string; expected?: string;
+  schedule?: string; after?: string[]; registered?: false;
+};
+type Routine = RoutineDefinition & {
+  failures: Failure[];
   runs: Run[]; errors: string[]; edits: (Item & { edit: Edit })[]; commitments: CommitmentItem[];
 };
 
@@ -86,9 +94,19 @@ function commitmentEvidence(c: Commitment) {
     c.task && `[${c.task}](${taskFile(c.task)})`, c.link && `[Source](${url(c.link)})`].filter(Boolean).join(" · ");
 }
 
-function indexErrors(f: OutboundFields) {
+function routineDefinition(fields: OutboundFields, text: string): RoutineDefinition {
+  const { routine: id, start, end, prompt, expected, schedule } = fields;
+  const parsed = parseSchedule(schedule ?? "");
+  const after = fields.after?.trim().split(/[ \t]+/);
+  return { id, title: heading(text, id), path: routineIndex(id), trigger: fields.trigger?.trim() || (parsed ? scheduleLabel(parsed) : undefined),
+    start, end, prompt, expected, schedule, after };
+}
+
+function indexErrors(f: RoutineDefinition) {
   const errors: string[] = [];
-  if (!f.trigger) errors.push("Missing routine index or trigger.");
+  if (!f.trigger && f.schedule === undefined) errors.push("Missing routine index or trigger.");
+  if (f.schedule !== undefined && !parseSchedule(f.schedule)) errors.push("Invalid schedule.");
+  if (f.after && (!validIds(f.after) || f.after.some(id => !validRoutine(id) || id === f.id))) errors.push("Invalid after list.");
   if (f.prompt && !routineId(f.prompt)) errors.push("Invalid prompt name.");
   if (f.expected && !routineId(f.expected)) errors.push("Invalid expected run ID.");
   const invalid = [f.start, f.end].some(d => d && (!/^\d{4}-\d\d-\d\d$/.test(d) || !validDate(d)));
@@ -101,7 +119,7 @@ export function routineErrors(path: string, text: string) {
   const f = outboundFields(text);
   if (!f.routine) return [];
   if (!validRoutine(f.routine)) return ["Invalid routine ID."];
-  if (path === routineIndex(f.routine)) return indexErrors(f);
+  if (path === routineIndex(f.routine)) return indexErrors(routineDefinition(f, text));
   if (!routineId(f.run) || path !== routineReport(f.routine, f.run)) return ["Use the routine ID and run ID as folder and filename."];
   if (f.history === "true") return [];
   const errors: string[] = [];
@@ -113,13 +131,23 @@ export function routineErrors(path: string, text: string) {
 
 async function indexFields(root: string, id: string) {
   const fields = outboundFields(await readLocal(root, routineIndex(id)) || "");
-  if (fields.routine !== id || indexErrors(fields).length) throw new Error("Missing or invalid routine index.");
+  if (fields.routine !== id || indexErrors(routineDefinition(fields, "")).length) throw new Error("Missing or invalid routine index.");
   return fields;
 }
 
 function publicationPath(id: string, run: string) {
   const path = routineReport(id, run);
   if (["edit", "error"].includes(run)) throw new Error("Reserved run ID.");
+  return path;
+}
+
+export async function recordFailure(root: string, id: string, run: string, message: unknown) {
+  await indexFields(root, id);
+  publicationPath(id, run);
+  const line = typeof message === "string" ? message.replace(/[\r\n\u2028\u2029]+/g, " ").trim().slice(0, 500).trimEnd() : "";
+  if (!line) throw new Error("Supply a failure message.");
+  const path = record(id, "failure-" + run);
+  await createOnce(root, path, encode({ run, at: new Date().toISOString(), message: line }));
   return path;
 }
 
@@ -275,6 +303,17 @@ async function loadRecords(root: string, routine: Routine, sources: Map<string, 
   const entries = await names(root, id);
   let latest: { run: Run; commitments: Commitment[] } | undefined;
   for (const name of entries) {
+    const failure = /^failure-(.*)\.json$/.exec(name);
+    if (failure) {
+      try {
+        publicationPath(id, failure[1]);
+        const data = await readRecord(root, routineRecords(id) + "/" + name);
+        if (!isRecord(data) || data.run !== failure[1] || !single(data.at) || !publishedAt(data.at) ||
+            !single(data.message) || data.message.length > 500) throw new Error("Invalid failure record.");
+        routine.failures.push({ run: failure[1], at: data.at, message: data.message });
+      } catch (e) { errors.push(`${name} · ${e.message}`); }
+      continue;
+    }
     const match = /^run-(.*)\.json$/.exec(name);
     if (!match) continue;
     try {
@@ -286,6 +325,12 @@ async function loadRecords(root: string, routine: Routine, sources: Map<string, 
   }
   const history = entries.includes("history.json") ? await readRecord(root, record(id, "history")).catch(() => null) : [];
   addHistory(routine, history, sources);
+  const latestPublished = runs.find(run => !run.error && !run.history);
+  const latestAt = latestPublished ? Date.parse(latestPublished.published) : -Infinity;
+  routine.failures.sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+  for (const failure of routine.failures) {
+    if (Date.parse(failure.at) > latestAt) errors.push(`Run ${failure.run} failed: ${failure.message}`);
+  }
   if (latest) {
     const { run, published, path, revision } = latest.run;
     routine.commitments = latest.commitments.map(commitment => {
@@ -321,19 +366,76 @@ async function loadRecords(root: string, routine: Routine, sources: Map<string, 
   }
 }
 
+export function routineDefinitions(files: File[]): RoutineDefinition[] {
+  return files.flatMap(({ path, contents }) => {
+    if (!path.startsWith("reference/") || !path.endsWith("/README.md")) return [];
+    const fields = outboundFields(contents);
+    return validRoutine(fields.routine) && path === routineIndex(fields.routine) ? [routineDefinition(fields, contents)] : [];
+  });
+}
+
+export async function readRoutineIndexes(root: string): Promise<File[]> {
+  const reference = await localPath(root, "reference", false, true);
+  const folders = await readdir(reference, { withFileTypes: true }).catch(missingDirectory);
+  const files = await Promise.all(folders.filter(folder => folder.isDirectory() && validRoutine(folder.name)).map(async folder => {
+    const path = routineIndex(folder.name);
+    const contents = await readLocal(root, path);
+    return contents === null ? [] : [{ path, contents }];
+  }));
+  return files.flat();
+}
+
+export function scheduleErrors(catalog: RoutineDefinition[]): { path: string; message: string }[] {
+  const byId = new Map(catalog.filter(routine => routine.registered !== false).map(routine => [routine.id, routine]));
+  const errors: { path: string; message: string }[] = [];
+  const visiting = new Set<string>();
+  const visited = new Set<string>();
+  function visit(routine: RoutineDefinition) {
+    visiting.add(routine.id);
+    for (const id of routine.after ?? []) {
+      if (!validRoutine(id) || id === routine.id) continue;
+      const dependency = byId.get(id);
+      if (!dependency) errors.push({ path: routine.path, message: `after names unknown routine ${id}` });
+      else if (visiting.has(id)) {
+        const chain = [...visiting];
+        const cycle = [...chain.slice(chain.indexOf(id)), id];
+        errors.push({ path: routine.path, message: "after cycle: " + cycle.join(" → ") });
+      } else if (!visited.has(id)) visit(dependency);
+    }
+    visiting.delete(routine.id);
+    visited.add(routine.id);
+  }
+  for (const id of [...byId.keys()].sort()) if (!visited.has(id)) visit(byId.get(id)!);
+  return errors;
+}
+
+export function dueRoutines(_root: string, catalog: Routine[], now: Date) {
+  const due = catalog.flatMap(routine => {
+    const { id, title, path: readme, after } = routine;
+    const schedule = parseSchedule(routine.schedule ?? "");
+    if (!schedule || indexErrors(routine).length) return [];
+    const slot = todaySlot(schedule, now, routine);
+    if (!slot) return [];
+    const run = slotRunId(schedule, slot);
+    if (slotRan(slot, run, routine.runs, routine.failures) !== "missing") return [];
+    return [{ id, title, readme, after, run, slot }];
+  });
+  return orderByAfter(due).map(({ id, title, readme, run, slot }) => {
+    const offset = -slot.getTimezoneOffset();
+    const pad = (n: number) => String(n).padStart(2, "0");
+    const zone = (offset < 0 ? "-" : "+") + pad(Math.floor(Math.abs(offset) / 60)) + ":" + pad(Math.abs(offset) % 60);
+    return { id, title, readme, run, slot: `${localTodayKey(slot)}T${slotTime(slot)}:00${zone}`,
+      publish: `${CLI} routine publish ${id}`, fail: `${CLI} routine fail ${id} ${run}` };
+  });
+}
+
 export async function routineCatalog(root: string, files: File[]): Promise<Routine[]> {
   const sources = new Map(files.map(f => [f.path, f.contents]));
   const routines: Routine[] = [];
-  function register(fields: OutboundFields, text: string) {
-    const { routine: id, trigger, start, end, prompt, expected } = fields;
-    routines.push({ id, title: heading(text, id), path: routineIndex(id), trigger, start, end, prompt, expected,
-      runs: [], errors: indexErrors(fields), edits: [], commitments: [] });
+  function register(definition: RoutineDefinition) {
+    routines.push({ ...definition, runs: [], failures: [], errors: indexErrors(definition), edits: [], commitments: [] });
   }
-  for (const { path, contents } of files) {
-    if (!path.startsWith("reference/") || !path.endsWith("/README.md") || !/^routine: /m.test(contents)) continue;
-    const fields = outboundFields(contents);
-    if (validRoutine(fields.routine) && path === routineIndex(fields.routine)) register(fields, contents);
-  }
+  routineDefinitions(files).forEach(register);
   // A lost index must not silently retire already published work.
   const registered = new Set(routines.map(r => r.id));
   const reference = await localPath(root, "reference", false, true);
@@ -342,7 +444,9 @@ export async function routineCatalog(root: string, files: File[]): Promise<Routi
     const id = folder.name;
     if (!folder.isDirectory() || !validRoutine(id) || registered.has(id)) continue;
     const entries = await names(root, id).catch(() => []);
-    if (entries.some(name => name.startsWith("run-") || name.startsWith("edit-"))) register({ routine: id }, "");
+    if (entries.some(name => name.startsWith("run-") || name.startsWith("edit-") || name.startsWith("failure-"))) {
+      register({ ...routineDefinition({ routine: id }, ""), registered: false });
+    }
   }
   await Promise.all(routines.map(async routine => {
     try { await loadRecords(root, routine, sources); }

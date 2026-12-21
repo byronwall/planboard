@@ -1,5 +1,5 @@
 import { DRAFT_MOVES, stepFamilies, stepReference, unknownStepKind } from "./steps.ts";
-import { routineErrors } from "./routines.ts";
+import { routineDefinitions, routineErrors, scheduleErrors } from "./routines.ts";
 import { execFile } from "node:child_process";
 import { access, readFile } from "node:fs/promises";
 import { relative, resolve } from "node:path";
@@ -294,6 +294,11 @@ export async function checkPlanning(args: string[], root = ROOT) {
       errors.push(`${path}: ${missing ? "file not found" : messageOf(error)}`);
     }
   }
+  const workspacePaths = staged ? await input.paths("ls-files", "--cached", "-z", "--", "reference")
+    : named ? await input.paths("ls-files", "--cached", "--others", "--exclude-standard", "-z", "--", "reference") : listed;
+  const indexes = [...new Set(workspacePaths)].filter(path => /^reference\/[^/]+\/README\.md$/.test(path) && isViewableDocumentPath(path));
+  const definitions = routineDefinitions(await Promise.all(indexes.map(async path => ({ path, contents: await input.read(path).catch(() => "") }))));
+  for (const { path, message } of scheduleErrors(definitions)) errors.push(`${path}: ${message}`);
   return { files: files.length, errors, warnings: staged ? await stagedWarnings(input) : [] };
 }
 

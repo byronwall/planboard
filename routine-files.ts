@@ -1,6 +1,12 @@
 import { randomUUID } from "node:crypto";
 import { link, lstat, mkdir, readFile, unlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+
+const viewer = fileURLToPath(new URL(".", import.meta.url));
+const entry = join(viewer, "cli.ts");
+export const CLI = viewer.includes("/node_modules/") ? "npx planboard"
+  : "node " + (/^[\w./-]+$/.test(entry) ? entry : "'" + entry.replaceAll("'", "'\\''") + "'");
 
 // Only server-built paths. Walk one level at a time so mkdir cannot follow a workspace symlink.
 export async function localPath(root: string, path: string, parents = false, directory = false) {
