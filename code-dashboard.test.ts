@@ -142,7 +142,7 @@ test("PR details use the origin owner and repository, and skip local branches fo
   await writeFile(join(root, "gh"), `#!/bin/sh
 if [ "$1" = "api" ]; then
   case "$*" in
-    */reviews) echo '[[{"id":1,"state":"PENDING","body":"In progress"}]]' ;;
+    */reviews) echo '[[{"id":1,"state":"PENDING","body":"In progress"},{"id":2,"user":{"login":"alex"},"state":"APPROVED","submitted_at":"2026-12-21T16:00:00Z","commit_id":"b28bd1e"},{"id":3,"user":{"login":"alex"},"state":"CHANGES_REQUESTED","submitted_at":"2026-12-21T15:00:00Z","commit_id":"a17ac0d"}]]' ;;
     *) echo '[]' ;;
   esac
 elif [ "$3" = "2" ]; then echo '{"headRefName":"feature","isCrossRepository":true}'
@@ -154,6 +154,10 @@ else echo '{"headRefName":"feature","isCrossRepository":false}'; fi
   const dashboard = createCodeDashboard(root);
   const sameRepo = await dashboard.prDetail("ACME/app", 1);
   assert.equal(sameRepo.discussion[0].body, "In progress");
+  assert.deepEqual(sameRepo.reviews, [
+    { login: "alex", state: "CHANGES_REQUESTED", at: "2026-12-21T15:00:00Z", commit: "a17ac0d" },
+    { login: "alex", state: "APPROVED", at: "2026-12-21T16:00:00Z", commit: "b28bd1e" },
+  ]);
   assert.equal(sameRepo.repo, right);
   assert.equal(sameRepo.worktree, right);
   assert.equal((await dashboard.prDetail("acme/app", 2)).worktree, "");

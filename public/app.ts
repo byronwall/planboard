@@ -654,7 +654,7 @@ function taskIndexHtml({ tasks, settled, quiet }: ReturnType<typeof taskDocument
   // One line per task: status mark, ID, title (cut with an ellipsis; the inspector has it in full), then the facts.
   const row = (doc: TaskDoc) => `<tr data-select-task="${escapeHtml(doc.path)}" aria-selected="${doc.path === selectedTaskPath}"${isSettled(doc.task.status) ? ' class="is-done"' : ""}>
         <td class="task-col-status">${statusMark(doc.task, doc.path)}</td>
-        <td class="task-col-id"><button class="task-list-id" type="button" data-task-path="${escapeHtml(doc.path)}" title="Open ${escapeHtml(doc.task.id)}">${escapeHtml(doc.task.id)}</button></td>
+        <td class="task-col-id"><button class="task-list-id" type="button" data-task-path="${escapeHtml(doc.path)}" title="Select ${escapeHtml(doc.task.id)} · double-click to open">${escapeHtml(doc.task.id)}</button></td>
         <td class="task-col-title"><button class="task-row-select" type="button" data-select-task="${escapeHtml(doc.path)}">${escapeHtml(doc.task.title)}</button></td>
         <td class="task-col-steps">${isSettled(doc.task.status) ? "" : stepCountsCompact(doc.task.id)}</td>
         <td class="task-col-contents">${contentCell(doc)}</td>
@@ -1242,7 +1242,7 @@ function renderActivity() {
   state.view = "activity";
   pageHeader("Activity");
   elements.chunks.classList.add("code-page", "activity-page");
-  renderActivityPage(elements.chunks, state.documents, { openDocument: (path, anchor) => selectDocument(path, { historyMode: "push", anchor }), openDiagram: viewer.openDiagram });
+  renderActivityPage(elements.chunks, state.documents, { openDocument: (path, anchor) => selectDocument(path, { historyMode: "push", anchor }), openDiagram: viewer.openDiagram, peek: peekDocument });
 }
 
 function resizeComposerTextarea(textarea: HTMLTextAreaElement | null) {
@@ -3569,13 +3569,14 @@ function handleTaskClick(event: MouseEvent): boolean {
   const more = closest(event, "[data-task-more]");
   if (more?.dataset.taskMore) { expandedTaskLists.add(more.dataset.taskMore); renderTaskDetail(); return true; }
   if (followTaskLink(event)) return true;
-  const selectTask = !closest(event, "[data-task-path], a, [data-action-key], [data-status-path]") && closest(event, "[data-select-task]");
+  const task = closest(event, "[data-task-path]");
+  const selectId = task?.matches("button.task-list-id") && event.detail === 1 && isPlainClick(event);
+  const selectTask = (selectId || !closest(event, "[data-task-path], a, [data-action-key], [data-status-path]")) && closest(event, "[data-select-task]");
   if (selectTask && selectTask.dataset.selectTask) {
     if (!taskPaneVisible()) { selectDocument(selectTask.dataset.selectTask); return true; }
     selectTaskRow(selectTask.dataset.selectTask, elements.chunks.querySelectorAll<HTMLElement>("tr[data-select-task]"));
     return true;
   }
-  const task = closest(event, "[data-task-path]");
   if (task?.dataset.taskPath) {
     selectDocument(task.dataset.taskPath);
     return true;
@@ -3588,7 +3589,7 @@ elements.chunks.addEventListener("click", (event) => {
   const dockPanel = closest(event, ".doc-dock-panel");
   if (dockPanel && closest(event, "a[href], [data-action-key], [data-work-item], .handoff-button")) queueMicrotask(() => dockPanel.matches(":popover-open") && dockPanel.hidePopover());
   if (viewer.handleMediaClick(event) || handleTaskClick(event)) return;
-  const documentLink = closest<HTMLAnchorElement>(event, ".markdown-document-link");
+  const documentLink = closest<HTMLAnchorElement>(event, ".markdown-document-link:not([data-activity-document-peek])");
   if (documentLink?.dataset.documentPath) {
     event.preventDefault();
     selectDocument(documentLink.dataset.documentPath, { historyMode: "push", anchor: documentLink.dataset.documentAnchor });

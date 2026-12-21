@@ -12,6 +12,8 @@ import { byUrgency, groupBySource, urgencyOf, type Urgency } from "./urgency.ts"
 import { chatThreadItem, docItem, prItem } from "./chat-item.ts";
 import { avatar, icon } from "./list-ui.ts";
 import { hideTip, showTip } from "./feedback.ts";
+import { reviewLoop } from "./review-scope.ts";
+import type { createCodeDashboard } from "../code-dashboard.ts";
 import { myLogin, openPrOverlay, personName, skillNote } from "./code.ts";
 import { post, keepSavedNotes, queuedReviewButton, reviewMove, startReview } from "./pr-review.ts";
 import { openNewItem, openNotePopover } from "./note-popover.ts";
@@ -29,6 +31,27 @@ export const streamRow = (s: SelectionRow, focus?: FocusRow, score?: number) => 
 const groups = { focus: "Focus", merge: "Ready to merge", waiting: "Waiting on you", others: "From others", new: "New since you looked", running: "Running", queued: "Waiting on agent" };
 const sections = { all: "All", ...groups };
 const expandedSteps = new Set<string>();
+type PrDetail = Awaited<ReturnType<ReturnType<typeof createCodeDashboard>["prDetail"]>>;
+type ReviewDetailEntry = { updatedAt: string | undefined; detail?: PrDetail | null };
+const reviewDetails = new Map<string, ReviewDetailEntry>();
+const reviewKey = (pr: ReviewRow) => `${pr.slug}#${pr.number}`;
+
+function readReviewDetail(pr: ReviewRow) {
+  const key = reviewKey(pr);
+  const cached = reviewDetails.get(key);
+  if (cached && cached.updatedAt === pr.updatedAt) return;
+  const entry: ReviewDetailEntry = { updatedAt: pr.updatedAt };
+  reviewDetails.set(key, entry);
+  const params = new URLSearchParams({ slug: pr.slug, number: String(pr.number) });
+  void fetch(`/api/code/pr?${params}`).then(async (response) => {
+    if (!response.ok) return null;
+    const detail: PrDetail = await response.json();
+    return Array.isArray(detail?.reviews) && Array.isArray(detail.commits) ? detail : null;
+  }).catch(() => null).then((detail) => {
+    entry.detail = detail;
+    if (reviewDetails.get(key) === entry) whenNotSelecting(`needs-review-history:${key}`, () => page?.refreshReview(key));
+  });
+}
 
 // Each connector spans grid rows up to (but excluding) its destination. The
 // same offset at both ends keeps arrows aligned when titles or files wrap.
@@ -86,7 +109,8 @@ function workflow(s: Pick<MergeRow, "steps" | "keys" | "id">) {
     <div class="nv-steps" role="list" style="--lanes:${lanes}"${tracing ? " data-trace-workflow" : ""}>
     ${links.map(({ start, end, from, to, lane }) => `<svg class="nv-edge${from > to ? " is-up" : ""}" data-from="${from}" data-to="${to}" style="grid-row:${start + 1}/${end + 1};--lane:${lane}"><path aria-hidden="true"/>${tracing ? `<path role="button" tabindex="0" aria-label="Trace ${esc(shown[from].id)} to ${esc(shown[to].id)}" aria-pressed="false"/>` : ""}</svg>`).join("")}
     ${shown.map((step, i) => {
-      const after = step.deps?.length ? "After " + step.deps.join(", ") : "";
+      // In a straight line the arrows already say what came before.
+      const after = tracing && step.deps?.length ? "After " + step.deps.join(", ") : "";
       const files = step.files.map(path => `<button class="nv-more" data-tip="${esc(path)}" data-task-peek="${esc(path)}">${g("file-text")}${esc(path.split("/").pop())}</button>`).join("");
       const label = `<span class="nv-phase" role="img" aria-label="${esc(step.status)}" data-tip="${esc(step.status)}">${g(stepIcons[step.status] || stepIcons.unknown)}</span>${esc(step.id)}`;
       return `<div role="listitem" data-step-id="${esc(step.id)}" class="nv-step is-${step.status}" style="grid-row:${i + 1}"${step.status === "current" ? ' aria-current="step"' : ""}>
@@ -191,6 +215,12 @@ function reviewSession(pr: ReviewRow) {
 }
 
 function reviewDetail(pr: ReviewRow) {
+  const detail = reviewDetails.get(reviewKey(pr))?.detail;
+  const me = detail?.me || myLogin();
+  const loop = detail?.reviews && (me || !detail.reviews.length) ? reviewLoop({ ...detail, reviews: detail.reviews, requestedAt: pr.requestedAt, me }) : null;
+  const history = detail === undefined ? `<div class="nv-subhead"><h3 class="nv-label">How we got here</h3></div>
+    <div class="nv-line code-muted" role="status">Reading the review history…</div>`
+    : loop ? workflow({ id: pr.id, keys: [], steps: loop.steps }) : workflow({ ...pr, steps: pr.steps.filter(step => step.title.trim()) });
   const skills = [...config().code.prSkills, { id: "discuss", label: "Discuss" }];
   const review = pr.review;
   const draft = pr.reviewDraft;
@@ -199,8 +229,8 @@ function reviewDetail(pr: ReviewRow) {
     `Save the ${esc(reviewMove().label || "review")} prompt as an Up next note, or draft it in ${agentName()}.`;
   const skillButtons = skills.map(skill => `<button class="code-icon-button nv-skill" data-needs-skill="${esc(skill.id)}" aria-label="${esc(skill.label)}" data-tip="${esc(skill.label)} · save a note or draft in ${agentName()}">${icon(skill.icon || skill.id)}</button>`).join("");
   const others = (pr.reviewers || []).map(login => `<span class="nv-by">${avatar(login)} ${esc(personName(login))}</span>`).join("");
-  return header(pr, facts(pr, myLogin()), keys(pr, true)) + `<div class="nv-body"><div class="nv-strip nv-review">
-    <div><p class="nv-label">Why it needs you</p>${why(pr)}${others ? `<div class="nv-line nv-reviewers">Also requested ${others}</div>` : ""}</div>
+  return header(pr, facts(pr, me), keys(pr, true)) + `<div class="nv-body"><div class="nv-strip nv-review">
+    <div><p class="nv-label">Why it needs you</p>${why(pr, loop?.pushedAfterChanges)}${others ? `<div class="nv-line nv-reviewers">Also requested ${others}</div>` : ""}</div>
     <div><p class="nv-label">${draft ? "Your review" : review ? "Current step" : "Start review"}</p>${step}</div></div>
     <div class="nv-actions" data-review>${open}${reviewSession(pr)}<span class="nv-skillset">${skillButtons}</span>
     <button class="nv-btn is-quiet" data-remove-reviewer popovertarget="nv-remove">Remove me</button>
@@ -208,7 +238,7 @@ function reviewDetail(pr: ReviewRow) {
     <div class="nv-confirm" id="nv-remove" popover><p>Remove yourself as a reviewer on ${esc(pr.slug)}#${pr.number}?</p>
       <div class="nv-actions"><button class="nv-btn is-secondary" popovertarget="nv-remove" popovertargetaction="hide">Cancel</button>
       <button class="nv-btn is-primary" data-confirm-remove>Remove me</button></div></div>
-    ${workflow(pr)}${review ? artifacts(review) : ""}</div>`;
+    ${review ? artifacts(review) : ""}${history}</div>`;
 }
 
 export function streamDetail(s: SelectionRow) {
@@ -234,6 +264,7 @@ type NeedsView = {
   root: Element;
   draw: (live?: boolean) => void;
   key: (action: string, key: string) => void;
+  refreshReview: (key: string) => void;
   item: SelectionRow | null;
   items?: SelectionRow[]; urgency?: ReadonlyMap<string, Urgency>;
   detail?: string;
@@ -458,7 +489,10 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
   }
   filter.value = params.get("q") || "";
   page?.disconnect?.();
-  const view: NeedsView = { root, draw, key, item: null };
+  const view: NeedsView = { root, draw, key, item: null, refreshReview(key) {
+    const open = view.item;
+    if (root.isConnected && open?.requestedOfMe && !open.layers && reviewKey(open) === key) updateDetail(open, false);
+  } };
   page = view;
 
   const reader = createReader(root, pane, () => view.item, params.get("read") || "", { documentArticle, peek, openDiagram });
@@ -479,6 +513,7 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
   }
 
   function updateDetail(item: SelectionRow | null, changed: boolean) {
+    if (item?.requestedOfMe && !item.layers) readReviewDetail(item);
     const html = item ? streamDetail(item) : "";
     const links = JSON.stringify((item?.review || item)?.paths);
     if (view.detail !== html || view.links !== links) {

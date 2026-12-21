@@ -1,3 +1,5 @@
+import { formatDateTime } from "./dates.ts";
+import type { MergeRow } from "../streams.ts";
 import { plural } from "./labels.ts";
 import type { ReviewDraft } from "../code-dashboard.ts";
 
@@ -59,6 +61,47 @@ function draftReview(unsent: ReviewDraft, posted: Posted | null | undefined, sen
 // GitHub returns full hashes. A local draft can carry just the prefix.
 function differentCommit(readAt: string, head: string) {
   return readAt && head && !head.startsWith(readAt) && !readAt.startsWith(head);
+}
+
+type ReviewCommit = { sha: string; subject: string; time: number };
+
+export function reviewLoop({ requestedAt, reviews, commits, me }: {
+  requestedAt?: string; reviews: readonly Posted[]; commits: readonly ReviewCommit[]; me: Login;
+}) {
+  const mine = reviews.filter((review) => me && review.login.toLowerCase() === me.toLowerCase() && review.state !== "PENDING")
+    .sort((a, b) => (a.at || "").localeCompare(b.at || ""));
+  const steps: MergeRow["steps"] = [];
+  const add = (id: string, title: string, time = NaN) => {
+    const date = Number.isFinite(time) ? formatDateTime(time, undefined, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" }) : "";
+    steps.push({ id, title: [title, date].filter(Boolean).join(" · "), status: "done", deps: steps.length ? [steps.at(-1)!.id] : [], files: [] });
+  };
+
+  // Commit dates can predate a push. A known review SHA gives the boundary in PR order.
+  const after = ({ commit, at }: Posted) => {
+    const boundary = commit ? commits.findIndex(({ sha }) => sha && !differentCommit(commit, sha)) : -1;
+    const time = Date.parse(at || "");
+    return (entry: ReviewCommit, index: number) => boundary >= 0 ? index > boundary : entry.time > time;
+  };
+
+  add("Requested", "Review requested", Date.parse(requestedAt || ""));
+  let pushedAfterChanges = 0;
+  for (const [index, review] of mine.entries()) {
+    const round = index + 1;
+    const verdict = review.state === "CHANGES_REQUESTED" ? "Changes requested" : POSTED[review.state]?.[1] || "Reviewed";
+    add(`Review ${round}`, [verdict, review.commit?.slice(0, 7)].filter(Boolean).join(" · "), Date.parse(review.at || ""));
+    const afterReview = after(review);
+    const next = mine[round];
+    const afterNext = next ? after(next) : () => false;
+    const pushes = commits.filter((entry, at) => afterReview(entry, at) && !afterNext(entry, at));
+    const last = pushes.at(-1);
+    if (last) add(`Push ${round}`, pushes.length === 1 ? `Pushed ${last.sha.slice(0, 7)} ${last.subject}`.trim() : `Pushed ${plural(pushes.length, "commit")}`, last.time);
+    if (!next && review.state === "CHANGES_REQUESTED") {
+      pushedAfterChanges = pushes.length;
+      add("Re-review", last ? "Ready for re-review" : "Waiting on the author");
+    }
+  }
+  steps.at(-1)!.status = "current";
+  return { steps, pushedAfterChanges };
 }
 
 function postedReview(pr: ReviewPR, posted: Posted | null | undefined, sent: ReviewDraft | undefined, live: ReviewDraft[], drafts: ReviewDraft[]) {

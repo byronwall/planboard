@@ -1812,7 +1812,16 @@ const routes: Record<string, Handler> = {
   "GET /api/code/commit-summary": query(q => codeDashboard.commitSummary(q)),
   "GET /api/code/sides": query(q => codeDashboard.fileSides(q)),
   "GET /api/code/file": query(q => codeDashboard.fileContent(q)),
-  "GET /api/code/pr": query(q => codeDashboard.prDetail(q.get("slug") || "", Number(q.get("number")), q.has("refresh"))),
+  "GET /api/code/pr": async (_, response, { searchParams: q }) => {
+    const slug = q.get("slug") || "", number = Number(q.get("number"));
+    const sample = process.env.PLAN_VIEWER_SAMPLE_STREAMS;
+    if (sample) {
+      const { details, me } = JSON.parse(await readFile(join(sample, "streams.json"), "utf8"));
+      const detail = details?.[`${slug}#${number}`];
+      return detail ? json(response, 200, { ...detail, me }) : json(response, 404, { error: "No sample PR detail." });
+    }
+    return json(response, 200, await codeDashboard.prDetail(slug, number, q.has("refresh")));
+  },
   "GET /api/code/runs": query(() => ({ runs: codeDashboard.allRuns() })),
   "GET /api/code/run": query(q => codeDashboard.runLog(q.get("path") || "") || { state: "stopped", log: [] }),
   "GET /api/code/notes": query(q => codeDashboard.notes.list(...checkedPr(q.get("slug"), q.get("number")))),

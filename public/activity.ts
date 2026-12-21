@@ -1,6 +1,6 @@
 import { pendingPreview, previewPanel } from "./disclosure.ts";
 import { cleanChatTitle, plural } from "./labels.ts";
-import { hasLinkModifier } from "./shell-dom.ts";
+import { hasLinkModifier, isPlainClick } from "./shell-dom.ts";
 import { LANES, activityModel, isDone, taskLinks, topLevelMarkdown, workBursts } from "./activity-model.ts";
 import { filterField, segments, updateToolbar } from "./toolbar.ts";
 import { reportHeader } from "./routines.ts";
@@ -62,7 +62,7 @@ type ActivityState = {
   pickerList: string[]; pickerFresh: boolean; holdUntil: number; inspected: string | null; taskPanelOpen: string;
   timer: number;
   docCache: Map<string, { markdown: string }>; prCache: Map<string, PrDetail>;
-  openDocument: (path: string, anchor: string) => void; openDiagram: (path: string) => void;
+  openDocument: (path: string, anchor: string) => void; openDiagram: (path: string) => void; peek?: (path: string, anchor?: string) => void;
 };
 
 export const SOURCES = { all: "All", docs: "Docs", diagrams: "Diagrams", asked: "You asked", tasks: "Tasks", prs: "PRs", notes: "Notes", issues: "Issues", slack: "Slack" };
@@ -575,11 +575,11 @@ function docPanel(row: DocRow) {
   const task = doc.task;
   const owner = row.taskDoc?.task;
   const facts = sideFacts([
-    ["Task", row.taskDoc && owner && !task ? `<a class="markdown-document-link" href="${escapeHtml(documentHref(row.taskDoc.path, ""))}" data-document-path="${escapeHtml(row.taskDoc.path)}" data-document-anchor=""><code>${escapeHtml(owner.id)}</code> ${escapeHtml(owner.title)}</a>` : ""],
+    ["Task", row.taskDoc && owner && !task ? `<a class="markdown-document-link" data-activity-document-peek href="${escapeHtml(documentHref(row.taskDoc.path, ""))}" data-document-path="${escapeHtml(row.taskDoc.path)}" data-document-anchor=""><code>${escapeHtml(owner.id)}</code> ${escapeHtml(owner.title)}</a>` : ""],
     ["Saved", `${when(row.at)} ago<span class="code-muted">${escapeHtml(row.sub.replace(/<[^>]+>/g, "").split(" · ")[0])}</span>`],
     ["Path", `<code>${escapeHtml(doc.path)}</code>`],
   ]);
-  const changed = change ? `<section>${sideHead(change.source === "agent" ? "Agent edit" : "Last edit", `${when(change.at)} ago · +${change.added} −${change.removed}`)}${change.sections.length ? `<p class="activity-sections">${change.sections.map((section) => `<a class="markdown-document-link" href="${escapeHtml(documentHref(doc.path, section.anchor))}" data-document-path="${escapeHtml(doc.path)}" data-document-anchor="${escapeHtml(section.anchor)}">${escapeHtml(section.title)}</a>`).join(" · ")}</p>` : ""}${change.lines.length ? `<ul class="activity-lines">${change.lines.slice(0, 12).map((line) => `<li>${escapeHtml(line)}</li>`).join("")}${change.lines.length > 12 ? `<li class="code-muted">+${change.lines.length - 12} more lines</li>` : ""}</ul>` : ""}</section>` : "";
+  const changed = change ? `<section>${sideHead(change.source === "agent" ? "Agent edit" : "Last edit", `${when(change.at)} ago · +${change.added} −${change.removed}`)}${change.sections.length ? `<p class="activity-sections">${change.sections.map((section) => `<a class="markdown-document-link" data-activity-document-peek href="${escapeHtml(documentHref(doc.path, section.anchor))}" data-document-path="${escapeHtml(doc.path)}" data-document-anchor="${escapeHtml(section.anchor)}">${escapeHtml(section.title)}</a>`).join(" · ")}</p>` : ""}${change.lines.length ? `<ul class="activity-lines">${change.lines.slice(0, 12).map((line) => `<li>${escapeHtml(line)}</li>`).join("")}${change.lines.length > 12 ? `<li class="code-muted">+${change.lines.length - 12} more lines</li>` : ""}</ul>` : ""}</section>` : "";
   const markdown = body?.markdown?.replace(/^---\n[\s\S]*?\n---\n/, "").replace(/^\s*# .*\n/, "") || ""; // the title is in the header
   const preview = body ? `<section>${sideHead(doc.kind)}<div class="markdown activity-preview">${renderMarkdown(markdown, doc.path)}</div></section>` : `<section><p class="code-muted">Loading…</p></section>`;
   return `<div class="code-detail-head"><span class="activity-head-icon src-${row.type}">${TYPE_ICONS[row.type]}</span><h3>${escapeHtml(row.title)}</h3>${tools("Open document", "", new URL(documentHref(doc.path, ""), location.href).href)}</div>${facts}${changed}${preview}`;
@@ -590,7 +590,7 @@ function diagramPanel(row: DiagramRow) {
   const { diagram, owner } = row;
   const task = owner?.task;
   const facts = sideFacts([
-    ["Task", owner && task ? `<a class="markdown-document-link" href="${escapeHtml(documentHref(owner.path, ""))}" data-document-path="${escapeHtml(owner.path)}" data-document-anchor=""><code>${escapeHtml(task.id)}</code> ${escapeHtml(task.title)}</a>` : ""],
+    ["Task", owner && task ? `<a class="markdown-document-link" data-activity-document-peek href="${escapeHtml(documentHref(owner.path, ""))}" data-document-path="${escapeHtml(owner.path)}" data-document-anchor=""><code>${escapeHtml(task.id)}</code> ${escapeHtml(task.title)}</a>` : ""],
     ["Status", task ? stateHtml(task.status, TASK_TONES[task.status] || "quiet") : ""],
     ["Saved", `${when(diagram.modified)} ago<span class="code-muted">${escapeHtml(new Date(diagram.modified).toLocaleString())}</span>`],
     ["Path", `<code>${escapeHtml(diagram.path)}</code>`],
@@ -605,7 +605,7 @@ function prPanel(row: PrRow) {
   const ci = pr.ci === "SUCCESS" ? "pass" : pr.ci === "FAILURE" || pr.ci === "ERROR" ? "fail" : "pending";
   const facts = sideFacts([
     ["State", `${reviewTag(pr)}${pr.draft ? '<span class="code-tag code-tag-draft">draft</span>' : ""}${pr.mergeable === "CONFLICTING" ? '<span class="code-tag code-tag-dirty">conflicts</span>' : ""}${pr.ci ? sideStatus(ci, ci, ci === "pass" ? "checks pass" : ci === "fail" ? "checks fail" : "checks running") : ""}`],
-    ["Task", row.taskDoc ? `<a class="markdown-document-link" href="${escapeHtml(documentHref(row.taskDoc.path, ""))}" data-document-path="${escapeHtml(row.taskDoc.path)}" data-document-anchor=""><code>${escapeHtml(row.task)}</code> ${escapeHtml(row.taskDoc.task.title)}</a>` : ""],
+    ["Task", row.taskDoc ? `<a class="markdown-document-link" data-activity-document-peek href="${escapeHtml(documentHref(row.taskDoc.path, ""))}" data-document-path="${escapeHtml(row.taskDoc.path)}" data-document-anchor=""><code>${escapeHtml(row.task)}</code> ${escapeHtml(row.taskDoc.task.title)}</a>` : ""],
     ["Author", `${avatar(pr.author)}<span>${escapeHtml(pr.author)}</span>`],
     ["Reviews", reviews.map((review) => `${avatar(review.login)}<span>${escapeHtml(review.login)} <span class="code-muted">${escapeHtml(review.state.toLowerCase().replace(/_/g, " "))}</span></span>`).join("")],
     ["Branch", `<code>${escapeHtml(pr.branch)}</code><span class="code-muted">→ ${escapeHtml(pr.base || "main")}</span>`],
@@ -684,10 +684,10 @@ function stepDay(step: number) {
   render();
 }
 
-export function renderActivityPage(container: HTMLElement, documents: DocumentSummary[], { openDocument, openDiagram }: Partial<Pick<typeof ui, "openDocument" | "openDiagram">> = {}) {
+export function renderActivityPage(container: HTMLElement, documents: DocumentSummary[], { openDocument, openDiagram, peek }: Partial<Pick<typeof ui, "openDocument" | "openDiagram" | "peek">> = {}) {
   const params = new URLSearchParams(location.search);
   const fresh = ui.host !== container || !container.querySelector(".activity-surface");
-  Object.assign(ui, { host: container, documents, ...(openDocument ? { openDocument } : {}), ...(openDiagram ? { openDiagram } : {}) });
+  Object.assign(ui, { host: container, documents, ...(openDocument ? { openDocument } : {}), ...(openDiagram ? { openDiagram } : {}), peek });
   if (fresh) {
     const range = params.get("range");
     const type = params.get("type") || params.get("source") || "all";
@@ -934,6 +934,15 @@ document.addEventListener("issue-retry", (event: CustomEvent<string>) => {
 });
 
 function inspectorClick(event: MouseEvent, target: Element) {
+  // A plain click peeks over Activity at once; a modifier click, or Open in the peek, leaves through the href.
+  const link = target.closest<HTMLAnchorElement>("a[data-activity-document-peek]");
+  const path = link?.dataset.documentPath;
+  if (link && path && ui.peek) {
+    if (!isPlainClick(event)) return;
+    event.preventDefault();
+    ui.peek(path, link.dataset.documentAnchor);
+    return;
+  }
   if (target.closest("[data-activity-expand], [data-slack-open-row]")) return openFull();
   const copy = target.closest<HTMLElement>("[data-activity-copy]");
   if (copy?.dataset.activityCopy) return navigator.clipboard.writeText(copy.dataset.activityCopy).then(() => copied(copy));

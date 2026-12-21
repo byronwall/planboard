@@ -168,8 +168,8 @@ function mergeReason(note: NonNullable<MergeItem["mergeNote"]>, base = "") {
   return `${note.pending ? "Queuing merge" : "Merge queued"} through #${note.through} · ${esc(base)}`;
 }
 
-export function why(pr: PullRow) {
-  if (!pr.layers) return reviewReason(pr);
+export function why(pr: PullRow, pushedAfterChanges = 0) {
+  if (!pr.layers) return pushedAfterChanges ? `The author pushed ${pushedAfterChanges} ${plural(pushedAfterChanges, "commit")} after you requested changes` : reviewReason(pr);
   if (pr.mergeResult) return esc(mergeStatus[pr.mergeResult.status]) + " · " + esc(pr.base);
   const { previous, mergeNote } = mergeNotes(pr);
   if (mergeNote) return mergeReason(mergeNote, pr.base);

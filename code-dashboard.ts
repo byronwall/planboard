@@ -144,7 +144,7 @@ const discussionFields = {
   path: optional(str), line: maybe(num), original_line: maybe(num), state: optional(str),
 };
 const comment = fields({ ...discussionFields, created_at: str });
-const review = fields({ ...discussionFields, submitted_at: maybe(str) });
+const review = fields({ ...discussionFields, submitted_at: maybe(str), commit_id: optional(str) });
 type Comment = DiscussionItem & { created_at: string };
 type Review = DiscussionItem & { submitted_at?: string | null };
 
@@ -816,7 +816,7 @@ export function createCodeDashboard(root: string) {
   async function loadPrDetail(slug: string, number: number) {
     const fields = "body,files,commits,title,url,state,author,isCrossRepository,headRefName,baseRefName,headRefOid,baseRefOid,isDraft,reviewDecision,additions,deletions,createdAt,updatedAt,mergedAt";
     const api = <T>(path: string, check: Guard<T>) => exec("gh", ["api", "--paginate", "--slurp", `repos/${slug}/${path}`], { maxBuffer: 32 << 20 }).then(({ stdout }) =>
-      checked(JSON.parse(stdout), arrayOf(arrayOf(check)), "PR discussion").flat(), () => []);
+      checked(JSON.parse(stdout), arrayOf(arrayOf(check)), "PR discussion").flat(), () => undefined);
     const [{ stdout }, issueComments, lineComments, reviews, sizes] = await Promise.all([
       exec("gh", ["pr", "view", String(number), "-R", slug, "--json", fields], { maxBuffer: 32 << 20 }),
       api(`issues/${number}/comments`, comment), api(`pulls/${number}/comments`, comment), api(`pulls/${number}/reviews`, review),
@@ -828,7 +828,11 @@ export function createCodeDashboard(root: string) {
       draft: pr.isDraft, reviewDecision: pr.reviewDecision || "", additions: pr.additions, deletions: pr.deletions, createdAt: pr.createdAt, updatedAt: pr.updatedAt, mergedAt: pr.mergedAt,
       headSha: pr.headRefOid, baseSha: pr.baseRefOid,
       body: pr.body || "",
-      discussion: prDiscussion(issueComments, lineComments, reviews),
+      discussion: prDiscussion(issueComments || [], lineComments || [], reviews || []),
+      reviews: reviews?.filter((review) => review.state !== "PENDING").map((review) => ({
+        login: review.user?.login || "", state: review.state || "", at: review.submitted_at || "", commit: review.commit_id || "",
+      })).sort((a, b) => a.at.localeCompare(b.at)),
+      me: login,
       files: (pr.files || []).map((file) => ({ path: file.path, additions: file.additions, deletions: file.deletions })),
       // Oldest first, full SHAs, so the PR overlay can walk them in order and fetch each diff.
       commits: (pr.commits || []).map((commit) => {

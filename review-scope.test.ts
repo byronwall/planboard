@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { draftsKeepingMyRequest, hasMyReview, myReview, reviewBackToMe, waitsOnMyReview } from './public/review-scope.ts';
+import { draftsKeepingMyRequest, hasMyReview, myReview, reviewBackToMe, reviewLoop, waitsOnMyReview } from './public/review-scope.ts';
+import { hasWorkflowTrace } from './public/needs-you.ts';
 
 const prs = [
   { number: 1, requestedOfMe: true, draft: false },
@@ -71,4 +72,49 @@ test('a draft says what its status means: ready leaves only approval, draft may 
   assert.equal(revising.kind, 'revising');
   assert.match(revising.tip, /agent is revising/);
   assert.equal(revising.modified, 1);
+});
+
+
+const reviewAt = (hour: number) => `2026-12-21T${hour}:00:00Z`;
+const reviewCommits = ['a17ac0d', 'b28bd1e', 'c39ce2f', 'd40df30'].map((sha, index) => ({
+  sha: sha.padEnd(40, '0'), subject: ['Send invite mail', 'Guard retries', 'Cover retries', 'Reuse the delivery key'][index],
+  time: Date.parse(reviewAt(10 + index)),
+}));
+const changes = { login: 'alex', state: 'CHANGES_REQUESTED', at: reviewAt(12), commit: 'a17ac0d' };
+const reviewHistory = { me: 'alex', requestedAt: reviewAt(11), commits: reviewCommits };
+
+test('review loop groups pushes between reviews by commit position and highlights re-review', () => {
+  const { steps, pushedAfterChanges } = reviewLoop({ ...reviewHistory, reviews: [
+    { ...changes, at: reviewAt(14), commit: 'c39ce2f' },
+    { ...changes, login: 'sam' },
+    changes,
+  ] });
+  assert.deepEqual(steps.map(step => step.id), ['Requested', 'Review 1', 'Push 1', 'Review 2', 'Push 2', 'Re-review']);
+  assert.deepEqual(steps.map(step => step.status), ['done', 'done', 'done', 'done', 'done', 'current']);
+  assert.match(steps[1].title, /^Changes requested · a17ac0d · /);
+  assert.match(steps[2].title, /^Pushed 2 commits · /);
+  assert.match(steps[4].title, /^Pushed d40df30 Reuse the delivery key · /);
+  assert.equal(steps[5].title, 'Ready for re-review');
+  assert.equal(pushedAfterChanges, 1);
+  assert.equal(hasWorkflowTrace(steps), false);
+});
+
+test('an unreviewed PR has only the review request as its current step', () => {
+  const { steps } = reviewLoop({ ...reviewHistory, reviews: [{ ...changes, state: 'PENDING' }] });
+  assert.deepEqual(steps.map(step => [step.id, step.status]), [['Requested', 'current']]);
+  assert.match(steps[0].title, /^Review requested · /);
+});
+
+test('changes requested without a push leaves the author to act', () => {
+  const { steps, pushedAfterChanges } = reviewLoop({ ...reviewHistory, commits: reviewCommits.slice(0, 1), reviews: [changes] });
+  assert.equal(steps.at(-1)?.title, 'Waiting on the author');
+  assert.equal(steps.at(-1)?.status, 'current');
+  assert.equal(pushedAfterChanges, 0);
+});
+
+test('an approval without a push stays current, falling back to time for an unknown SHA', () => {
+  const { steps } = reviewLoop({ ...reviewHistory, reviews: [{ ...changes, at: reviewAt(14), commit: 'e51ef41', state: 'APPROVED' }] });
+  assert.equal(steps.at(-1)?.id, 'Review 1');
+  assert.equal(steps.at(-1)?.status, 'current');
+  assert.match(steps.at(-1)!.title, /^Approved · e51ef41 · /);
 });

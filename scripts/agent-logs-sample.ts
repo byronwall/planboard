@@ -292,14 +292,25 @@ async function streams() {
     { recap: "Found duplicate receipts." }, "The second event wrote an extra receipt.");
   await session("🛠️ review · #413 Nightly checks", "Review https://github.com/acme/atlas/pull/413", 4, undefined, null, null,
     "Checking the quarantine list against reference/invites/README.md before the nightly run.");
+  const commits = ["Send invite mail", "Guard duplicate sends", "Cover retrying delivery", "Reuse the delivery key"].map((subject, i) => ({
+    sha: ["a17ac0d", "b28bd1e", "c39ce2f", "d40df30"][i].padEnd(40, "0"),
+    subject, time: now - [48, 26, 24, 8][i] * 60000, author: "sam",
+  }));
+  const reviews = [0, 2].map((i, round) => ({
+    login: "alex", state: "CHANGES_REQUESTED", at: stamp(now - [32, 15][round] * 60000), commit: commits[i].sha,
+  }));
+  const details = { "acme/atlas#412": { slug: "acme/atlas", number: 412, title: "Invite mailer", author: "sam", state: "OPEN",
+    headSha: commits[3].sha, reviews, commits, files: [], discussion: [], body: "" } };
   const prs = ["Invite mailer", "OPS-100 Run quarantined specs nightly"].map((title, i) => ({
     slug: "acme/atlas", repo: cwd, number: 412 + i, title, author: "sam", reviewers: ["alex", "jordan"], url: `https://github.com/acme/atlas/pull/${412 + i}`,
-    state: "OPEN", requestedOfMe: true, updatedAt: stamp(now - 38 * 60000), ci: i ? "PENDING" : "SUCCESS",
+    state: "OPEN", requestedOfMe: true, updatedAt: stamp(now - (i ? 38 : 8) * 60000), ci: i ? "PENDING" : "SUCCESS",
     ciFinishedAt: i ? undefined : stamp(now - 6 * 60000),
-    reviewDecision: "REVIEW_REQUIRED", additions: 78, deletions: 11, changedFiles: 4,
+    reviewDecision: i ? "REVIEW_REQUIRED" : "CHANGES_REQUESTED",
+    ...(i ? {} : { requestedAt: stamp(now - 38 * 60000), head: commits[3].sha, reviews: reviews.slice(-1) }),
+    additions: 78, deletions: 11, changedFiles: 4,
   }));
   const plans = [{ id: "invites", title: "Workspace invites", document: "reference/invites/README.md", repo: cwd, folder: "docs/intent/invites", pulls: ["acme/atlas#412"] }];
-  await writeFile(join(root, "streams.json"), JSON.stringify({ now, threads, prs, plans, me: "alex" }, null, 2) + "\n");
+  await writeFile(join(root, "streams.json"), JSON.stringify({ now, threads, prs, plans, details, me: "alex" }, null, 2) + "\n");
 }
 
 await rm(root, { recursive: true, force: true });

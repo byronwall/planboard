@@ -143,10 +143,20 @@
       "url": "https://github.com/acme/atlas/pull/412",
       "state": "OPEN",
       "requestedOfMe": true,
-      "updatedAt": "2026-10-22T16:02:00.000Z",
+      "updatedAt": "2026-10-22T16:32:00.000Z",
       "ci": "SUCCESS",
       "ciFinishedAt": "2026-10-22T16:34:00.000Z",
-      "reviewDecision": "REVIEW_REQUIRED",
+      "reviewDecision": "CHANGES_REQUESTED",
+      "requestedAt": "2026-10-22T16:02:00.000Z",
+      "head": "d40df30000000000000000000000000000000000",
+      "reviews": [
+        {
+          "login": "alex",
+          "state": "CHANGES_REQUESTED",
+          "at": "2026-10-22T16:25:00.000Z",
+          "commit": "c39ce2f000000000000000000000000000000000"
+        }
+      ],
       "additions": 78,
       "deletions": 11,
       "changedFiles": 4
@@ -184,5 +194,58 @@
       ]
     }
   ],
+  "details": {
+    "acme/atlas#412": {
+      "slug": "acme/atlas",
+      "number": 412,
+      "title": "Invite mailer",
+      "author": "sam",
+      "state": "OPEN",
+      "headSha": "d40df30000000000000000000000000000000000",
+      "reviews": [
+        {
+          "login": "alex",
+          "state": "CHANGES_REQUESTED",
+          "at": "2026-10-22T16:08:00.000Z",
+          "commit": "a17ac0d000000000000000000000000000000000"
+        },
+        {
+          "login": "alex",
+          "state": "CHANGES_REQUESTED",
+          "at": "2026-10-22T16:25:00.000Z",
+          "commit": "c39ce2f000000000000000000000000000000000"
+        }
+      ],
+      "commits": [
+        {
+          "sha": "a17ac0d000000000000000000000000000000000",
+          "subject": "Send invite mail",
+          "time": 1792684320000,
+          "author": "sam"
+        },
+        {
+          "sha": "b28bd1e000000000000000000000000000000000",
+          "subject": "Guard duplicate sends",
+          "time": 1792685640000,
+          "author": "sam"
+        },
+        {
+          "sha": "c39ce2f000000000000000000000000000000000",
+          "subject": "Cover retrying delivery",
+          "time": 1792685760000,
+          "author": "sam"
+        },
+        {
+          "sha": "d40df30000000000000000000000000000000000",
+          "subject": "Reuse the delivery key",
+          "time": 1792686720000,
+          "author": "sam"
+        }
+      ],
+      "files": [],
+      "discussion": [],
+      "body": ""
+    }
+  },
   "me": "alex"
 }
