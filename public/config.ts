@@ -10,7 +10,7 @@ type Config = {
   people: { names?: string[]; emails?: string[]; github?: string; avatar?: string }[];
   github: { owner: string; defaultRepo: string; repos: (string | RepoRef)[] };
   trackers: { prefix: string; service: string; url: string }[];
-  streams: { days: number; focus: boolean; deliver: string; mergeCommand: string[]; hideTitles: string[]; titlePattern: string };
+  streams: { days: number; focus: boolean; deliver: string; mergeCommand: string[]; hideTitles: string[]; titlePattern: string; waitingMarks: string[] };
   summaries: { command: string[]; dailyCap: number; concurrency: number; timeoutSeconds: number };
   code: {
     reposFile: string; checkoutsDir: string; prNotesDir: string; worktreeDir: string;
@@ -69,6 +69,8 @@ export const DEFAULT_CONFIG: Config = {
     deliver: "",
     mergeCommand: [],
     hideTitles: [],
+    // Title emoji that mean the stream still waits on you or on others; a stopped stream with any other leading emoji leaves Focus.
+    waitingMarks: ["🙋", "👉", "⏳", "🚧"],
     titlePattern: String.raw`^(?<emoji>\p{Extended_Pictographic}\S*)\s+[^·]+·\s*(?:(?:[A-Z][A-Z0-9]*-\d+|(?:[\w.-]+(?:/[\w.-]+)?)?#\d+)\s+)*(?<topic>.+)$`,
   },
   // Trace viewer for 32-character hex trace IDs, `{id}` replaced (an Observe or Jaeger trace URL). Empty leaves them as text.

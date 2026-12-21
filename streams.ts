@@ -821,7 +821,9 @@ export function buildStreams(inventory: Inventory, { cachedNames = new Map(), su
   });
   function completionTime(pr: Pr | undefined, task: Task | undefined, members: Thread[], turn: ReturnType<typeof streamTurn>) {
     const dates: number[] = [];
-    if (pr && ["MERGED", "CLOSED"].includes(pr.state)) dates.push(Date.parse(pr.closedAt || pr.updatedAt || "") || 0);
+    // A PR the stream only names (a link title with no close date) says nothing about when this stream finished.
+    const closed = pr && ["MERGED", "CLOSED"].includes(pr.state) ? Date.parse(pr.closedAt || pr.updatedAt || "") : NaN;
+    if (closed > 0) dates.push(closed);
     if (task?.status === "completed") dates.push(modified.get(taskFile(task.id)) || 0);
     // An idle session is not done: Thread "completed" means its turn ended. Archived sessions leave the index.
     const known = dates.filter(at => at > 0);

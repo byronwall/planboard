@@ -70,6 +70,7 @@ The viewer's **Setup** page lists every key below with its value and edits the t
 | `summaries.concurrency` | Maximum simultaneous summary commands (default `2`). |
 | `summaries.timeoutSeconds` | Maximum seconds a summary command may run (default `60`). |
 | `streams.titlePattern` | Unicode regular expression with named groups `topic` and optionally `emoji`. By default Needs you shows the topic from “emoji stage · key topic” titles with task, issue or PR keys. An empty, invalid or unmatched pattern keeps the original title. |
+| `streams.waitingMarks` | Leading title emoji (the `emoji` group of `streams.titlePattern`) that mean a stopped stream still holds a turn for you or someone else, so it stays in Focus. A stream that stopped after your command with any other leading emoji (for example ✅ done, or 🛠️ for an agent that stopped without handing back) leaves Focus, or folds into its parent's row when the parent is in Focus. Titles without an emoji are unaffected. Default `["🙋", "👉", "⏳", "🚧"]`; `[]` drops every emoji-titled stream at its stop. |
 | `code.reposFile` | Tracked repositories for the Code page, as `{ "repos": ["/absolute/path/to/checkout"] }`; the gear menu writes it. Each checkout needs a GitHub `origin` and a signed-in `gh` for PRs and CI. |
 | `code.checkoutsDir` | Where a repository named in a document is found when it isn't tracked. |
 | `code.prNotesDir` | Local PR review notes, one Markdown file per PR. |

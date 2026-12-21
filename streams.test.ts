@@ -540,6 +540,8 @@ test("since-command changes share the question signals with an independent basel
   assert.equal(row.stale, undefined);
   assert.deepEqual(row.sinceCommand, ["PR head moved", "CI finished green 10 min after your command", "TASK-0101 changed", "1 stream it started finished"]);
   assert.equal(main({ ...data, prs: [{ ...pr, state: "MERGED", closedAt: date }] }).doneAt, Date.parse(date));
+  // A merged PR the stream names without a close date (an old PR known only from link titles) doesn't end it.
+  assert.equal(main({ ...data, prs: [{ ...pr, state: "MERGED", headAt: undefined, ciFinishedAt: undefined }] }).doneAt, null);
   assert.equal(main({ ...data, documents: [{ path, modified: asked - 1,
     task: { id: "TASK-0101", title: "Invite expiry", status: "completed" } }] }).doneAt, asked - 1);
 });
