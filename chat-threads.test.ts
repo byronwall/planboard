@@ -6,6 +6,7 @@ import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
+import { createSessionReader } from "./agent-session.ts";
 import { buildStreams } from "./streams.ts";
 import { streamDetail, withSent } from "./public/needs-you.ts";
 import { codexProcesses, createStreamThreads, codexTasks, commandLabel, createChatThreads, openAgentFiles, processTable } from "./chat-threads.ts";
@@ -96,6 +97,30 @@ test("lists running Codex CLI and Claude Desktop threads, and keeps inactive ses
   assert.deepEqual([worker?.parent, worker?.kind, worker?.nickname, worker?.effort, worker?.title], [id(3), "subagent", "Kepler", "high", "browser check"]);
   const side = completed.find(thread => thread.id === `local_${id(8)}`);
   assert.deepEqual([side?.parent, side?.effort], [`local_${id(7)}`, "max"]);
+});
+
+test("Chat Threads and the session inspector count the same output for a reply whose later blocks raise it", { skip: process.platform !== "darwin" }, async t => {
+  const home = await mkdtemp(join(tmpdir(), "acme-output-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const claudeConfig = join(home, ".claude");
+  const options = { home, codexHome: home, claudeConfig, readLiveFiles: async () => openAgentFiles("") };
+  const path = join(claudeConfig, `projects/-repo-acme/${id(1)}.jsonl`);
+  const reply = (output_tokens: number, text: string) => JSON.stringify({ type: "assistant", timestamp: stamp, requestId: "r1",
+    message: { id: "m1", model: "claude-sonnet-4", usage: { input_tokens: 10, output_tokens }, content: [{ type: "text", text }] } }) + "\n";
+  await write(path, JSON.stringify({ type: "user", timestamp: stamp, cwd: "/repo/acme", message: { content: "Go" } }) + "\n" + reply(3, "Reading"));
+  let now = Date.now();
+  t.mock.method(Date, "now", () => now);
+  const usage = async (read: ReturnType<typeof createChatThreads>) => (await read()).completed[0].usage;
+  const tail = createChatThreads(options);
+  assert.equal((await usage(tail))?.output, 3);
+  // A block that quotes a notification still counts.
+  await fs.appendFile(path, reply(8, "It logs <task-notification>."));
+  now += 5000;
+  const expected = { tokens: 18, input: 10, cached: 0, output: 8 };
+  assert.deepEqual(await usage(tail), expected);
+  assert.deepEqual(await usage(createChatThreads(options)), expected);
+  const session = await createSessionReader(options)(`claude:${id(1)}`);
+  assert.deepEqual(session?.requests.map(({ input, output }) => [input, output]), [[10, 8]]);
 });
 
 test("Codex terminal sessions count as background tasks until a poll gets no session back", async t => {

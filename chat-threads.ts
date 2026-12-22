@@ -6,8 +6,8 @@ import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { emptyReport, firstPull, questionParts, readReportLine, reports, running } from "./streams.ts";
 import {
-  children, claudeDesktop, desktopSessionFiles, claudeMessage, claudeSettings, claudeTitle, codexInput, codexResponse, codexSettings, codexThreadIndex, fileInfo, parseRecord, spawnLabels, string, threadSpawn,
-  type ClaudeBlock, type ClaudeDesktop, type ClaudeMessage, type ConversationMessage, type Fields,
+  children, claudeDesktop, desktopSessionFiles, claudeMessage, claudeSettings, claudeTitle, codexInput, codexResponse, codexSettings, codexThreadIndex, countReply, fileInfo, parseRecord, spawnLabels, string, threadSpawn,
+  type ClaudeBlock, type ClaudeDesktop, type ConversationMessage, type Fields,
 } from "./agent-logs.ts";
 import { conversationLine } from "./agent-session.ts";
 
@@ -515,12 +515,11 @@ async function claudeThreads(config: string, home: string, pids: Set<number>, st
   return [...threads, ...await claudeCliHistory(config, known)];
 }
 
-// Claude Code records each reply's usage in its transcript. Every content block of a reply repeats the same usage, so
-// count each message ID once. Transcripts only grow, so each read resumes where the last one stopped.
+// Claude Code records each reply's usage in its transcript, which countReply totals. Transcripts only grow, so each read resumes where the last one stopped.
 // The same pass tracks background tasks: a tool call with run_in_background starts one, and the <task-notification>
 // naming its tool call ID (or an error result for it) ends it.
 // TaskStop (or KillShell) ends one by the short ID its launch result gave, and writes no notification.
-type Transcript = Usage & { report: ReturnType<typeof emptyReport>; offset: number; ids: Set<string>; tasks: Map<string, Task>; aliases: Map<string, string> };
+type Transcript = Usage & { report: ReturnType<typeof emptyReport>; offset: number; replies: Parameters<typeof countReply>[0]; tasks: Map<string, Task>; aliases: Map<string, string> };
 type UsageCache = Map<string, Transcript>;
 // Reads only what was appended to a log since the last call, line by line. Logs only grow; a shorter file starts over.
 async function readAppended(path: string, entry: { offset: number }, size: number, onLine: (line: string) => void) {
@@ -627,18 +626,23 @@ function taskCalls({ tasks, aliases }: Transcript, content: ClaudeBlock[]) {
   }
 }
 
-function countReply(entry: Transcript, id: string, usage: NonNullable<ClaudeMessage["usage"]>) {
-  // Usage repeats across content blocks. Track all calls but count each reply once.
-  if (!id || entry.ids.has(id)) return;
-  entry.ids.add(id);
-  const cached = usage.cached + usage.write;
-  const input = usage.fresh + cached;
-  const { output } = usage;
-  entry.input += input; entry.cached += cached; entry.output += output; entry.tokens += input + output;
+function addReply(entry: Transcript, message: ReturnType<typeof claudeMessage>) {
+  const counted = countReply(entry.replies, message);
+  if (!counted) return;
+  const { usage, first, added } = counted;
+  if (first) {
+    const cached = usage.cached + usage.write;
+    const input = usage.fresh + cached;
+    entry.input += input; entry.cached += cached; entry.tokens += input;
+  }
+  entry.output += added; entry.tokens += added;
 }
 
+// An agent can quote a notification in its reply; only other records carry a real one.
+const isNotification = (line: string) => line.includes("<task-notification>") && !/"type":"assistant"/.test(line);
+
 function readTranscriptLine(entry: Transcript, line: string, streams: boolean) {
-  if (line.includes("<task-notification>")) {
+  if (isNotification(line)) {
     for (const match of line.matchAll(/<tool-use-id>(toolu_\w+)<\/tool-use-id>/g)) entry.tasks.delete(match[1]);
     for (const match of line.matchAll(/<task-id>([\w-]+)<\/task-id>/g)) entry.tasks.delete(entry.aliases.get(match[1]) || "");
     if (streams) {
@@ -659,7 +663,7 @@ function readTranscriptLine(entry: Transcript, line: string, streams: boolean) {
     if (event.type === "user") return taskResults(entry, message.blocks);
     if (event.type !== "assistant" || !message.usage) return;
     taskCalls(entry, message.blocks);
-    if (!streams) countReply(entry, message.id, message.usage);
+    if (!streams) addReply(entry, message);
   } catch { /* a line written mid-read is retried next time */ }
 }
 
@@ -671,7 +675,7 @@ async function transcriptUsage(path: string, cache: UsageCache, streams: boolean
   if (!cached || info.size < cached.offset) {
     const report = emptyReport();
     const offset = streams ? await lastTurnOffset(path, info.size, report) : 0;
-    entry = { report, tokens: 0, input: 0, cached: 0, output: 0, offset, ids: new Set(), tasks: new Map(), aliases: new Map() };
+    entry = { report, tokens: 0, input: 0, cached: 0, output: 0, offset, replies: new Map(), tasks: new Map(), aliases: new Map() };
     cache.set(path, entry);
   } else entry = cached;
   await readAppended(path, entry, info.size, line => readTranscriptLine(entry, line, streams));

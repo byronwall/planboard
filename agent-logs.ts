@@ -37,12 +37,31 @@ function claudeBlocks(content: unknown) {
 
 function claudeUsage(usage: unknown) {
   if (!isRecord(usage)) return;
-  const count = (value: unknown) => Number(value) || 0;
+  const count = (value: unknown) => Number.isFinite(Number(value)) ? Math.max(0, Math.round(Number(value))) : 0;
   return {
     fresh: count(usage.input_tokens), cached: count(usage.cache_read_input_tokens), write: count(usage.cache_creation_input_tokens),
     write1h: count(recordOrEmpty(usage.cache_creation).ephemeral_1h_input_tokens),
     output: count(usage.output_tokens), reasoning: count(recordOrEmpty(usage.output_tokens_details).thinking_tokens),
   };
+}
+
+type ClaudeUsage = NonNullable<ReturnType<typeof claudeUsage>>;
+
+// Claude repeats a reply's usage on each content block. The first block sets its input, and a later block can only
+// raise its output. `usage` is the reply's total so far and `added` the output this block adds to it. The session
+// inspector and Chat Threads both count with this, so their totals agree.
+export function countReply(replies: Map<string, ClaudeUsage>, { requestId, model, usage }: ClaudeMessage) {
+  if (!requestId || !usage || model === "<synthetic>") return;
+  const kept = replies.get(requestId);
+  if (!kept) {
+    if (!usage.fresh && !usage.cached && !usage.write && !usage.output) return;
+    replies.set(requestId, usage);
+    return { usage, first: true, added: usage.output };
+  }
+  const added = Math.max(0, usage.output - kept.output);
+  kept.output += added;
+  kept.reasoning = Math.max(kept.reasoning, usage.reasoning);
+  return { usage: kept, first: false, added };
 }
 
 // The Desktop session ID and the CLI transcript ID are distinct.

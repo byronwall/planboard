@@ -5,7 +5,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import * as zlib from "node:zlib";
 import {
-  blocks, claudeDesktop, desktopSessionFiles, claudeMessage, claudeTitle, codexInput, codexResponse, codexSettings, codexThreadIndex, parseRecord, spawnLabels, string,
+  blocks, claudeDesktop, desktopSessionFiles, claudeMessage, claudeTitle, codexInput, codexResponse, codexSettings, codexThreadIndex, countReply, parseRecord, spawnLabels, string,
   type ClaudeDesktop, type ClaudeMessage, type ConversationMessage, type Fields,
 } from "./agent-logs.ts";
 
@@ -174,43 +174,36 @@ function claudeInput(session: Session, calls: Map<string, Tool>, record: Fields,
 // Calls are shared across files so a subagent's metadata can name the call that started it.
 function readClaude(records: Fields[], agent: number, session: Session, calls: Map<string, Tool>, desktopEffort = "") {
   const requests = new Map<string, number>();
+  const replies: Parameters<typeof countReply>[0] = new Map();
   const { state, timestamp, change } = logState(session, agent, desktopEffort);
   let cost: number | null = null;
   let rates = new Map<string, number>();
 
-  // Claude repeats usage on each content block. Keep the first request's position
-  // and input, but later blocks can supply final output counts and stop reasons.
+  // A later content block of a reply can supply its final output count and stop reason.
   function request(message: ClaudeMessage, lane: number, t: number) {
     const { model, effort } = state;
     const id = message.requestId;
     const index = requests.get(id);
-    const usage = message.usage;
-    if (!id || !usage || message.model === "<synthetic>") return index;
+    const counted = countReply(replies, message);
+    if (!counted) return index;
 
-    const fresh = int(usage.fresh);
-    const cached = int(usage.cached);
-    const write = int(usage.write);
-    const write1h = int(usage.write1h);
-    const output = int(usage.output);
-    const reasoning = int(usage.reasoning);
-    const units = (tokens: number) => claudeUnits(fresh, cached, write - write1h, write1h, tokens);
-    const weight = units(output);
+    const { fresh, cached, write, write1h, output, reasoning } = counted.usage;
+    const weight = claudeUnits(fresh, cached, write - write1h, write1h, output);
     const cost = claudeCost(model, weight);
     const stop = message.stop || undefined;
     const thinkingMs = int(message.thinkingMs) || undefined;
     if (index !== undefined) {
       const kept = session.requests[index];
-      kept.output = Math.max(kept.output, output);
-      kept.reasoning = Math.max(kept.reasoning, reasoning);
+      kept.output = output;
+      kept.reasoning = reasoning;
       kept.stop = stop || kept.stop;
       kept.cost = cost;
-      UNITS.set(kept, units(kept.output));
+      UNITS.set(kept, weight);
       if (thinkingMs) kept.thinkingMs = (kept.thinkingMs || 0) + thinkingMs;
       return index;
     }
 
     const input = fresh + cached + write;
-    if (!input && !output) return;
     const row: Request = { agent: lane, t, model, effort: effort || undefined, input, cached, cacheWrite: write,
       output, reasoning, cost, stop, thinkingMs };
     UNITS.set(row, weight);
