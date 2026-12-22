@@ -1761,7 +1761,7 @@ async function openLocalFile(path: string, kind: string) {
 
 // `stack` is every PR connected to the open one, bottom (on main) first; [ and ] step down and up it. `path` is the
 // line through the open PR, which the Stack diff and the stack notes cover; `fork` is the PR it stops at when several
-// PRs sit on that one. `siblings` are the numbers of the rest of `stack`.
+// PRs sit on that one. `offPath` numbers the repository's other open PRs.
 let stackMemo: { pr: typeof diff.pr; from: unknown; value: ReturnType<typeof readStack> } | null = null;
 function prStack() { // asked for on every note row, so kept until the open PR or the scan changes
   const { pr } = diff, from = ui.data ?? prIndexData;
@@ -1772,12 +1772,12 @@ function readStack() {
   const list = openPrList();
   const { pr } = diff;
   const current = pr && list.find((item) => item.slug === pr.slug && item.number === pr.number);
-  if (!current) return { stack: [], path: [], siblings: new Set<number>(), current };
+  if (!current) return { stack: [], path: [], offPath: new Set<number>(), current };
   const stacks: ReturnType<typeof indexStacks<IndexedPr>> = ui.data?.stacks ?? indexStacks(list);
   const path = stacks.pathOf(current), tip = path[path.length - 1];
   const fork = list.filter((item) => stacks.parent(item) === tip).length > 1 ? tip : undefined;
-  const stack = stacks.stackOf(current), siblings = new Set(stackNumbers(stack.filter((item) => !path.includes(item))));
-  return { stack, path, fork, siblings, current };
+  const offPath = new Set(stackNumbers(list.filter((item) => item.slug === pr.slug && !path.includes(item))));
+  return { stack: stacks.stackOf(current), path, fork, offPath, current };
 }
 
 // In a worktree, d cycles the views listed above the commits (Local files, All changes and Uncommitted); from a
@@ -1937,8 +1937,8 @@ const prNotes = () => (diff.pr && diff.notes?.key === diff.pr.key ? diff.notes.l
 const stackNotes = () => {
   const { pr, stackNotes: notes } = diff;
   if (!pr || notes?.slug !== pr.slug || !notes.numbers.includes(pr.number)) return [];
-  const { siblings } = prStack();
-  return notes.list.filter((note) => !siblings.has(note.top));
+  const { offPath } = prStack();
+  return notes.list.filter((note) => !offPath.has(note.top));
 };
 const allNotes = () => [...prNotes(), ...stackNotes()];
 const stackNumbers = (stack: IndexedPr[]) => stack.map((item) => item.number);
