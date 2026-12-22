@@ -1,6 +1,6 @@
 import type { Session } from "../agent-session.ts";
 import { escapeHtml } from "./markdown.ts";
-import { agentColor, agentName, clock, exact, IDLE, messagePreview, minute, modelName, num, pct, span, type View } from "./session-format.ts";
+import { agentColor, agentName, clock, exact, IDLE, messagePreview, minute, modelName, NO_COUNT, num, pct, span, type View } from "./session-format.ts";
 
 // One bar per request in scope, in order: the prompt stacked as cache read, cache write and uncached input, the output
 // below the axis on its own scale. A line traces the running total of tokens processed. Dashed rules mark compactions;
@@ -64,7 +64,8 @@ function requestBars(layout: Layout, requests: View["requests"], data: Session, 
     const fail = failed.has(request.index) ? `<rect class="session-fail" x="${left}" y="${base + 6 + outH + 1}" width="${Math.max(bar, 2)}" height="3"/>` : "";
     const who = ui.agent < 0 && request.agent ? `<rect class="session-who" x="${left}" y="${base + 1}" width="${bar}" height="2" style="fill:${agentColor(request.agent)}"/>` : "";
     const said = request.text ? `\n${request.text.split("\n")[0].slice(0, 120)}` : "";
-    const tip = `#${index + 1} · ${clock(request.t)} · ${agentName(data, request.agent)} · ${modelName(request.model)}\nInput ${exact(request.input)} (${pct(request.cached, request.input)} cache read, ${exact(request.cacheWrite)} written)\nOutput ${exact(request.output)}${request.reasoning ? ` (${exact(request.reasoning)} reasoning)` : ""}${said}`;
+    const counts = request.pending ? NO_COUNT : `Input ${exact(request.input)} (${pct(request.cached, request.input)} cache read, ${exact(request.cacheWrite)} written)\nOutput ${exact(request.output)}${request.reasoning ? ` (${exact(request.reasoning)} reasoning)` : ""}`;
+    const tip = `#${index + 1} · ${clock(request.t)} · ${agentName(data, request.agent)} · ${modelName(request.model)}\n${counts}${said}`;
     return `<g class="session-bar ${classes}" data-s-pick="r${request.index}" data-tip="${escapeHtml(tip)}"><rect class="session-hit" x="${slot(index)}" y="${pad.top}" width="${Math.max(step, 1)}" height="${height - pad.top - pad.bottom}"/>${stack}${who}<rect class="is-output" x="${left}" y="${base + 6}" width="${bar}" height="${Math.max(out, 0.5)}"/>${fail}</g>`;
   }).join("");
 }

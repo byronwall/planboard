@@ -1,7 +1,9 @@
 import assert from "node:assert/strict";
-import { join } from "node:path";
+import { execFileSync } from "node:child_process";
+import { syncBuiltinESMExports } from "node:module";
+import { dirname, join } from "node:path";
 import test from "node:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import fs, { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { createSessionReader } from "./agent-session.ts";
 import { createSessionNotes } from "./session-notes.ts";
@@ -52,7 +54,7 @@ test("a Codex rollout ties each tool call to the request that made it", async ()
   assert.equal(await read("codex:00000000-0000-4000-8000-000000000000"), null);
 });
 
-test("a repeated Codex total keeps exec, its nested command and narration pending", async t => {
+test("Codex work waits for its own turn's count, past a repeated total and never under an earlier turn", async t => {
   const home = await mkdtemp(join(tmpdir(), "acme-rollout-"));
   t.after(() => rm(home, { recursive: true, force: true }));
   const id = "00000000-0000-4000-8000-000000000001";
@@ -72,12 +74,73 @@ test("a repeated Codex total keeps exec, its nested command and narration pendin
     { type: "response_item", payload: { type: "function_call_output", call_id: "call", output: "Done" } },
     count(10),
     { type: "response_item", payload: { type: "message", role: "assistant", content: "Finished" } },
+    { type: "event_msg", payload: { type: "task_started" } },
+    { type: "event_msg", payload: { type: "user_message", message: "Next" } },
+    { type: "response_item", payload: { type: "message", role: "assistant", content: "Starting" } },
+    { type: "response_item", payload: { type: "function_call", call_id: "next", name: "shell" } },
   ];
   await writeFile(join(dir, `rollout-acme-${id}.jsonl`), rows.map(row => JSON.stringify(row)).join("\n"));
   const session = await createSessionReader({ home, codexHome: home })("codex:" + id);
   assert.ok(session);
-  assert.deepEqual(session.requests.map(row => row.text), [undefined, "Checking\n\nFinished"]);
-  assert.deepEqual(session.tools.map(tool => [tool.name, tool.request, tool.error]), [["exec", 1, false], ["shell", 1, true]]);
+  assert.deepEqual(session.requests.map(row => row.text), [undefined, "Checking\n\nFinished", "Starting"]);
+  assert.deepEqual(session.requests.map(row => row.pending), [undefined, undefined, true]);
+  assert.deepEqual(session.tools.map(tool => [tool.name, tool.request, tool.error]), [["exec", 1, false], ["shell", 1, true], ["shell", 2, false]]);
+});
+
+test("a Codex session follows its descendants' logs, with an index that has no agent name or role", { skip: process.platform !== "darwin" }, async t => {
+  const home = await mkdtemp(join(tmpdir(), "acme-descendants-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const id = (num: number) => `00000000-0000-4000-8000-00000000000${num}`;
+  const dir = join(home, "sessions/2026/10/21");
+  await mkdir(dir, { recursive: true });
+  const log = (num: number) => join(dir, `rollout-acme-${id(num)}.jsonl`);
+  const count = (total_tokens: number) => JSON.stringify({ type: "event_msg", payload: { type: "token_count",
+    info: { total_token_usage: { total_tokens }, last_token_usage: { output_tokens: 5 } } } }) + "\n";
+  const spawn = (parent: number, details = {}) => JSON.stringify({ subagent: { thread_spawn: { parent_thread_id: id(parent), ...details } } });
+  const add = (num: number, source: string) => execFileSync("/usr/bin/sqlite3", [join(home, "state_5.sqlite"),
+    `CREATE TABLE IF NOT EXISTS threads (id TEXT, rollout_path TEXT, title TEXT, source TEXT, created_at INTEGER);
+     INSERT INTO threads VALUES ('${id(num)}', '${log(num)}', 'Thread ${num}', '${source}', ${num});`]);
+  for (const num of [1, 2, 3, 4]) await writeFile(log(num), count(5));
+  add(1, "exec");
+  add(2, spawn(1, { agent_path: "/root/check_invites", agent_role: "reviewer", agent_nickname: "Kepler" }));
+  add(3, spawn(2, { agent_path: "/root/check_invites/find_links" }));
+  const read = createSessionReader({ home, codexHome: home });
+  const requests = async () => (await read("codex:" + id(1)))?.requests.length;
+  const session = await read("codex:" + id(1));
+  assert.deepEqual(session?.agents.map(agent => agent.label), ["Main", "Kepler · reviewer", "find links"]);
+  assert.equal(await read("codex:" + id(1)), session);
+  await appendFile(log(2), count(10));
+  assert.equal(await requests(), 4);
+  await appendFile(log(3), count(10));
+  assert.equal(await requests(), 5);
+  add(4, spawn(1));
+  assert.equal(await requests(), 6);
+  await rm(log(4));
+  assert.equal(await requests(), 5, "a deleted log takes its lane with it");
+  await writeFile(join(home, "state_5.sqlite"), "");
+  assert.equal(await requests(), 5, "an index that cannot be read takes nothing");
+});
+
+test("a prompt logged while a session is read shows on the next read", async t => {
+  const home = await mkdtemp(join(tmpdir(), "acme-append-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const id = "00000000-0000-4000-8000-000000000001";
+  const path = join(home, ".claude/projects/acme", `${id}.jsonl`);
+  const prompt = (content: string) => JSON.stringify({ type: "user", timestamp: "2026-01-01T13:00:00.000Z", message: { content } }) + "\n";
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, prompt("First"));
+  const original = fs.readFile;
+  let appended = false;
+  const mock = t.mock.method(fs, "readFile", async (...args: Parameters<typeof original>) => {
+    const data = await original(...args);
+    if (args[0] === path && !appended) { appended = true; await appendFile(path, prompt("Second")); }
+    return data;
+  });
+  syncBuiltinESMExports();
+  t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+  const read = createSessionReader({ home, claudeConfig: join(home, ".claude"), codexHome: home });
+  assert.equal((await read("claude:" + id))?.messages.length, 1);
+  assert.equal((await read("claude:" + id))?.messages.length, 2);
 });
 
 test("findings flag blind retries and polling, but not a test run again after an edit", async () => {

@@ -5,7 +5,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import * as zlib from "node:zlib";
 import {
-  blocks, claudeDesktop, desktopSessionFiles, claudeMessage, claudeTitle, codexInput, codexQuery, codexResponse, codexSettings, parseRecord, string, threadSpawn,
+  blocks, claudeDesktop, desktopSessionFiles, claudeMessage, claudeTitle, codexInput, codexResponse, codexSettings, codexThreadIndex, countReply, parseRecord, spawnLabels, string,
   type ClaudeDesktop, type ClaudeMessage, type ConversationMessage, type Fields,
 } from "./agent-logs.ts";
 
@@ -17,8 +17,9 @@ import {
 // Token convention for both: `input` is the whole prompt the model read, `cached` the part read from the prompt cache,
 // `cacheWrite` the part written to it. So input - cached is what the request paid full price (or more) for.
 
+// `pending` marks the work of a Codex turn that has no token count: what the agent said and called, with no tokens.
 export type Request = { agent: number; t: number; model: string; effort?: string; input: number; cached: number; cacheWrite: number;
-  output: number; reasoning: number; cost: number | null; stop?: string; thinkingMs?: number; window?: number; text?: string };
+  output: number; reasoning: number; cost: number | null; stop?: string; thinkingMs?: number; window?: number; text?: string; pending?: true };
 export type Tool = { id: string; agent: number; t: number; request: number; name: string; args: string; result: string; size: number;
   error: boolean; dur: number | null; via?: string; spawns?: number };
 export type Message = { agent: number; t: number; text: string };
@@ -55,9 +56,13 @@ const lines = (text: string) => {
   }
   return out;
 };
+// What a session was read from: the size of each file as read, and how to list its files again.
+type Source = { session: Session; sizes: Map<string, number>; files: () => Promise<string[]> };
+
 // Codex compresses archived rollouts with zstd, which Node reads from 22.15 on.
-async function readLog(path: string) {
+async function readLog(path: string, sizes: Source["sizes"]) {
   const data = await readFile(path);
+  sizes.set(path, data.length);
   if (!path.endsWith(".zst")) return data.toString("utf8");
   const unzip = zlib.zstdDecompressSync;
   return unzip ? unzip(data).toString("utf8") : "";
@@ -174,43 +179,36 @@ function claudeInput(session: Session, calls: Map<string, Tool>, record: Fields,
 // Calls are shared across files so a subagent's metadata can name the call that started it.
 function readClaude(records: Fields[], agent: number, session: Session, calls: Map<string, Tool>, desktopEffort = "") {
   const requests = new Map<string, number>();
+  const replies: Parameters<typeof countReply>[0] = new Map();
   const { state, timestamp, change } = logState(session, agent, desktopEffort);
   let cost: number | null = null;
   let rates = new Map<string, number>();
 
-  // Claude repeats usage on each content block. Keep the first request's position
-  // and input, but later blocks can supply final output counts and stop reasons.
+  // A later content block of a reply can supply its final output count and stop reason.
   function request(message: ClaudeMessage, lane: number, t: number) {
     const { model, effort } = state;
     const id = message.requestId;
     const index = requests.get(id);
-    const usage = message.usage;
-    if (!id || !usage || message.model === "<synthetic>") return index;
+    const counted = countReply(replies, message);
+    if (!counted) return index;
 
-    const fresh = int(usage.fresh);
-    const cached = int(usage.cached);
-    const write = int(usage.write);
-    const write1h = int(usage.write1h);
-    const output = int(usage.output);
-    const reasoning = int(usage.reasoning);
-    const units = (tokens: number) => claudeUnits(fresh, cached, write - write1h, write1h, tokens);
-    const weight = units(output);
+    const { fresh, cached, write, write1h, output, reasoning } = counted.usage;
+    const weight = claudeUnits(fresh, cached, write - write1h, write1h, output);
     const cost = claudeCost(model, weight);
     const stop = message.stop || undefined;
     const thinkingMs = int(message.thinkingMs) || undefined;
     if (index !== undefined) {
       const kept = session.requests[index];
-      kept.output = Math.max(kept.output, output);
-      kept.reasoning = Math.max(kept.reasoning, reasoning);
+      kept.output = output;
+      kept.reasoning = reasoning;
       kept.stop = stop || kept.stop;
       kept.cost = cost;
-      UNITS.set(kept, units(kept.output));
+      UNITS.set(kept, weight);
       if (thinkingMs) kept.thinkingMs = (kept.thinkingMs || 0) + thinkingMs;
       return index;
     }
 
     const input = fresh + cached + write;
-    if (!input && !output) return;
     const row: Request = { agent: lane, t, model, effort: effort || undefined, input, cached, cacheWrite: write,
       output, reasoning, cost, stop, thinkingMs };
     UNITS.set(row, weight);
@@ -275,7 +273,16 @@ async function findDesktop(home: string, matches: (session: ClaudeDesktop) => bo
   }
 }
 
-async function loadClaude(id: string, config: string, home: string): Promise<Session | null> {
+// A session's transcript, then each subagent's log and its metadata.
+async function claudeFiles(path: string) {
+  const folder = join(path.slice(0, -".jsonl".length), "subagents");
+  const names = new Set(await list(folder));
+  const logs = [...names].filter(name => /^agent-[\w-]+\.jsonl$/.test(name));
+  return [path, ...logs.flatMap(name => [name, claudeMeta(name)]).filter(name => names.has(name)).map(name => join(folder, name))];
+}
+const claudeMeta = (log: string) => log.replace(/\.jsonl$/, ".meta.json");
+
+async function loadClaude(id: string, config: string, home: string): Promise<Source | null> {
   let desktop: ClaudeDesktop | undefined;
   if (id.startsWith("local_")) {
     desktop = await findDesktop(home, session => session.sessionId === id);
@@ -294,12 +301,12 @@ async function loadClaude(id: string, config: string, home: string): Promise<Ses
     url: desktop ? `claude://claude.ai/epitaxy/${desktop.sessionId}` : `claude://resume?session=${id}`,
     cost: null, costExact: false, agents: [{ label: "Main", start: 0, end: 0 }], requests: [], tools: [], messages: [], marks: [] };
   const calls = new Map<string, Tool>();
-  const main = readClaude(lines(await readFile(path, "utf8")), 0, session, calls, string(desktop?.effort));
-  const folder = join(path.slice(0, -".jsonl".length), "subagents");
-  const files = (await list(folder)).filter((name) => /^agent-[\w-]+\.jsonl$/.test(name));
-  const children = await Promise.all(files.map(async (name) => {
-    const meta: Fields = await readFile(join(folder, name.replace(/\.jsonl$/, ".meta.json")), "utf8").then(parseRecord).catch(() => ({}));
-    return { name, meta, records: lines(await readFile(join(folder, name), "utf8").catch(() => "")) };
+  const sizes: Source["sizes"] = new Map();
+  const main = readClaude(lines(await readLog(path, sizes)), 0, session, calls, string(desktop?.effort));
+  const files = (await claudeFiles(path)).slice(1);
+  const children = await Promise.all(files.filter(file => file.endsWith(".jsonl")).map(async (file) => {
+    const meta: Fields = files.includes(claudeMeta(file)) ? await readLog(claudeMeta(file), sizes).then(parseRecord).catch(() => ({})) : {};
+    return { name: basename(file), meta, records: lines(await readLog(file, sizes).catch(() => "")) };
   }));
   children.sort((a, b) => time(a.records[0]?.timestamp) - time(b.records[0]?.timestamp));
   for (const { name, meta, records } of children) {
@@ -320,7 +327,7 @@ async function loadClaude(id: string, config: string, home: string): Promise<Ses
   session.cost = main.cost;
   session.costExact = main.cost !== null;
   finish(session);
-  return session;
+  return { session, sizes, files: () => claudeFiles(path) };
 }
 
 // ---------- Codex ----------
@@ -360,7 +367,9 @@ function readCodex(records: Fields[], agent: number, session: Session) {
   let total = -1;
   let title = "";
   let narration = "";
-  let lastRequest: Request | undefined;
+  let workedAt = 0;
+  // The current turn's last counted request.
+  let lastRequest = -1;
   let compactedAt: number | undefined;
 
   function compact(t: number) {
@@ -382,6 +391,23 @@ function readCodex(records: Fields[], agent: number, session: Session) {
       error: item.status === "failed" || recordOrEmpty(item.result).isError === true || (item.exit_code ?? 0) !== 0, dur: ended ? ended - started : null };
     session.tools.push(tool);
     pending.push(tool);
+    workedAt = t;
+  }
+
+  // Gives the pending calls and narration to a request.
+  function attach(index: number) {
+    for (const tool of pending) tool.request = index;
+    pending.length = 0;
+    said(session.requests[index], narration);
+    narration = "";
+  }
+
+  // Work left when a turn or the log ends follows the turn's last count, as a closing answer can. A turn with no count
+  // keeps its work in a row of its own, not under an earlier turn's request.
+  function settle() {
+    if (!pending.length && !narration.trim()) return;
+    if (lastRequest < 0) lastRequest = session.requests.push({ ...codexRequest({}, agent, workedAt, state.model, state.effort, window), cost: null, pending: true }) - 1;
+    attach(lastRequest);
   }
 
   function tokenCount(info: Fields, t: number) {
@@ -390,17 +416,14 @@ function readCodex(records: Fields[], agent: number, session: Session) {
     // Rate limit updates repeat the total. Keep pending calls and narration for the next new count.
     if (!isRecord(info.last_token_usage) || seen === total) return;
     total = seen;
-    lastRequest = codexRequest(info.last_token_usage, agent, t, state.model, state.effort, window);
-    const index = session.requests.push(lastRequest) - 1;
-    for (const tool of pending) tool.request = index;
-    pending.length = 0;
-    said(lastRequest, narration);
-    narration = "";
+    lastRequest = session.requests.push(codexRequest(info.last_token_usage, agent, t, state.model, state.effort, window)) - 1;
+    attach(lastRequest);
   }
 
   function response(payload: Fields, t: number) {
     const part = codexResponse(payload);
     if (!part) return;
+    if (part.kind !== "output") workedAt = t;
     if (part.kind === "message") {
       narration = [narration, outputText(part.content)].filter(Boolean).join("\n\n");
     } else if (part.kind === "call") {
@@ -421,6 +444,8 @@ function readCodex(records: Fields[], agent: number, session: Session) {
 
   function event(payload: Fields, t: number) {
     const input = codexInput(payload);
+    // A log with no task_started events still shows where a new turn's work starts.
+    if (input) lastRequest = -1;
     if (input?.kind === "typed") return userMessage(typed, agent, t, input.text);
     if (input) {
       // The overlay uses only the type and text of completed content blocks.
@@ -428,6 +453,10 @@ function readCodex(records: Fields[], agent: number, session: Session) {
       return userMessage(items, agent, t, contentText(content));
     }
     switch (payload.type) {
+      case "task_started":
+        settle();
+        lastRequest = -1;
+        return;
       case "context_compacted": return compact(t);
       case "item_completed": return completed(payload, t);
       case "token_count": return tokenCount(recordOrEmpty(payload.info), t);
@@ -457,8 +486,7 @@ function readCodex(records: Fields[], agent: number, session: Session) {
     else if (record.type === "event_msg") event(payload, t);
     else if (record.type === "response_item") response(payload, t);
   }
-  // A closing answer can follow the thread's last token count.
-  if (lastRequest) said(lastRequest, narration);
+  settle();
   // Older rollouts log typed input as user_message events; newer ones only as completed UserMessage items.
   session.messages.push(...(typed.length ? typed : items));
   return title;
@@ -479,51 +507,72 @@ async function findRollout(home: string, id: string) {
 }
 
 function codexAgent(row: Fields) {
-  const spawn = threadSpawn(string(row.source));
-  const role = string(row.role) || spawn?.taskName || "";
+  const { spawn, role, nickname } = spawnLabels(row);
   const title = string(row.title);
   const agent: Agent = {
-    label: [string(row.nickname), role.replaceAll("_", " ")].filter(Boolean).join(" · ") || title.slice(0, 60) || "Subagent",
+    label: [nickname, role.replaceAll("_", " ")].filter(Boolean).join(" · ") || title.slice(0, 60) || "Subagent",
     type: role || undefined, description: title.split("\n")[0] || undefined, start: 0, end: 0,
   };
   return { agent, task: spawn?.path };
 }
 
-async function loadCodex(id: string, home: string): Promise<Session | null> {
-  if (!/^[a-f0-9-]{36}$/i.test(id)) return null;
-  const query = await codexQuery(home).catch(() => null);
-  const rows = async (sql: string) => query ? query(sql).catch(() => []) : [];
+// A thread's index row and log, then its subagents and their own subagents, which are threads whose source names it as
+// the parent.
+async function codexTree(id: string, home: string) {
+  const index = await codexThreadIndex(home).catch(() => null);
+  const field = index?.field ?? (() => "NULL");
+  let failed = !index;
+  const rows = async (sql: string) => index ? index.query(sql).catch(() => { failed = true; return []; }) : [];
   const [row] = await rows(`SELECT * FROM threads WHERE id = '${id}'`);
   const indexed = string(row?.rollout_path);
   const path = indexed && await exists(indexed) ? indexed : await findRollout(home, id);
   if (!path) return null;
+  const children: { id: string; path: string; row: Fields }[] = [];
+  let parents = [id];
+  for (let depth = 0; parents.length && depth < 4; depth++) {
+    const kids = await rows(`SELECT id, rollout_path AS path, ${field("agent_nickname")} AS nickname, ${field("agent_role")} AS role, title, source FROM threads
+      WHERE ${parents.map((parent) => `source LIKE '%"parent_thread_id":"${parent}"%'`).join(" OR ")} ORDER BY ${field("created_at")}`);
+    parents = [];
+    for (const kid of kids) {
+      const child = { id: string(kid.id), path: string(kid.path), row: kid };
+      if (!child.id || !await exists(child.path)) continue;
+      children.push(child);
+      parents.push(child.id);
+    }
+  }
+  return { row, path, children, failed };
+}
+
+async function loadCodex(id: string, home: string): Promise<Source | null> {
+  if (!/^[a-f0-9-]{36}$/i.test(id)) return null;
+  const tree = await codexTree(id, home);
+  if (!tree) return null;
+  const { row, path, children } = tree;
+  const sizes: Source["sizes"] = new Map();
   const session: Session = { key: `codex:${id}`, provider: "Codex", title: clip(string(row?.name || row?.title).split("\n")[0], 200), cwd: string(row?.cwd), branch: "", path, start: 0, end: 0,
     url: `codex://threads/${id}`, cost: null, costExact: false, agents: [{ label: "Main", start: 0, end: 0 }], requests: [], tools: [], messages: [], marks: [] };
-  const title = readCodex(lines(await readLog(path)), 0, session);
+  const title = readCodex(lines(await readLog(path, sizes)), 0, session);
   session.title ||= title;
-  // Subagents, and their own subagents, are threads whose source names this thread as the parent.
-  const queue = [id];
-  for (let depth = 0; queue.length && depth < 4; depth++) {
-    const parents = queue.splice(0);
-    const kids = await rows(`SELECT id, rollout_path AS path, agent_nickname AS nickname, agent_role AS role, title, source FROM threads
-      WHERE ${parents.map((parent) => `source LIKE '%"parent_thread_id":"${parent}"%'`).join(" OR ")} ORDER BY created_at`);
-    for (const kid of kids) {
-      const childId = string(kid.id), childPath = string(kid.path);
-      if (!childId || !await exists(childPath)) continue;
-      const { agent: child, task } = codexAgent(kid);
-      const agent = session.agents.push(child) - 1;
-      readCodex(lines(await readLog(childPath)), agent, session);
-      // The spawn_agent call whose result names the child's task path (or thread ID) started it.
-      const call = session.tools.find((tool) => tool.spawns === undefined && /spawn/.test(tool.name)
-        && (tool.result.includes(childId) || (task && tool.result.includes(`"task_name":"${task}"`))));
-      if (call) call.spawns = agent;
-      queue.push(childId);
-    }
+  for (const child of children) {
+    const log = await readLog(child.path, sizes).catch(() => null);
+    if (log === null) continue;
+    const { agent: lane, task } = codexAgent(child.row);
+    const agent = session.agents.push(lane) - 1;
+    readCodex(lines(log), agent, session);
+    // The spawn_agent call whose result names the child's task path (or thread ID) started it.
+    const call = session.tools.find((tool) => tool.spawns === undefined && /spawn/.test(tool.name)
+      && (tool.result.includes(child.id) || (task && tool.result.includes(`"task_name":"${task}"`))));
+    if (call) call.spawns = agent;
   }
   const costs = session.requests.map((request) => request.cost);
   session.cost = costs.length && costs.every((cost) => cost !== null) ? costs.reduce((sum, cost) => sum! + cost!, 0) : null;
   finish(session);
-  return session;
+  return { session, sizes, files: async () => {
+    const now = await codexTree(id, home);
+    // An index that cannot be read says nothing about the subagents, so keep the files that were read.
+    if (now?.failed) return [...sizes.keys()];
+    return now ? [now.path, ...now.children.map(child => child.path)] : [];
+  } };
 }
 
 function finish(session: Session) {
@@ -546,32 +595,29 @@ function finish(session: Session) {
   session.title ||= session.messages.find((message) => message.agent === 0)?.text.split("\n")[0].slice(0, 160) || basename(session.cwd) || "Session";
 }
 
-// Reads a session by key ("claude:<session id>", "claude:local_<desktop id>" or "codex:<thread id>"), caching by file size.
+// Reads a session by key ("claude:<session id>", "claude:local_<desktop id>" or "codex:<thread id>"), and keeps it until one of its files
+// grows or a new one appears.
 export function createSessionReader({ home = homedir(), codexHome = process.env.CODEX_HOME || join(home, ".codex"),
   claudeConfig = process.env.CLAUDE_CONFIG_DIR || join(home, ".claude") } = {}) {
-  const cache = new Map<string, { stamp: string; session: Session }>();
+  const cache = new Map<string, Source>();
   return async (key: string) => {
     const [provider, id] = [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)];
     const hit = cache.get(key);
-    if (hit && hit.stamp === await stamp(hit.session)) return hit.session;
-    const session = provider === "claude" ? await loadClaude(id, claudeConfig, home) : provider === "codex" ? await loadCodex(id, codexHome) : null;
-    if (session) {
-      cache.set(key, { stamp: await stamp(session), session });
-      if (cache.size > 12) cache.delete(cache.keys().next().value!);
-    }
-    return session;
+    if (hit && await current(hit)) return hit.session;
+    const source = provider === "claude" ? await loadClaude(id, claudeConfig, home) : provider === "codex" ? await loadCodex(id, codexHome) : null;
+    if (!source) return null;
+    cache.set(key, source);
+    if (cache.size > 12) cache.delete(cache.keys().next().value!);
+    return source.session;
   };
 }
 
-// A session changes when its log grows; a Claude subagent writes its own file, so its folder counts too.
-async function stamp(session: Session) {
-  const files = [session.path];
-  if (session.provider === "Claude") {
-    const folder = join(session.path.slice(0, -".jsonl".length), "subagents");
-    files.push(...(await list(folder)).filter((name) => name.endsWith(".jsonl")).map((name) => join(folder, name)));
-  }
-  const sizes = await Promise.all(files.map((file) => stat(file).then((info) => info.size, () => 0)));
-  return sizes.join(",");
+// Compares with the sizes that were read, so bytes added during the read count as new.
+async function current({ sizes, files }: Source) {
+  const paths = await files();
+  if (paths.length !== sizes.size) return false;
+  const same = await Promise.all(paths.map(path => stat(path).then(info => info.size === sizes.get(path), () => false)));
+  return same.every(Boolean);
 }
 
 const clipboardName = /^codex-clipboard-[a-f0-9-]{36}\.png$/i;
