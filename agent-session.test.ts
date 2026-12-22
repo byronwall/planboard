@@ -91,7 +91,9 @@ test("a Codex session follows its descendants' logs, with an index that has no a
   const home = await mkdtemp(join(tmpdir(), "acme-descendants-"));
   t.after(() => rm(home, { recursive: true, force: true }));
   const id = (num: number) => `00000000-0000-4000-8000-00000000000${num}`;
-  const log = (num: number) => join(home, `rollout-acme-${id(num)}.jsonl`);
+  const dir = join(home, "sessions/2026/10/21");
+  await mkdir(dir, { recursive: true });
+  const log = (num: number) => join(dir, `rollout-acme-${id(num)}.jsonl`);
   const count = (total_tokens: number) => JSON.stringify({ type: "event_msg", payload: { type: "token_count",
     info: { total_token_usage: { total_tokens }, last_token_usage: { output_tokens: 5 } } } }) + "\n";
   const spawn = (parent: number, details = {}) => JSON.stringify({ subagent: { thread_spawn: { parent_thread_id: id(parent), ...details } } });
@@ -113,6 +115,10 @@ test("a Codex session follows its descendants' logs, with an index that has no a
   assert.equal(await requests(), 5);
   add(4, spawn(1));
   assert.equal(await requests(), 6);
+  await rm(log(4));
+  assert.equal(await requests(), 5, "a deleted log takes its lane with it");
+  await writeFile(join(home, "state_5.sqlite"), "");
+  assert.equal(await requests(), 5, "an index that cannot be read takes nothing");
 });
 
 test("a prompt logged while a session is read shows on the next read", async t => {

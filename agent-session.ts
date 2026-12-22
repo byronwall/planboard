@@ -521,7 +521,8 @@ function codexAgent(row: Fields) {
 async function codexTree(id: string, home: string) {
   const index = await codexThreadIndex(home).catch(() => null);
   const field = index?.field ?? (() => "NULL");
-  const rows = async (sql: string) => index ? index.query(sql).catch(() => []) : [];
+  let failed = !index;
+  const rows = async (sql: string) => index ? index.query(sql).catch(() => { failed = true; return []; }) : [];
   const [row] = await rows(`SELECT * FROM threads WHERE id = '${id}'`);
   const indexed = string(row?.rollout_path);
   const path = indexed && await exists(indexed) ? indexed : await findRollout(home, id);
@@ -539,7 +540,7 @@ async function codexTree(id: string, home: string) {
       parents.push(child.id);
     }
   }
-  return { row, path, children };
+  return { row, path, children, failed };
 }
 
 async function loadCodex(id: string, home: string): Promise<Source | null> {
@@ -553,9 +554,11 @@ async function loadCodex(id: string, home: string): Promise<Source | null> {
   const title = readCodex(lines(await readLog(path, sizes)), 0, session);
   session.title ||= title;
   for (const child of children) {
+    const log = await readLog(child.path, sizes).catch(() => null);
+    if (log === null) continue;
     const { agent: lane, task } = codexAgent(child.row);
     const agent = session.agents.push(lane) - 1;
-    readCodex(lines(await readLog(child.path, sizes)), agent, session);
+    readCodex(lines(log), agent, session);
     // The spawn_agent call whose result names the child's task path (or thread ID) started it.
     const call = session.tools.find((tool) => tool.spawns === undefined && /spawn/.test(tool.name)
       && (tool.result.includes(child.id) || (task && tool.result.includes(`"task_name":"${task}"`))));
@@ -566,6 +569,8 @@ async function loadCodex(id: string, home: string): Promise<Source | null> {
   finish(session);
   return { session, sizes, files: async () => {
     const now = await codexTree(id, home);
+    // An index that cannot be read says nothing about the subagents, so keep the files that were read.
+    if (now?.failed) return [...sizes.keys()];
     return now ? [now.path, ...now.children.map(child => child.path)] : [];
   } };
 }
