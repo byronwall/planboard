@@ -205,7 +205,7 @@ test("Pick completes the choice, defers the options not picked, and records the 
   // The picked option is open work now; the one not picked is not. Lint must accept what Pick wrote.
   const open = deriveSteps([{ path: "tasks/TASK-0001/TASK-0001.md", id: "TASK-0001", title: "Ship invites", status: "active", updated: "2026-11-12", markdown: md }], []).map((s) => `${s.id} ${s.move}`);
   assert.ok(open.includes("W3.1 agent") && !open.some((s) => s.startsWith("W3.2")), String(open));
-  // A choice marked done or deferred without a pick says nothing about its options, so they stay inside it.
+  // A pick-one marked done or deferred without a pick says nothing about its options, so they stay inside it.
   for (const [status, second] of [["completed", "open"], ["completed", "completed"], ["deferred", "open"]]) {
     const nodes = parseWorkBreakdown(`- W1: Path [${status}] {pick-one}\n  - W1.1: Fast [open] {option}\n  - W1.2: Safe [${second}] {option}`).nodes;
     assert.deepEqual(stepFamilies(nodes).filter((family) => family.standalone), [], `${status} with ${second}`);

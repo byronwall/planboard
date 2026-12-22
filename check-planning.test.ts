@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { promisify } from "node:util";
 import test from "node:test";
 import { checkPlanning, completedTaskWarnings, planningErrors } from "./check-planning.ts";
+import { documentActions } from "./public/actions.ts";
 import { fileURLToPath } from "node:url";
 
 const taskPath = "tasks/TASK-0042/TASK-0042.md";
@@ -319,4 +320,11 @@ test("a staged rename is judged only on errors its old version didn't have", asy
   await writeFile(join(root, "tasks", "TASK-0001", "diagrams", "stacks.draft"), old.replace("layout", 'node b "RAI-55530 startup"\nlayout'));
   await git(["add", "-A"]);
   assert.deepEqual((await checkPlanning(["--staged"], root)).errors.map((e) => e.split(": ").slice(0, 2).join(": ")), ["tasks/TASK-0001/diagrams/stacks.draft: line 3"]);
+});
+
+test("code above Next actions, or a fence inside a prompt's fence, does not hide an action", () => {
+  const prompts = (above: string, prompt = "Draft it.") => documentActions(`## Log\n\n${above}\n\n## Next actions\n\n### Draft the copy\n\nWork item: W1\n\n\`\`\`prompt\n${prompt}\n\`\`\`\n`, "tasks/TASK-0101/TASK-0101.md").map((action) => action.prompt);
+  for (const above of ["```\nok\n```", "The check prints ```ok``` when it passes.", "````\n```\n````", "```\n~~~~^^^\n```"]) assert.deepEqual(prompts(above), ["Draft it."], above);
+  const nested = "Write:\n\n~~~\n## Heading\n~~~\n\nThen stop.";
+  assert.deepEqual(prompts("Text.", nested), [nested]);
 });

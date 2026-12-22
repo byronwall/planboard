@@ -166,3 +166,13 @@ test('Steps filters: words, -words, facets with counts that leave out their own 
   assert.match(tools, /<span>2 of 3<\/span>/);
   assert.match(tools, /data-step-move="agent" aria-pressed="false">Agent <span>1</);
 });
+
+test("a workstream counts a decided choice as done, and its picked option as open until that is done", () => {
+  const head = (option: string) => /W1 group: ([^"]+)"/.exec(taskStepsHtml({ taskId: "TASK-0101", work: parseWorkBreakdown(`- W1: Invites [open]
+  - W1.1: Pick the sender [completed] {pick-one}
+    - W1.1.1: Fast sender [${option}] {option}
+    - W1.1.2: Safe sender [deferred] {option, not picked}
+  - W1.2: Draft the invite copy [open] {agent, S}`) }))?.[1];
+  assert.equal(head("open"), "2 open, 1 done");
+  assert.equal(head("completed"), "1 open, 1 done");
+});

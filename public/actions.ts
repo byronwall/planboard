@@ -45,8 +45,9 @@ function headingSections(markdown: string, title: RegExp) {
   const found: string[][] = [];
   let lines: string[] | null = null, fence = '';
   for (const line of markdown.split(/\r?\n/)) {
-    const marker = line.match(/^\s*(`{3,}|~{3,})/);
-    if (marker) fence = fence ? '' : marker[1][0];
+    const [, mark = '', info = ''] = line.match(/^\s*(`{3,}|~{3,})(.*)$/) || [];
+    const marker = fence ? mark.startsWith(fence) && !info.trim() : mark && !(mark[0] === '`' && info.includes('`'));
+    if (marker) fence = fence ? '' : mark;
     const heading = !fence && !marker && line.match(/^##\s+(.+)$/);
     if (heading) { lines = title.test(heading[1].trim()) ? [] : null; if (lines) found.push(lines); }
     else lines?.push(line);

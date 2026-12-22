@@ -435,7 +435,7 @@ export function taskStepsHtml({ taskId = "", work, steps = [], actions = [], not
   // icon sits, and its progress (a thin bar, then `3 open · 5 done`) where a step's state sits.
   const workstreamHead = (top: WorkNode) => {
     const under = rows.filter((n) => n !== top && topOf(n) === top);
-    const done = under.filter((n) => settled.has(n.id)).length;
+    const done = under.filter((n) => settled.has(n.id) || (CHOICE_KINDS.has(n.kind) && isSettled(n.status))).length;
     const open = under.length - done;
     const progress = `<span class="step-group-bar" style="--done: ${under.length ? Math.round((done / under.length) * 100) : 0}%" aria-hidden="true"></span>${[open && `${open} open`, done && `${done} done`].filter(Boolean).join(" · ")}`;
     return `<button type="button" class="step-group-head${settled.has(top.id) ? " is-settled" : ""}" data-open-step="${escapeHtml(key(top))}" aria-label="${escapeHtml(`${top.id} group: ${open} open, ${done} done`)}"><span class="step-row-lead"><code class="step-row-id">${escapeHtml(top.id)}</code><span class="work-status-icon is-group">${glyph("list-tree")}</span></span><span class="step-group-title">${stepTitleHtml(top.title)}</span><span class="step-row-meta">${progress}</span></button>`;
