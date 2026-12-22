@@ -123,6 +123,29 @@ test("Chat Threads and the session inspector count the same output for a reply w
   assert.deepEqual(session?.requests.map(({ input, output }) => [input, output]), [[10, 8]]);
 });
 
+test("a cold Streams scan keeps a background task from before the last prompt, and no task that ended", async t => {
+  const home = await mkdtemp(join(tmpdir(), "acme-restart-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const claudeConfig = join(home, ".claude");
+  const at = (minute: number) => `2026-01-01T13:${String(minute).padStart(2, "0")}:00.000Z`;
+  const record = (type: string, minute: number, details: object) => JSON.stringify({ type, timestamp: at(minute), ...details }) + "\n";
+  const prompt = (minute: number, content: string) => record("user", minute, { cwd: "/repo/acme", message: { content } });
+  const use = (minute: number, block: object) => record("assistant", minute, { message: { id: `m${minute}`, usage: { output_tokens: 1 }, content: [{ type: "tool_use", ...block }] } });
+  const launch = (minute: number, task: string, description: string) => use(minute, { id: `toolu_${task}`, name: "Bash", input: { description, run_in_background: true } })
+    + record("user", minute, { message: { content: [{ type: "tool_result", tool_use_id: `toolu_${task}`, content: `Command running in background with ID: ${task}.` }] } });
+  const ended = (minute: number, task: string) => record("queue-operation", minute, { content: `<task-notification>\n<task-id>${task}</task-id>` });
+  await write(join(claudeConfig, "sessions/300.json"), JSON.stringify({ pid: 300, sessionId: id(1), status: "idle", cwd: "/repo/acme", startedAt: Date.parse(at(5)) }));
+  await write(join(claudeConfig, `projects/-repo-acme/${id(1)}.jsonl`), [
+    prompt(0, "Start"), launch(1, "a1", "Lost with an earlier process"),
+    launch(6, "b2", "Serve the app"), launch(7, "c3", "Ended before the last prompt"), ended(8, "c3"),
+    launch(9, "d4", "Ended after it"), launch(10, "e5", "Stopped after it"),
+    record("user", 11, { message: { content: [{ type: "tool_result", tool_use_id: "toolu_x", content: "a".repeat(200_000) }] } }),
+    prompt(20, "Last prompt"), ended(21, "d4"), use(22, { id: "toolu_s", name: "TaskStop", input: { task_id: "e5" } }),
+  ].join(""));
+  const { active } = await createStreamThreads({ home, codexHome: home, claudeConfig, readLiveFiles: async () => openAgentFiles("p300\ncclaude") })();
+  assert.deepEqual(active.map(({ state, tasks }) => [state, tasks]), [["background", [{ kind: "command", label: "Serve the app" }]]]);
+});
+
 test("Codex terminal sessions count as background tasks until a poll gets no session back", async t => {
   const home = await mkdtemp(join(tmpdir(), "plan-viewer-codex-tasks-"));
   t.after(() => rm(home, { recursive: true, force: true }));
