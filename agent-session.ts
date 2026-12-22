@@ -56,9 +56,13 @@ const lines = (text: string) => {
   }
   return out;
 };
+// What a session was read from: the size of each file as read, and how to list its files again.
+type Source = { session: Session; sizes: Map<string, number>; files: () => Promise<string[]> };
+
 // Codex compresses archived rollouts with zstd, which Node reads from 22.15 on.
-async function readLog(path: string) {
+async function readLog(path: string, sizes: Source["sizes"]) {
   const data = await readFile(path);
+  sizes.set(path, data.length);
   if (!path.endsWith(".zst")) return data.toString("utf8");
   const unzip = zlib.zstdDecompressSync;
   return unzip ? unzip(data).toString("utf8") : "";
@@ -269,7 +273,16 @@ async function findDesktop(home: string, matches: (session: ClaudeDesktop) => bo
   }
 }
 
-async function loadClaude(id: string, config: string, home: string): Promise<Session | null> {
+// A session's transcript, then each subagent's log and its metadata.
+async function claudeFiles(path: string) {
+  const folder = join(path.slice(0, -".jsonl".length), "subagents");
+  const names = new Set(await list(folder));
+  const logs = [...names].filter(name => /^agent-[\w-]+\.jsonl$/.test(name));
+  return [path, ...logs.flatMap(name => [name, claudeMeta(name)]).filter(name => names.has(name)).map(name => join(folder, name))];
+}
+const claudeMeta = (log: string) => log.replace(/\.jsonl$/, ".meta.json");
+
+async function loadClaude(id: string, config: string, home: string): Promise<Source | null> {
   let desktop: ClaudeDesktop | undefined;
   if (id.startsWith("local_")) {
     desktop = await findDesktop(home, session => session.sessionId === id);
@@ -288,12 +301,12 @@ async function loadClaude(id: string, config: string, home: string): Promise<Ses
     url: desktop ? `claude://claude.ai/epitaxy/${desktop.sessionId}` : `claude://resume?session=${id}`,
     cost: null, costExact: false, agents: [{ label: "Main", start: 0, end: 0 }], requests: [], tools: [], messages: [], marks: [] };
   const calls = new Map<string, Tool>();
-  const main = readClaude(lines(await readFile(path, "utf8")), 0, session, calls, string(desktop?.effort));
-  const folder = join(path.slice(0, -".jsonl".length), "subagents");
-  const files = (await list(folder)).filter((name) => /^agent-[\w-]+\.jsonl$/.test(name));
-  const children = await Promise.all(files.map(async (name) => {
-    const meta: Fields = await readFile(join(folder, name.replace(/\.jsonl$/, ".meta.json")), "utf8").then(parseRecord).catch(() => ({}));
-    return { name, meta, records: lines(await readFile(join(folder, name), "utf8").catch(() => "")) };
+  const sizes: Source["sizes"] = new Map();
+  const main = readClaude(lines(await readLog(path, sizes)), 0, session, calls, string(desktop?.effort));
+  const files = (await claudeFiles(path)).slice(1);
+  const children = await Promise.all(files.filter(file => file.endsWith(".jsonl")).map(async (file) => {
+    const meta: Fields = files.includes(claudeMeta(file)) ? await readLog(claudeMeta(file), sizes).then(parseRecord).catch(() => ({})) : {};
+    return { name: basename(file), meta, records: lines(await readLog(file, sizes).catch(() => "")) };
   }));
   children.sort((a, b) => time(a.records[0]?.timestamp) - time(b.records[0]?.timestamp));
   for (const { name, meta, records } of children) {
@@ -314,7 +327,7 @@ async function loadClaude(id: string, config: string, home: string): Promise<Ses
   session.cost = main.cost;
   session.costExact = main.cost !== null;
   finish(session);
-  return session;
+  return { session, sizes, files: () => claudeFiles(path) };
 }
 
 // ---------- Codex ----------
@@ -503,8 +516,9 @@ function codexAgent(row: Fields) {
   return { agent, task: spawn?.path };
 }
 
-async function loadCodex(id: string, home: string): Promise<Session | null> {
-  if (!/^[a-f0-9-]{36}$/i.test(id)) return null;
+// A thread's index row and log, then its subagents and their own subagents, which are threads whose source names it as
+// the parent.
+async function codexTree(id: string, home: string) {
   const index = await codexThreadIndex(home).catch(() => null);
   const field = index?.field ?? (() => "NULL");
   const rows = async (sql: string) => index ? index.query(sql).catch(() => []) : [];
@@ -512,33 +526,48 @@ async function loadCodex(id: string, home: string): Promise<Session | null> {
   const indexed = string(row?.rollout_path);
   const path = indexed && await exists(indexed) ? indexed : await findRollout(home, id);
   if (!path) return null;
-  const session: Session = { key: `codex:${id}`, provider: "Codex", title: clip(string(row?.name || row?.title).split("\n")[0], 200), cwd: string(row?.cwd), branch: "", path, start: 0, end: 0,
-    url: `codex://threads/${id}`, cost: null, costExact: false, agents: [{ label: "Main", start: 0, end: 0 }], requests: [], tools: [], messages: [], marks: [] };
-  const title = readCodex(lines(await readLog(path)), 0, session);
-  session.title ||= title;
-  // Subagents, and their own subagents, are threads whose source names this thread as the parent.
-  const queue = [id];
-  for (let depth = 0; queue.length && depth < 4; depth++) {
-    const parents = queue.splice(0);
+  const children: { id: string; path: string; row: Fields }[] = [];
+  let parents = [id];
+  for (let depth = 0; parents.length && depth < 4; depth++) {
     const kids = await rows(`SELECT id, rollout_path AS path, ${field("agent_nickname")} AS nickname, ${field("agent_role")} AS role, title, source FROM threads
       WHERE ${parents.map((parent) => `source LIKE '%"parent_thread_id":"${parent}"%'`).join(" OR ")} ORDER BY ${field("created_at")}`);
+    parents = [];
     for (const kid of kids) {
-      const childId = string(kid.id), childPath = string(kid.path);
-      if (!childId || !await exists(childPath)) continue;
-      const { agent: child, task } = codexAgent(kid);
-      const agent = session.agents.push(child) - 1;
-      readCodex(lines(await readLog(childPath)), agent, session);
-      // The spawn_agent call whose result names the child's task path (or thread ID) started it.
-      const call = session.tools.find((tool) => tool.spawns === undefined && /spawn/.test(tool.name)
-        && (tool.result.includes(childId) || (task && tool.result.includes(`"task_name":"${task}"`))));
-      if (call) call.spawns = agent;
-      queue.push(childId);
+      const child = { id: string(kid.id), path: string(kid.path), row: kid };
+      if (!child.id || !await exists(child.path)) continue;
+      children.push(child);
+      parents.push(child.id);
     }
+  }
+  return { row, path, children };
+}
+
+async function loadCodex(id: string, home: string): Promise<Source | null> {
+  if (!/^[a-f0-9-]{36}$/i.test(id)) return null;
+  const tree = await codexTree(id, home);
+  if (!tree) return null;
+  const { row, path, children } = tree;
+  const sizes: Source["sizes"] = new Map();
+  const session: Session = { key: `codex:${id}`, provider: "Codex", title: clip(string(row?.name || row?.title).split("\n")[0], 200), cwd: string(row?.cwd), branch: "", path, start: 0, end: 0,
+    url: `codex://threads/${id}`, cost: null, costExact: false, agents: [{ label: "Main", start: 0, end: 0 }], requests: [], tools: [], messages: [], marks: [] };
+  const title = readCodex(lines(await readLog(path, sizes)), 0, session);
+  session.title ||= title;
+  for (const child of children) {
+    const { agent: lane, task } = codexAgent(child.row);
+    const agent = session.agents.push(lane) - 1;
+    readCodex(lines(await readLog(child.path, sizes)), agent, session);
+    // The spawn_agent call whose result names the child's task path (or thread ID) started it.
+    const call = session.tools.find((tool) => tool.spawns === undefined && /spawn/.test(tool.name)
+      && (tool.result.includes(child.id) || (task && tool.result.includes(`"task_name":"${task}"`))));
+    if (call) call.spawns = agent;
   }
   const costs = session.requests.map((request) => request.cost);
   session.cost = costs.length && costs.every((cost) => cost !== null) ? costs.reduce((sum, cost) => sum! + cost!, 0) : null;
   finish(session);
-  return session;
+  return { session, sizes, files: async () => {
+    const now = await codexTree(id, home);
+    return now ? [now.path, ...now.children.map(child => child.path)] : [];
+  } };
 }
 
 function finish(session: Session) {
@@ -561,32 +590,29 @@ function finish(session: Session) {
   session.title ||= session.messages.find((message) => message.agent === 0)?.text.split("\n")[0].slice(0, 160) || basename(session.cwd) || "Session";
 }
 
-// Reads a session by key ("claude:<session id>", "claude:local_<desktop id>" or "codex:<thread id>"), caching by file size.
+// Reads a session by key ("claude:<session id>", "claude:local_<desktop id>" or "codex:<thread id>"), and keeps it until one of its files
+// grows or a new one appears.
 export function createSessionReader({ home = homedir(), codexHome = process.env.CODEX_HOME || join(home, ".codex"),
   claudeConfig = process.env.CLAUDE_CONFIG_DIR || join(home, ".claude") } = {}) {
-  const cache = new Map<string, { stamp: string; session: Session }>();
+  const cache = new Map<string, Source>();
   return async (key: string) => {
     const [provider, id] = [key.slice(0, key.indexOf(":")), key.slice(key.indexOf(":") + 1)];
     const hit = cache.get(key);
-    if (hit && hit.stamp === await stamp(hit.session)) return hit.session;
-    const session = provider === "claude" ? await loadClaude(id, claudeConfig, home) : provider === "codex" ? await loadCodex(id, codexHome) : null;
-    if (session) {
-      cache.set(key, { stamp: await stamp(session), session });
-      if (cache.size > 12) cache.delete(cache.keys().next().value!);
-    }
-    return session;
+    if (hit && await current(hit)) return hit.session;
+    const source = provider === "claude" ? await loadClaude(id, claudeConfig, home) : provider === "codex" ? await loadCodex(id, codexHome) : null;
+    if (!source) return null;
+    cache.set(key, source);
+    if (cache.size > 12) cache.delete(cache.keys().next().value!);
+    return source.session;
   };
 }
 
-// A session changes when its log grows; a Claude subagent writes its own file, so its folder counts too.
-async function stamp(session: Session) {
-  const files = [session.path];
-  if (session.provider === "Claude") {
-    const folder = join(session.path.slice(0, -".jsonl".length), "subagents");
-    files.push(...(await list(folder)).filter((name) => name.endsWith(".jsonl")).map((name) => join(folder, name)));
-  }
-  const sizes = await Promise.all(files.map((file) => stat(file).then((info) => info.size, () => 0)));
-  return sizes.join(",");
+// Compares with the sizes that were read, so bytes added during the read count as new.
+async function current({ sizes, files }: Source) {
+  const paths = await files();
+  if (paths.length !== sizes.size) return false;
+  const same = await Promise.all(paths.map(path => stat(path).then(info => info.size === sizes.get(path), () => false)));
+  return same.every(Boolean);
 }
 
 const clipboardName = /^codex-clipboard-[a-f0-9-]{36}\.png$/i;

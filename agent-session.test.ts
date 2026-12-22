@@ -1,8 +1,9 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { join } from "node:path";
+import { syncBuiltinESMExports } from "node:module";
+import { dirname, join } from "node:path";
 import test from "node:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import fs, { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { createSessionReader } from "./agent-session.ts";
 import { createSessionNotes } from "./session-notes.ts";
@@ -86,7 +87,7 @@ test("Codex work waits for its own turn's count, past a repeated total and never
   assert.deepEqual(session.tools.map(tool => [tool.name, tool.request, tool.error]), [["exec", 1, false], ["shell", 1, true], ["shell", 2, false]]);
 });
 
-test("a Codex session keeps its descendants with an index that has no agent name or role", { skip: process.platform !== "darwin" }, async t => {
+test("a Codex session follows its descendants' logs, with an index that has no agent name or role", { skip: process.platform !== "darwin" }, async t => {
   const home = await mkdtemp(join(tmpdir(), "acme-descendants-"));
   t.after(() => rm(home, { recursive: true, force: true }));
   const id = (num: number) => `00000000-0000-4000-8000-00000000000${num}`;
@@ -102,8 +103,38 @@ test("a Codex session keeps its descendants with an index that has no agent name
   add(2, spawn(1, { agent_path: "/root/check_invites", agent_role: "reviewer", agent_nickname: "Kepler" }));
   add(3, spawn(2, { agent_path: "/root/check_invites/find_links" }));
   const read = createSessionReader({ home, codexHome: home });
+  const requests = async () => (await read("codex:" + id(1)))?.requests.length;
   const session = await read("codex:" + id(1));
   assert.deepEqual(session?.agents.map(agent => agent.label), ["Main", "Kepler · reviewer", "find links"]);
+  assert.equal(await read("codex:" + id(1)), session);
+  await appendFile(log(2), count(10));
+  assert.equal(await requests(), 4);
+  await appendFile(log(3), count(10));
+  assert.equal(await requests(), 5);
+  add(4, spawn(1));
+  assert.equal(await requests(), 6);
+});
+
+test("a prompt logged while a session is read shows on the next read", async t => {
+  const home = await mkdtemp(join(tmpdir(), "acme-append-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const id = "00000000-0000-4000-8000-000000000001";
+  const path = join(home, ".claude/projects/acme", `${id}.jsonl`);
+  const prompt = (content: string) => JSON.stringify({ type: "user", timestamp: "2026-01-01T13:00:00.000Z", message: { content } }) + "\n";
+  await mkdir(dirname(path), { recursive: true });
+  await writeFile(path, prompt("First"));
+  const original = fs.readFile;
+  let appended = false;
+  const mock = t.mock.method(fs, "readFile", async (...args: Parameters<typeof original>) => {
+    const data = await original(...args);
+    if (args[0] === path && !appended) { appended = true; await appendFile(path, prompt("Second")); }
+    return data;
+  });
+  syncBuiltinESMExports();
+  t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+  const read = createSessionReader({ home, claudeConfig: join(home, ".claude"), codexHome: home });
+  assert.equal((await read("claude:" + id))?.messages.length, 1);
+  assert.equal((await read("claude:" + id))?.messages.length, 2);
 });
 
 test("findings flag blind retries and polling, but not a test run again after an edit", async () => {
