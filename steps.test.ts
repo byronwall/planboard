@@ -6,6 +6,8 @@ import { tmpdir } from "node:os";
 import { draftFromText } from "./outbound.ts";
 import { activeRuns, applyRule, closeNote, deriveSteps, downstreamCount, downstreamSteps, followUpNote, planMentions, scoreParts, scoreStep, totalOf, withTaskPriority, listNotes, loadSteps, pickChoice, runStatement, saveLaunchNote, saveNote, startStep, withStepFlag, withStepStatus, withUpdate } from "./steps.ts";
 import { setConfig } from "./public/config.ts";
+import { stepErrors } from "./check-planning.ts";
+import { parseWorkBreakdown } from "./public/actions.ts";
 import { stepActionsHtml, stepBodyHtml, stepKey, stepListHtml, stepsTableHtml } from "./public/steps-page.ts";
 
 const TASK = `---
@@ -198,6 +200,12 @@ test("Pick completes the choice, defers the options not picked, and records the 
   assert.match(md, /^## Updates\n\n- \*\*2026-11-12 — Picked W3\.1 \(Fast\) for W3 \(Pat, in the viewer\):\*\* Pick a path\.\n/m);
   assert.match(md, /^updated: 2026-11-12$/m);
   await assert.rejects(pickChoice(root, "tasks/TASK-0001/TASK-0001.md", "W3", ["W3.1"], "Pat", "2026-11-12"), /already decided/);
+  // The picked option is open work now; the one not picked is not. Lint must accept what Pick wrote.
+  const open = deriveSteps([{ path: "tasks/TASK-0001/TASK-0001.md", id: "TASK-0001", title: "Ship invites", status: "active", updated: "2026-11-12", markdown: md }], []).map((s) => s.id);
+  assert.ok(open.includes("W3.1") && !open.includes("W3.2"), String(open));
+  setConfig({ steps: { requireSizeFrom: "2026-11-01" } });
+  t.after(() => setConfig({}));
+  assert.deepEqual(stepErrors({ created: "2026-11-01" }, parseWorkBreakdown(md).nodes, []).filter((e) => e.startsWith("W3")), []);
 });
 
 test("Approve and run runs only a single read-only statement, records the output and completes the step", async (t) => {

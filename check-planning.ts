@@ -97,7 +97,7 @@ export function stepErrors(task: { created: string } | undefined, nodes: Pick<Wo
   const { requireSizeFrom = "", groundReferencesFrom = "", forbiddenInPrompts = [] } = config().steps;
   const enforce = (from: string) => from && task && task.created >= from;
   const ground = enforce(groundReferencesFrom), requireSize = enforce(requireSizeFrom);
-  for (const { node, children, choice, standalone } of stepFamilies(nodes)) {
+  for (const { node, children, choice, option, standalone } of stepFamilies(nodes)) {
     const problem = ground && groundingProblem(node.title);
     if (problem) errors.push(`${node.id}: ${problem}, so the step reads on its own.`);
     const pointed = ground && !isSettled(node.status) && unlinkedContent(node.title);
@@ -108,7 +108,7 @@ export function stepErrors(task: { created: string } | undefined, nodes: Pick<Wo
       if (children.length < 2 || children.some((child) => !child.flags.includes("option"))) errors.push(`${node.id}: a choice needs two or more children marked {option}.`);
       if (node.status !== "completed" && children.filter((child) => child.flags.includes("recommended")).length !== 1) errors.push(`${node.id}: mark exactly one option {option, recommended}.`);
     }
-    if (requireSize && standalone && !node.size && !children.length) errors.push(`${node.id}: open steps in tasks created since ${requireSizeFrom} need a size: {kind, S|M|L}.`);
+    if (requireSize && standalone && !option && !node.size && !children.length) errors.push(`${node.id}: open steps in tasks created since ${requireSizeFrom} need a size: {kind, S|M|L}.`);
   }
   for (const word of forbiddenInPrompts) for (const action of prompts) if (action.prompt.includes(word)) errors.push(`Action “${action.title}” names ${word}; use the workspace's helper instead.`);
   return errors;

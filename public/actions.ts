@@ -129,6 +129,12 @@ export function parseWorkBreakdown(markdown: string): WorkBreakdown {
   return { nodes, warnings };
 }
 
+// The options of an unsettled choice stay inside it. Once the choice settles, an open option is a step of its own.
+export function inOpenChoice(node: Pick<WorkNode, 'parent'>, byId: Map<string, Pick<WorkNode, 'kind' | 'status'>>) {
+  const parent = byId.get(node.parent);
+  return !!parent && CHOICE_KINDS.has(parent.kind) && !isSettled(parent.status);
+}
+
 // An active task whose next actions are all blocked has lost its next step. Returns why, or ''.
 export function stalledTaskReason(status: string | undefined, actions: Action[], work: WorkBreakdown) {
   if (status !== 'active' || work.warnings.length) return '';

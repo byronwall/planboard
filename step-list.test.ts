@@ -67,6 +67,10 @@ test("a task's Steps group rows under workstreams, pill only what waits on you, 
   assert.match(you, /TASK-0101:W1.2/);
   assert.doesNotMatch(you, /TASK-0101:W1.3/);
   assert.match(html, /data-step-layer="all">/, 'All is shown by default');
+  const choice = (status: string) => taskStepsHtml({ taskId: 'TASK-0101', work: parseWorkBreakdown(`- W1: Path [${status}] {pick-one}\n  - W1.1: Fast [open] {option}\n  - W1.2: Safe [deferred] {option, not picked}`) });
+  assert.doesNotMatch(choice('open'), /TASK-0101:W1\.1"/);
+  assert.match(choice('completed'), /TASK-0101:W1\.1"/);
+  assert.doesNotMatch(choice('completed'), /TASK-0101:W1\.2"/);
   assert.doesNotMatch(taskStepsHtml({ taskId: 'TASK-0101', work, tools: false }), /popover|data-move-default/);
 });
 
