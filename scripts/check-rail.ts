@@ -195,6 +195,73 @@ try {
     if (params.get("file") !== "new/second.ts" || params.get("scope") !== new URLSearchParams(query).get("scope")) failures.push(`Lost favorite view: ${query}`);
   }
 
+  // A file picked while a refresh or a patch is on its way stays open when the answer arrives.
+  const opened = async (step: string, file: string) => {
+    await page.waitForFunction((want) => new URL(location.href).searchParams.get("file") === want, file, { timeout: 5000 }).catch(() => failures.push(`${step}: expected ${file}, got ${page.url()}`));
+  };
+  const hold = async (glob: string, json: object) => {
+    let release = () => {}, asked = () => {};
+    const seen = new Promise<void>((done) => { asked = done; }), held = new Promise<void>((done) => { release = done; });
+    await page.route(glob, async (route) => { asked(); await held; await route.fulfill({ json }); }, { times: 1 });
+    return { seen, release };
+  };
+  await page.goto(new URL("/?view=tasks&pr=acme%2Fcore%233&scope=all&file=new%2Ffirst.ts", base).href);
+  await page.locator('[data-diff-file="1"]').first().waitFor();
+  const refresh = await hold("**/api/code/pr?*refresh=1*", {});
+  await page.keyboard.press("r");
+  await refresh.seen;
+  await page.locator('[data-diff-file="1"]').first().click();
+  const reread = page.waitForResponse("**/api/code/diff?*");
+  refresh.release();
+  await reread;
+  await settle();
+  await opened("refresh after another file was picked", "new/second.ts");
+  await page.keyboard.press("d");
+  const again = page.waitForResponse("**/api/code/diff?*");
+  await page.keyboard.press("r");
+  await again;
+  await settle();
+  if (new URL(page.url()).searchParams.has("scope")) failures.push(`Refresh left the Description: ${page.url()}`);
+
+  await page.route("**/api/code/worktree?*", route => route.fulfill({ json: { tree: { path: "/acme/core", repo: pr.repo, branch: "feature" }, commits: [], ignored: [], ignoredCount: 0, untracked: [{ path: "new/third.ts", files: 1, bytes: 9, newest: pr.updatedAt }], untrackedCount: 1 } }));
+  const late = await hold("**/api/code/diff?*", { patch });
+  await page.goto(new URL("/?view=tasks&wt=%2Facme%2Fcore&scope=local", base).href);
+  await late.seen;
+  await page.locator('button[data-diff-local="new/third.ts"]').click();
+  late.release();
+  await opened("untracked file picked before its patch", "new/third.ts");
+
+  // #6 and #7 both sit on #5. The Stack diff of one must not ask for the other's branch.
+  const layer = (number: number, branch: string, on: string) => ({ ...pr, number, branch, base: on, state: "OPEN", url: `https://example.test/p/${number}` });
+  await page.route("**/api/code/pr-index", route => route.fulfill({ json: { prs: [layer(5, "a", "main"), layer(6, "b", "a"), layer(7, "c", "a")] } }));
+  await page.route("**/api/code/stack-notes?*", route => route.fulfill({ json: { notes: [], path: "" } }));
+  for (const [number, head] of [[6, "b"], [7, "c"]]) {
+    const asked = page.waitForRequest((request) => request.url().includes("source=stack"));
+    await page.goto(new URL(`/?view=tasks&pr=acme%2Fcore%23${number}&scope=stack`, base).href);
+    const got = new URL((await asked).url()).searchParams;
+    if (got.get("base") !== "main" || got.get("head") !== head || got.get("number") !== String(number)) failures.push(`Stack of #${number} asked for ${got}`);
+  }
+  // The siblings share one notes file. Each lists its own notes, and a note saved after a switch keeps the PR it was typed on.
+  const onSibling = (top: number) => ({ id: `on${top}`, file: "src/new.ts", side: "new", line: 0, end: 0, commit: "", sig: "", top, status: "draft", at: pr.updatedAt, quote: "", body: `On #${top}` });
+  await page.unroute("**/api/code/stack-notes?*");
+  await page.route("**/api/code/stack-notes*", route => route.fulfill({ json: { notes: [onSibling(6), onSibling(7)], path: "" } }));
+  await page.goto(new URL("/?view=tasks&pr=acme%2Fcore%237&scope=stack", base).href);
+  await page.locator(".code-notes-list [data-note-jump]").first().waitFor();
+  const listed = await page.locator(".code-notes-list").innerText();
+  if (!listed.includes("On #7") || listed.includes("On #6")) failures.push(`Stack notes of #7 list: ${listed}`);
+  await page.locator("dialog.code-diff").focus();
+  await page.keyboard.press("c");
+  await page.locator(".code-note-composer textarea").fill("Typed on #7");
+  await page.locator('.code-diff-stack [data-diff-pr="acme/core#6"]').click();
+  await page.waitForURL(url => url.searchParams.get("pr") === "acme/core#6");
+  const posted = page.waitForRequest(request => request.method() === "POST" && request.url().includes("stack-notes"));
+  await page.locator("[data-note-save]").click();
+  const { note } = (await posted).postDataJSON();
+  if (note.top !== 7) failures.push(`A note typed on #7 was saved on #${note.top}`);
+
+  await page.goto(new URL("/?view=tasks&pr=acme%2Fcore%233&scope=all", base).href);
+  await page.locator('[data-diff-file="1"]').first().waitFor();
+
   await page.locator('[data-diff-list="map"]').click();
   for (const mouse of [true, false]) {
     if (mouse) await page.locator("[data-map-full]").click();

@@ -7,12 +7,13 @@ import { dirname, join } from "node:path";
 // written, so the viewer can tell the file changed since (a quote can't, for a whole-file note).
 // Stack notes sit on a stack's final code (the Stack diff, bottom PR's base to top PR's head) in a file of their own,
 // `<owner>-<repo>-stack-<first bottom PR>.md`, whose `Stack PRs` line lists every PR the stack has held, so the file
-// stays found as PRs merge out of the bottom or land on top. Their notes keep no commit.
-export type Note = { id: string; file: string; side: "old" | "new"; line: number; end: number; commit: string; sig: string; status: string; at: string; quote: string; body: string };
+// stays found as PRs merge out of the bottom or land on top. Their notes keep no commit. `top` is the last PR of the Stack
+// diff a note was written on: siblings on one PR share a file, and the viewer hides the notes on a sibling's code.
+export type Note = { id: string; file: string; side: "old" | "new"; line: number; end: number; commit: string; sig: string; top: number; status: string; at: string; quote: string; body: string };
 type Entry = Note | { raw: string };
 
 const HEAD = /^### `(.+)` · (?:(old|new) lines? (\d+)(?:–(\d+))?|whole file)$/;
-const META = /^- id: (\w+) · status: (\w+) · at: (.+?)(?: · commit: ([0-9a-f]{7,40}))?(?: · sig: ([0-9a-z]{1,16}))?$/;
+const META = /^- id: (\w+) · status: (\w+) · at: (.+?)(?: · commit: ([0-9a-f]{7,40}))?(?: · sig: ([0-9a-z]{1,16}))?(?: · top: #(\d+))?$/;
 
 function parseNotes(text: string) {
   const [preamble, ...chunks] = text.split(/^(?=### `)/m);
@@ -26,8 +27,8 @@ function parseNotes(text: string) {
     const quote: string[] = [];
     while (lines[index]?.startsWith(">")) quote.push(lines[index++].replace(/^> ?/, ""));
     const [, file, side = "new", start = "0", end = start] = head;
-    const [, id, status, at, commit = "", sig = ""] = meta;
-    return { id, file, side: side as Note["side"], line: Number(start), end: Number(end), commit, sig, status, at,
+    const [, id, status, at, commit = "", sig = "", top = "0"] = meta;
+    return { id, file, side: side as Note["side"], line: Number(start), end: Number(end), commit, sig, top: Number(top), status, at,
       quote: quote.join("\n"), body: lines.slice(index).join("\n").trim() };
   });
   return { preamble, entries };
@@ -36,7 +37,7 @@ function parseNotes(text: string) {
 function formatNote(note: Note) {
   const range = !note.line ? "whole file" : `${note.side} ${note.end > note.line ? `lines ${note.line}–${note.end}` : `line ${note.line}`}`;
   const quote = note.quote ? `${note.quote.split("\n").map((line) => `> ${line}`.trimEnd()).join("\n")}\n\n` : "";
-  return `### \`${note.file}\` · ${range}\n- id: ${note.id} · status: ${note.status} · at: ${note.at}${note.commit ? ` · commit: ${note.commit}` : ""}${note.sig ? ` · sig: ${note.sig}` : ""}\n\n${quote}${note.body}\n\n`;
+  return `### \`${note.file}\` · ${range}\n- id: ${note.id} · status: ${note.status} · at: ${note.at}${note.commit ? ` · commit: ${note.commit}` : ""}${note.sig ? ` · sig: ${note.sig}` : ""}${note.top ? ` · top: #${note.top}` : ""}\n\n${quote}${note.body}\n\n`;
 }
 
 const isNote = (entry: Entry): entry is Note => !("raw" in entry);
@@ -61,6 +62,7 @@ function draftNote(note: Partial<Note>): Note {
     id: Math.random().toString(36).slice(2, 8), file, side: note.side === "old" ? "old" : "new",
     line, end: Math.max(line, Number(note.end) || line),
     commit: /^[0-9a-f]{7,40}$/.test(commit) ? commit : "", sig: /^[0-9a-z]{1,16}$/.test(sig) ? sig : "",
+    top: Number.isInteger(note.top) && Number(note.top) > 0 ? Number(note.top) : 0,
     status: "draft", at: localStamp(), quote: String(note.quote || "").replace(/\r/g, "").slice(0, 600), body,
   };
 }
@@ -69,14 +71,15 @@ export function createPrNotes(root: string, dir = "reference/pr-notes") {
   const relative = (slug: string, number: number) => `${dir}/${slug.replace("/", "-")}-${number}.md`;
   const loadAt = async (path: string) => parseNotes(await readFile(join(root, path), "utf8").catch(() => ""));
 
+  const stackPrefix = (slug: string) => `${dir}/${slug.replace("/", "-")}-stack-`;
+  const stackFiles = async (slug: string) => (await readdir(join(root, dir)).catch(() => [] as string[])).map((name) => `${dir}/${name}`)
+    .filter((path) => path.startsWith(stackPrefix(slug)) && path.endsWith(".md")).sort();
+
   // The stack's notes file: the one whose Stack PRs line shares the most PRs with `numbers`, else a new one named
   // after the bottom PR.
   async function stackFile(slug: string, numbers: number[]) {
-    const prefix = `${slug.replace("/", "-")}-stack-`;
-    const names = (await readdir(join(root, dir)).catch(() => [] as string[])).filter((name) => name.startsWith(prefix) && name.endsWith(".md")).sort();
-    let best = { path: `${dir}/${prefix}${numbers[0]}.md`, shared: 0 };
-    for (const name of names) {
-      const path = `${dir}/${name}`;
+    let best = { path: `${stackPrefix(slug)}${numbers[0]}.md`, shared: 0 };
+    for (const path of await stackFiles(slug)) {
       const shared = stackPrs((await loadAt(path)).preamble).filter((number) => numbers.includes(number)).length;
       if (shared > best.shared) best = { path, shared };
     }
@@ -105,7 +108,7 @@ export function createPrNotes(root: string, dir = "reference/pr-notes") {
 
   const listAt = async (path: string) => ({ path, notes: (await loadAt(path)).entries.filter(isNote) });
   // The draft notes as Markdown, for an agent prompt; the absolute path lets the agent mark them posted.
-  const draftsAt = async (path: string) => ({ path: join(root, path), text: (await listAt(path)).notes.filter((note) => note.status === "draft").map(formatNote).join("").trim() });
+  const draftsAt = async (path: string, shown = (_note: Note) => true) => ({ path: join(root, path), text: (await listAt(path)).notes.filter((note) => note.status === "draft" && shown(note)).map(formatNote).join("").trim() });
 
   const list = (slug: string, number: number) => listAt(relative(slug, number));
   async function change(slug: string, number: number, change: Change) {
@@ -128,7 +131,14 @@ export function createPrNotes(root: string, dir = "reference/pr-notes") {
     await changeAt(path, header, change);
     return listAt(path);
   }
-  const stackDrafts = async (slug: string, numbers: number[]) => draftsAt(await stackFile(slug, numbers));
+  // The drafts the page showed, by ID and from the file that holds them, so a prompt never carries a sibling's.
+  async function stackDrafts(slug: string, ids: string[]) {
+    for (const path of await stackFiles(slug)) {
+      const drafts = await draftsAt(path, (note) => ids.includes(note.id));
+      if (drafts.text) return drafts;
+    }
+    return { path: "", text: "" };
+  }
 
   return { list, change, drafts, stackList, stackChange, stackDrafts };
 }
