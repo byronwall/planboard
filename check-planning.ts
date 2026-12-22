@@ -5,7 +5,7 @@ import { access, readFile } from "node:fs/promises";
 import { relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { CHOICE_KINDS, EDITABLE_KINDS, OUTBOUND_KINDS, isSettled, parseActions, parseWorkBreakdown, stalledTaskReason, type WorkNode } from "./public/actions.ts";
+import { CHOICE_KINDS, EDITABLE_KINDS, OUTBOUND_KINDS, documentActions, isSettled, misplacedActions, parseWorkBreakdown, stalledTaskReason, type WorkNode } from "./public/actions.ts";
 import { markdownFenceWarnings, parseUpdates } from "./public/markdown.ts";
 import { isViewableDocumentPath, parseChunks, parseTaskDocument, ROOT } from "./server.ts";
 import { config } from "./public/config.ts";
@@ -143,7 +143,7 @@ function taskSections(body: string) {
   const chunks = parseChunks(body);
   const work = parseWorkBreakdown(chunks.find(chunk => /^work breakdown$/i.test(chunk.title))?.markdown || "");
   const updates = chunks.find(chunk => /^updates$/i.test(chunk.title));
-  return { chunks, work, updates };
+  return { work, updates };
 }
 
 // A completed task is a closed record; new work belongs in a live task. Given a task at HEAD and in the commit, plus the
@@ -180,9 +180,11 @@ export function completedTaskWarnings(path: string, before: string | null, after
 export function planningErrors(path: string, markdown: string): string[] {
   try {
     const parsed = isTaskFile(path) ? parseTaskDocument(path, markdown) : undefined;
-    const { chunks, work, updates } = taskSections(parsed?.body ?? markdown);
+    const { work, updates } = taskSections(parsed?.body ?? markdown);
     const errors = [...routineErrors(path, markdown), ...work.warnings, ...markdownFenceWarnings(markdown)];
-    const actions = chunks.filter(chunk => /^(next actions|next steps)$/i.test(chunk.title)).flatMap(chunk => parseActions(chunk.markdown, path));
+    const body = parsed?.body ?? markdown;
+    const actions = documentActions(body, path);
+    if (misplacedActions(body, path).length) errors.push("a task keeps its actions under “## Next actions”, and Steps does not read “## Next steps”; rename the heading.");
     for (const action of actions) {
       if (action.workItem && !work.nodes.some(node => node.id === action.workItem)) {
         errors.push(`Action “${action.title}” references missing or invalid work item ${action.workItem}.`);
@@ -263,9 +265,9 @@ async function checkFile(path: string, { read, head, renamedFrom }: PlanningInpu
   }
   if (diagram) return errors;
   const fields = outboundFields(source);
-  const task = fields.step?.match(/^(TASK-\d{4})\s/)?.[1];
-  if (task) {
-    const markdown = await read(taskFile(task)).catch(() => null);
+  if (fields.outbound) {
+    const task = stepReference(fields.step || "")[1];
+    const markdown = task ? await read(taskFile(task)).catch(() => null) : null;
     errors.push(...draftErrors(path, source, markdown, fields));
   }
   return errors;

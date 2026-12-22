@@ -78,6 +78,8 @@ test("each open step gets one next move from its kind, status, prerequisites and
   const choice = steps.find((s) => s.id === "W3")!;
   assert.deepEqual(choice.options!.map((o) => [o.id, o.title, o.tradeoff, o.recommended]), [["W3.1", "Fast", "ships now", true], ["W3.2", "Safe", "waits a week", false]]);
   assert.equal(steps.find((s) => s.id === "W4")!.fix, "Approve and run");
+  const fenced = { ...task, markdown: TASK.replace("Draft the review comment.", "Use this format:\n## Evidence\nDraft the review comment.") };
+  assert.match(deriveSteps([fenced], []).find((s) => s.id === "W11")!.prompt!, /## Evidence\nDraft/);
   assert.match(steps.find((s) => s.id === "W10")!.fix!, /chat:write/);
   // A hand-sent PR comment is sent by hand too, but a Slack token wouldn't change that.
   const prTask = { ...task, markdown: TASK.replace("{slack, S}", "{pr-comment, S}") };

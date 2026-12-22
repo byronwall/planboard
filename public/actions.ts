@@ -1,5 +1,6 @@
 import { escapeHtml, markdownHeadingId } from './markdown.ts';
 import { glyph as icon } from './icons.js';
+import { isTaskFile } from './layout.ts';
 
 type Section = { title: string; lines: string[] };
 export type Action = {
@@ -38,6 +39,28 @@ export function parseActions(markdown: string, sourcePath: string) {
   }
   return actions;
 }
+
+// The bodies of a document's `##` sections with this title. A heading inside a code fence, such as one in a prompt, is text.
+function headingSections(markdown: string, title: RegExp) {
+  const found: string[][] = [];
+  let lines: string[] | null = null, fence = '';
+  for (const line of markdown.split(/\r?\n/)) {
+    const marker = line.match(/^\s*(`{3,}|~{3,})/);
+    if (marker) fence = fence ? '' : marker[1][0];
+    const heading = !fence && !marker && line.match(/^##\s+(.+)$/);
+    if (heading) { lines = title.test(heading[1].trim()) ? [] : null; if (lines) found.push(lines); }
+    else lines?.push(line);
+  }
+  return found.map(body => body.join('\n').trim());
+}
+
+const actionsUnder = (markdown: string, sourcePath: string, title: RegExp) => headingSections(markdown, title).flatMap(body => parseActions(body, sourcePath));
+
+// Lint and Steps both find a document's actions here. A task keeps them under `## Next actions`; `## Next steps` is a
+// daily plan's heading.
+export const documentActions = (markdown: string, path: string) => actionsUnder(markdown, path, isTaskFile(path) ? /^next actions$/i : /^next (actions|steps)$/i);
+// Actions a task wrote under the daily plan's heading, which Steps does not read.
+export const misplacedActions = (markdown: string, path: string) => isTaskFile(path) ? actionsUnder(markdown, path, /^next steps$/i) : [];
 
 // A work item's optional `{kind, size}` suffix: one kind (`agent`, `decision`, `byron`, `check-in`, an outbound kind, or a
 // choice mode: `pick-one`, `pick-any`, `do-all`), a size, the flags an option of a choice carries, and `next` (Up next:

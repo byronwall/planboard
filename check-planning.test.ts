@@ -45,6 +45,9 @@ test("planning lint rejects viewer diagnostics and broken action references with
   assert.ok(invalid.some(error => error.includes("Replace [done] with [completed]")));
   assert.ok(invalid.some(error => error.includes("depends on W1.1, which could not be parsed")));
   assert.ok(planningErrors(taskPath, source.replace("status: open", "status: done")).some(error => error.includes("unsupported task status")));
+  const nextSteps = source.replace("## Next actions", "## Next steps");
+  assert.ok(planningErrors(taskPath, nextSteps).some(error => error.includes("Steps does not read “## Next steps”")));
+  assert.deepEqual(planningErrors("daily/2026-10-14.md", nextSteps.slice(nextSteps.indexOf("# Prove")).replace("W1.2\n", "W9\n")).map(error => error.split(" references ")[1]), ["missing or invalid work item W9."], "a daily plan keeps its Next steps");
   assert.ok(planningErrors(taskPath, source.replace("Work item: W1.2", "Work item: W9")).some(error => error.includes("Action “Verify” references missing or invalid work item W9")));
   assert.ok(planningErrors(taskPath, source.replace("(after: W1.1)", "(after: W9)")).some(error => error.includes("depends on missing work item W9")));
   assert.ok(planningErrors(taskPath, source.replace("Reproduce [open]", "Reproduce [open] (after: W1.2)")).some(error => error.includes("Dependency cycle")));
@@ -117,6 +120,11 @@ test("planning lint and the commit hook check the index rather than the correcte
   await git(["add", taskPath]);
   await rm(join(root, taskPath));
   assert.deepEqual((await checkPlanning([], root)).errors, [], "an unstaged move must not fail the full lint");
+
+  const stepless = "tasks/TASK-0042/reply.md";
+  await writeFile(join(root, stepless), "---\noutbound: slack\ntarget: x\nstatus: ready\n---\n\n# Reply\n");
+  assert.deepEqual((await checkPlanning([stepless], root)).errors, [`${stepless}: outbound drafts name their step: \`step: TASK-0000 W1.2\`.`]);
+  await rm(join(root, stepless));
 
   // A repo copied or cloned into a task's run folder fails the full lint and, staged as a gitlink, the commit.
   const clone = join(root, "tasks", "TASK-0042", "break-it", "probes", "app");

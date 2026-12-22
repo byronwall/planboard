@@ -7,7 +7,7 @@ import { execFile, spawn } from "node:child_process";
 import { constants, copyFile, mkdir, readFile, readdir, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, posix, resolve, sep } from "node:path";
 import { promisify } from "node:util";
-import { CHOICE_KINDS, EDITABLE_KINDS, EDITABLE_STATUSES, OUTBOUND_KINDS, inOpenChoice, isReadOnlyStatement, isSettled, parseActions, parseStepSuffix, parseWorkBreakdown, STEP_PRS, STEP_SIZES, type WorkNode } from "./public/actions.ts";
+import { CHOICE_KINDS, EDITABLE_KINDS, EDITABLE_STATUSES, OUTBOUND_KINDS, documentActions, inOpenChoice, isReadOnlyStatement, isSettled, parseStepSuffix, parseWorkBreakdown, STEP_PRS, STEP_SIZES, type WorkNode } from "./public/actions.ts";
 import { config, withNote } from "./public/config.ts";
 import { plainInline } from "./public/markdown.ts";
 import { afterSending, draftFromText, outboundFields, type OutboundDraft } from "./outbound.ts";
@@ -162,7 +162,7 @@ export function deriveSteps(tasks: TaskInput[], machinery: Machinery[], planOrde
   for (const task of tasks) {
     if (isSettled(task.status)) continue;
     const { nodes } = parseWorkBreakdown(section(task.markdown, "Work breakdown"));
-    const prompts = new Map(parseActions(section(task.markdown, "Next actions"), task.path).map(a => [a.workItem, a]));
+    const prompts = new Map(documentActions(task.markdown, task.path).map(a => [a.workItem, a]));
     const { byId, downstream } = dependencyGraph(nodes);
     const taskOrder = planOrder.indexOf(task.id);
     const priority = taskPriority(task.markdown);
