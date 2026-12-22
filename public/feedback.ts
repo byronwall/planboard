@@ -1,3 +1,4 @@
+import { copyWhenBuilt } from "./clipboard.ts";
 import { GLYPHS } from "./icons.js";
 
 const EASE_OUT = "cubic-bezier(0.23, 1, 0.32, 1)";
@@ -11,16 +12,11 @@ export function fadeIn(element: Element, duration = 180) {
 }
 
 // Copy prompt: the server builds the prompt it would have opened the agent with, for pasting into a chat already open.
-// A promised blob keeps the click's clipboard permission while that request runs.
+// Answers false, and marks nothing, when a newer copy took its place.
 export async function copyPrompt(request: Promise<{ prompt: string }>, button?: HTMLElement) {
-  let failure;
-  const prompt = request.then((body) => new Blob([body.prompt], { type: "text/plain" }), (error) => { failure = error; throw error; });
-  try {
-    await navigator.clipboard.write([new ClipboardItem({ "text/plain": prompt })]);
-  } catch (error) {
-    throw failure || error;
-  }
-  if (button) copied(button);
+  const done = await copyWhenBuilt(request.then((body) => body.prompt));
+  if (done && button) copied(button);
+  return done;
 }
 
 // Confirms a copy in place: the button's icon becomes a check for a moment.

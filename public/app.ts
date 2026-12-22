@@ -1113,10 +1113,10 @@ async function loadDiagrams() {
   }
   if (state.view !== "diagrams" || elements.imageViewer.open) return;
   const y = scrollY;
-  const typing = document.activeElement?.matches(".diagram-filter");
+  const restoreFilter = keepFilter(".diagram-filter");
   renderDiagramsPage();
   window.scrollTo({ top: y, behavior: "instant" });
-  if (typing) elements.chunks.querySelector<HTMLInputElement>(".diagram-filter")?.focus();
+  restoreFilter?.();
   // Navigation can change the requested drawing while the cards load.
   const params = new URLSearchParams(location.search);
   const diagram = params.get("diagram");
@@ -2818,19 +2818,17 @@ async function refreshFromMarkdown(changedPaths: Set<string>) {
     setRoutines(libraryBody.routines, state.documents);
     updateNavCounts();
     loadWaiting();
-    if (moved()) return renderLibrary(); // the page the reader opened draws itself from fresh data
+    renderLibrary();
 
-    // Only a document page re-renders its document below. Every other page redraws in place or keeps its own data.
+    // Every page but a document redraws in place from the new index, or keeps its own data. That holds for a list the
+    // reader came to, or came Back to, while the index was loading. A list reads its filters from the address, so it
+    // waits while Forward has put a document there; Back redraws it.
     if (state.view !== "document") {
-      renderLibrary();
-      VIEWS[state.view]?.refresh?.();
+      if (!moved() || new URLSearchParams(location.search).get("view") === state.view) VIEWS[state.view]?.refresh?.();
       return;
     }
 
-    if (!currentChanged && !taskChanged) {
-      renderLibrary();
-      return;
-    }
+    if (moved() || (!currentChanged && !taskChanged)) return; // a document the reader opened since was read after the change
 
     const documentResponse = await fetch(`/api/document?path=${encodeURIComponent(currentPath)}`);
     const documentBody: ViewerDocument = await documentResponse.json();
@@ -3018,7 +3016,7 @@ async function composerRequest(form: HTMLFormElement) {
 // The composer closes once copied, as it does once a draft opens; the prompt carries anything typed into it.
 async function copyComposerPrompt(form: HTMLFormElement) {
   try {
-    await copyPrompt(composerRequest(form).then(body => requestDispatch(body, true)));
+    if (!await copyPrompt(composerRequest(form).then(body => requestDispatch(body, true)))) return;
     if (form.isConnected) closeComposer();
     showNotice(`Copied the ${agentName()} prompt. Paste it into an open chat.`);
   } catch (error) {
@@ -4394,7 +4392,7 @@ async function copyChunk(button: HTMLElement) {
   if (!chunk) return;
   try {
     if (button.dataset.copyAs === "prompt") {
-      await copyPrompt(requestDispatch({ path: state.selectedPath, scope: "chunk", chunkId: chunk.id }, true));
+      if (!await copyPrompt(requestDispatch({ path: state.selectedPath, scope: "chunk", chunkId: chunk.id }, true))) return;
     } else await navigator.clipboard.writeText(chunk.kind === "overview" ? chunk.markdown : `${"#".repeat(chunk.level)} ${chunk.title}\n\n${chunk.markdown}`);
     button.classList.remove("is-copied");
     void button.offsetWidth;

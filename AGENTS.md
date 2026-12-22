@@ -67,6 +67,7 @@ The server is TypeScript run by `node --experimental-strip-types`. The server an
 | One avatar per person: GitHub/Linear/Slack/config identities joined into `/api/people`, read by `avatar()` in `public/list-ui.ts` | `people.ts` |
 | Shared list icons, buttons, times, inspector facts and people | `public/list-ui.ts` |
 | Tooltips, copy feedback and fade effects | `public/feedback.ts` |
+| Clipboard order: the last copy asked for wins. Plain writes through `navigator.clipboard` keep it without help; use `copyPrompt` or `copyWhenBuilt` for text that is still being fetched, and `copyOnServer` for a copy the server writes | `public/clipboard.ts`, `claimClipboard` in `server.ts` |
 | Document access for Code, Issues and Slack | `public/planning.ts` (connected by `app.ts`) |
 | Keycaps: every `<kbd>` shares one style (see `public/styles/base.css`); a MutationObserver wraps ⌘ ⌥ ⇧ and arrow glyphs so they draw at full size. Write plain `<kbd>` in markup | `public/keycaps.ts` |
 | Syntax colors for Markdown code fences (`.markdown-code`, found by a MutationObserver; highlight.js loaded on the first block) | `public/code-highlight.ts` |
