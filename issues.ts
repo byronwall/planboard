@@ -34,7 +34,8 @@ export type Issue = {
   milestones?: { name: string; description: string; target: string; progress: number; status: string }[];
 };
 type Activity = { at: string; key: string; kind: string; from?: string; to?: string; by?: string; text?: string };
-type Cache = { at: number; fullAt: number; scope: string[]; issues: Record<string, Issue>; activity: Activity[]; me: string; site: string; linearAt: number; linearFullAt: number; githubAt: number; githubMe: string; githubRepos: string[] };
+// `expanded` holds the in-scope containers whose children a sync has read.
+type Cache = { at: number; fullAt: number; scope: string[]; expanded: string[]; issues: Record<string, Issue>; activity: Activity[]; me: string; site: string; linearAt: number; linearFullAt: number; githubAt: number; githubMe: string; githubRepos: string[] };
 
 // Jira has site-specific fields and an open set of document nodes. Read only the
 // values we use, narrowing them as we go so each body needs just one traversal.
@@ -305,7 +306,7 @@ type Runner = (args: string[]) => Promise<string>;
 
 export function createIssueTracker(root: string, codeIndex: () => Promise<{ prs: IndexedPr[]; worktrees: Worktree[] }>, repos: () => Promise<{ path: string; slug: string }[]> = async () => []) {
   const cachePath = join(root, "tmp", "issues-cache.json");
-  let cache: Cache = { at: 0, fullAt: 0, scope: [], issues: {}, activity: [], me: "", site: "", linearAt: 0, linearFullAt: 0, githubAt: 0, githubMe: "", githubRepos: [] };
+  let cache: Cache = { at: 0, fullAt: 0, scope: [], expanded: [], issues: {}, activity: [], me: "", site: "", linearAt: 0, linearFullAt: 0, githubAt: 0, githubMe: "", githubRepos: [] };
   try { cache = { ...cache, ...JSON.parse(readFileSync(cachePath, "utf8")) }; } catch {}
   let sync: Promise<void> | null = null;
   let error = "";
@@ -352,21 +353,23 @@ export function createIssueTracker(root: string, codeIndex: () => Promise<{ prs:
   }
 
   // A full context scan and an incremental refresh look under the same containers.
-  function childrenInScope(prefix = "") {
-    const containers = cache.scope.filter((key) => (cache.issues[key]?.level || 0) >= 1);
-    return containers.length ? search(`${prefix}parent in (${containers.join(",")})`) : [];
-  }
+  const scopeContainers = () => cache.scope.filter((key) => (cache.issues[key]?.level || 0) >= 1);
+  const childrenOf = (containers: string[], prefix = "") => containers.length ? search(`${prefix}parent in (${containers.join(",")})`) : [];
 
-  // Context: parents of in-scope issues (often under other components) and every child of an in-scope epic or initiative.
-  async function loadContext() {
+  // Context: parents of in-scope issues (often under other components) and every child of the given epics and initiatives.
+  // Returns false when a child could not be read.
+  async function loadContext(containers: string[]) {
     const scope = new Set(cache.scope);
-    const wanted = new Set(await childrenInScope());
+    const wanted = new Set(await childrenOf(containers));
     for (let pass = 0; pass < 3; pass++) { // up to initiative level
       const parents = Object.values(cache.issues).filter((issue) => issue.source === "jira").map((issue) => issue.parent).filter((key) => key && !cache.issues[key]);
       if (!parents.length) break;
       store(await viewAll([...new Set(parents)]));
     }
-    store(await viewAll([...wanted].filter((key) => !cache.issues[key] && !scope.has(key))));
+    const missing = [...wanted].filter((key) => !cache.issues[key] && !scope.has(key));
+    const read = await viewAll(missing);
+    store(read);
+    return read.length === missing.length;
   }
 
   // Linear answers a whole team in under a minute, so a full read runs hourly and on R; between them only issues updated
@@ -430,11 +433,16 @@ export function createIssueTracker(root: string, codeIndex: () => Promise<{ prs:
     // Context parents outside both refresh on the hourly full scan.
     if (cache.at) {
       const since = `updated >= -${Math.ceil((started - cache.at) / 60_000) + 2}m`;
-      const [inScope, children] = await Promise.all([search(`${since} AND (${jql})`), childrenInScope(`${since} AND `)]);
+      const [inScope, children] = await Promise.all([search(`${since} AND (${jql})`), childrenOf(scopeContainers(), `${since} AND `)]);
       cache.scope = [...new Set([...cache.scope, ...inScope])];
       store(await viewAll([...new Set([...inScope, ...children])]));
     }
-    if (full) await loadContext();
+    // A full sync reads under every container. An incremental one reads under those new to the scope, whose older
+    // children the `updated` filter cannot find. A container counts as expanded only after all its children arrived.
+    const containers = scopeContainers();
+    cache.expanded = cache.expanded.filter((key) => containers.includes(key));
+    const added = containers.filter((key) => full || !cache.expanded.includes(key));
+    if ((full || added.length) && await loadContext(added)) cache.expanded = containers;
     cache.at = started;
   }
 

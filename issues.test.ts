@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { adfToMarkdown, aliasesOf, createIssueTracker, diffIssue, keysIn, slimIssue } from "./issues.ts";
@@ -111,6 +111,36 @@ test("a Jira key outside the scope is read on demand as context", async (t) => {
   await tracker.fetchIssue("OPS-122", true);
   assert.notEqual(tracker.detail("OPS-122").summary, "stale", "refresh reads it again");
   await assert.rejects(tracker.fetchIssue("--help"), /Can't read/);
+});
+
+test("an epic that enters scope on an incremental sync brings its older children, after a failed read too", async (t) => {
+  const saved = config();
+  t.after(() => setConfig(saved));
+  const root = await mkdtemp(join(tmpdir(), "issues-"));
+  const acli = join(root, "acli.mjs"), provider = join(root, "provider.json");
+  // OPS-2 is an epic that enters scope after the first sync. OPS-3 is its child, unchanged for a long time.
+  await writeFile(acli, `import { readFileSync } from "node:fs";
+const state = JSON.parse(readFileSync(${JSON.stringify(provider)}, "utf8")), args = process.argv.slice(2);
+if (args[2] === "search") {
+  const jql = args[args.indexOf("--jql") + 1];
+  const keys = jql.startsWith("parent in") ? (state.epic ? ["OPS-3"] : []) : jql.startsWith("updated") ? (state.epic ? ["OPS-2"] : []) : ["OPS-1"];
+  console.log(JSON.stringify(keys.map((key) => ({ key }))));
+} else if (args[2] === "view") {
+  if (args[3] === "OPS-3" && state.fail) { console.error("Internal server error"); process.exit(1); }
+  console.log(JSON.stringify({ key: args[3], fields: { issuetype: { hierarchyLevel: args[3] === "OPS-2" ? 1 : 0 }, parent: args[3] === "OPS-3" ? { key: "OPS-2" } : null } }));
+}`);
+  setConfig({ ...saved, issues: { ...saved.issues, jql: "component = Atlas", command: [process.execPath, acli] } });
+  const tracker = createIssueTracker(root, async () => ({ prs: [], worktrees: [] }));
+  const sync = async (state: { epic: boolean; fail: boolean }) => {
+    await writeFile(provider, JSON.stringify(state));
+    await tracker.refresh();
+    const data = await tracker.load();
+    assert.ok(data.issues, data.error);
+    return data.issues.map((issue) => issue.key).sort();
+  };
+  await sync({ epic: false, fail: false });
+  assert.deepEqual(await sync({ epic: true, fail: true }), ["OPS-1", "OPS-2"]);
+  assert.deepEqual(await sync({ epic: true, fail: false }), ["OPS-1", "OPS-2", "OPS-3"]);
 });
 
 const linearRaw = (identifier: string, title: string, state: [string, string], extra: Record<string, unknown> = {}) => ({
