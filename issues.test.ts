@@ -144,6 +144,55 @@ if (args[2] === "search") {
   assert.deepEqual(await sync({ epic: true, fail: false }), ["OPS-1", "OPS-2", "OPS-3"]);
 });
 
+// A tracker whose acli answers from provider.json and logs each call.
+async function lab(prs: { slug: string; number: number; title: string; url: string }[] = []) {
+  const root = await mkdtemp(join(tmpdir(), "issues-")), acli = join(root, "acli.mjs"), file = join(root, "provider.json"), log = join(root, "log");
+  await writeFile(acli, `import { appendFileSync, readFileSync } from "node:fs";
+const s = JSON.parse(readFileSync(${JSON.stringify(file)}, "utf8")), a = process.argv.slice(2);
+if (a[2] === "search") {
+  const jql = a[a.indexOf("--jql") + 1]; appendFileSync(${JSON.stringify(log)}, jql + "\\n");
+  const kind = jql.includes("parent in") ? "children" : "scope";
+  console.log(JSON.stringify((s[jql.startsWith("updated") ? "new" : "all"][kind] || []).map((key) => ({ key }))));
+} else if (a[2] === "view" && (s.fail || []).includes(a[3])) { console.error("Internal server error"); process.exit(1); }
+else if (a[2] === "view") console.log(JSON.stringify({ key: a[3], fields: { issuetype: { hierarchyLevel: a[3] === "OPS-2" ? 1 : 0 }, description: s.text ? { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: s.text }] }] } : null } }));`);
+  setConfig({ ...config(), issues: { ...config().issues, jql: "component = Atlas", command: [process.execPath, acli] } });
+  const tracker = createIssueTracker(root, async () => ({ prs, worktrees: [] }));
+  const sync = async (state: object, force = false) => {
+    await writeFile(file, JSON.stringify({ all: {}, new: {}, ...state })); await writeFile(log, "");
+    await tracker.refresh(force);
+    const data = await tracker.load();
+    assert.ok(data.issues, data.error);
+    return { data, keys: data.issues.map((issue) => issue.key).sort(), searches: (await readFile(log, "utf8")).split("\n").filter((line) => line.startsWith("parent in")) };
+  };
+  return sync;
+}
+
+test("a PR that an issue only links to is the indexed row, and an untracked one is still listed", async (t) => {
+  const saved = config(); t.after(() => setConfig(saved));
+  const sync = await lab([{ slug: "Acme/Atlas", number: 7, title: "Keep every row", url: "https://github.com/Acme/Atlas/pull/7" }]);
+  const { data } = await sync({ all: { scope: ["OPS-1"] }, text: "https://github.com/acme/atlas/pull/7 https://github.com/zen/atlas/pull/7" });
+  assert.deepEqual(data.code!["OPS-1"].prs.map((pr) => [pr.slug, pr.title]), [["Acme/Atlas", "Keep every row"], ["zen/atlas", ""]]);
+  // A renamed repository: this checkout still has the old slug, and its PRs carry the new address.
+  const renamed = await lab([{ slug: "acme/atlas-old", number: 7, title: "Keep every row", url: "https://github.com/acme/atlas/pull/7" }]);
+  const { data: after } = await renamed({ all: { scope: ["OPS-1"] }, text: "https://github.com/acme/atlas/pull/7" });
+  assert.deepEqual(after.code!["OPS-1"].prs.map((pr) => pr.slug), ["acme/atlas-old"]);
+});
+
+test("an epic's older children are searched once, again on a full scan, and again after it leaves and returns", async (t) => {
+  const saved = config(); t.after(() => setConfig(saved));
+  const sync = await lab();
+  await sync({ all: { scope: ["OPS-1"] } });
+  assert.equal((await sync({ all: { children: ["OPS-3"] }, new: { scope: ["OPS-2"] } })).searches.length, 1);
+  assert.deepEqual((await sync({})).searches, [], "nothing new");
+  assert.ok((await sync({ all: { scope: ["OPS-1", "OPS-2"], children: ["OPS-3", "OPS-4"] } }, true)).keys.includes("OPS-4"), "a full scan reads under every epic");
+  await sync({ all: { scope: ["OPS-1"] } }, true);
+  assert.ok((await sync({ all: { children: ["OPS-3", "OPS-5"] }, new: { scope: ["OPS-2"] } })).keys.includes("OPS-5"), "added while the epic was out");
+  // A child in the scope itself counts as unread too.
+  await sync({ all: { scope: ["OPS-1"] } }, true);
+  assert.ok(!(await sync({ all: { children: ["OPS-6"] }, new: { scope: ["OPS-2", "OPS-6"] }, fail: ["OPS-6"] })).keys.includes("OPS-6"));
+  assert.ok((await sync({ all: { children: ["OPS-6"] } })).keys.includes("OPS-6"), "read on the next sync");
+});
+
 const linearRaw = (identifier: string, title: string, state: [string, string], extra: Record<string, unknown> = {}) => ({
   identifier, title, url: `https://linear.app/acme/issue/${identifier}`, description: "", createdAt: "2026-10-01T00:00:00Z", updatedAt: "2026-10-10T00:00:00Z",
   priorityLabel: "High", state: { name: state[0], type: state[1] }, team: { key: "ATL" }, labels: { nodes: [] }, relations: { nodes: [] },

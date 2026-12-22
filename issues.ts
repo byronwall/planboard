@@ -275,8 +275,9 @@ export function clustersOf(pairs: Pair[]) {
   return [...groups.values()];
 }
 
+// The web address names a PR: a renamed repository keeps its old slug locally, while its PRs carry the new address.
 // GitHub ignores case in owner and repository names, so a pasted link can spell them differently.
-const prKey = ({ slug, number }: { slug: string; number: number }) => `${slug}#${number}`.toLowerCase();
+const prKey = ({ url }: { url: string }) => url.toLowerCase();
 
 // prIndex includes both live and cached PRs. Only these fields belong in Issues.
 type IndexedPr = {
@@ -362,14 +363,13 @@ export function createIssueTracker(root: string, codeIndex: () => Promise<{ prs:
   // Context: parents of in-scope issues (often under other components) and every child of the given epics and initiatives.
   // Returns false when a child could not be read.
   async function loadContext(containers: string[]) {
-    const scope = new Set(cache.scope);
     const wanted = new Set(await childrenOf(containers));
     for (let pass = 0; pass < 3; pass++) { // up to initiative level
       const parents = Object.values(cache.issues).filter((issue) => issue.source === "jira").map((issue) => issue.parent).filter((key) => key && !cache.issues[key]);
       if (!parents.length) break;
       store(await viewAll([...new Set(parents)]));
     }
-    const missing = [...wanted].filter((key) => !cache.issues[key] && !scope.has(key));
+    const missing = [...wanted].filter((key) => !cache.issues[key]);
     const read = await viewAll(missing);
     store(read);
     return read.length === missing.length;
