@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdtemp, readFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { adfToMarkdown, aliasesOf, createIssueTracker, diffIssue, keysIn, slimIssue } from "./issues.ts";
@@ -49,6 +49,7 @@ test("a sync reads the scope, its parents and epic children, and joins issues to
   const root = await mkdtemp(join(tmpdir(), "issues-"));
   const prs = [
     { slug: "acme/atlas", number: 2001, title: "Keep the checklist on reload", branch: "alex/atl-2845-checklist", url: "https://github.com/acme/atlas/pull/2001" },
+    { slug: "Acme/Atlas", number: 1938, title: "OPS-112 templates", branch: "alex/templates", url: "https://github.com/Acme/Atlas/pull/1938" },
     ...[42, 43].map((number) => ({ slug: "acme/atlas", number, title: "OPS-114 fixes", branch: "alex/ops-114" })),
   ];
   const tracker = createIssueTracker(root, async () => ({ prs, worktrees: [{ repo: "/r", path: "/r/wt", branch: "alex/ops-114-name" }] }));
@@ -67,7 +68,7 @@ test("a sync reads the scope, its parents and epic children, and joins issues to
   assert.equal(data.me, "alex@acme.test");
   assert.equal(data.aliases["ATL-2845"], "OPS-113");
   assert.deepEqual(data.code["OPS-113"].prs.map((pr) => pr.number), [2001]);
-  assert.deepEqual(data.code["OPS-112"].prs.map((pr) => pr.number), [1938], "a PR linked from the description");
+  assert.deepEqual(data.code["OPS-112"].prs.map((pr) => pr.number), [1938], "a PR linked from the description, in another case, is the indexed row");
   assert.equal(data.code["OPS-114"].worktrees[0].path, "/r/wt");
   const urls = ["https://github.com/acme/atlas/pull/42", "https://github.com/acme/atlas/pull/43"];
   assert.deepEqual(data.code["OPS-114"].prs.map((pr) => pr.url), urls, "cached PRs without URLs stay distinct");
@@ -111,6 +112,85 @@ test("a Jira key outside the scope is read on demand as context", async (t) => {
   await tracker.fetchIssue("OPS-122", true);
   assert.notEqual(tracker.detail("OPS-122").summary, "stale", "refresh reads it again");
   await assert.rejects(tracker.fetchIssue("--help"), /Can't read/);
+});
+
+test("an epic that enters scope on an incremental sync brings its older children, after a failed read too", async (t) => {
+  const saved = config();
+  t.after(() => setConfig(saved));
+  const root = await mkdtemp(join(tmpdir(), "issues-"));
+  const acli = join(root, "acli.mjs"), provider = join(root, "provider.json");
+  // OPS-2 is an epic that enters scope after the first sync. OPS-3 is its child, unchanged for a long time.
+  await writeFile(acli, `import { readFileSync } from "node:fs";
+const state = JSON.parse(readFileSync(${JSON.stringify(provider)}, "utf8")), args = process.argv.slice(2);
+if (args[2] === "search") {
+  const jql = args[args.indexOf("--jql") + 1];
+  const keys = jql.startsWith("parent in") ? (state.epic ? ["OPS-3"] : []) : jql.startsWith("updated") ? (state.epic ? ["OPS-2"] : []) : ["OPS-1"];
+  console.log(JSON.stringify(keys.map((key) => ({ key }))));
+} else if (args[2] === "view") {
+  if (args[3] === "OPS-3" && state.fail) { console.error("Internal server error"); process.exit(1); }
+  console.log(JSON.stringify({ key: args[3], fields: { issuetype: { hierarchyLevel: args[3] === "OPS-2" ? 1 : 0 }, parent: args[3] === "OPS-3" ? { key: "OPS-2" } : null } }));
+}`);
+  setConfig({ ...saved, issues: { ...saved.issues, jql: "component = Atlas", command: [process.execPath, acli] } });
+  const tracker = createIssueTracker(root, async () => ({ prs: [], worktrees: [] }));
+  const sync = async (state: { epic: boolean; fail: boolean }) => {
+    await writeFile(provider, JSON.stringify(state));
+    await tracker.refresh();
+    const data = await tracker.load();
+    assert.ok(data.issues, data.error);
+    return data.issues.map((issue) => issue.key).sort();
+  };
+  await sync({ epic: false, fail: false });
+  assert.deepEqual(await sync({ epic: true, fail: true }), ["OPS-1", "OPS-2"]);
+  assert.deepEqual(await sync({ epic: true, fail: false }), ["OPS-1", "OPS-2", "OPS-3"]);
+});
+
+// A tracker whose acli answers from provider.json and logs each call.
+async function lab(prs: { slug: string; number: number; title: string; url: string }[] = []) {
+  const root = await mkdtemp(join(tmpdir(), "issues-")), acli = join(root, "acli.mjs"), file = join(root, "provider.json"), log = join(root, "log");
+  await writeFile(acli, `import { appendFileSync, readFileSync } from "node:fs";
+const s = JSON.parse(readFileSync(${JSON.stringify(file)}, "utf8")), a = process.argv.slice(2);
+if (a[2] === "search") {
+  const jql = a[a.indexOf("--jql") + 1]; appendFileSync(${JSON.stringify(log)}, jql + "\\n");
+  const kind = jql.includes("parent in") ? "children" : "scope";
+  console.log(JSON.stringify((s[jql.startsWith("updated") ? "new" : "all"][kind] || []).map((key) => ({ key }))));
+} else if (a[2] === "view" && (s.fail || []).includes(a[3])) { console.error("Internal server error"); process.exit(1); }
+else if (a[2] === "view") console.log(JSON.stringify({ key: a[3], fields: { issuetype: { hierarchyLevel: a[3] === "OPS-2" ? 1 : 0 }, description: s.text ? { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: s.text }] }] } : null } }));`);
+  setConfig({ ...config(), issues: { ...config().issues, jql: "component = Atlas", command: [process.execPath, acli] } });
+  const tracker = createIssueTracker(root, async () => ({ prs, worktrees: [] }));
+  const sync = async (state: object, force = false) => {
+    await writeFile(file, JSON.stringify({ all: {}, new: {}, ...state })); await writeFile(log, "");
+    await tracker.refresh(force);
+    const data = await tracker.load();
+    assert.ok(data.issues, data.error);
+    return { data, keys: data.issues.map((issue) => issue.key).sort(), searches: (await readFile(log, "utf8")).split("\n").filter((line) => line.startsWith("parent in")) };
+  };
+  return sync;
+}
+
+test("a PR that an issue only links to is the indexed row, and an untracked one is still listed", async (t) => {
+  const saved = config(); t.after(() => setConfig(saved));
+  const sync = await lab([{ slug: "Acme/Atlas", number: 7, title: "Keep every row", url: "https://github.com/Acme/Atlas/pull/7" }]);
+  const { data } = await sync({ all: { scope: ["OPS-1"] }, text: "https://github.com/acme/atlas/pull/7 https://github.com/zen/atlas/pull/7" });
+  assert.deepEqual(data.code!["OPS-1"].prs.map((pr) => [pr.slug, pr.title]), [["Acme/Atlas", "Keep every row"], ["zen/atlas", ""]]);
+  // A renamed repository: this checkout still has the old slug, and its PRs carry the new address.
+  const renamed = await lab([{ slug: "acme/atlas-old", number: 7, title: "Keep every row", url: "https://github.com/acme/atlas/pull/7" }]);
+  const { data: after } = await renamed({ all: { scope: ["OPS-1"] }, text: "https://github.com/acme/atlas/pull/7" });
+  assert.deepEqual(after.code!["OPS-1"].prs.map((pr) => pr.slug), ["acme/atlas-old"]);
+});
+
+test("an epic's older children are searched once, again on a full scan, and again after it leaves and returns", async (t) => {
+  const saved = config(); t.after(() => setConfig(saved));
+  const sync = await lab();
+  await sync({ all: { scope: ["OPS-1"] } });
+  assert.equal((await sync({ all: { children: ["OPS-3"] }, new: { scope: ["OPS-2"] } })).searches.length, 1);
+  assert.deepEqual((await sync({})).searches, [], "nothing new");
+  assert.ok((await sync({ all: { scope: ["OPS-1", "OPS-2"], children: ["OPS-3", "OPS-4"] } }, true)).keys.includes("OPS-4"), "a full scan reads under every epic");
+  await sync({ all: { scope: ["OPS-1"] } }, true);
+  assert.ok((await sync({ all: { children: ["OPS-3", "OPS-5"] }, new: { scope: ["OPS-2"] } })).keys.includes("OPS-5"), "added while the epic was out");
+  // A child in the scope itself counts as unread too.
+  await sync({ all: { scope: ["OPS-1"] } }, true);
+  assert.ok(!(await sync({ all: { children: ["OPS-6"] }, new: { scope: ["OPS-2", "OPS-6"] }, fail: ["OPS-6"] })).keys.includes("OPS-6"));
+  assert.ok((await sync({ all: { children: ["OPS-6"] } })).keys.includes("OPS-6"), "read on the next sync");
 });
 
 const linearRaw = (identifier: string, title: string, state: [string, string], extra: Record<string, unknown> = {}) => ({
