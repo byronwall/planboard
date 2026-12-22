@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
+import { rmSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import test from "node:test";
@@ -97,9 +98,13 @@ test("a Codex session follows its descendants' logs, with an index that has no a
   const count = (total_tokens: number) => JSON.stringify({ type: "event_msg", payload: { type: "token_count",
     info: { total_token_usage: { total_tokens }, last_token_usage: { output_tokens: 5 } } } }) + "\n";
   const spawn = (parent: number, details = {}) => JSON.stringify({ subagent: { thread_spawn: { parent_thread_id: id(parent), ...details } } });
-  const add = (num: number, source: string) => execFileSync("/usr/bin/sqlite3", [join(home, "state_5.sqlite"),
-    `CREATE TABLE IF NOT EXISTS threads (id TEXT, rollout_path TEXT, title TEXT, source TEXT, created_at INTEGER);
-     INSERT INTO threads VALUES ('${id(num)}', '${log(num)}', 'Thread ${num}', '${source}', ${num});`]);
+  const add = (num: number, source: string) => {
+    // Codex keeps its index in WAL mode, and removes the -wal and -shm files when it quits.
+    execFileSync("/usr/bin/sqlite3", [join(home, "state_5.sqlite"), `PRAGMA journal_mode=WAL;
+      CREATE TABLE IF NOT EXISTS threads (id TEXT, rollout_path TEXT, title TEXT, source TEXT, created_at INTEGER);
+      INSERT INTO threads VALUES ('${id(num)}', '${log(num)}', 'Thread ${num}', '${source}', ${num});`]);
+    for (const end of ["-wal", "-shm"]) rmSync(join(home, "state_5.sqlite" + end), { force: true });
+  };
   for (const num of [1, 2, 3, 4]) await writeFile(log(num), count(5));
   add(1, "exec");
   add(2, spawn(1, { agent_path: "/root/check_invites", agent_role: "reviewer", agent_nickname: "Kepler" }));
