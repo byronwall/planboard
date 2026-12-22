@@ -20,7 +20,7 @@ Runs: December 2026, at commit `ac090d63`, on the fictional Acme workspace in ex
 
 > Can I change what the step asks for without opening an editor?
 
-No run could do it. Four of six double-clicked the title. In a 1280 px window the first click opens the step dialog over the table, so the second never reaches the title. All six ended by leaving a note for an agent, and said that the wording had not changed.
+No run could do it, and no run reached the Steps page, where a title can be edited. They opened the step from its task, and found no edit there. Four of six double-clicked the step on that page, and its text did not become editable. All six left a note for an agent and said that the wording had not changed. The Steps page would not have helped them: in a 1280 px window the first click opens the dialog over the title, so a double-click cannot land.
 
 **Next change:** Add an Edit button to the step dialog.
 
