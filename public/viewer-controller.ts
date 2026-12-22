@@ -430,13 +430,17 @@ export function createImageViewer(dialog: HTMLDialogElement, chunks: HTMLElement
     button.classList.add("is-copied");
   }
 
+  // The page being copied. A second press on it waits; a copy of another page starts and takes its place.
+  let copyingPng: { page: string } | null = null;
   async function copyDiagramPng() {
     const item = currentDiagram();
-    const button = dialog.querySelector('[data-image-action="copy-png"]');
-    if (!item || button?.getAttribute("aria-busy") === "true") return;
-    button?.setAttribute("aria-busy", "true");
+    if (!item) return;
+    const drawing = { path: item.diagram, panels: view.panels, page: item.frames?.[item.frame ?? 0]?.target || "" };
+    const page = JSON.stringify(drawing);
+    if (copyingPng?.page === page) return;
+    const copy = copyingPng = { page };
+    dialog.querySelector('[data-image-action="copy-png"]')?.setAttribute("aria-busy", "true");
     try {
-      const drawing = { path: item.diagram, panels: view.panels, page: item.frames?.[item.frame ?? 0]?.target || "" };
       const result = await copyOnServer(async (order) => {
         const response = await fetch("/api/diagram/copy", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...drawing, order }) });
         const body = await response.json().catch(() => ({}));
@@ -451,7 +455,10 @@ export function createImageViewer(dialog: HTMLDialogElement, chunks: HTMLElement
     } catch (error) {
       showNotice(error.message, true);
     } finally {
-      dialog.querySelector('[data-image-action="copy-png"]')?.removeAttribute("aria-busy");
+      if (copyingPng === copy) {
+        copyingPng = null;
+        dialog.querySelector('[data-image-action="copy-png"]')?.removeAttribute("aria-busy");
+      }
     }
   }
 

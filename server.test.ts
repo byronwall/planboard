@@ -12,7 +12,7 @@ import { comparePanels, isDiffDiagram, sourceHtml, statementId } from "./public/
 import { taskFileCounts } from "./public/task-activity.ts";
 import { parseUpdates, renderUpdates } from "./public/markdown.ts";
 import { requestJson } from "./fixtures/http.ts";
-import { handleRequest, ROOT, buildCodexPrompt, describeChange, saveHandoffImages, planFocus, buildDocumentCodexPrompt, buildGlobalCodexPrompt, isViewableDocumentPath, listDocuments, watchMarkdownSources, loadDocument, markdownHeadingId, outline, parseChunks, parseTaskDocument, buildDiagramPrompt, buildItemPrompt, chatItem, listDiagrams, listTaskFiles, parseOutline, diagramPages, renderDiagram, copyDiagram, diagramReportLink, forgetDiagramDrawings, safeAssetPath, withDiagramFile, withPanels, setTaskStatus, slackDeepLink, summarize, waitingSignals, watchedReferences } from "./server.ts";
+import { handleRequest, ROOT, buildCodexPrompt, describeChange, saveHandoffImages, planFocus, buildDocumentCodexPrompt, buildGlobalCodexPrompt, isViewableDocumentPath, listDocuments, watchMarkdownSources, loadDocument, markdownHeadingId, outline, parseChunks, parseTaskDocument, buildDiagramPrompt, buildItemPrompt, chatItem, listDiagrams, listTaskFiles, parseOutline, diagramPages, renderDiagram, claimClipboard, copyDiagram, diagramReportLink, forgetDiagramDrawings, safeAssetPath, withDiagramFile, withPanels, setTaskStatus, slackDeepLink, summarize, waitingSignals, watchedReferences } from "./server.ts";
 
 test("HTTP routes distinguish methods, exact paths and action families", async () => {
   const headers = { host: "localhost" };
@@ -479,6 +479,17 @@ test("an older Copy PNG that finishes last leaves the clipboard to the newer cop
     await finish("intro");
     assert.equal((await pending).copied, false);
     assert.deepEqual(copied, ["steps"]);
+    // A claim made while the server writes is answered after that write, so the page's text lands last.
+    const started = Promise.withResolvers<void>(), written = Promise.withResolvers<void>();
+    const writing = copyDiagram("tasks/TASK-0001/deck.draft", "", "intro", order + 4, () => { started.resolve(); return written.promise; });
+    await started.promise;
+    let answered = false;
+    const claim = Promise.resolve(claimClipboard(order + 5)).then(() => { answered = true; });
+    await new Promise(setImmediate);
+    assert.equal(answered, false);
+    written.resolve();
+    await claim;
+    assert.equal((await writing).copied, false);
   } finally {
     setConfig(previous);
     await rm(work, { recursive: true, force: true });

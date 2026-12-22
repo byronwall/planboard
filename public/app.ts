@@ -1113,10 +1113,10 @@ async function loadDiagrams() {
   }
   if (state.view !== "diagrams" || elements.imageViewer.open) return;
   const y = scrollY;
-  const typing = document.activeElement?.matches(".diagram-filter");
+  const restoreFilter = keepFilter(".diagram-filter");
   renderDiagramsPage();
   window.scrollTo({ top: y, behavior: "instant" });
-  if (typing) elements.chunks.querySelector<HTMLInputElement>(".diagram-filter")?.focus();
+  restoreFilter?.();
   // Navigation can change the requested drawing while the cards load.
   const params = new URLSearchParams(location.search);
   const diagram = params.get("diagram");
