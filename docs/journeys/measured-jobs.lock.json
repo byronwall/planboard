@@ -1,0 +1,15 @@
+{
+  "map": "docs/journeys/measured-jobs.yaml",
+  "stamped": "2026-12-22T05:46:58+00:00",
+  "map_hash": "3fb7999998569d7a50e5f149f16f7a748b0f621d530aa1fd3bf3a5f41938877a",
+  "commit": "ac090d632f78b8abecd266b7f508b0095e645b7c",
+  "files": {
+    "public/app.ts": "193252b691c7365b225df6cf5aa4634ecd34b4600935b81d4a3b4e4df53bdb21",
+    "public/index.html": "6d06e800cdac661acbb6244b3f7aab1aacf98205bff2a868c32b83d3de7f02a2",
+    "public/markdown.ts": "80feeca2e151881e4ee359695377dc276a1bfbb21186d3fdc97f6bf45d9e2e07",
+    "public/steps-page.ts": "ea25607d6a1b3fd4deb3f54f6a81d2b6fe292a02dec1d51393fded8b9f7769d2",
+    "public/styles/tasks.css": "b7d6a79d5a0d89e63bd7d23c5ce9a5db823a63e34bd7e5b74aeefc96e53aaf75",
+    "steps.ts": "58d4bd1b7233626e3b76edea187f26c8904b664d27bc22d17385d1a3b3e8da7c"
+  },
+  "proposals": {}
+}
