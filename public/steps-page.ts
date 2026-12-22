@@ -5,7 +5,7 @@ import { escapeRegExp } from "./config.ts";
 import { hasKey } from "./shell-dom.ts";
 import type { Move, Step } from "../steps.ts";
 import type { Action, WorkBreakdown, WorkNode } from "./actions.ts";
-import { CHOICE_KINDS, EDITABLE_KINDS, EDITABLE_STATUSES, OUTBOUND_KINDS, STEP_SIZES, isReadOnlyStatement, isSettled, renderWorkGraph, settledWork, showDoneToggle, workStatusIcon } from "./actions.ts";
+import { CHOICE_KINDS, EDITABLE_KINDS, EDITABLE_STATUSES, OUTBOUND_KINDS, STEP_SIZES, heldByChoice, isReadOnlyStatement, isSettled, renderWorkGraph, settledWork, showDoneToggle, workStatusIcon } from "./actions.ts";
 import { glyph } from "./icons.js";
 import { escapeHtml, inlineMarkdown, plainInline, renderMarkdown } from "./markdown.ts";
 
@@ -400,8 +400,10 @@ export function taskStepsHtml({ taskId = "", work, steps = [], actions = [], not
   const byId = new Map<string, WorkNode>(nodes.map((n) => [n.id, n]));
   const kids = (id: string) => nodes.filter((n) => n.parent === id);
   const settled = settledWork(nodes);
-  // A step is a leaf, a choice (its options show inside it), or a live item whose children are all settled.
-  const isRow = (n: WorkNode) => !CHOICE_KINDS.has(byId.get(n.parent)?.kind ?? "") && (CHOICE_KINDS.has(n.kind) || !kids(n.id).length || (!settled.has(n.id) && kids(n.id).every((c) => settled.has(c.id))));
+  // A step is a leaf, a choice (its options show inside it), or a live item whose children are all settled. An option is
+  // a row of its own only once it is picked and while it is still open.
+  const isOption = (n: WorkNode) => CHOICE_KINDS.has(byId.get(n.parent)?.kind ?? "");
+  const isRow = (n: WorkNode) => !heldByChoice(n, byId.get(n.parent), kids(n.parent)) && !(isOption(n) && settled.has(n.id)) && (CHOICE_KINDS.has(n.kind) || !kids(n.id).length || (!settled.has(n.id) && kids(n.id).every((c) => settled.has(c.id))));
   const topOf = (n: WorkNode) => {
     let parent = byId.get(n.parent);
     while (parent) {
@@ -433,7 +435,7 @@ export function taskStepsHtml({ taskId = "", work, steps = [], actions = [], not
   // icon sits, and its progress (a thin bar, then `3 open · 5 done`) where a step's state sits.
   const workstreamHead = (top: WorkNode) => {
     const under = rows.filter((n) => n !== top && topOf(n) === top);
-    const done = under.filter((n) => settled.has(n.id)).length;
+    const done = under.filter((n) => settled.has(n.id) || (CHOICE_KINDS.has(n.kind) && isSettled(n.status))).length;
     const open = under.length - done;
     const progress = `<span class="step-group-bar" style="--done: ${under.length ? Math.round((done / under.length) * 100) : 0}%" aria-hidden="true"></span>${[open && `${open} open`, done && `${done} done`].filter(Boolean).join(" · ")}`;
     return `<button type="button" class="step-group-head${settled.has(top.id) ? " is-settled" : ""}" data-open-step="${escapeHtml(key(top))}" aria-label="${escapeHtml(`${top.id} group: ${open} open, ${done} done`)}"><span class="step-row-lead"><code class="step-row-id">${escapeHtml(top.id)}</code><span class="work-status-icon is-group">${glyph("list-tree")}</span></span><span class="step-group-title">${stepTitleHtml(top.title)}</span><span class="step-row-meta">${progress}</span></button>`;
