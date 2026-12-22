@@ -5,7 +5,7 @@ import { escapeRegExp } from "./config.ts";
 import { hasKey } from "./shell-dom.ts";
 import type { Move, Step } from "../steps.ts";
 import type { Action, WorkBreakdown, WorkNode } from "./actions.ts";
-import { CHOICE_KINDS, EDITABLE_KINDS, EDITABLE_STATUSES, OUTBOUND_KINDS, STEP_SIZES, inOpenChoice, isReadOnlyStatement, isSettled, renderWorkGraph, settledWork, showDoneToggle, workStatusIcon } from "./actions.ts";
+import { CHOICE_KINDS, EDITABLE_KINDS, EDITABLE_STATUSES, OUTBOUND_KINDS, STEP_SIZES, heldByChoice, isReadOnlyStatement, isSettled, renderWorkGraph, settledWork, showDoneToggle, workStatusIcon } from "./actions.ts";
 import { glyph } from "./icons.js";
 import { escapeHtml, inlineMarkdown, plainInline, renderMarkdown } from "./markdown.ts";
 
@@ -401,9 +401,9 @@ export function taskStepsHtml({ taskId = "", work, steps = [], actions = [], not
   const kids = (id: string) => nodes.filter((n) => n.parent === id);
   const settled = settledWork(nodes);
   // A step is a leaf, a choice (its options show inside it), or a live item whose children are all settled. An option is
-  // a row of its own only when its choice has settled and it is still open.
+  // a row of its own only once it is picked and while it is still open.
   const isOption = (n: WorkNode) => CHOICE_KINDS.has(byId.get(n.parent)?.kind ?? "");
-  const isRow = (n: WorkNode) => !inOpenChoice(n, byId) && !(isOption(n) && settled.has(n.id)) && (CHOICE_KINDS.has(n.kind) || !kids(n.id).length || (!settled.has(n.id) && kids(n.id).every((c) => settled.has(c.id))));
+  const isRow = (n: WorkNode) => !heldByChoice(n, byId.get(n.parent), kids(n.parent)) && !(isOption(n) && settled.has(n.id)) && (CHOICE_KINDS.has(n.kind) || !kids(n.id).length || (!settled.has(n.id) && kids(n.id).every((c) => settled.has(c.id))));
   const topOf = (n: WorkNode) => {
     let parent = byId.get(n.parent);
     while (parent) {

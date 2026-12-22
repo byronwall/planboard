@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { draftFromText } from "./outbound.ts";
-import { activeRuns, applyRule, closeNote, deriveSteps, downstreamCount, downstreamSteps, followUpNote, planMentions, scoreParts, scoreStep, totalOf, withTaskPriority, listNotes, loadSteps, pickChoice, runStatement, saveLaunchNote, saveNote, startStep, withStepFlag, withStepStatus, withUpdate } from "./steps.ts";
+import { activeRuns, applyRule, closeNote, deriveSteps, downstreamCount, downstreamSteps, followUpNote, planMentions, scoreParts, scoreStep, stepFamilies, totalOf, withTaskPriority, listNotes, loadSteps, pickChoice, runStatement, saveLaunchNote, saveNote, startStep, withStepFlag, withStepStatus, withUpdate } from "./steps.ts";
 import { setConfig } from "./public/config.ts";
 import { stepErrors } from "./check-planning.ts";
 import { parseWorkBreakdown } from "./public/actions.ts";
@@ -205,6 +205,11 @@ test("Pick completes the choice, defers the options not picked, and records the 
   // The picked option is open work now; the one not picked is not. Lint must accept what Pick wrote.
   const open = deriveSteps([{ path: "tasks/TASK-0001/TASK-0001.md", id: "TASK-0001", title: "Ship invites", status: "active", updated: "2026-11-12", markdown: md }], []).map((s) => s.id);
   assert.ok(open.includes("W3.1") && !open.includes("W3.2"), String(open));
+  // A choice marked done or deferred without a pick says nothing about its options, so they stay inside it.
+  for (const [status, second] of [["completed", "open"], ["completed", "completed"], ["deferred", "open"]]) {
+    const nodes = parseWorkBreakdown(`- W1: Path [${status}] {pick-one}\n  - W1.1: Fast [open] {option}\n  - W1.2: Safe [${second}] {option}`).nodes;
+    assert.deepEqual(stepFamilies(nodes).filter((family) => family.standalone), [], `${status} with ${second}`);
+  }
   setConfig({ steps: { requireSizeFrom: "2026-11-01" } });
   t.after(() => setConfig({}));
   assert.deepEqual(stepErrors({ created: "2026-11-01" }, parseWorkBreakdown(md).nodes, []).filter((e) => e.startsWith("W3")), []);

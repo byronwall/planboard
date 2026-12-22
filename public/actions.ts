@@ -152,10 +152,11 @@ export function parseWorkBreakdown(markdown: string): WorkBreakdown {
   return { nodes, warnings };
 }
 
-// The options of an unsettled choice stay inside it. Once the choice settles, an open option is a step of its own.
-export function inOpenChoice(node: Pick<WorkNode, 'parent'>, byId: Map<string, Pick<WorkNode, 'kind' | 'status'>>) {
-  const parent = byId.get(node.parent);
-  return !!parent && CHOICE_KINDS.has(parent.kind) && !isSettled(parent.status);
+// A choice holds its options until it is completed. Then a picked option is a step of its own. Pick defers the others, so
+// in a pick-one with a second live or completed option, nothing says that the open one was picked, and it stays inside.
+export function heldByChoice<T extends Pick<WorkNode, 'kind' | 'status'>>(node: T, parent: T | undefined, options: T[]) {
+  if (!parent || !CHOICE_KINDS.has(parent.kind)) return false;
+  return parent.status !== 'completed' || (parent.kind === 'pick-one' && options.some(option => option !== node && option.status !== 'deferred'));
 }
 
 // An active task whose next actions are all blocked has lost its next step. Returns why, or ''.

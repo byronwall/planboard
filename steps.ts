@@ -7,7 +7,7 @@ import { execFile, spawn } from "node:child_process";
 import { constants, copyFile, mkdir, readFile, readdir, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, posix, resolve, sep } from "node:path";
 import { promisify } from "node:util";
-import { CHOICE_KINDS, EDITABLE_KINDS, EDITABLE_STATUSES, OUTBOUND_KINDS, documentActions, inOpenChoice, isReadOnlyStatement, isSettled, parseStepSuffix, parseWorkBreakdown, STEP_PRS, STEP_SIZES, type WorkNode } from "./public/actions.ts";
+import { CHOICE_KINDS, EDITABLE_KINDS, EDITABLE_STATUSES, OUTBOUND_KINDS, documentActions, heldByChoice, isReadOnlyStatement, isSettled, parseStepSuffix, parseWorkBreakdown, STEP_PRS, STEP_SIZES, type WorkNode } from "./public/actions.ts";
 import { config, withNote } from "./public/config.ts";
 import { plainInline } from "./public/markdown.ts";
 import { afterSending, draftFromText, outboundFields, type OutboundDraft } from "./outbound.ts";
@@ -136,14 +136,14 @@ export function planMentions(markdown: string) {
 // Priority first (Up next above all), then today's plan order, then key, so equal scores stay put between reloads.
 export const byPriority = (a: Step, b: Step) => Number(b.next) - Number(a.next) || b.score - a.score || a.order - b.order || a.key.localeCompare(b.key, undefined, { numeric: true });
 
-// Lint and Steps need all direct children. An unsettled item stands alone unless its choice is still unsettled.
+// Lint and Steps need all direct children. An unsettled item stands alone unless its choice holds it.
 export function stepFamilies<T extends Pick<WorkNode, "id" | "kind" | "parent" | "status">>(nodes: T[]) {
   const children = Map.groupBy(nodes, node => node.parent);
   const byId = new Map(nodes.map(node => [node.id, node]));
   return nodes.map(node => ({
     node, children: children.get(node.id) || [], choice: CHOICE_KINDS.has(node.kind),
     option: CHOICE_KINDS.has(byId.get(node.parent)?.kind ?? ""),
-    standalone: !inOpenChoice(node, byId) && !isSettled(node.status),
+    standalone: !heldByChoice(node, byId.get(node.parent), children.get(node.parent) || []) && !isSettled(node.status),
   }));
 }
 
