@@ -1,20 +1,24 @@
 import { localDayStart, localTodayKey } from "./dates.ts";
 
-type Schedule = { days: "weekdays" | "daily"; times: string[] };
+type Schedule = { days: "weekdays" | "daily" | "weekly"; day?: number; times: string[] };
 type Interval = { start?: string; end?: string };
 type SlotRun = { run: string; published: string; error?: string; history?: boolean };
 
+const dayNames = ["sun", "mon", "tue", "wed", "thu", "fri", "sat"];
+const dayLabels = ["Sundays", "Mondays", "Tuesdays", "Wednesdays", "Thursdays", "Fridays", "Saturdays"];
+
 export function parseSchedule(text: string): Schedule | null {
-  const match = /^(weekdays|daily)[ \t]+(.+)$/.exec(text.trim());
+  const match = /^(weekdays|daily|weekly[ \t]+(sun|mon|tue|wed|thu|fri|sat))[ \t]+(.+)$/.exec(text.trim());
   if (!match) return null;
-  const times = match[2].split(/[ \t]*,[ \t]*|[ \t]+/);
+  const times = match[3].split(/[ \t]*,[ \t]*|[ \t]+/);
   if (times.some(time => !/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(time)) || new Set(times).size !== times.length) return null;
+  if (match[2]) return { days: "weekly", day: dayNames.indexOf(match[2]), times: times.sort() };
   return { days: match[1] === "weekdays" ? "weekdays" : "daily", times: times.sort() };
 }
 
-export function scheduleLabel({ days, times }: Schedule) {
+export function scheduleLabel({ days, day, times }: Schedule) {
   const clock = times.length === 1 ? times[0] : times.slice(0, -1).join(", ") + " and " + times.at(-1);
-  return (days === "weekdays" ? "Weekdays" : "Daily") + " at " + clock;
+  return (days === "weekly" ? dayLabels[day!] : days === "weekdays" ? "Weekdays" : "Daily") + " at " + clock;
 }
 
 export const slotTime = (slot: Date) => [slot.getHours(), slot.getMinutes()].map(n => String(n).padStart(2, "0")).join(":");
@@ -29,6 +33,7 @@ function daySlots(schedule: Schedule, now: Date, offset: number, { start, end }:
   const key = localTodayKey(day);
   if ((start && key < start) || (end && key > end)) return [];
   if (schedule.days === "weekdays" && [0, 6].includes(day.getDay())) return [];
+  if (schedule.days === "weekly" && day.getDay() !== schedule.day) return [];
   return schedule.times.flatMap(time => {
     const [hour, minute] = time.split(":").map(Number);
     const slot = new Date(day);

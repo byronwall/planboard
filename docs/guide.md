@@ -380,7 +380,7 @@ Open **Routines** in the sidebar or ⌘K. The routine list and the selected rout
 
 Click **Definition**, a report or a waiting recommendation to read it on Routines. The reader opens beside the inspector when there is room and takes its place on narrower screens. **Open** or a double-click on the original link takes you to the document or to Needs you. Press Esc or click × to return to the inspector. The URL remembers what you are reading until you close the reader or select another routine.
 
-Scheduled routines show a label such as **Weekdays at 07:00** and the next slot with its weekday and time in the header. The coverage chip shows whether the last slot published, failed or has yet to run. Before the first slot, it shows when that slot is due. For routines with a free-text trigger, an amber clock means an expected run is unconfirmed and **Schedule coverage unknown** means no expected run was declared. Red marks a delivery error, such as a recorded failure or a damaged report.
+Scheduled routines show a label such as **Weekdays at 07:00** or **Mondays at 08:00** and the next slot with its weekday and time in the header. The coverage chip shows whether the last slot published, failed or has yet to run. Before the first slot, it shows when that slot is due. For routines with a free-text trigger, an amber clock means an expected run is unconfirmed and **Schedule coverage unknown** means no expected run was declared. Red marks a delivery error, such as a recorded failure or a damaged report.
 
 A routine report can list asks and promises below its summary. The latest valid report supplies the current commitments. Older reports stay readable, and stopping or removing the routine clears its contribution to Needs you.
 

@@ -10,7 +10,7 @@ test("schedules sort unique times and reject invalid syntax", () => {
   assert.deepEqual(daily, { days: "daily", times: ["07:00", "13:00", "19:00"] });
   assert.equal(scheduleLabel(daily), "Daily at 07:00, 13:00 and 19:00");
   assert.equal(scheduleLabel(weekdays), "Weekdays at 07:00");
-  for (const text of ["weekly 07:00", "weekdays 7:00", "weekdays 25:00", "daily 07:00, 07:00", "daily 07:00,", "daily 07:00,, 13:00", ""]) {
+  for (const text of ["weekly 07:00", "weekly monday 07:00", "weekdays 7:00", "weekdays 25:00", "daily 07:00, 07:00", "daily 07:00,", "daily 07:00,, 13:00", ""]) {
     assert.equal(parseSchedule(text), null, text);
   }
 });
@@ -19,6 +19,16 @@ test("a weekday schedule skips the weekend", () => {
   assert.equal(todaySlot(weekdays, at(24, 14)), null);
   assert.deepEqual(lastSlot(weekdays, at(24, 14)), at(23, 7));
   assert.deepEqual(nextSlot(weekdays, at(24, 14)), at(26, 7));
+});
+
+test("a weekly schedule runs on its one day", () => {
+  const monday = parseSchedule("weekly mon 08:00")!;
+  assert.equal(scheduleLabel(monday), "Mondays at 08:00");
+  assert.equal(todaySlot(monday, at(20, 9)), null);
+  assert.deepEqual(todaySlot(monday, at(26, 9)), at(26, 8));
+  assert.deepEqual(lastSlot(monday, at(25, 9)), at(19, 8));
+  assert.deepEqual(nextSlot(monday, at(26, 9)), at(2 + 31, 8));
+  assert.equal(slotRunId(monday, at(26, 8)), "2026-10-26");
 });
 
 test("today's slots start at their exact clock times", () => {
