@@ -149,9 +149,10 @@ export function stepFamilies<T extends Pick<WorkNode, "id" | "kind" | "parent" |
 
 type Machinery = { path: string; fields: Record<string, string>; draft?: OutboundDraft; modified: number };
 
-// A written kind wins. Only a step with no declared kind falls back to its action.
-function stepKind(node: WorkNode, asset: Machinery | undefined, hasAction: boolean) {
-  const implied = hasAction ? (node.status === "waiting" ? "check-in" : "agent") : "";
+// A written kind wins. Only a step with no declared kind falls back to its action. An option's suffix has no kind, so
+// a picked one is an agent's work: Steps hides steps without a kind.
+function stepKind(node: WorkNode, asset: Machinery | undefined, hasWork: boolean) {
+  const implied = hasWork ? (node.status === "waiting" ? "check-in" : "agent") : "";
   return node.kind || asset?.fields.outbound || asset?.fields.kind || implied;
 }
 
@@ -169,7 +170,7 @@ export function deriveSteps(tasks: TaskInput[], machinery: Machinery[], planOrde
     const updated = Date.parse(task.updated);
     const inPlan = taskOrder >= 0;
     const order = inPlan ? taskOrder : planOrder.length + 1;
-    for (const { node, children, choice, standalone } of stepFamilies(nodes)) {
+    for (const { node, children, choice, option, standalone } of stepFamilies(nodes)) {
       if (!standalone) continue;
       if (!choice && children.some(child => !isSettled(child.status))) continue; // scope, not a step
       const key = `${task.id} ${node.id}`;
@@ -178,7 +179,7 @@ export function deriveSteps(tasks: TaskInput[], machinery: Machinery[], planOrde
       const blockedBy = node.deps.filter(dep => byId.get(dep)?.status !== "completed");
       const step: Step = {
         key, task: task.id, taskTitle: task.title, path: task.path, id: node.id, title: node.title, status: node.status,
-        kind: stepKind(node, m, !!action),
+        kind: stepKind(node, m, !!action || option),
         size: node.size, deps: node.deps, next: node.flags.includes("next"), move: "unclassified", reason: "", prompt: action?.prompt, actionTitle: action?.title,
         age: daysSince(m?.modified ? Math.trunc(m.modified) : updated, now), order, priority, unblocks: 0, score: 0,
       };
