@@ -10,7 +10,7 @@ test("schedules sort unique times and reject invalid syntax", () => {
   assert.deepEqual(daily, { days: "daily", times: ["07:00", "13:00", "19:00"] });
   assert.equal(scheduleLabel(daily), "Daily at 07:00, 13:00 and 19:00");
   assert.equal(scheduleLabel(weekdays), "Weekdays at 07:00");
-  for (const text of ["weekly 07:00", "weekly monday 07:00", "weekdays 7:00", "weekdays 25:00", "daily 07:00, 07:00", "daily 07:00,", "daily 07:00,, 13:00", ""]) {
+  for (const text of ["weekly 07:00", "weekly monday 07:00", "biweekly mon 07:00", "weekly mon,thu 07:00", "weekdays 7:00", "weekdays 25:00", "daily 07:00, 07:00", "daily 07:00,", "daily 07:00,, 13:00", ""]) {
     assert.equal(parseSchedule(text), null, text);
   }
 });
