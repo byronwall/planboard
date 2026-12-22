@@ -42,21 +42,29 @@ export function indexStacks<T extends IndexedPr>(prs: T[]) {
   }
   for (const siblings of children.values()) siblings.sort((a, b) => a.number - b.number);
 
-  // Base first, depth first. Keep the cycle guard in both directions.
+  const only = (items?: T[]) => items?.length === 1 ? items[0] : undefined;
+  // The one line of PRs through this one, bottom first. It climbs until a PR has several children, because their
+  // branches hold different code: opening one of them picks the line above the fork. Guards cycles both ways.
+  function pathOf(pr: T) {
+    const path = new Set([pr]);
+    for (let up = parent(pr); up && !path.has(up); up = parent(up)) path.add(up);
+    const below = [...path].reverse();
+    for (let next = only(children.get(pr)); next && !path.has(next); next = only(children.get(next))) { path.add(next); below.push(next); }
+    return below;
+  }
+
+  // Every PR connected to this one, base first, depth first. Siblings are both here, so its last PR is not a tip.
   function stackOf(pr: T) {
-    let root = pr;
-    const seen = new Set([pr]);
-    for (let up = parent(root); up && !seen.has(up); up = parent(root)) { root = up; seen.add(root); }
     const stack = new Set<T>();
     const walk = (item: T) => {
       if (stack.has(item)) return;
       stack.add(item);
       children.get(item)?.forEach(walk);
     };
-    walk(root);
+    walk(pathOf(pr)[0]);
     return [...stack];
   }
-  return { parent, stackOf };
+  return { parent, pathOf, stackOf };
 }
 
 type Stacks = ReturnType<typeof indexStacks<PullRequest>>;

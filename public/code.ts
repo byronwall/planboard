@@ -994,6 +994,7 @@ const diff = {
   collapsed: new Map<string, boolean>(), viewed: null as { key: string; map: ViewedFiles } | null, refreshing: false,
   notes: null as NoteList | null, stackNotes: null as (NoteList & { slug: string; numbers: number[] }) | null,
   zoom: "", move: null as number | null,
+  wanted: "", // the file to open once the loading patch arrives
 };
 const patches = new Map<string, PatchFile[]>(); // parsed diffs by params for one open overlay, so walking commits back and forth refetches nothing
 let diffDialog: HTMLDialogElement | null = null;
@@ -1359,6 +1360,7 @@ function markViewedAndAdvance() {
 }
 
 function focusPath(path: string) {
+  if (!diff.files) { diff.wanted = path; return renderDiff(); }
   const index = diff.files?.findIndex((file) => file.path === path) ?? -1;
   focusFile(Math.max(0, index));
 }
@@ -1369,6 +1371,7 @@ async function loadPatch(file = "") {
   const { params } = diff;
   if (!params) return;
   diff.error = "";
+  diff.wanted = file;
   const key = JSON.stringify(params);
   const cached = patches.get(key);
   if (cached) diff.files = cached;
@@ -1386,7 +1389,7 @@ async function loadPatch(file = "") {
       diff.error = error.message.split("\n")[0];
     }
   }
-  if (file) focusPath(file);
+  if (diff.wanted) focusPath(diff.wanted);
   else renderDiff();
 }
 
@@ -1452,7 +1455,8 @@ export async function openPrOverlay(slug: string, number: number, file = "", sco
   if (diff.pr?.key !== key) resetDiffView();
   diff.pr = { slug, number, key };
   diff.wt = null;
-  Object.assign(diff, { scope, mode: "diff", params: scopeParams(scope), files: null, index: 0, texts: new Map() });
+  diff.scope = scope; // scopeParams turns "stack" into "all" on a PR that has no stack
+  Object.assign(diff, { mode: "diff", params: scopeParams(scope), files: null, index: 0, texts: new Map() });
   syncOverviewUrl("pr", key);
   if (raise) showDiffDialog(); else renderDiff();
   loadDetail(`pr:${key}`);
@@ -1484,8 +1488,8 @@ function scopeParams(scope: string): Record<string, string> {
   if (!diff.pr) throw new Error("Cannot select a scope without a PR or worktree.");
   const { slug, number } = diff.pr;
   if (scope === "stack") {
-    const { stack } = prStack();
-    if (stack.length > 1 && stack[0].base) return { source: "stack", slug, number: String(stack[stack.length - 1].number), base: stack[0].base, head: stack[stack.length - 1].branch };
+    const { path } = prStack();
+    if (path.length > 1 && path[0].base) return { source: "stack", slug, number: String(path[path.length - 1].number), base: path[0].base, head: path[path.length - 1].branch };
     scope = diff.scope = "all"; // not (or no longer) stacked
   }
   return scope === "all" || scope === "description" ? prDiffParams(slug, number) : { source: "commit", name: slug.split("/")[1], slug, sha: scope };
@@ -1495,6 +1499,7 @@ function selectScope(scope: string) {
   if (!subject() || scope === diff.scope) return;
   const params = scopeParams(scope);
   diff.scope = scope;
+  diff.wanted = "";
   if (JSON.stringify(params) === JSON.stringify(diff.params)) return renderDiff();
   Object.assign(diff, { params, files: null, index: 0, texts: new Map(), zoom: "", move: null });
   loadPatch();
@@ -1597,13 +1602,14 @@ function skillFacts(pr: Partial<PullRequest> | null, tree: ActionTree | null): [
 async function refreshOverview() {
   if (diff.refreshing) return;
   const { pr, wt } = diff;
-  const file = diff.files?.[diff.index]?.path || "";
   diff.refreshing = true;
   renderDiff();
   // Drops the server's cached details and diffs for this PR; the reopen below reads them fresh.
   if (pr) await fetch(`/api/code/pr?${new URLSearchParams({ slug: pr.slug, number: String(pr.number), refresh: "1" })}`).catch(noop);
   diff.refreshing = false;
   if (diff.pr !== pr || diff.wt !== wt || !diffDialog?.open) return; // moved on while it ran
+  // Read now: the reviewer can pick another file while it ran. The Description and Local files have none open.
+  const file = isDocScope() ? "" : diff.files?.[diff.index]?.path || diff.wanted;
   patches.clear();
   if (pr) { ui.prDetails.delete(`pr:${pr.key}`); await openPrOverlay(pr.slug, pr.number, file, diff.scope, false); }
   else if (wt) await openWorktreeOverlay(wt.path, file, diff.scope);
@@ -1753,14 +1759,18 @@ async function openLocalFile(path: string, kind: string) {
   renderDiff();
 }
 
-// The open PR's stack, bottom (on main) first; [ and ] step down and up it.
+// `stack` is every PR connected to the open one, bottom (on main) first; [ and ] step down and up it. `path` is the
+// line through the open PR, which the Stack diff and the stack notes cover; `fork` is the PR it stops at when several
+// PRs sit on that one.
 function prStack() {
   const list = openPrList();
   const { pr } = diff;
   const current = pr && list.find((item) => item.slug === pr.slug && item.number === pr.number);
-  if (!current) return { stack: [], current };
+  if (!current) return { stack: [], path: [], current };
   const stacks: ReturnType<typeof indexStacks<IndexedPr>> = ui.data?.stacks ?? indexStacks(list);
-  return { stack: stacks.stackOf(current), current };
+  const path = stacks.pathOf(current), tip = path[path.length - 1];
+  const fork = list.filter((item) => stacks.parent(item) === tip).length > 1 ? tip : undefined;
+  return { stack: stacks.stackOf(current), path, fork, current };
 }
 
 // In a worktree, d cycles the views listed above the commits (Local files, All changes and Uncommitted); from a
@@ -1788,10 +1798,10 @@ function diffViews() {
   }
   if (!diff.pr) return "";
   const { slug, number, key } = diff.pr;
-  const { stack } = prStack();
+  const { path } = prStack();
   const allFiles = patches.get(JSON.stringify(prDiffParams(slug, number))); // gh pr view caps its file list at 100
-  const stackTip = stack.length > 1 ? `Every PR in the stack, #${stack[0].number}–#${stack[stack.length - 1].number}, against ${stack[0].base}` : "";
-  return sideViews(`${ui.prDetails.get(`pr:${key}`) ? scopeButton("description", "Description") : ""}${scopeButton("all", "Changes", countLabel(allFiles?.length))}${stack.length > 1 ? scopeButton("stack", `<span data-tip="${escapeHtml(stackTip)}">Stack</span>`, countLabel(stack.length)) : ""}`);
+  const stackTip = path.length > 1 ? `Every PR in the stack, #${path[0].number}–#${path[path.length - 1].number}, against ${path[0].base}` : "";
+  return sideViews(`${ui.prDetails.get(`pr:${key}`) ? scopeButton("description", "Description") : ""}${scopeButton("all", "Changes", countLabel(allFiles?.length))}${path.length > 1 ? scopeButton("stack", `<span data-tip="${escapeHtml(stackTip)}">Stack</span>`, countLabel(path.length)) : ""}`);
 }
 
 // The PR facts and action rows, shared by the overview's left column and the Code page inspector.
@@ -1829,13 +1839,13 @@ function prColumn() {
   const scanned = worktreeFor(pr);
   const wtPath = scanned?.path || detail?.worktree;
   const tree = scanned ?? (wtPath && pr.branch ? { repo: pr.repo, path: wtPath, branch: pr.branch } : null);
-  const { stack, current } = prStack();
+  const { stack, path, fork, current } = prStack();
   return prFacts(pr, tree, wtPath, true)
     + prPlanning(slug, number, pr)
     + notesSection(pr, tree?.path || pr.repo || "")
-    + (stack.length > 1 ? stackNotesSection(stack) : "")
+    + (path.length > 1 ? stackNotesSection(path) : "")
     + prCommitsSection(pr, detail, ui.detailErrors.has(`pr:${key}`))
-    + (current && stack.length > 1 ? `<section>${sideHead("Stack", `${stack.indexOf(current) + 1} of ${stack.length} · on ${escapeHtml(stack[0].base)}`)}<ol class="code-stack-list code-diff-stack">${stack.map((item, index) => `<li class="${item === current ? "is-current" : ""}"><button type="button" class="code-diff-stack-row" data-diff-pr="${escapeHtml(prKey(item.slug, item.number))}" ${item === current ? 'aria-current="true"' : ""}><b class="code-stack-n">${index + 1}</b><span class="code-diff-stack-item">${ciBadge(item)}#${item.number}</span><span>${escapeHtml(item.title)}</span></button></li>`).join("")}</ol></section>` : "");
+    + (current && stack.length > 1 ? `<section>${sideHead("Stack", `${stack.indexOf(current) + 1} of ${stack.length} · on ${escapeHtml(stack[0].base)}${fork ? ` · <span data-tip="Several PRs sit on #${fork.number}. Open one above it to see its stack.">splits at #${fork.number}</span>` : ""}`)}<ol class="code-stack-list code-diff-stack">${stack.map((item, index) => `<li class="${item === current ? "is-current" : ""}"><button type="button" class="code-diff-stack-row" data-diff-pr="${escapeHtml(prKey(item.slug, item.number))}" ${item === current ? 'aria-current="true"' : ""}><b class="code-stack-n">${index + 1}</b><span class="code-diff-stack-item">${ciBadge(item)}#${item.number}</span><span>${escapeHtml(item.title)}</span></button></li>`).join("")}</ol></section>` : "");
 }
 
 // The stack's notes go to the top PR's worktree when it has one: its branch holds the stack's final code.
@@ -1924,7 +1934,9 @@ const noteRange = (note: Pick<Note, "line" | "side" | "end">) => (!note.line ? "
 async function loadNotes() {
   const pr = diff.pr;
   if (!pr) return;
-  if (diff.stackNotes) diff.stackNotes.key = ""; // re-read with the PR (R, or a move along the stack); prColumn asks
+  // Re-read with the PR (R, or a move along the stack); prColumn asks. A sibling's notes are on other code, so they go.
+  if (diff.stackNotes && String(diff.stackNotes.numbers) !== String(stackNumbers(prStack().path))) diff.stackNotes = null;
+  if (diff.stackNotes) diff.stackNotes.key = "";
   const response = await fetch(`/api/code/notes?${new URLSearchParams({ slug: pr.slug, number: String(pr.number) })}`).catch(() => null);
   const body: Awaited<ReturnType<Dashboard["notes"]["list"]>> | null = response?.ok ? await response.json() : null;
   if (!body || diff.pr !== pr) return;
@@ -2601,7 +2613,7 @@ function diffCaption(info: PrInfo | null) {
 
 function prScopeLabel(scope: string) {
   if (scope === "description") return "Description";
-  if (scope === "stack") return `Whole stack vs ${escapeHtml(prStack().stack[0]?.base || "")}`;
+  if (scope === "stack") return `Whole stack vs ${escapeHtml(prStack().path[0]?.base || "")}`;
   return "All changes";
 }
 

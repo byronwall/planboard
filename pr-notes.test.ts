@@ -65,8 +65,16 @@ test("stack notes live in one file per stack that follows the stack as PRs merge
   assert.equal(list.length, 2);
   assert.match(await readFile(join(root, path), "utf8"), /\[#13\]\([^)]+\), \[#14\]\(/);
   assert.equal((await notes.stackList("Org/repo", [14, 15])).notes.length, 2);
+  // #21 and #22 both sit on #20. Each branch keeps its own notes, before and after another PR lands on one of them.
+  await notes.stackChange("Org/repo", [20, 21], { op: "add", note: { file: "a.ts", line: 0, body: "On the first sibling." } });
+  assert.equal((await notes.stackList("Org/repo", [20, 22])).notes.length, 0);
+  assert.equal((await notes.stackList("Org/repo", [20, 22, 23])).notes.length, 0);
+  await notes.stackChange("Org/repo", [20, 22], { op: "add", note: { file: "a.ts", line: 0, body: "On the second sibling." } });
+  for (const [numbers, body] of [[[20, 21], "On the first sibling."], [[20, 21, 24], "On the first sibling."], [[20, 22], "On the second sibling."]] as const) {
+    assert.deepEqual((await notes.stackList("Org/repo", [...numbers])).notes.map((note) => note.body), [body]);
+  }
   // An unrelated stack gets its own file; drafts are the prompt's Markdown.
-  assert.equal((await notes.stackList("Org/repo", [20, 21])).path, "reference/pr-notes/Org-repo-stack-20.md");
+  assert.equal((await notes.stackList("Org/repo", [30, 31])).path, "reference/pr-notes/Org-repo-stack-30.md");
   assert.match((await notes.stackDrafts("Org/repo", [12, 13])).text, /Final code reads oddly\.[\s\S]*Whole file\./);
   await notes.stackChange("Org/repo", [12, 13], { op: "delete", id: list[0].id });
   assert.equal((await notes.stackList("Org/repo", [12, 13])).notes.length, 1);

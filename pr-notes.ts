@@ -6,8 +6,9 @@ import { dirname, join } from "node:path";
 // A note on the whole file has line 0 and a "whole file" heading. `sig` is the viewer's hash of the file's diff when the note was
 // written, so the viewer can tell the file changed since (a quote can't, for a whole-file note).
 // Stack notes sit on a stack's final code (the Stack diff, bottom PR's base to top PR's head) in a file of their own,
-// `<owner>-<repo>-stack-<first bottom PR>.md`, whose `Stack PRs` line lists every PR the stack has held, so the file
-// stays found as PRs merge out of the bottom or land on top. Their notes keep no commit.
+// `<owner>-<repo>-stack-<first bottom PR>.md` (`-<top PR>` added for a second stack on the same bottom PR), whose
+// `Stack PRs` line lists every PR the stack has held, so the file stays found as PRs merge out of the bottom or land on
+// top. Their notes keep no commit.
 export type Note = { id: string; file: string; side: "old" | "new"; line: number; end: number; commit: string; sig: string; status: string; at: string; quote: string; body: string };
 type Entry = Note | { raw: string };
 
@@ -70,15 +71,19 @@ export function createPrNotes(root: string, dir = "reference/pr-notes") {
   const loadAt = async (path: string) => parseNotes(await readFile(join(root, path), "utf8").catch(() => ""));
 
   // The stack's notes file: the one whose Stack PRs line shares the most PRs with `numbers`, else a new one named
-  // after the bottom PR.
+  // after the bottom PR (and the top one, if a sibling has that name). When both hold PRs above the last one they
+  // share, the file belongs to a sibling's stack.
   async function stackFile(slug: string, numbers: number[]) {
     const prefix = `${slug.replace("/", "-")}-stack-`;
     const names = (await readdir(join(root, dir)).catch(() => [] as string[])).filter((name) => name.startsWith(prefix) && name.endsWith(".md")).sort();
-    let best = { path: `${dir}/${prefix}${numbers[0]}.md`, shared: 0 };
+    const own = `${prefix}${numbers[0]}`;
+    let best = { path: `${dir}/${own}${names.includes(`${own}.md`) ? `-${numbers[numbers.length - 1]}` : ""}.md`, shared: 0 };
     for (const name of names) {
       const path = `${dir}/${name}`;
-      const shared = stackPrs((await loadAt(path)).preamble).filter((number) => numbers.includes(number)).length;
-      if (shared > best.shared) best = { path, shared };
+      const known = stackPrs((await loadAt(path)).preamble);
+      const common = numbers.filter((number) => known.includes(number)), top = common[common.length - 1];
+      const parted = top !== numbers[numbers.length - 1] && known.findLast((number) => numbers.includes(number)) !== known[known.length - 1];
+      if (!parted && common.length > best.shared) best = { path, shared: common.length };
     }
     return best.path;
   }
