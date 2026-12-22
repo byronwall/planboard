@@ -394,8 +394,10 @@ const expanded = new Set<string>(), openEdits = new Set<string>();
 const SHOWN = 8;
 const lifecycle = (r: Routine) => r.end && r.end < localTodayKey() ? "stopped" : r.start && r.start > localTodayKey() ? "upcoming" : "active";
 
-const slotLabel = (slot: Date) => formatDateTime(slot, "en-GB", {
-  weekday: "short", hour: "2-digit", minute: "2-digit", hourCycle: "h23",
+// A weekday alone is ambiguous once the slot is about a week away, so add the date then.
+const slotLabel = (slot: Date, now = Date.now()) => formatDateTime(slot, "en-GB", {
+  weekday: "short", ...(Math.abs(slot.getTime() - now) >= 6 * 864e5 ? { day: "numeric", month: "short" } : {}),
+  hour: "2-digit", minute: "2-digit", hourCycle: "h23",
 }).replace(",", "");
 const triggerLabel = (r: Routine, schedule = parseSchedule(r.schedule ?? "")) => schedule ? scheduleLabel(schedule) : r.trigger || "No trigger";
 

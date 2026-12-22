@@ -49,7 +49,9 @@ test("slot searches respect inclusive dates and their search bounds", () => {
   assert.deepEqual(lastSlot(weekdays, at(22, 12), interval), at(21, 7));
   assert.equal(nextSlot(weekdays, at(21, 7), interval), null);
   assert.equal(lastSlot(weekdays, at(30, 7), interval), null);
-  assert.equal(nextSlot(weekdays, at(1, 7), interval), null);
+  assert.deepEqual(nextSlot(weekdays, at(1, 7), interval), at(20, 7));
+  // The first weekly slot after a start 11 days out is 17 days away.
+  assert.deepEqual(nextSlot(parseSchedule("weekly mon 08:00")!, at(16, 9), { start: "2026-10-27" }), at(2 + 31, 8));
 });
 
 test("an exact run ID or later live publication closes a slot before failure is considered", () => {

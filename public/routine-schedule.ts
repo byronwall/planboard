@@ -56,7 +56,9 @@ export function lastSlot(schedule: Schedule, now: Date, interval?: Interval) {
 }
 
 export function nextSlot(schedule: Schedule, now: Date, interval?: Interval) {
-  for (let offset = 0; offset <= 14; offset++) {
+  // Begin at a future start date, so a far start or a weekly day after it still finds its first slot.
+  const from = interval?.start ? Math.max(0, Math.round((localDayStart(interval.start) - localDayStart(now.getTime())) / 864e5)) : 0;
+  for (let offset = from; offset <= from + 14; offset++) {
     const slot = daySlots(schedule, now, offset, interval).find(slot => slot > now);
     if (slot) return slot;
   }
