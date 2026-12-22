@@ -49,6 +49,7 @@ test("a sync reads the scope, its parents and epic children, and joins issues to
   const root = await mkdtemp(join(tmpdir(), "issues-"));
   const prs = [
     { slug: "acme/atlas", number: 2001, title: "Keep the checklist on reload", branch: "alex/atl-2845-checklist", url: "https://github.com/acme/atlas/pull/2001" },
+    { slug: "Acme/Atlas", number: 1938, title: "OPS-112 templates", branch: "alex/templates", url: "https://github.com/Acme/Atlas/pull/1938" },
     ...[42, 43].map((number) => ({ slug: "acme/atlas", number, title: "OPS-114 fixes", branch: "alex/ops-114" })),
   ];
   const tracker = createIssueTracker(root, async () => ({ prs, worktrees: [{ repo: "/r", path: "/r/wt", branch: "alex/ops-114-name" }] }));
@@ -67,7 +68,7 @@ test("a sync reads the scope, its parents and epic children, and joins issues to
   assert.equal(data.me, "alex@acme.test");
   assert.equal(data.aliases["ATL-2845"], "OPS-113");
   assert.deepEqual(data.code["OPS-113"].prs.map((pr) => pr.number), [2001]);
-  assert.deepEqual(data.code["OPS-112"].prs.map((pr) => pr.number), [1938], "a PR linked from the description");
+  assert.deepEqual(data.code["OPS-112"].prs.map((pr) => pr.number), [1938], "a PR linked from the description, in another case, is the indexed row");
   assert.equal(data.code["OPS-114"].worktrees[0].path, "/r/wt");
   const urls = ["https://github.com/acme/atlas/pull/42", "https://github.com/acme/atlas/pull/43"];
   assert.deepEqual(data.code["OPS-114"].prs.map((pr) => pr.url), urls, "cached PRs without URLs stay distinct");

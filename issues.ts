@@ -275,6 +275,9 @@ export function clustersOf(pairs: Pair[]) {
   return [...groups.values()];
 }
 
+// GitHub ignores case in owner and repository names, so a pasted link can spell them differently.
+const prKey = ({ slug, number }: { slug: string; number: number }) => `${slug}#${number}`.toLowerCase();
+
 // prIndex includes both live and cached PRs. Only these fields belong in Issues.
 type IndexedPr = {
   slug: string; number: number; title: string; url?: string; state?: string;
@@ -468,16 +471,19 @@ export function createIssueTracker(root: string, codeIndex: () => Promise<{ prs:
     const entry = (key: string): IssueCode => code[key] ||= { prs: [], worktrees: [] };
     const addPr = (key: string, pr: IssuePr) => {
       const { prs } = entry(key);
-      if (!prs.some((existing) => existing.url === pr.url)) prs.push(pr);
+      if (!prs.some((existing) => prKey(existing) === prKey(pr))) prs.push(pr);
     };
     const { prs, worktrees } = await codeIndex().catch(() => ({ prs: [], worktrees: [] }));
-    const byUrl = new Map<string, IssuePr>();
+    const indexedPrs = new Map<string, IssuePr>();
     for (const indexed of prs) {
       const pr = prSummary(indexed);
-      byUrl.set(pr.url, pr);
+      indexedPrs.set(prKey(pr), pr);
       for (const key of keys(`${pr.title} ${pr.branch}`)) addPr(key, pr);
     }
-    for (const issue of issues.values()) for (const url of issue.prUrls) addPr(issue.key, byUrl.get(url) ?? linkedPr(url));
+    for (const issue of issues.values()) for (const url of issue.prUrls) {
+      const linked = linkedPr(url);
+      addPr(issue.key, indexedPrs.get(prKey(linked)) ?? linked);
+    }
     for (const { path, branch, repo } of worktrees) for (const key of keys(branch)) {
       const trees = entry(key).worktrees;
       if (!trees.some((tree) => tree.path === path)) trees.push({ path, branch, repo });
