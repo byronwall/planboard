@@ -184,10 +184,11 @@ async function codexQuery(home: string) {
   if (!database) return null;
   const open = (file: string, sql: string) => run("/usr/bin/sqlite3", ["-readonly", "-json", "-cmd", ".timeout 1000", file, sql], { timeout: 3000, maxBuffer: 8 * 1024 * 1024 });
   // A read-only open fails (SQLITE_CANTOPEN) when the database is in WAL mode and has no -shm file to share, as after Codex
-  // quits. With no -wal file there are no pending writes, so reading the file as immutable is safe then.
+  // quits. With no -wal file there are no pending writes, so reading the file as immutable is safe then. sqlite3 names
+  // that error in its message, but exits with 1 or 14 depending on its version.
   return async (sql: string): Promise<Fields[]> => {
     const result = await open(database, sql).catch(async (error) => {
-      if (error.code !== 14 || await fileInfo(`${database}-wal`)) throw error;
+      if (!/unable to open database file/.test(error.stderr) || await fileInfo(`${database}-wal`)) throw error;
       return open(`file:${encodeURI(database)}?immutable=1`, sql);
     });
     const rows: unknown = JSON.parse(result.stdout || "[]");
