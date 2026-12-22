@@ -6,9 +6,6 @@ let newest = 0;
 let serverCopies = 0; // Copy PNG requests the server has not answered
 let writing: Promise<unknown> = Promise.resolve(); // the page's writes so far; the next one waits for them
 
-// The place of the newest copy, to tell whether a pending one still owns the clipboard.
-export const newestCopy = () => newest;
-
 // `ready` resolves once no older copy can write any more.
 function startCopy() {
   const order = newest = Math.max(Date.now(), newest + 1);

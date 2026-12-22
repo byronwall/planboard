@@ -2,7 +2,7 @@
 import { viewerViewport } from "./viewer-viewport.ts";
 import { closest, hasKey, isPlainClick, required } from "./shell-dom.ts";
 import { agentName } from "./config.ts";
-import { copyOnServer, newestCopy } from "./clipboard.ts";
+import { copyOnServer } from "./clipboard.ts";
 import { copyPrompt, onTipPointerOver } from "./feedback.ts";
 import { announceClosed, presentDialog, setOverlayParams } from "./overlay.ts";
 import { assetHref, diagramHref, escapeHtml, refreshAssetImages } from "./markdown.ts";
@@ -430,37 +430,30 @@ export function createImageViewer(dialog: HTMLDialogElement, chunks: HTMLElement
     button.classList.add("is-copied");
   }
 
-  // The page being copied. A second press on it does nothing while it is still the newest copy.
-  let copyingPng: { page: string; order: number } | null = null;
+  // Every press is a new copy, so the last one wins here and in other tabs.
+  let pngCopies = 0;
   async function copyDiagramPng() {
     const item = currentDiagram();
     if (!item) return;
     const drawing = { path: item.diagram, panels: view.panels, page: item.frames?.[item.frame ?? 0]?.target || "" };
-    const page = JSON.stringify(drawing);
-    if (copyingPng?.page === page && copyingPng.order === newestCopy()) return;
-    let copy: typeof copyingPng = null;
+    const copy = ++pngCopies;
     dialog.querySelector('[data-image-action="copy-png"]')?.setAttribute("aria-busy", "true");
     try {
-      const png = copyOnServer(async (order) => {
+      const result = await copyOnServer(async (order) => {
         const response = await fetch("/api/diagram/copy", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...drawing, order }) });
         const body = await response.json().catch(() => ({}));
         if (!response.ok) throw new Error(body.error || "Could not copy the drawing.");
         return body;
       });
-      copy = copyingPng = { page, order: newestCopy() };
-      const result = await png;
       if (!result) return; // a newer copy took its place
       const now = dialog.querySelector<HTMLButtonElement>('[data-image-action="copy-png"]');
       if (now) flashCopy(now);
       const size = result.width ? ` ${result.width}×${result.height}` : "";
       showNotice(`Copied “${item.alt}” as a${size} PNG. draftably extract recovers its source.`);
     } catch (error) {
-      showNotice(error.message, true);
+      if (copy === pngCopies) showNotice(error.message, true);
     } finally {
-      if (copyingPng === copy) {
-        copyingPng = null;
-        dialog.querySelector('[data-image-action="copy-png"]')?.removeAttribute("aria-busy");
-      }
+      if (copy === pngCopies) dialog.querySelector('[data-image-action="copy-png"]')?.removeAttribute("aria-busy");
     }
   }
 
