@@ -65,17 +65,16 @@ test("stack notes live in one file per stack that follows the stack as PRs merge
   assert.equal(list.length, 2);
   assert.match(await readFile(join(root, path), "utf8"), /\[#13\]\([^)]+\), \[#14\]\(/);
   assert.equal((await notes.stackList("Org/repo", [14, 15])).notes.length, 2);
-  // #21 and #22 both sit on #20. Each branch keeps its own notes, before and after another PR lands on one of them.
-  await notes.stackChange("Org/repo", [20, 21], { op: "add", note: { file: "a.ts", line: 0, body: "On the first sibling." } });
-  assert.equal((await notes.stackList("Org/repo", [20, 22])).notes.length, 0);
-  assert.equal((await notes.stackList("Org/repo", [20, 22, 23])).notes.length, 0);
-  await notes.stackChange("Org/repo", [20, 22], { op: "add", note: { file: "a.ts", line: 0, body: "On the second sibling." } });
-  for (const [numbers, body] of [[[20, 21], "On the first sibling."], [[20, 21, 24], "On the first sibling."], [[20, 22], "On the second sibling."]] as const) {
-    assert.deepEqual((await notes.stackList("Org/repo", [...numbers])).notes.map((note) => note.body), [body]);
-  }
   // An unrelated stack gets its own file; drafts are the prompt's Markdown.
-  assert.equal((await notes.stackList("Org/repo", [30, 31])).path, "reference/pr-notes/Org-repo-stack-30.md");
-  assert.match((await notes.stackDrafts("Org/repo", [12, 13])).text, /Final code reads oddly\.[\s\S]*Whole file\./);
+  assert.equal((await notes.stackList("Org/repo", [20, 21])).path, "reference/pr-notes/Org-repo-stack-20.md");
+  assert.match((await notes.stackDrafts("Org/repo", list.map((note) => note.id))).text, /Final code reads oddly\.[\s\S]*Whole file\./);
+  // Siblings #22 and #23 share a file. Each note says which one it was written on, and a prompt takes only the notes shown.
+  await notes.stackChange("Org/repo", [21, 22, 23], { op: "add", note: { file: "a.ts", line: 0, body: "On the first sibling.", top: 22 } });
+  const siblings = (await notes.stackChange("Org/repo", [21, 22, 23], { op: "add", note: { file: "a.ts", line: 0, body: "On the second sibling.", top: 23 } })).notes;
+  assert.deepEqual(siblings.map((note) => [note.body, note.top]), [["On the first sibling.", 22], ["On the second sibling.", 23]]);
+  const { text: prompt } = await notes.stackDrafts("Org/repo", [siblings[1].id]);
+  assert.match(prompt, /second sibling/);
+  assert.doesNotMatch(prompt, /first sibling/);
   await notes.stackChange("Org/repo", [12, 13], { op: "delete", id: list[0].id });
   assert.equal((await notes.stackList("Org/repo", [12, 13])).notes.length, 1);
   assert.equal((await notes.list("Org/repo", 12)).notes.length, 1);

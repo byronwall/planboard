@@ -1609,7 +1609,7 @@ const batchActions: Record<string, (body: Body, paths: string[]) => unknown> = {
   "/api/code/cleanup-prompt": (body, paths) => codeDashboard.cleanupPrompt(paths),
   "/api/code/cleanup-agent": (body, paths) => codeDashboard.launchCleanup(fieldText(body.app), paths, body.copy === true, fieldText(body.note)).then((copied) => copied || { opened: true }),
   "/api/code/session": body => codeDashboard.launchSession(fieldText(body.app), fieldText(body.path), fieldText(body.note)).then(() => ({ opened: true })),
-  "/api/code/agent": body => codeDashboard.launchAgent(fieldText(body.app), fieldText(body.skill), fieldText(body.url), fieldText(body.path), fieldText(body.comment), body.copy === true, fieldText(body.note), Array.isArray(body.stack) && body.stack.length ? checkedNumbers(body.stack) : []).then((copied) => copied || { opened: true }),
+  "/api/code/agent": body => codeDashboard.launchAgent(fieldText(body.app), fieldText(body.skill), fieldText(body.url), fieldText(body.path), fieldText(body.comment), body.copy === true, fieldText(body.note), Array.isArray(body.stack) && body.stack.length ? checkedNumbers(body.stack) : [], Array.isArray(body.notes) ? body.notes.map(String) : []).then((copied) => copied || { opened: true }),
   // The Stacks board's section moves: a prompt the page built from the PRs on screen, drafted in the agent app,
   // copied, or saved as an Up next note. Like every draft, nothing runs until the user sends it.
   "/api/code/group-move": async body => {

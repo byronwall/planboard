@@ -241,6 +241,24 @@ try {
     const got = new URL((await asked).url()).searchParams;
     if (got.get("base") !== "main" || got.get("head") !== head || got.get("number") !== String(number)) failures.push(`Stack of #${number} asked for ${got}`);
   }
+  // The siblings share one notes file. Each lists its own notes, and a note saved after a switch keeps the PR it was typed on.
+  const onSibling = (top: number) => ({ id: `on${top}`, file: "src/new.ts", side: "new", line: 0, end: 0, commit: "", sig: "", top, status: "draft", at: pr.updatedAt, quote: "", body: `On #${top}` });
+  await page.unroute("**/api/code/stack-notes?*");
+  await page.route("**/api/code/stack-notes*", route => route.fulfill({ json: { notes: [onSibling(6), onSibling(7)], path: "" } }));
+  await page.goto(new URL("/?view=tasks&pr=acme%2Fcore%237&scope=stack", base).href);
+  await page.locator(".code-notes-list [data-note-jump]").first().waitFor();
+  const listed = await page.locator(".code-notes-list").innerText();
+  if (!listed.includes("On #7") || listed.includes("On #6")) failures.push(`Stack notes of #7 list: ${listed}`);
+  await page.locator("dialog.code-diff").focus();
+  await page.keyboard.press("c");
+  await page.locator(".code-note-composer textarea").fill("Typed on #7");
+  await page.locator('.code-diff-stack [data-diff-pr="acme/core#6"]').click();
+  await page.waitForURL(url => url.searchParams.get("pr") === "acme/core#6");
+  const posted = page.waitForRequest(request => request.method() === "POST" && request.url().includes("stack-notes"));
+  await page.locator("[data-note-save]").click();
+  const { note } = (await posted).postDataJSON();
+  if (note.top !== 7) failures.push(`A note typed on #7 was saved on #${note.top}`);
+
   await page.goto(new URL("/?view=tasks&pr=acme%2Fcore%233&scope=all", base).href);
   await page.locator('[data-diff-file="1"]').first().waitFor();
 
