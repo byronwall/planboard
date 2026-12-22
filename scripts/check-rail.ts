@@ -4,11 +4,11 @@
 //
 // Serves a temporary copy of examples/workspace from this checkout on a free port, then in installed Google Chrome:
 // loads every page by URL, opens a day plan and clicks through every page button, goes Back and Forward, and opens a
-// task document from a favorite. After each step exactly one rail row may be current, and it must be the expected one.
+// task document from a favorite. It also saves a Reference file while a canceled document read is pending. After each step exactly one rail row may be current, and it must be the expected one.
 // Exits 1 with the failing steps. rail.test.js holds the source to one owner (syncRailCurrent); this catches whatever
 // that text check can't see. The Check workflow runs it.
 import { spawn } from "node:child_process";
-import { appendFile, cp, mkdtemp } from "node:fs/promises";
+import { appendFile, cp, mkdtemp, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -92,6 +92,33 @@ try {
   await page.click(`.favorite-link[href="${task}"]`);
   await settle();
   await expect("open the task from its favorite", `link:${task}`);
+
+  // A file saved on Reference reaches the list when Forward then Back cancels a document read, in either order.
+  for (const first of ["list", "document"]) {
+    const live = page.waitForResponse("**/api/events"); // a file saved before this answers starts no refresh
+    await page.goto(new URL("/?view=reference", base).href);
+    await live;
+    await page.click('.library-row[data-document-path="reference/team.md"]');
+    await page.waitForURL((url) => url.searchParams.has("path"));
+    await page.goBack();
+    await page.locator(".library-row").first().waitFor();
+    await settle();
+    const index = Promise.withResolvers<() => Promise<void>>(), read = Promise.withResolvers<() => Promise<void>>();
+    await page.route("**/api/documents", async (route) => { const response = await route.fetch(); index.resolve(() => route.fulfill({ response })); });
+    await page.route("**/api/document?*", async (route) => { const response = await route.fetch(); read.resolve(() => route.fulfill({ response })); });
+    const refresh = page.waitForRequest("**/api/documents");
+    await writeFile(join(workspace, `reference/new-${first}.md`), `# New ${first} notes\n`);
+    await refresh; // times out when no refresh starts
+    const list = await index.promise;
+    await page.goForward();
+    const document = await read.promise;
+    await page.goBack();
+    for (const release of first === "list" ? [list, document] : [document, list]) { await release(); await settle(); }
+    await page.unroute("**/api/documents");
+    await page.unroute("**/api/document?*");
+    if (!await page.locator(`.library-row[data-document-path="reference/new-${first}.md"]`).count()) failures.push(`Reference lost a new file after Back, ${first} answer first`);
+    await expect(`Back to Reference, ${first} answer first`, "page:reference");
+  }
 
   // An open Tasks tab crosses midnight with identical poll results. Today must drop yesterday's file.
   const now = new Date(2026, 11, 21, 23, 59, 35);
