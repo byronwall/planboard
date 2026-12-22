@@ -374,7 +374,7 @@ function copyDiscussPrompt(button: HTMLElement) {
   if (!current?.thread || !box) return;
   const opened = current;
   copyPrompt(requestDiscuss(box.value, true), button).then(
-    () => { if (current === opened) hint(); },
+    (done) => { if (done && current === opened) hint(); },
     (error) => { if (current === opened) hint(error.message, true); },
   );
 }

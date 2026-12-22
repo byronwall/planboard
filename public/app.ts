@@ -3016,7 +3016,7 @@ async function composerRequest(form: HTMLFormElement) {
 // The composer closes once copied, as it does once a draft opens; the prompt carries anything typed into it.
 async function copyComposerPrompt(form: HTMLFormElement) {
   try {
-    await copyPrompt(composerRequest(form).then(body => requestDispatch(body, true)));
+    if (!await copyPrompt(composerRequest(form).then(body => requestDispatch(body, true)))) return;
     if (form.isConnected) closeComposer();
     showNotice(`Copied the ${agentName()} prompt. Paste it into an open chat.`);
   } catch (error) {
@@ -4392,7 +4392,7 @@ async function copyChunk(button: HTMLElement) {
   if (!chunk) return;
   try {
     if (button.dataset.copyAs === "prompt") {
-      await copyPrompt(requestDispatch({ path: state.selectedPath, scope: "chunk", chunkId: chunk.id }, true));
+      if (!await copyPrompt(requestDispatch({ path: state.selectedPath, scope: "chunk", chunkId: chunk.id }, true))) return;
     } else await navigator.clipboard.writeText(chunk.kind === "overview" ? chunk.markdown : `${"#".repeat(chunk.level)} ${chunk.title}\n\n${chunk.markdown}`);
     button.classList.remove("is-copied");
     void button.offsetWidth;

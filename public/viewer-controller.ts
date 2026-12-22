@@ -2,7 +2,8 @@
 import { viewerViewport } from "./viewer-viewport.ts";
 import { closest, hasKey, isPlainClick, required } from "./shell-dom.ts";
 import { agentName } from "./config.ts";
-import { onTipPointerOver } from "./feedback.ts";
+import { copyOnServer } from "./clipboard.ts";
+import { copyPrompt, onTipPointerOver } from "./feedback.ts";
 import { announceClosed, presentDialog, setOverlayParams } from "./overlay.ts";
 import { assetHref, diagramHref, escapeHtml, refreshAssetImages } from "./markdown.ts";
 import { deckBadge } from "./diagrams-page.ts";
@@ -365,11 +366,11 @@ export function createImageViewer(dialog: HTMLDialogElement, chunks: HTMLElement
     if (!button) return;
     button.disabled = true;
     try {
-      const result = await requestDispatch({ scope: "diagram", diagram: item.diagram, path: item.documentPath || "", commentary, note: !copy && !open }, copy);
+      const request = requestDispatch({ scope: "diagram", diagram: item.diagram, path: item.documentPath || "", commentary, note: !copy && !open }, copy);
       if (copy) {
-        await navigator.clipboard.writeText(result.prompt);
-        flashCopy(button);
+        if (await copyPrompt(request)) flashCopy(button);
       } else {
+        const result = await request;
         if (diagramDrafts.get(item.diagram) === submitted) clearDiagramDraft(item.diagram);
         showNotice(result.note ? `Saved a note for ${agentName()}; it waits under Up next.` : `Draft loaded in ${agentName()}. Review or edit it there, then send it.`);
       }
@@ -435,9 +436,14 @@ export function createImageViewer(dialog: HTMLDialogElement, chunks: HTMLElement
     if (!item || button?.getAttribute("aria-busy") === "true") return;
     button?.setAttribute("aria-busy", "true");
     try {
-      const response = await fetch("/api/diagram/copy", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: item.diagram, panels: view.panels, page: item.frames?.[item.frame ?? 0]?.target || "" }) });
-      const result = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(result.error || "Could not copy the drawing.");
+      const drawing = { path: item.diagram, panels: view.panels, page: item.frames?.[item.frame ?? 0]?.target || "" };
+      const result = await copyOnServer(async (order) => {
+        const response = await fetch("/api/diagram/copy", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ ...drawing, order }) });
+        const body = await response.json().catch(() => ({}));
+        if (!response.ok) throw new Error(body.error || "Could not copy the drawing.");
+        return body;
+      });
+      if (!result) return; // a newer copy took its place
       const now = dialog.querySelector<HTMLButtonElement>('[data-image-action="copy-png"]');
       if (now) flashCopy(now);
       const size = result.width ? ` ${result.width}×${result.height}` : "";
