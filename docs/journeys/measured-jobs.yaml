@@ -1,0 +1,257 @@
+# 3 jobs in Planboard, walked by agents that saw only the screen. Read measured-jobs.md first.
+# Schema and rules: https://github.com/byronwall/srcly/blob/main/docs/journeys/README.md
+map: measured-jobs
+title: Planboard jobs, measured
+subtitle: Jobs that agents tried in the running app, with the odds given before they tried
+modalities:
+  - click
+  - keys
+verbs:
+  - Click
+  - Type
+  - Read
+  - Scan
+  - Double-click
+  - Press
+context: 'Data: the fictional Acme workspace in examples/workspace. Window: 1280 by 800. Each p was written from
+  the code before the app was opened and has not been changed to fit the runs. Each scenario''s note says what six
+  agent runs did. The table and the fixes are in measured-jobs.md.'
+surfaces:
+  rail:
+    title: Sidebar
+    group: nav
+    summary: Pages and daily plans
+    controls:
+      - Needs you
+      - Tasks
+      - Steps
+      - Routines
+    files:
+      - public/index.html
+      - public/app.ts
+    global: true
+  tasks:
+    title: Tasks
+    group: work
+    summary: Unfinished tasks, one line each
+    controls:
+      - a task row
+      - the status mark
+      - Only touched
+    files:
+      - public/app.ts
+      - public/styles/tasks.css
+  doc:
+    title: Document
+    group: read
+    summary: A task, plan or report as sections
+    controls:
+      - a linked document
+    files:
+      - public/app.ts
+      - public/markdown.ts
+  steps:
+    title: Steps
+    group: work
+    summary: Every open step, filtered by who moves next; opens on yours
+    controls:
+      - Up next
+      - Agent
+      - Others
+      - All
+      - Status
+      - a step title
+    files:
+      - public/steps-page.ts
+      - public/app.ts
+      - steps.ts
+groups:
+  nav: Navigation
+  work: Decisions and work
+  read: Reports and guidance
+transitions:
+  - from: rail
+    to: tasks
+    label: Tasks
+  - from: rail
+    to: steps
+    label: Steps
+  - from: tasks
+    to: doc
+    label: a task row
+scenarios:
+  - id: fix_wording
+    title: Correct the wording of a step
+    who: Alex, who runs the Acme team's work from Planboard
+    question: Can I change what the step asks for without opening an editor?
+    expect:
+      - value: W1 of TASK-0103 asks for the top ten costs
+        where: tasks/TASK-0103/TASK-0103.md
+    paths:
+      - name: Edit the title in the table
+        kind: click
+        steps:
+          - at: steps
+            via:
+              - rail
+            verbs:
+              - Click
+            do: Steps
+            see: The steps that wait on you
+            p: 0.85
+            why: Sidebar control.
+          - at: steps
+            verbs:
+              - Click
+            do: Agent
+            see: The cold load step in the list
+            p: 0.65
+            why: The step is not in the opening list and the label is not the person's word for it.
+          - at: steps
+            verbs:
+              - Double-click
+            do: the step title
+            see: The title turns into a text box
+            p: 0.7
+            why: Nothing marks the title as editable. A single click opens the step dialog. The hint is a browser
+              tooltip on the title. Under 1000 px of page width that dialog covers the title, so the second click
+              cannot land.
+            hidden: unmarked
+            told: 'tooltip on the title: Double-click to edit the title'
+            outcome: blocked
+            cite: public/app.ts::selectStepRow
+          - at: steps
+            verbs:
+              - Type
+              - Press
+            do: the new wording and Enter
+            see: The row shows the new title
+            p: 0.95
+            why: A focused text box that holds the old title. Enter or leaving the box saves.
+      - name: F2 on the row
+        kind: keys
+        steps:
+          - at: steps
+            via:
+              - rail
+            verbs:
+              - Click
+            do: Steps
+            p: 0.85
+            why: Sidebar control.
+          - at: steps
+            verbs:
+              - Click
+            do: Agent
+            p: 0.65
+            why: The step is not in the opening list and the label is not the person's word for it.
+          - at: steps
+            verbs:
+              - Press
+            do: F2 on the focused row
+            p: 0.2
+            hidden: shortcut
+            told: false
+            why: 'Only the keyboard guide lists it. Added after the runs: no run tried it.'
+          - at: steps
+            verbs:
+              - Type
+              - Press
+            do: the new wording and Enter
+            p: 0.95
+            why: A focused text box that holds the old title.
+    wrong_turns:
+      - at: steps
+        turn: Clicks the title once
+        cost: The step dialog opens and has no title field.
+      - at: doc
+        turn: Opens the task to edit it
+        cost: The document is read-only.
+    note: 'Measured 0 of 6 agent runs done. No run could do it, and no run reached the Steps page, where a title
+      can be edited. They opened the step from its task, and found no edit there. Four of six double-clicked the
+      step on that page, and its text did not become editable. All six left a note for an agent and said that the
+      wording had not changed. The Steps page would not have helped them: in a 1280 px window the first click opens
+      the dialog over the title, so a double-click cannot land.'
+  - id: ready_work
+    title: Judge which work a free person can start
+    who: Alex, who runs the Acme team's work from Planboard
+    question: Which steps wait on nothing and have nobody on them?
+    expect:
+      - value: The pending invites list, the cold load profile and the flaky spec issues
+        where: Steps › Agent, rows with status Open
+    paths:
+      - name: Read the Agent list
+        kind: click
+        steps:
+          - at: steps
+            via:
+              - rail
+            verbs:
+              - Click
+            do: Steps
+            see: The steps that wait on you
+            p: 0.85
+            why: Sidebar control.
+          - at: steps
+            verbs:
+              - Click
+            do: Agent
+            see: Steps whose prerequisites are done
+            p: 0.65
+            why: The person looks for ready work. The label names who moves next.
+          - at: steps
+            verbs:
+              - Scan
+            do: the rows whose status is Open
+            see: Three open steps, and one that is active
+            p: 0.85
+            why: A ranked list to interpret. Blocked steps are already left out and status is a column.
+    wrong_turns:
+      - at: steps
+        turn: Stays on the opening list
+        cost: It holds only steps that wait on Alex.
+      - at: doc
+        turn: Opens each task and reads its breakdown
+        cost: Three documents and their dependencies by hand.
+    note: Measured 6 of 6 agent runs done. Every run got the right three steps, but none trusted one list. They
+      used All and then opened tasks or steps to see what was ready.
+  - id: lost_events
+    title: Look up a fact in a task
+    who: Alex, who runs the Acme team's work from Planboard
+    question: How many payment events did the October incident lose?
+    expect:
+      - value: Twelve
+        where: TASK-0102, first paragraph and step W3
+    paths:
+      - name: Open the task
+        kind: click
+        steps:
+          - at: tasks
+            via:
+              - rail
+            verbs:
+              - Click
+            do: Tasks
+            see: One line per unfinished task
+            p: 0.85
+            why: Sidebar control.
+          - at: doc
+            verbs:
+              - Click
+            do: the billing webhooks row
+            see: The task document opens
+            p: 0.95
+            why: The title says billing in the person's words and four rows show.
+          - at: doc
+            verbs:
+              - Read
+            do: the first paragraph
+            see: dropped twelve invoice.paid events
+            p: 0.97
+            why: Plain text at the top of the document.
+    wrong_turns:
+      - at: steps
+        turn: Looks for the backfill step on Steps
+        cost: The step is blocked and Steps hides it.
+    note: Measured 6 of 6 agent runs done. Runs that had been told tasks hold the incident went straight there.
+      Runs that had not looked through Reference and Activity first, because no search reads the text of a document.
