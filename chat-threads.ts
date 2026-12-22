@@ -6,7 +6,7 @@ import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { emptyReport, firstPull, questionParts, readReportLine, reports, running } from "./streams.ts";
 import {
-  children, claudeDesktop, desktopSessionFiles, claudeMessage, claudeSettings, claudeTitle, codexInput, codexQuery, codexResponse, codexSettings, fileInfo, parseRecord, string, threadSpawn,
+  children, claudeDesktop, desktopSessionFiles, claudeMessage, claudeSettings, claudeTitle, codexInput, codexResponse, codexSettings, codexThreadIndex, fileInfo, parseRecord, spawnLabels, string, threadSpawn,
   type ClaudeBlock, type ClaudeDesktop, type ClaudeMessage, type ConversationMessage, type Fields,
 } from "./agent-logs.ts";
 import { conversationLine } from "./agent-session.ts";
@@ -232,18 +232,15 @@ async function firstRecord(path: string) {
 }
 
 async function codexIndex(home: string): Promise<CodexIndexRow[]> {
-  const query = await codexQuery(home);
-  if (!query) return [];
-  // Columns arrive independently across Codex releases. Select only fields this index supports.
-  const schema = await query("PRAGMA table_info(threads)");
-  const columns = new Set(schema.map(column => column.name));
-  const field = (name: string) => columns.has(name) ? name : "NULL";
+  const index = await codexThreadIndex(home);
+  if (!index) return [];
+  const { query, field } = index;
   const result = await query(`
     SELECT id, rollout_path AS path, cwd, substr(coalesce(nullif(${field("name")}, ''), title), 1, 400) AS title,
       source, ${field("originator")} AS originator, ${field("tokens_used")} AS tokens,
       ${field("model")} AS model, ${field("agent_role")} AS role, ${field("git_branch")} AS branch,
       ${field("reasoning_effort")} AS effort, ${field("agent_nickname")} AS nickname, ${field("thread_source")} AS origin,
-      ${columns.has("created_at") ? "created_at * 1000" : "NULL"} AS startedAt
+      ${field("created_at")} * 1000 AS startedAt
     FROM threads WHERE archived = 0 AND source NOT LIKE '%"guardian"%'
     ORDER BY updated_at DESC`);
   return result.map(row => ({
@@ -267,11 +264,10 @@ async function rolloutRow(id: string, path: string): Promise<CodexIndexRow | nul
 function codexOrigin(row: CodexIndexRow) {
   const cli = ["exec", "cli"].includes(row.source) || ["codex_exec", "codex-tui"].includes(row.originator);
   const source = cli ? "CLI" : row.originator === "Codex Desktop" ? "Desktop" : "Local";
-  const spawned = threadSpawn(row.source);
-  const role = row.role || spawned?.role || spawned?.taskName || "";
+  const { spawn: spawned, role, nickname } = spawnLabels(row);
   const kind: Thread["kind"] = spawned || row.source.includes('"subagent"') ? "subagent"
     : row.origin === "automation" ? "automation" : row.origin === "agent_created_thread" ? "agent" : undefined;
-  return { source, role, nickname: row.nickname || spawned?.nickname || undefined,
+  return { source, role, nickname: nickname || undefined,
     parent: spawned?.parent || undefined, kind };
 }
 

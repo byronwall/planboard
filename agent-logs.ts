@@ -125,6 +125,12 @@ export function threadSpawn(source: string) {
   } catch { /* unreadable source metadata */ }
 }
 
+// A subagent's name and role, from the index when it has them, else from the metadata of the call that spawned it.
+export function spawnLabels(row: { source?: unknown; role?: unknown; nickname?: unknown }) {
+  const spawn = threadSpawn(string(row.source));
+  return { spawn, role: string(row.role) || spawn?.role || spawn?.taskName || "", nickname: string(row.nickname) || spawn?.nickname || "" };
+}
+
 async function entries(path: string) {
   try { return await readdir(path, { withFileTypes: true }); }
   catch (error: unknown) {
@@ -153,7 +159,7 @@ export async function fileInfo(path: string) {
 }
 
 // Runs SQL against the newest Codex state database, or returns null when Codex has none.
-export async function codexQuery(home: string) {
+async function codexQuery(home: string) {
   const databases = await children(home, false, /^state_\d+\.sqlite$/);
   const database = databases.sort((a, b) => Number(basename(b).match(/\d+/)?.[0]) - Number(basename(a).match(/\d+/)?.[0]))[0];
   if (!database) return null;
@@ -169,4 +175,13 @@ export async function codexQuery(home: string) {
     if (!Array.isArray(rows) || !rows.every(isRecord)) throw new Error("Invalid Codex query result");
     return rows;
   };
+}
+
+// The Codex thread index: its query, and `field`, which names a column or NULL when this index has no such column.
+// Columns arrive independently across Codex releases.
+export async function codexThreadIndex(home: string) {
+  const query = await codexQuery(home);
+  if (!query) return null;
+  const columns = new Set((await query("PRAGMA table_info(threads)")).map(column => column.name));
+  return { query, field: (name: string) => columns.has(name) ? name : "NULL" };
 }

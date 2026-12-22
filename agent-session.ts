@@ -5,7 +5,7 @@ import { homedir, tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import * as zlib from "node:zlib";
 import {
-  blocks, claudeDesktop, desktopSessionFiles, claudeMessage, claudeTitle, codexInput, codexQuery, codexResponse, codexSettings, parseRecord, string, threadSpawn,
+  blocks, claudeDesktop, desktopSessionFiles, claudeMessage, claudeTitle, codexInput, codexResponse, codexSettings, codexThreadIndex, parseRecord, spawnLabels, string,
   type ClaudeDesktop, type ClaudeMessage, type ConversationMessage, type Fields,
 } from "./agent-logs.ts";
 
@@ -479,11 +479,10 @@ async function findRollout(home: string, id: string) {
 }
 
 function codexAgent(row: Fields) {
-  const spawn = threadSpawn(string(row.source));
-  const role = string(row.role) || spawn?.taskName || "";
+  const { spawn, role, nickname } = spawnLabels(row);
   const title = string(row.title);
   const agent: Agent = {
-    label: [string(row.nickname), role.replaceAll("_", " ")].filter(Boolean).join(" · ") || title.slice(0, 60) || "Subagent",
+    label: [nickname, role.replaceAll("_", " ")].filter(Boolean).join(" · ") || title.slice(0, 60) || "Subagent",
     type: role || undefined, description: title.split("\n")[0] || undefined, start: 0, end: 0,
   };
   return { agent, task: spawn?.path };
@@ -491,8 +490,9 @@ function codexAgent(row: Fields) {
 
 async function loadCodex(id: string, home: string): Promise<Session | null> {
   if (!/^[a-f0-9-]{36}$/i.test(id)) return null;
-  const query = await codexQuery(home).catch(() => null);
-  const rows = async (sql: string) => query ? query(sql).catch(() => []) : [];
+  const index = await codexThreadIndex(home).catch(() => null);
+  const field = index?.field ?? (() => "NULL");
+  const rows = async (sql: string) => index ? index.query(sql).catch(() => []) : [];
   const [row] = await rows(`SELECT * FROM threads WHERE id = '${id}'`);
   const indexed = string(row?.rollout_path);
   const path = indexed && await exists(indexed) ? indexed : await findRollout(home, id);
@@ -505,8 +505,8 @@ async function loadCodex(id: string, home: string): Promise<Session | null> {
   const queue = [id];
   for (let depth = 0; queue.length && depth < 4; depth++) {
     const parents = queue.splice(0);
-    const kids = await rows(`SELECT id, rollout_path AS path, agent_nickname AS nickname, agent_role AS role, title, source FROM threads
-      WHERE ${parents.map((parent) => `source LIKE '%"parent_thread_id":"${parent}"%'`).join(" OR ")} ORDER BY created_at`);
+    const kids = await rows(`SELECT id, rollout_path AS path, ${field("agent_nickname")} AS nickname, ${field("agent_role")} AS role, title, source FROM threads
+      WHERE ${parents.map((parent) => `source LIKE '%"parent_thread_id":"${parent}"%'`).join(" OR ")} ORDER BY ${field("created_at")}`);
     for (const kid of kids) {
       const childId = string(kid.id), childPath = string(kid.path);
       if (!childId || !await exists(childPath)) continue;

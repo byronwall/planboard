@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { join } from "node:path";
 import test from "node:test";
 import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
@@ -78,6 +79,26 @@ test("a repeated Codex total keeps exec, its nested command and narration pendin
   assert.ok(session);
   assert.deepEqual(session.requests.map(row => row.text), [undefined, "Checking\n\nFinished"]);
   assert.deepEqual(session.tools.map(tool => [tool.name, tool.request, tool.error]), [["exec", 1, false], ["shell", 1, true]]);
+});
+
+test("a Codex session keeps its descendants with an index that has no agent name or role", { skip: process.platform !== "darwin" }, async t => {
+  const home = await mkdtemp(join(tmpdir(), "acme-descendants-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const id = (num: number) => `00000000-0000-4000-8000-00000000000${num}`;
+  const log = (num: number) => join(home, `rollout-acme-${id(num)}.jsonl`);
+  const count = (total_tokens: number) => JSON.stringify({ type: "event_msg", payload: { type: "token_count",
+    info: { total_token_usage: { total_tokens }, last_token_usage: { output_tokens: 5 } } } }) + "\n";
+  const spawn = (parent: number, details = {}) => JSON.stringify({ subagent: { thread_spawn: { parent_thread_id: id(parent), ...details } } });
+  const add = (num: number, source: string) => execFileSync("/usr/bin/sqlite3", [join(home, "state_5.sqlite"),
+    `CREATE TABLE IF NOT EXISTS threads (id TEXT, rollout_path TEXT, title TEXT, source TEXT, created_at INTEGER);
+     INSERT INTO threads VALUES ('${id(num)}', '${log(num)}', 'Thread ${num}', '${source}', ${num});`]);
+  for (const num of [1, 2, 3, 4]) await writeFile(log(num), count(5));
+  add(1, "exec");
+  add(2, spawn(1, { agent_path: "/root/check_invites", agent_role: "reviewer", agent_nickname: "Kepler" }));
+  add(3, spawn(2, { agent_path: "/root/check_invites/find_links" }));
+  const read = createSessionReader({ home, codexHome: home });
+  const session = await read("codex:" + id(1));
+  assert.deepEqual(session?.agents.map(agent => agent.label), ["Main", "Kepler · reviewer", "find links"]);
 });
 
 test("findings flag blind retries and polling, but not a test run again after an edit", async () => {
