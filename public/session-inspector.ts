@@ -4,7 +4,7 @@ import type { SessionNote } from "../session-notes.ts";
 import { command, isToolArgs, parseArgs, toolFiles, type Finding, type ToolArgs } from "./session-findings.ts";
 import { escapeHtml, renderMarkdown } from "./markdown.ts";
 import { shellHtml, shellLines } from "./shell.ts";
-import { agentName, clock, exact, glyph, home, modelName, num, pct, relative, SEVERITY_ICON,
+import { agentName, clock, exact, glyph, home, modelName, NO_COUNT, num, pct, relative, SEVERITY_ICON,
   span, toolChip, toolSummary, turnFacts, turnStats, usd, type View } from "./session-format.ts";
 
 type Inspector = {
@@ -142,8 +142,10 @@ function requestFacts(data: Session, request: Request) {
   return [
     ["Time", `${new Date(request.t).toLocaleString()}`], ["Agent", agentName(data, request.agent)],
     ["Model", `${modelName(request.model)}${request.effort ? ` · ${request.effort} effort` : ""}`],
+    ...(request.pending ? [["Tokens", NO_COUNT]] : [
     ["Input", `${exact(request.input)} = ${exact(request.cached)} cache read + ${exact(request.cacheWrite)} cache write + ${exact(fresh)} uncached`],
     ["Output", `${exact(request.output)}${request.reasoning ? ` (${exact(request.reasoning)} reasoning)` : ""}${request.thinkingMs ? ` · thought ${span(request.thinkingMs)}` : ""}`],
+    ]),
     ...(request.window ? [["Context", `${pct(request.input, request.window)} of ${exact(request.window)}`]] : []),
     ...(request.stop ? [["Stop", request.stop.replaceAll("_", " ")]] : []),
     ["Cost", `${usd(request.cost)}${request.cost !== null ? " (estimate)" : ""}`],
@@ -157,7 +159,7 @@ function requestDetail(ctx: Inspector, index: number) {
   const tools = data.tools.filter((tool) => tool.request === index);
   const facts = requestFacts(data, request);
   const hits = found.filter((finding) => finding.requests.includes(index));
-  const line = [`${num(request.input)} in (${pct(request.cached, request.input)} cached)`, `${num(request.output)} out`, request.thinkingMs && `thought ${span(request.thinkingMs)}`, usd(request.cost)].filter(Boolean).join(" · ");
+  const line = request.pending ? NO_COUNT : [`${num(request.input)} in (${pct(request.cached, request.input)} cached)`, `${num(request.output)} out`, request.thinkingMs && `thought ${span(request.thinkingMs)}`, usd(request.cost)].filter(Boolean).join(" · ");
   return `<h4>Request ${view.requests.findIndex((item) => item.index === index) + 1}<small class="code-muted"> · ${escapeHtml(agentName(data, request.agent))} · ${escapeHtml(modelName(request.model))}</small></h4>
       <p class="code-muted session-request-line" data-tip="${escapeHtml(facts.map(([label, value]) => `${label}: ${value}`).join("\n"))}">${escapeHtml(line)}</p>
       ${hits.map((finding) => `<button type="button" class="session-finding-link is-${finding.severity}" data-s-finding="${escapeHtml(finding.id)}">${glyph(SEVERITY_ICON[finding.severity])}${escapeHtml(finding.title)}</button>`).join("")}

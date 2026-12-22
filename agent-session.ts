@@ -17,8 +17,9 @@ import {
 // Token convention for both: `input` is the whole prompt the model read, `cached` the part read from the prompt cache,
 // `cacheWrite` the part written to it. So input - cached is what the request paid full price (or more) for.
 
+// `pending` marks the work of a Codex turn that has no token count: what the agent said and called, with no tokens.
 export type Request = { agent: number; t: number; model: string; effort?: string; input: number; cached: number; cacheWrite: number;
-  output: number; reasoning: number; cost: number | null; stop?: string; thinkingMs?: number; window?: number; text?: string };
+  output: number; reasoning: number; cost: number | null; stop?: string; thinkingMs?: number; window?: number; text?: string; pending?: true };
 export type Tool = { id: string; agent: number; t: number; request: number; name: string; args: string; result: string; size: number;
   error: boolean; dur: number | null; via?: string; spawns?: number };
 export type Message = { agent: number; t: number; text: string };
@@ -353,7 +354,9 @@ function readCodex(records: Fields[], agent: number, session: Session) {
   let total = -1;
   let title = "";
   let narration = "";
-  let lastRequest: Request | undefined;
+  let workedAt = 0;
+  // The current turn's last counted request.
+  let lastRequest = -1;
   let compactedAt: number | undefined;
 
   function compact(t: number) {
@@ -375,6 +378,23 @@ function readCodex(records: Fields[], agent: number, session: Session) {
       error: item.status === "failed" || recordOrEmpty(item.result).isError === true || (item.exit_code ?? 0) !== 0, dur: ended ? ended - started : null };
     session.tools.push(tool);
     pending.push(tool);
+    workedAt = t;
+  }
+
+  // Gives the pending calls and narration to a request.
+  function attach(index: number) {
+    for (const tool of pending) tool.request = index;
+    pending.length = 0;
+    said(session.requests[index], narration);
+    narration = "";
+  }
+
+  // Work left when a turn or the log ends follows the turn's last count, as a closing answer can. A turn with no count
+  // keeps its work in a row of its own, not under an earlier turn's request.
+  function settle() {
+    if (!pending.length && !narration.trim()) return;
+    if (lastRequest < 0) lastRequest = session.requests.push({ ...codexRequest({}, agent, workedAt, state.model, state.effort, window), cost: null, pending: true }) - 1;
+    attach(lastRequest);
   }
 
   function tokenCount(info: Fields, t: number) {
@@ -383,17 +403,14 @@ function readCodex(records: Fields[], agent: number, session: Session) {
     // Rate limit updates repeat the total. Keep pending calls and narration for the next new count.
     if (!isRecord(info.last_token_usage) || seen === total) return;
     total = seen;
-    lastRequest = codexRequest(info.last_token_usage, agent, t, state.model, state.effort, window);
-    const index = session.requests.push(lastRequest) - 1;
-    for (const tool of pending) tool.request = index;
-    pending.length = 0;
-    said(lastRequest, narration);
-    narration = "";
+    lastRequest = session.requests.push(codexRequest(info.last_token_usage, agent, t, state.model, state.effort, window)) - 1;
+    attach(lastRequest);
   }
 
   function response(payload: Fields, t: number) {
     const part = codexResponse(payload);
     if (!part) return;
+    if (part.kind !== "output") workedAt = t;
     if (part.kind === "message") {
       narration = [narration, outputText(part.content)].filter(Boolean).join("\n\n");
     } else if (part.kind === "call") {
@@ -414,6 +431,8 @@ function readCodex(records: Fields[], agent: number, session: Session) {
 
   function event(payload: Fields, t: number) {
     const input = codexInput(payload);
+    // A log with no task_started events still shows where a new turn's work starts.
+    if (input) lastRequest = -1;
     if (input?.kind === "typed") return userMessage(typed, agent, t, input.text);
     if (input) {
       // The overlay uses only the type and text of completed content blocks.
@@ -421,6 +440,10 @@ function readCodex(records: Fields[], agent: number, session: Session) {
       return userMessage(items, agent, t, contentText(content));
     }
     switch (payload.type) {
+      case "task_started":
+        settle();
+        lastRequest = -1;
+        return;
       case "context_compacted": return compact(t);
       case "item_completed": return completed(payload, t);
       case "token_count": return tokenCount(recordOrEmpty(payload.info), t);
@@ -450,8 +473,7 @@ function readCodex(records: Fields[], agent: number, session: Session) {
     else if (record.type === "event_msg") event(payload, t);
     else if (record.type === "response_item") response(payload, t);
   }
-  // A closing answer can follow the thread's last token count.
-  if (lastRequest) said(lastRequest, narration);
+  settle();
   // Older rollouts log typed input as user_message events; newer ones only as completed UserMessage items.
   session.messages.push(...(typed.length ? typed : items));
   return title;

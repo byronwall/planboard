@@ -53,7 +53,7 @@ test("a Codex rollout ties each tool call to the request that made it", async ()
   assert.equal(await read("codex:00000000-0000-4000-8000-000000000000"), null);
 });
 
-test("a repeated Codex total keeps exec, its nested command and narration pending", async t => {
+test("Codex work waits for its own turn's count, past a repeated total and never under an earlier turn", async t => {
   const home = await mkdtemp(join(tmpdir(), "acme-rollout-"));
   t.after(() => rm(home, { recursive: true, force: true }));
   const id = "00000000-0000-4000-8000-000000000001";
@@ -73,12 +73,17 @@ test("a repeated Codex total keeps exec, its nested command and narration pendin
     { type: "response_item", payload: { type: "function_call_output", call_id: "call", output: "Done" } },
     count(10),
     { type: "response_item", payload: { type: "message", role: "assistant", content: "Finished" } },
+    { type: "event_msg", payload: { type: "task_started" } },
+    { type: "event_msg", payload: { type: "user_message", message: "Next" } },
+    { type: "response_item", payload: { type: "message", role: "assistant", content: "Starting" } },
+    { type: "response_item", payload: { type: "function_call", call_id: "next", name: "shell" } },
   ];
   await writeFile(join(dir, `rollout-acme-${id}.jsonl`), rows.map(row => JSON.stringify(row)).join("\n"));
   const session = await createSessionReader({ home, codexHome: home })("codex:" + id);
   assert.ok(session);
-  assert.deepEqual(session.requests.map(row => row.text), [undefined, "Checking\n\nFinished"]);
-  assert.deepEqual(session.tools.map(tool => [tool.name, tool.request, tool.error]), [["exec", 1, false], ["shell", 1, true]]);
+  assert.deepEqual(session.requests.map(row => row.text), [undefined, "Checking\n\nFinished", "Starting"]);
+  assert.deepEqual(session.requests.map(row => row.pending), [undefined, undefined, true]);
+  assert.deepEqual(session.tools.map(tool => [tool.name, tool.request, tool.error]), [["exec", 1, false], ["shell", 1, true], ["shell", 2, false]]);
 });
 
 test("a Codex session keeps its descendants with an index that has no agent name or role", { skip: process.platform !== "darwin" }, async t => {
