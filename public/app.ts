@@ -4755,8 +4755,8 @@ function recordVisit() {
   const key = visitKey(url);
   visits = [{ key, href: url.pathname + url.search + url.hash, at: Date.now() }, ...visits.filter((visit) => visit.key !== key)].slice(0, 30);
   try { localStorage.setItem(VISITS_KEY, JSON.stringify(visits)); } catch {}
-  if (state.documents.length) renderFavorites(); // before boot loads documents, titles aren't known yet
   syncTabTitle();
+  if (state.documents.length) renderFavorites(); // before boot loads documents, titles aren't known yet
 }
 for (const method of ["pushState", "replaceState"] as const) {
   const original = history[method].bind(history);
@@ -4862,8 +4862,8 @@ const findPr = (slug: string, number: number) => cachedPrIndex()?.prs.find((pr) 
 const visitPages: Record<string, [string, string, string]> = {
   "plans": ["initiative", "Plans", "Initiatives by repo and status"],
   "needs": ["needs", "Needs you", "Agent decisions and review requests"],
-  "chat-threads": ["chats", "Chat Threads", "Codex and Claude"],
   "steps": ["list", "Steps", "Open steps by next move"],
+  "chat-threads": ["chats", "Chat Threads", "Codex and Claude"],
   "setup": ["settings", "Setup", "Integrations and settings"],
   "slack": ["slack", "Slack", "Linked threads"],
   "activity": ["activity", "Activity", "Everything that changed"],
@@ -4886,8 +4886,8 @@ function visitResult(href: string): ResultRow {
   }
   if (view === "code") return page(codePageIcon(params.get("tab") || ""), "Code", CODE_TABS[optionKey(CODE_TABS, params.get("tab"), "prs")] || "Pull requests");
   if (view === "issues") return page("issue", "Issues", ISSUE_TABS[optionKey(ISSUE_TABS, params.get("tab"), "all")] || "All");
-  if (Object.hasOwn(visitPages, view)) return page(...visitPages[view]);
   if (view === "steps" && params.get("kind") === "outbound") return page("list", "Outbox", "Drafts waiting to be sent");
+  if (Object.hasOwn(visitPages, view)) return page(...visitPages[view]);
   if (view in LIBRARY_VIEWS) return page("reference", LIBRARY_VIEWS[view].title, LIBRARY_VIEWS[view].intro);
   const path = params.get("path") || homePath();
   // A work item dialog (`?item=`) is its own place, not the task behind it.
@@ -4897,7 +4897,6 @@ function visitResult(href: string): ResultRow {
   return summary ? docResult(summary, []) : { icon: "file", title: escapeHtml(path), detail: "No longer in the planning folders", side: "Document" };
 }
 
-// Goes back to a recorded URL through the same routes as Back/Forward, then reopens its overview if it had one.
 // The tab title names what the address shows, so tabs and the browser's Back menu tell places apart: the open overview,
 // else the page with its tab or selected row, else the document. The browser files the title under the current history
 // entry, so it follows every address change (recordVisit) and, through the observer, a name that loads after it.
@@ -4923,6 +4922,7 @@ function syncTabTitle() {
 }
 new MutationObserver(syncTabTitle).observe(document.body, { childList: true, subtree: true });
 
+// Goes back to a recorded URL through the same routes as Back/Forward, then reopens its overview if it had one.
 function resumeVisit(href: string) {
   const url = new URL(href, location.href);
   const samePage = pageKey(url) === pageKey(location);
