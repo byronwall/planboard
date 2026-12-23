@@ -1213,6 +1213,15 @@ function drawMockups() {
   placeStrips(list);
 }
 onScreens(() => { drawMockups(); updateNavCounts(); });
+// Settles when the pictures in view have drawn, or after three seconds.
+async function mockupPictures() {
+  const deadline = performance.now() + 3000;
+  const pause = () => new Promise((resolve) => setTimeout(resolve, 50));
+  while (!cachedScreens() && performance.now() < deadline) await pause();
+  await pause(); // the pictures ask for their files once laid out
+  const inView = [...document.querySelectorAll<HTMLImageElement>(topDialog() ? ".mk-pic img" : ".mk-thumb img")].filter((img) => img.getBoundingClientRect().top < innerHeight);
+  while (inView.some((img) => img.isConnected && !img.complete) && performance.now() < deadline) await pause();
+}
 elements.chunks.addEventListener("click", (event) => {
   if (state.view === "mockups" || closest(event, ".mk-task-strip")) mockupsClick(event, openMockup, drawMockups);
 });
@@ -2876,7 +2885,6 @@ async function refreshFromMarkdown(changedPaths: Set<string>) {
     setRoutines(libraryBody.routines, state.documents);
     updateNavCounts();
     loadWaiting();
-    loadScreens().catch((error) => { if (state.view === "mockups") showNotice(error.message, true); });
     renderLibrary();
 
     // Every page but a document redraws in place from the new index, or keeps its own data. That holds for a list the
@@ -5137,6 +5145,8 @@ historyMenu.addEventListener("keydown", (event) => {
 
 async function boot() {
   try {
+    // Asked for first: it answers at once, and would otherwise wait for a connection behind the slow scans below.
+    loadScreens().catch((error) => { if (state.view === "mockups") showNotice(error.message, true); });
     const response = await fetch("/api/documents");
     const body = await response.json();
     if (!response.ok) throw new Error(body.error || "Could not load the document list.");
@@ -5159,13 +5169,17 @@ async function boot() {
     else if (!requested && !started) { history.replaceState(null, "", "?view=setup"); renderSetup(); }
     else if (initial) await selectDocument(initial, { historyMode: "none", anchor: locationAnchor(), scrollY: savedScrollPosition() });
     else showNotice("No supported files were found under daily, tasks, plans, or reference.", true);
+    // The scans below take seconds and hold every connection the browser allows, so a page of pictures goes first.
+    const mockup = new URLSearchParams(location.search).has("mockup");
+    if (mockup) openOverlays(new URLSearchParams(location.search));
+    if (mockup || state.view === "mockups") await mockupPictures();
     connectLiveUpdates();
     watchNeeds(updateNeedsCount);
     loadPlans().then(updateNavCounts, () => {});
     loadDiagrams();
     if (!stepsData) loadSteps();
     loadPrIndex().catch(() => {}); // so ⌘K lists PRs on its first paint instead of inserting them a moment later
-    openOverlays(new URLSearchParams(location.search));
+    if (!mockup) openOverlays(new URLSearchParams(location.search));
     const keys = new URLSearchParams(location.search).get("keys");
     if (keys) openShortcutGuide(keys); // the guide keeps its context in the URL, so a refresh reopens it there
     loadPrIndex().then(() => { renderFavorites(); updateNavCounts(); }).catch(() => {}); // PR favorites get their titles
