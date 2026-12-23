@@ -34,6 +34,7 @@
 .mk-group { min-width: 0; border: 1px solid var(--line); border-radius: var(--radius-lg); background: var(--paper); }
 .mk-group > header { display: flex; align-items: center; gap: var(--space-6); min-height: 40px; border-bottom: 1px solid var(--line); padding: var(--space-2) 14px; color: var(--muted); font-size: var(--type-ui); }
 .mk-group > header a { display: flex; align-items: baseline; gap: var(--space-4); min-width: 0; color: var(--ink); text-decoration: none; }
+.mk-group > header :is(code, a + span) { flex: none; white-space: nowrap; }
 .mk-group > header code { color: var(--action-ink); font: var(--weight-strong) var(--type-caption)/1.2 var(--font-mono); }
 .mk-group h2 { margin: 0; overflow: hidden; font-size: var(--type-reading); font-weight: var(--weight-strong); text-overflow: ellipsis; white-space: nowrap; }
 .mk-group > header b { color: var(--status-waiting-ink); font-weight: var(--weight-medium); }
