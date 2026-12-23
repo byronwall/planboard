@@ -62,7 +62,7 @@ export function loadConfig(root: string) {
   }
 }
 
-const isExcluded = (path: string) => config().exclude.some((folder: string) => path === folder || path.startsWith(`${folder}/`));
+export const isExcluded = (path: string) => config().exclude.some((folder: string) => path === folder || path.startsWith(`${folder}/`));
 const PUBLIC = fileURLToPath(new URL("public", import.meta.url));
 const lookupLinkMetadata = createLinkMetadataStore(ROOT);
 const codeDashboard = createCodeDashboard(ROOT);
@@ -394,6 +394,9 @@ export function isViewableDocumentPath(path: string) {
   return isDocumentPath(path, config().exclude);
 }
 
+// Every document in the working tree, unread.
+export const documentPaths = async () => (await Promise.all(DOC_ROOTS.map((folder) => walkDocuments(folder)))).flat().filter(isViewableDocumentPath);
+
 export function watchMarkdownSources(onChange: (path: string) => void, root = ROOT, onDiagram?: (path: string) => void, onAsset?: (path: string) => void, onRoutine?: (path: string) => void) {
   const watchers: FSWatcher[] = [];
   const pending = new Map<string, NodeJS.Timeout>();
@@ -471,7 +474,7 @@ export function describeChange(path: string, before: string | undefined, after: 
 }
 
 async function seedSnapshots() {
-  const paths = (await Promise.all(DOC_ROOTS.map((folder) => walkDocuments(folder)))).flat().filter(isViewableDocumentPath);
+  const paths = await documentPaths();
   await Promise.all(paths.map(async (path) => snapshots.set(path, await readFile(join(ROOT, path), "utf8").catch(() => ""))));
 }
 
@@ -612,7 +615,7 @@ let activitySince = 0;
 const activityMemo = memo(() => activityExtras(ROOT, activitySince), () => String(activitySince));
 
 async function readDocuments() {
-  const paths = (await Promise.all(DOC_ROOTS.map((folder) => walkDocuments(folder)))).flat().filter(isViewableDocumentPath);
+  const paths = await documentPaths();
   const files = await Promise.all(paths.map(async (path) => {
     const { mtimeMs, birthtimeMs } = await stat(join(ROOT, path));
     return { path, contents: await readFile(join(ROOT, path), "utf8"), modified: mtimeMs, created: birthtimeMs };

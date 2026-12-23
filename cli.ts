@@ -8,7 +8,8 @@ const HELP = `Usage: planboard <command> [args], run from a planning workspace (
   serve                                     open the viewer (the default)
   init                                      set up this folder as a workspace
   lint [paths | --staged]                   check task front matter, work breakdowns and next actions
-  links [--fix | --warm | --refresh-slack]  check links and task IDs
+  links [--staged | --fix | --warm | --refresh-slack]
+                                            check links and task IDs
   move <from> <to | TASK-NNNN>              move a file and repair the links to it
   task <TASK-NNNN>                          print a task's context for an agent
   next [--json]                             print the steps flagged Up next, for an agent thread

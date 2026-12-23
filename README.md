@@ -161,7 +161,7 @@ Run each from the workspace (or set `PLANNING_ROOT`), as `npx planboard <command
 | `planboard serve` | Starts the viewer at `http://127.0.0.1:4173`, restarting itself when the viewer's code changes. It is the default command. |
 | `planboard init` | Sets up the folder as a workspace: git and its pre-commit hook, `.gitignore`, folders, and the agent guide. Never replaces a file. |
 | `planboard lint [paths…\|--staged]` | Checks task front matter, work breakdowns, and action references. |
-| `planboard links [--fix\|--warm\|--refresh-slack]` | Reports broken links, unknown tasks, unlinked task assets, and unnamed Slack channels. |
+| `planboard links [--staged\|--fix\|--warm\|--refresh-slack]` | Reports broken links, unknown tasks, unlinked task assets, and unnamed Slack channels. `--staged` checks the git index, as the pre-commit hook does. |
 | `planboard move <from> <to\|TASK-NNNN>` | Moves one file and repairs every link to it. `TASK-NNNN` moves it into that task's folder; the task must exist. |
 | `planboard migrate [--write]` | Moves a workspace from the older layout (`tasks/TASK-NNNN.md` with `-assets/`, `daily/YYYY/MM/DD/`, `plans/`, `viewer.config.json`) to this one. Without `--write` it lists the moves and what to fix first. |
 | `planboard task TASK-NNNN` | Prints a task's context in compact form for an agent. |

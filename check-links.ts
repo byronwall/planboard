@@ -1,29 +1,45 @@
-// Link hygiene for planning documents: `npm run links -- [--fix] [--warm] [--refresh-slack]`.
+// Link hygiene for planning documents: `npm run links -- [--staged | --fix] [--warm] [--refresh-slack]`.
 //   default  report broken repository links, unknown TASK IDs (minus config/retired-tasks.md), files in daily/ other than YYYY-MM-DD.md, and Slack channels or DMs without a name
+//   --staged the same report on the git index instead of the working tree, for the pre-commit hook: what another
+//            session has not staged can neither fail nor pass a commit
 //   --fix    add newly linked Slack channel and DM IDs to config/slack-channels.md as blank entries to fill in
 //   --warm   prefetch GitHub/Linear/Jira/Slack titles into the viewer cache and list references that resolve to nothing
 //   --refresh-slack  refresh listed and linked Slack channel names using SLACK_TOKEN or config.toml
 // Exits 1 when a broken link or unknown task remains, so agents can run it as a final check.
-import { access, readdir, readFile, writeFile } from "node:fs/promises";
-import { join } from "node:path";
+import { writeFile } from "node:fs/promises";
+import { basename, join } from "node:path";
 import { createLinkMetadataStore, refreshSlackChannels } from "./link-metadata.ts";
-import { listDocuments, repositoryLinkPath, ROOT } from "./server.ts";
+import { documentPaths, isExcluded, isViewableDocumentPath, repositoryLinkPath, ROOT } from "./server.ts";
+import { listedDocuments, stagedFiles, workingFiles } from "./staged-files.ts";
 import { metadataKey } from "./public/dock.ts";
 import { slashListItems } from "./public/markdown.ts";
-import { githubSlug, referenceConfig } from "./public/config.ts";
-import { configPath, taskDir, taskFile } from "./public/layout.ts";
+import { githubSlug, referenceConfig, setConfig } from "./public/config.ts";
+import { CONFIG_FILE, configPath, DOC_ROOTS, taskDir, taskFile } from "./public/layout.ts";
 
 const args = new Set(process.argv.slice(2));
-const unknown = [...args].filter((arg) => !["--fix", "--warm", "--refresh-slack"].includes(arg));
-if (unknown.length) throw new Error(`unknown ${unknown.join(" ")}. Usage: npm run links -- [--fix] [--warm] [--refresh-slack]`);
+const unknown = [...args].filter((arg) => !["--staged", "--fix", "--warm", "--refresh-slack"].includes(arg));
+const USAGE = "Usage: npm run links -- [--staged | [--fix] [--warm] [--refresh-slack]]";
+if (unknown.length) throw new Error(`unknown ${unknown.join(" ")}. ${USAGE}`);
+const staged = args.has("--staged");
+if (staged && args.size > 1) throw new Error(`--staged only reports. ${USAGE}`);
 const CHANNELS = join(ROOT, configPath("slack-channels.md"));
-const exists = (path: string) => access(join(ROOT, path)).then(() => true, () => false);
 const stripCode = (text: string) => text.replace(/^(`{3,}|~{3,})[^\n]*\n[\s\S]*?^\1[^\n]*$/gm, "");
 
+const underDocs = (path: string) => DOC_ROOTS.some((folder) => path.startsWith(`${folder}/`));
+const workspace = staged ? await stagedFiles(ROOT, (path) => underDocs(path) && /\.(md|txt)$/.test(path)) : workingFiles(ROOT);
+if (staged) {
+  // The commit's own settings, which may differ from the working tree's that server.ts loaded.
+  try { setConfig(JSON.parse(await workspace.read(CONFIG_FILE) || "{}")); }
+  catch (error) { throw new Error(`staged ${CONFIG_FILE}: ${(error as Error).message}`); }
+}
+const { exists } = workspace;
+
 // IDs removed on purpose (config/retired-tasks.md) may still be mentioned historically.
-const retired = new Set([...(await readFile(join(ROOT, configPath("retired-tasks.md")), "utf8").catch(() => "")).matchAll(/^[-*]\s+TASK-(\d{4})\b/gm)].map(([, id]) => id));
-const docs = await listDocuments();
-const files = await Promise.all(docs.map(async (doc) => ({ path: doc.path, text: await readFile(join(ROOT, doc.path), "utf8") })));
+const retired = new Set([...(await workspace.read(configPath("retired-tasks.md"))).matchAll(/^[-*]\s+TASK-(\d{4})\b/gm)].map(([, id]) => id));
+const paths = staged
+  ? listedDocuments((await Promise.all(DOC_ROOTS.map(workspace.filesUnder))).flat(), isExcluded).filter(isViewableDocumentPath)
+  : await documentPaths();
+const files = await Promise.all(paths.map(async (path) => ({ path, text: await workspace.read(path) })));
 const errors: string[] = [];
 const notes: string[] = [];
 
@@ -46,11 +62,11 @@ for (const { path, text } of files) {
 
 // A task folder needs its task file, and each other top-level entry (but notes/) must be linked from that task
 // or from a document beside it (so the task stays the entry point).
-for (const id of (await readdir(join(ROOT, "tasks")).catch(() => [])).filter((name) => /^TASK-\d{4}$/.test(name))) {
+for (const id of (await workspace.entries("tasks")).filter((name) => /^TASK-\d{4}$/.test(name))) {
   const parent = files.find((file) => file.path === taskFile(id));
   if (!parent) { errors.push(`${taskDir(id)}: no ${taskFile(id)}; move its files into another task or restore the task`); continue; }
   const siblings = files.filter((file) => file.path.startsWith(`${taskDir(id)}/`) && file !== parent);
-  for (const entry of await readdir(join(ROOT, taskDir(id)))) {
+  for (const entry of await workspace.entries(taskDir(id))) {
     if (entry.startsWith(".") || entry === `${id}.md` || entry === "notes") continue;
     const names = [entry, encodeURI(entry)];
     const linked = names.some((name) => parent.text.includes(name) || siblings.some((file) => file.path !== `${taskDir(id)}/${entry}` && file.text.includes(name)));
@@ -59,15 +75,14 @@ for (const id of (await readdir(join(ROOT, "tasks")).catch(() => [])).filter((na
 }
 
 // daily/ holds one plan per day, daily/YYYY-MM-DD.md: progress lives on the task (status and `## Updates`), documents in its folder.
-for (const entry of await readdir(join(ROOT, "daily"), { recursive: true, withFileTypes: true }).catch(() => [])) {
-  if (!entry.isFile() || entry.name.startsWith(".")) continue;
-  const path = join(entry.parentPath, entry.name).slice(ROOT.length + 1);
+for (const path of await workspace.filesUnder("daily")) {
+  if (basename(path).startsWith(".")) continue;
   if (/^daily\/\d{4}-\d{2}-\d{2}\.md$/.test(path)) continue;
   errors.push(`${path}: daily/ holds only daily/YYYY-MM-DD.md plans; move this to its task with npm run move -- ${path} TASK-NNNN`);
 }
 
 // Every linked Slack channel and DM needs a name in config/slack-channels.md: `- C…: #channel` or `- D…: @Person`.
-let channelText = await readFile(CHANNELS, "utf8").catch(() => "");
+let channelText = await workspace.read(configPath("slack-channels.md"));
 const linked = new Map<string, number>();
 for (const { text } of files) for (const [, id] of text.matchAll(/slack\.com\/archives\/([CDG][A-Z0-9]{8,})/g)) linked.set(id, (linked.get(id) || 0) + 1);
 if (args.has("--refresh-slack")) {

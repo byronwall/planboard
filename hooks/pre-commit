@@ -14,9 +14,7 @@ pv lint --staged
 if [ -e viewer.config.json ] || [ -n "$(git ls-files -- viewer.config.json 'plans/*' 'daily/[0-9][0-9][0-9][0-9]/*' 'tasks/TASK-[0-9][0-9][0-9][0-9].md' 'tasks/TASK-[0-9][0-9][0-9][0-9]-assets/*' | head -1)" ]; then exit 0; fi
 staged=$(git diff --cached --name-only --diff-filter=ACMR)
 if echo "$staged" | grep -qE '^(daily|tasks|plans|reference)/.*\.md$'; then
-  # Check the index, not the working tree, so another session's unstaged files can't block this commit.
-  index=$(mktemp -d)
-  trap 'rm -rf "$index"' EXIT
-  git checkout-index -a --prefix="$index/"
-  links=$(PLANNING_ROOT="$index" pv links) || { echo "$links" | grep -v '^note' >&2; echo "planboard links failed on the staged files; fix the errors above" >&2; exit 1; }
+  # Check the index, not the working tree, so another session's unstaged files can't block this commit. Read it in
+  # place: `git commit --only` and `-a` hold .git/index.lock while this runs, and every other session waits on it.
+  links=$(pv links --staged) || { echo "$links" | grep -v '^note' >&2; echo "planboard links failed on the staged files; fix the errors above" >&2; exit 1; }
 fi
