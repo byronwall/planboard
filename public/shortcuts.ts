@@ -143,6 +143,8 @@ export const PAGE_SHORTCUTS: Record<string, { title: string; keys: Shortcut[] }>
     { keys: ["/"], label: "Filter", shadows: "filters the diagrams; ⌘K still searches", hint: "Enter opens the first match; Esc clears the filter" },
   ] },
   mockups: { title: "Mockups", keys: [
+    { keys: ["J", "K", "↓", "↑"], label: "Next / previous screen", hint: "with a larger look at its newest round", shadows: "walks the screens; the page has no sections" },
+    { keys: ["→", "←"], label: "Next / previous picture of that screen", hint: "Enter opens it" },
     { keys: ["F"], label: "Filter", hint: "Enter opens the first match; Esc clears the filter" },
   ] },
   "chat-threads": { title: "Chat Threads", keys: [
@@ -198,6 +200,8 @@ export const OVERLAY_SHORTCUTS: Record<string, { title: string; dialog: string; 
   mockup: { title: "Mockup viewer", dialog: ".mockup-overview", keys: [
     { keys: ["1–9"], label: "Make an option big", hint: "or click its picture" },
     { keys: ["←", "→"], label: "Previous / next round", hint: "with a picture big: the previous / next option" },
+    { keys: ["↑", "↓"], label: "Previous / next case", hint: "when an option was drawn in more than one" },
+    { keys: ["B"], label: "Show what the options came from", hint: "with a picture big: swap the earlier one in at the same place" },
     { keys: ["J", "K"], label: "Next / previous screen", hint: "among the screens at the same stage" },
     { keys: ["T"], label: "Show or hide today’s screen beside the options", hint: "when the mockup has one" },
     { keys: ["R"], label: "Add a recording" },

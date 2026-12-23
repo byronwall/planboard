@@ -7,7 +7,7 @@ import { homedir } from "node:os";
 import { extname, join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { config } from "./public/config.ts";
-import { isScreenPath, parseScreen, withNote, withoutNote, withRecording, withVerdict, VERDICTS, type Pin, type Screen, type Shot } from "./public/mockups.ts";
+import { isScreenPath, parseScreen, withNote, withoutNote, withoutRecording, withRecording, withVerdict, COPY_WIDTHS, VERDICTS, type Pin, type Screen, type Shot } from "./public/mockups.ts";
 
 const run = promisify(execFile);
 
@@ -53,7 +53,7 @@ async function slot<T>(work: () => Promise<T>) {
 }
 
 export async function smallCopy(root: string, absolute: string, width: number) {
-  if (process.platform !== "darwin" || !/\.(png|jpe?g)$/i.test(absolute) || ![480, 1800].includes(width)) return absolute;
+  if (process.platform !== "darwin" || !/\.(png|jpe?g)$/i.test(absolute) || !COPY_WIDTHS.includes(width)) return absolute;
   const { mtimeMs, size } = await stat(absolute);
   const folder = join(root, "tmp", "mockup-images");
   const target = join(folder, `${createHash("sha256").update(`${absolute}\n${mtimeMs}\n${size}\n${width}`).digest("hex").slice(0, 24)}.jpg`);
@@ -77,8 +77,21 @@ export const imageType = (path: string) => ({ ".png": "image/png", ".jpg": "imag
 
 // ---------- recordings ----------
 
-export type Recording = { folder: string; name: string; at: string; seconds: number; marks: number };
+export type Recording = { folder: string; name: string; at: string; seconds: number; marks: number; screens: string[] };
 const recordingsFolder = () => config().mockups.recordings.replace(/^~(?=\/|$)/, homedir());
+
+// The mockups on screen while it was recorded, in order: the viewer keeps the open one in the page's address, and the
+// recorder logs that address with every click and page change.
+export function recordedScreens(browser: unknown): string[] {
+  const seen = new Set<string>();
+  for (const entry of Array.isArray(browser) ? browser : []) {
+    const address = entry?.event?.url;
+    if (typeof address !== "string" || !address.includes("mockup=")) continue;
+    const path = URL.canParse(address) ? new URL(address).searchParams.get("mockup") : "";
+    if (path && isScreenPath(path)) seen.add(path);
+  }
+  return [...seen];
+}
 
 // Context Recorder writes one folder per session, named for when it started (`2026-10-14_09-12-30`), with a session.json.
 export async function listRecordings(limit = 12): Promise<Recording[]> {
@@ -88,7 +101,7 @@ export async function listRecordings(limit = 12): Promise<Recording[]> {
   return Promise.all(names.map(async (name) => {
     const session = JSON.parse(await readFile(join(folder, name, "session.json"), "utf8").catch(() => "null")) || {};
     const title = typeof session.name === "string" && session.name !== name ? session.name : "";
-    return { folder: join(folder, name), name: title, at: name.replace(/_(\d{2})-(\d{2})-(\d{2})$/, "T$1:$2:$3"), seconds: Math.round(Number(session.duration) || 0), marks: Array.isArray(session.marks) ? session.marks.length : 0 };
+    return { folder: join(folder, name), name: title, at: name.replace(/_(\d{2})-(\d{2})-(\d{2})$/, "T$1:$2:$3"), seconds: Math.round(Number(session.duration) || 0), marks: Array.isArray(session.marks) ? session.marks.length : 0, screens: recordedScreens(session.browser) };
   }));
 }
 
@@ -135,6 +148,7 @@ export function editScreen(root: string, body: MockupEdit, wrote: (path: string)
     else if (body.action === "note") next = withNote(path, text, label, pin(body.note));
     else if (body.action === "remove-note") next = withoutNote(path, text, label, pin(body.note));
     else if (body.action === "recording") next = withRecording(text, await recordingPath(String(body.folder || "")), Number(body.round) || 0);
+    else if (body.action === "remove-recording") next = withoutRecording(text, String(body.folder || ""));
     else throw new Error("Unknown mockup action.");
     if (next !== text) { await writeFile(absolute, next); wrote(path); }
     const screen = parseScreen(path, next)!;

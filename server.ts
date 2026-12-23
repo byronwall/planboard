@@ -1791,7 +1791,7 @@ const routes: Record<string, Handler> = {
   },
   "GET /api/task-files": query(() => listTaskFiles()),
   "GET /api/mockups": query(async () => ({ screens: await mockupScreens() })),
-  // A mockup picture, at 480 or 1800 wide for the lists and the side-by-side view; without `width`, the original.
+  // A mockup picture, at one of COPY_WIDTHS for the lists and the side-by-side view; without `width`, the original.
   "GET /api/mockups/image": async (_, response, url) => {
     const asset = safeAssetPath(url.searchParams.get("path") || "");
     if (!imageType(asset.relative).startsWith("image/")) return json(response, 400, { error: "Not a picture." });

@@ -49,13 +49,15 @@ export async function editScreen(body: Record<string, unknown>) {
 
 // ---------- shared marks ----------
 
-export const picture = (shot: Shot | undefined, width: 0 | 480 | 1800, alt = "", lazy = true) => !shot ? '<span class="mk-none">No picture</span>'
+// A large picture draws over its smaller copy, which is usually in the browser's cache already, so it never starts blank.
+const UNDER: Record<number, number> = { 0: 1800, 1800: 480 };
+export const picture = (shot: Shot | undefined, width: 0 | 480 | 960 | 1800, alt = "", lazy = true) => !shot ? '<span class="mk-none">No picture</span>'
   : shot.missing ? '<span class="mk-none">Picture missing</span>'
-  : `<img src="${escapeHtml(imageUrl(shot, width))}" alt="${escapeHtml(alt)}"${lazy ? ' loading="lazy"' : ""} decoding="async" draggable="false"${shot.size ? ` width="${shot.size[0]}" height="${shot.size[1]}"` : ""}>`;
+  : `<img src="${escapeHtml(imageUrl(shot, width))}" alt="${escapeHtml(alt)}"${lazy ? ' loading="lazy"' : ""} decoding="async" draggable="false"${width in UNDER ? ` style="background-image:url(${escapeHtml(imageUrl(shot, UNDER[width]))})"` : ""}${shot.size ? ` width="${shot.size[0]}" height="${shot.size[1]}"` : ""}>`;
 
 const VERDICT_ICONS = { picked: "check", blended: "layers", dropped: "x" };
 export const verdictMark = ({ verdict }: Pick<MockupOption, "verdict">) => verdict
-  ? `<span class="mk-verdict is-${verdict}" title="${VERDICTS.find(({ id }) => id === verdict)?.done}">${glyph(VERDICT_ICONS[verdict], "mk-glyph")}</span>` : "";
+  ? `<span class="mk-verdict is-${verdict}" role="img" aria-label="${VERDICTS.find(({ id }) => id === verdict)?.done}">${glyph(VERDICT_ICONS[verdict], "mk-glyph")}</span>` : "";
 const STAGE_ICONS: Record<Stage, [string, string]> = {
   waiting: ["circle-dot", "Waiting for your read"], answered: ["messages-square", "Feedback given"], built: ["circle-check", "Built"], parked: ["minus", "Parked"],
 };
@@ -76,18 +78,31 @@ document.addEventListener("click", (event) => {
 // ---------- recordings ----------
 
 let picker: HTMLElement | null = null;
-let target: { one: Screen | null; all: Screen[]; scope: "one" | "all"; recordings: Recording[] } | null = null;
+type Scope = "shown" | "all" | "one";
+let target: { one: Screen | null; all: Screen[]; scope: Scope; recordings: Recording[] } | null = null;
+const shownIn = (entry: Recording) => (target?.all || []).filter((screen) => entry.screens.includes(screen.path));
+// The screens a recording goes on. One that shows none of them (it was made elsewhere) goes on them all.
+function covers(entry: Recording): Screen[] {
+  if (!target) return [];
+  const { one, all, scope } = target, shown = shownIn(entry);
+  return scope === "one" && one ? [one] : scope === "shown" && shown.length ? shown : all;
+}
 
 const recordingRow = (entry: Recording) => {
   const minutes = entry.seconds ? `${Math.floor(entry.seconds / 60)}:${String(entry.seconds % 60).padStart(2, "0")}` : "";
-  return `<li><button type="button" data-mk-attach="${escapeHtml(entry.folder)}"><b>${escapeHtml(entry.name || recordingLabel(entry.folder))}</b><span>${entry.seconds ? [entry.name && recordingLabel(entry.folder), minutes, plural(entry.marks, "mark")].filter(Boolean).join(" · ") : "Still recording or being processed"}</span><time>${ago(entry.at)}</time></button></li>`;
+  const shown = shownIn(entry).map((screen) => screen.title);
+  const linked = (screens || []).filter((screen) => screen.rounds.some((round) => round.recordings.some((folder) => recordingName(folder) === recordingName(entry.folder)))).length;
+  const about = [shown.length && `Shows ${shown.join(", ")}`, linked && `Already on ${plural(linked, "screen")}`].filter(Boolean).join(" · ");
+  return `<li><button type="button" data-mk-attach="${escapeHtml(entry.folder)}"><b>${escapeHtml(entry.name || recordingLabel(entry.folder))}</b><span>${entry.seconds ? [entry.name && recordingLabel(entry.folder), minutes, plural(entry.marks, "mark")].filter(Boolean).join(" · ") : "Still recording or being processed"}</span>${about ? `<span>${escapeHtml(about)}</span>` : ""}<time>${ago(entry.at)}</time></button></li>`;
 };
 function drawPicker() {
   if (!picker || !target) return;
   const { one, all, scope } = target;
+  const known = target.recordings.some((entry) => shownIn(entry).length);
   const about = scope === "one" && one ? `${escapeHtml(one.title)}, ${latestRound(one)?.name || ""}` : `${plural(all.length, "screen")} waiting in ${escapeHtml(all[0]?.task || "")}`;
+  const choices: [Scope, string][] = [...(known ? [["shown", "Screens it shows"] as [Scope, string]] : []), ["all", `All ${all.length}`], ...(one ? [["one", "Only this screen"] as [Scope, string]] : [])];
   picker.innerHTML = `<header><b>Add your recording</b><span>${about}</span></header>
-    ${one && all.length > 1 ? `<div class="code-segment" role="group" aria-label="What the recording covers"><button type="button" data-mk-scope="all" aria-pressed="${scope === "all"}">All ${all.length} waiting</button><button type="button" data-mk-scope="one" aria-pressed="${scope === "one"}">Only this screen</button></div>` : ""}
+    ${all.length > 1 && choices.length > 1 ? `<div class="code-segment" role="group" aria-label="What the recording covers">${choices.map(([id, label]) => `<button type="button" data-mk-scope="${id}" aria-pressed="${scope === id}">${label}</button>`).join("")}</div>` : ""}
     <ul>${target.recordings.map(recordingRow).join("") || "<li><p>No recordings in the folder yet.</p></li>"}</ul>`;
 }
 function makePicker() {
@@ -95,15 +110,23 @@ function makePicker() {
   panel.addEventListener("click", async (event) => {
     if (!target) return;
     const scope = closest(event, "[data-mk-scope]")?.dataset.mkScope;
-    if (scope === "one" || scope === "all") { target.scope = scope; return drawPicker(); }
+    if (scope === "one" || scope === "all" || scope === "shown") { target.scope = scope; return drawPicker(); }
     const folder = closest(event, "[data-mk-attach]")?.dataset.mkAttach;
     if (!folder) return;
-    const covered = target.scope === "one" && target.one ? [target.one] : target.all;
+    const entry = target.recordings.find((recording) => recording.folder === folder);
+    const covered = entry ? covers(entry) : [];
     panel.hidePopover();
+    const added: { path: string; folder: string }[] = []; // as the file spells it, for Undo
     let done = 0;
     try {
-      for (const screen of covered) { await editScreen({ path: screen.path, action: "recording", folder }); done++; }
-      notify(`Recording added to ${plural(done, "screen")}`, false, { description: "Ask for the next round when you’re ready." });
+      for (const screen of covered) {
+        const before = latestRound(screen)?.recordings || [];
+        const after = latestRound(await editScreen({ path: screen.path, action: "recording", folder }))?.recordings || [];
+        for (const link of after) if (!before.includes(link)) added.push({ path: screen.path, folder: link });
+        done++;
+      }
+      const undo = async () => { try { for (const link of added) await editScreen({ ...link, action: "remove-recording" }); } catch (error) { notify(error.message, true); } };
+      notify(covered.length === 1 ? `Recording added to ${covered[0].title}` : `Recording added to ${plural(done, "screen")}`, false, { description: covered.length === 1 ? "Ask for the next round when you’re ready." : covered.map((screen) => screen.title).join(", "), action: added.length ? { label: "Undo", run: undo } : null });
     } catch (error) {
       notify(`${error.message}${done ? ` It was added to ${plural(done, "screen")} first.` : ""}`, true);
     }
@@ -118,7 +141,8 @@ export async function openRecordings(anchor: HTMLElement, one: Screen | null, al
   if (!response.ok) return notify(body.error || "Could not read your recordings.", true);
   picker ||= makePicker();
   const covered = one && !all.includes(one) ? [one, ...all] : all;
-  target = { one, all: covered, scope: covered.length > 1 ? "all" : "one", recordings: body.recordings || [] };
+  target = { one, all: covered, scope: one && covered.length === 1 ? "one" : "all", recordings: body.recordings || [] };
+  if (covered.length > 1 && target.recordings.some((entry) => shownIn(entry).length)) target.scope = "shown";
   drawPicker();
   (topDialog() ?? document.body).append(picker);
   picker.showPopover();

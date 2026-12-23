@@ -44,7 +44,7 @@ import { openNewItem, openNotePopover } from "./note-popover.ts";
 import { diagramsPageHtml, filterDiagrams } from "./diagrams-page.ts";
 import { isScreenPath } from "./mockups.ts";
 import { cachedScreens, loadScreens, onScreens, screenAt, setMockupNotice } from "./mockup-data.ts";
-import { mockupsClick, mockupsList, mockupsToolbar, readMockupFilters, taskMockups } from "./mockups-page.ts";
+import { mockupsClick, mockupsList, mockupsToolbar, moveOnPage, readMockupFilters, taskMockups } from "./mockups-page.ts";
 import { mockupTitle, openMockup } from "./mockup-viewer.ts";
 import { updateToolbar } from "./toolbar.ts";
 import { setupKey, setupFieldKey, renderSetupPage } from "./setup-page.ts";
@@ -158,6 +158,7 @@ function showNotice(message: string, error = false, { description = "", action =
   const entry = { element, remaining: error ? 9000 : 6000, timer: 0, started: 0, height: 0 };
   required(".toast-close", element).addEventListener("click", () => dismissToast(entry));
   if (action) Object.assign(required(".toast-action", element), { textContent: action.label, onclick: () => { dismissToast(entry); action.run(); } });
+  placeToaster();
   elements.toaster.prepend(element);
   entry.height = element.offsetHeight;
   toasts.unshift(entry);
@@ -165,6 +166,12 @@ function showNotice(message: string, error = false, { description = "", action =
   layoutToasts();
   if (!elements.toaster.matches(":hover, :focus-within")) startToast(entry);
   return entry;
+}
+// A modal overview covers the page and takes its clicks, so the toasts sit in whichever one is on top.
+const toasterHome = elements.toaster.parentElement!;
+function placeToaster() {
+  const host = topDialog() ?? toasterHome;
+  if (elements.toaster.parentElement !== host) host.append(elements.toaster);
 }
 setPlanNotice(showNotice);
 const viewer = createImageViewer(elements.imageViewer, elements.chunks, { state, showNotice, requestDispatch, inAppTarget, selectDocument });
@@ -1199,17 +1206,23 @@ function renderMockupsPage() {
   if (!elements.chunks.querySelector(".mk-page")) elements.chunks.innerHTML = '<section class="mk-page" aria-label="Mockups"><div data-region="toolbar"></div><div data-region="list"></div></section>';
   drawMockups();
 }
+let mockupsError = "";
+async function readMockups() {
+  try { mockupsError = ""; await loadScreens(); } catch (error) { mockupsError = `The mockups didn’t load: ${error.message}`; drawMockups(); }
+}
 function drawMockups() {
   if (state.view !== "mockups") return;
   const screens = cachedScreens(), filters = readMockupFilters(new URLSearchParams(location.search));
   const toolbar = required('[data-region="toolbar"]', elements.chunks), list = required('[data-region="list"]', elements.chunks);
-  if (!screens) { list.innerHTML = '<p class="mk-empty">Loading mockups…</p>'; return; }
+  if (!screens) { list.innerHTML = mockupsError ? `<p class="mk-empty">${escapeHtml(mockupsError)} <button type="button" class="code-bar-button" data-mk-retry>Try again</button></p>` : '<p class="mk-empty">Loading mockups…</p>'; return; }
   elements.count.textContent = plural(screens.length, "screen");
   updateToolbar(elements.chunks, () => { toolbar.innerHTML = mockupsToolbar(screens, state.documents, filters); });
   const html = mockupsList(screens, state.documents, filters);
   if (list.dataset.html === html) return; // the same pictures stay where they are
+  const focused = list.contains(document.activeElement) ? document.activeElement!.closest<HTMLElement>(".mk-thumb")?.dataset : undefined;
   list.dataset.html = html;
   list.innerHTML = html;
+  if (focused) list.querySelector<HTMLElement>(`[data-mk-peek="${CSS.escape(focused.mkPeek || "")}"]`)?.focus({ preventScroll: true });
 }
 onScreens(() => { drawMockups(); updateNavCounts(); });
 // Settles when the pictures in view have drawn, or after three seconds.
@@ -1222,6 +1235,7 @@ async function mockupPictures() {
   while (inView.some((img) => img.isConnected && !img.complete) && performance.now() < deadline) await pause();
 }
 elements.chunks.addEventListener("click", (event) => {
+  if (closest(event, "[data-mk-retry]")) { void readMockups(); return; }
   if (state.view === "mockups" || closest(event, ".mk-task-strip")) mockupsClick(event, openMockup, drawMockups);
 });
 elements.chunks.addEventListener("change", (event) => {
@@ -1239,7 +1253,9 @@ function mockupsFieldKey(event: KeyboardEvent, filter: HTMLElement) {
   else if (event.key === "Enter") elements.chunks.querySelector<HTMLElement>(".mk-thumb")?.click();
 }
 function mockupsKey(event: KeyboardEvent, key: string) {
-  if (key !== "f" || event.repeat || event.shiftKey) return;
+  if (event.shiftKey) return;
+  if (/^(j|k|arrow(up|down|left|right))$/.test(key)) { if (moveOnPage(elements.chunks, key)) event.preventDefault(); return; }
+  if (key !== "f" || event.repeat) return;
   event.preventDefault();
   elements.chunks.querySelector<HTMLInputElement>("[data-mk-filter]")?.select();
 }
@@ -4914,6 +4930,7 @@ favoritesNav.addEventListener("click", (event) => {
 // Overview headers re-render often, so an observer puts it back before their close button.
 // ponytail: observes the whole body; scope it to the dialogs if it ever shows in a profile.
 function placeOverviewActions() {
+  placeToaster();
   const heads = document.querySelectorAll("dialog.code-diff[open] .code-diff-head:not(.session-head)");
   const closeSelector = "[data-dialog-close]";
   // A peek can be raised above a newer dialog. Give each header its own trigger.
@@ -5145,7 +5162,7 @@ historyMenu.addEventListener("keydown", (event) => {
 async function boot() {
   try {
     // Asked for first: it answers at once, and would otherwise wait for a connection behind the slow scans below.
-    loadScreens().catch((error) => { if (state.view === "mockups") showNotice(error.message, true); });
+    void readMockups();
     const response = await fetch("/api/documents");
     const body = await response.json();
     if (!response.ok) throw new Error(body.error || "Could not load the document list.");

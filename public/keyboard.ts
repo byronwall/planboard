@@ -12,7 +12,7 @@ export type PageKeys = {
 const bindings = globalKeys();
 
 // Passive tips can stay in the top layer after they fade. They do not own keys.
-export const activePopover = () => document.querySelector(":popover-open:not(.code-tip):not(.tab-brief):not(.score-pop)");
+export const activePopover = () => document.querySelector(":popover-open:not(.code-tip):not(.tab-brief):not(.score-pop):not(.mk-peek)");
 
 // Bubble after local controls. Only the active view sees a page key, and only
 // its field handler sees typing. Return an app command if nobody claimed it.

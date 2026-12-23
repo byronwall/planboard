@@ -3,8 +3,8 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
-import { editScreen, feedbackText, listScreens, liveUp } from "./mockups.ts";
-import { coverShot, isScreen, parseScreen, screenErrors, stageText, withNote, withoutNote, withRecording, withVerdict } from "./public/mockups.ts";
+import { editScreen, feedbackText, listScreens, liveUp, recordedScreens } from "./mockups.ts";
+import { coverShot, isScreen, originOf, pageOrder, parseScreen, screenErrors, stageText, withNote, withoutNote, withoutRecording, withRecording, withVerdict } from "./public/mockups.ts";
 
 const PATH = "tasks/TASK-0101/mockups/invite-list.md";
 const TEXT = `# Invite list
@@ -97,6 +97,37 @@ test("edits change their own line and nothing else", () => {
   const recorded = withRecording(TEXT, "/recordings/two");
   assert.deepEqual(parse(recorded).rounds.map((round) => round.recordings.length), [1, 1]);
   assert.equal(withRecording(recorded, "/recordings/two"), recorded);
+});
+
+test("taking a recording off undoes adding it", () => {
+  const folder = "/recordings/2026-10-16_09-00-00";
+  assert.equal(withoutRecording(withRecording(TEXT, folder), folder), TEXT);
+  const bare = TEXT.replace("- Changed: Expired invites come first (“what needs me?”)\n\n", "");
+  assert.equal(withoutRecording(withRecording(bare, folder), folder), bare);
+  assert.throws(() => withoutRecording(TEXT, folder), /no longer in this file/);
+});
+
+test("From finds an option on this screen, on the task's others, and in a named task", () => {
+  const list = parse(), page = parseScreen("tasks/TASK-0101/mockups/invite-page.md", "# Invite page\n\n## Round 4, 2026-10-17\n\n### R4-A Page\n\n![x](a.png)\n")!;
+  const other = parseScreen("tasks/TASK-0102/mockups/billing.md", "# Billing\n\n## Round 1, 2026-10-12\n\n### R1-A Bills\n\n![x](a.png)\n")!;
+  const screens = [list, page, other], found = (from: typeof list, name: string) => { const at = originOf(screens, from, name); return at && [at.screen.title, at.round.name, at.option.name]; };
+  assert.deepEqual(found(list, "R1-A"), ["Invite list", "Round 1", "One table"]);
+  assert.deepEqual(found(page, "R1-A"), ["Invite list", "Round 1", "One table"]);
+  assert.deepEqual(found(page, "TASK-0102 R1-A"), ["Billing", "Round 1", "Bills"]);
+  assert.equal(found(page, "R9-Z"), undefined);
+});
+
+test("the page puts tasks with something waiting first, then the newest", () => {
+  const at = (task: string, name: string, date: string, built = false) => parseScreen(`tasks/${task}/mockups/${name}.md`, `# ${name}\n\n## Round 1, ${date}\n\n### R1-A One\n\n![x](a.png)\n${built ? `\n## Built, ${date}\n\n![x](b.png)\n` : ""}`)!;
+  const order = pageOrder([at("TASK-0103", "done", "2026-10-20", true), at("TASK-0101", "old", "2026-10-01"), at("TASK-0101", "shipped", "2026-10-02", true), at("TASK-0102", "new", "2026-10-09")]);
+  assert.deepEqual(order.map(([task, list]) => [task, list.map((screen) => screen.title)]), [["TASK-0102", ["new"]], ["TASK-0101", ["old", "shipped"]], ["TASK-0103", ["done"]]]);
+});
+
+test("a recording names the mockups that were open while it ran", () => {
+  const visit = (url: unknown) => ({ event: { kind: "click", url }, offsetSeconds: 1 });
+  const open = `http://localhost:4173/?view=mockups&mockup=${encodeURIComponent(PATH)}&at=R1-A`;
+  assert.deepEqual(recordedScreens([visit("http://localhost:4173/?view=tasks"), visit(open), visit(`${open}&big=R1-A`), visit("not a url mockup="), visit("http://localhost:4173/?mockup=..%2Fsecrets.md"), visit(undefined), {}]), [PATH]);
+  assert.deepEqual(recordedScreens(undefined), []);
 });
 
 test("lint names what the page can't show", () => {

@@ -118,14 +118,37 @@ export function parseScreen(path: string, text: string): Screen | null {
 export const latestRound = (screen: Screen) => screen.rounds.findLast((round) => round.kind === "round");
 export const allOptions = (screen: Screen) => screen.rounds.flatMap((round) => round.options);
 
+// What a `From:` names. Labels are unique in a task, so a record page can come from an option of the value card; another
+// task's is written "TASK-0101 R1-A". Undefined when nothing in the workspace carries the label.
+export type Origin = { screen: Screen; round: Round; option: MockupOption };
+export function originOf(screens: Screen[], from: Screen, name: string): Origin | undefined {
+  const [, task = from.task, label] = name.match(/^(?:(TASK-\d{4})\s+)?(.+)$/) || [];
+  for (const screen of [from, ...screens.filter((entry) => entry.path !== from.path)]) {
+    if (screen.task !== task) continue;
+    for (const round of screen.rounds) for (const option of round.options) if (option.label === label) return { screen, round, option };
+  }
+}
+
+// The order the Mockups page shows screens in, which J and K in the viewer follow: tasks with something waiting first,
+// then the newest work.
+export const STAGE_ORDER: Record<Stage, number> = { waiting: 0, answered: 1, built: 2, parked: 3 };
+export function pageOrder(screens: Screen[]): [string, Screen[]][] {
+  const newest = (list: Screen[]) => list.map((screen) => screen.date).sort().at(-1) || "";
+  const lead = (list: Screen[]) => Math.min(...list.map((screen) => STAGE_ORDER[screen.stage]));
+  return [...Map.groupBy(screens, (screen) => screen.task)]
+    .sort(([a, one], [b, two]) => lead(one) - lead(two) || newest(two).localeCompare(newest(one)) || b.localeCompare(a))
+    .map(([task, list]) => [task, [...list].sort((a, b) => STAGE_ORDER[a.stage] - STAGE_ORDER[b.stage] || b.date.localeCompare(a.date) || a.path.localeCompare(b.path))]);
+}
+
 // The one picture that stands for a screen: what was built, else the newest pick, else the newest round's recommendation.
 export function coverShot(screen: Screen): Shot | undefined {
-  const options = allOptions(screen), newest = latestRound(screen)?.options || [];
   const last = screen.rounds.at(-1);
-  if (last?.kind === "built" && last.shots.length) return last.shots[0];
-  const lead = newest.find((option) => option.verdict === "picked") || newest.find((option) => option.recommended)
+  return last?.kind === "built" && last.shots.length ? last.shots[0] : coverOption(screen)?.shots[0];
+}
+export function coverOption(screen: Screen): MockupOption | undefined {
+  const options = allOptions(screen), newest = latestRound(screen)?.options || [];
+  return newest.find((option) => option.verdict === "picked") || newest.find((option) => option.recommended)
     || (screen.stage === "waiting" ? undefined : options.findLast((option) => option.verdict === "picked")) || newest[0];
-  return lead?.shots[0];
 }
 
 export function stageText(screen: Screen) {
@@ -137,7 +160,8 @@ export function stageText(screen: Screen) {
   return newest.length === 1 ? "1 option to read" : `${newest.length} options to read`;
 }
 
-// A picture at 480 or 1800 wide for the lists and the side-by-side view; without `width`, the original.
+// A picture at one of the copied widths, for the lists and the side-by-side view; without `width`, the original.
+export const COPY_WIDTHS = [480, 960, 1800];
 export const imageUrl = (shot: Shot, width = 0) => `/api/mockups/image?${new URLSearchParams({ path: shot.file, ...(width ? { width: String(width) } : {}), ...(shot.stamp ? { v: String(shot.stamp) } : {}) })}`;
 
 // What lint says about a screen file: the parts the page needs, checked where they are written.
@@ -235,5 +259,14 @@ export function withRecording(text: string, folder: string, n = 0) {
   const line = `- Recording: ${oneLine(folder)}`;
   const own = block(lines, round.index, 3); // the round's own lines, before its first option
   if (!lines.slice(round.index, own).includes(line)) addField(lines, round.index, own, line);
+  return lines.join("\n");
+}
+
+export function withoutRecording(text: string, folder: string) {
+  const lines = text.split("\n");
+  const at = lines.lastIndexOf(`- Recording: ${oneLine(folder)}`);
+  if (at < 0) throw new Error("That recording is no longer in this file.");
+  lines.splice(at, 1);
+  if (!lines[at - 1]?.trim() && !lines[at]?.trim()) lines.splice(at, 1); // it was the only line of its block
   return lines.join("\n");
 }

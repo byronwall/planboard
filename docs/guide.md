@@ -270,20 +270,21 @@ A mockup is a screen being designed: one file, `tasks/TASK-NNNN/mockups/<screen>
 
 Whose turn it is comes from the file. A screen is **waiting for you** until its newest round has a recording, a read, a verdict or a note, then **feedback given**, then **built** once a `## Built` section follows. `- Status: parked` sets it aside.
 
-The **Mockups** page (sidebar, `?view=mockups`) shows every screen as a strip: its rounds left to right, what was built, and the round after that, with what was picked, blended and dropped. Rounds that don't fit wrap onto the next line, so every picture shows. Strips group by task, with waiting ones first. `F` filters by screen, task or option; the segments and the task menu narrow it. The page is for looking. Click a picture to open it in the viewer.
+The **Mockups** page (sidebar, `?view=mockups`) shows every screen as a strip: its rounds left to right, what was built, and the round after that, with what was picked, blended and dropped. Rounds that don't fit wrap onto the next line, so every picture shows. The round waiting for you is drawn larger than the ones before it. Strips group by task, with waiting ones first. `F` filters by screen, task or option; the segments and the task menu narrow it. Rest the pointer on a picture for a larger look: the whole picture with its direction, trade-off and what you said. `J` `K` walk the screens and `←` `→` the pictures of one, with the same look; `Enter` opens it. The page is for looking. Click a picture to open it in the viewer, and closing the viewer brings you back to the last screen you had open.
 
-The **mockup viewer** (`?mockup=<file>&at=<option>`) fills the window. A round's options sit side by side, each with its direction, trade-off and what you said above the picture. Pictures are always whole, as large as the window allows.
+The **mockup viewer** (`?mockup=<file>&at=<option>`) fills the window. A round's options sit side by side, each with its direction, trade-off and what you said above the picture. Pictures are always whole, as large as the window allows. When an option was drawn in more than one case (empty, loading, a long name), its cases show as small pictures under it; choosing one switches every option that has it, and an option that doesn’t says what it shows instead.
 
-- **Make one big.** Click a picture, or press its number. `←` `→` step through the options; `Esc` goes back to side by side.
-- **Leave a note.** With a picture big, click the spot and type. `Enter` saves it as a numbered mark that shows in both views; click a mark to read or remove it.
+- **Make one big.** Click a picture, or press its number. Its words, cases and notes move to a rail beside it, so the picture keeps its place while `←` `→` step through the options. `Esc` goes back to side by side.
+- **See what it came from.** `B` puts the options this round came from beside it. With a picture big, `B` swaps the earlier one in at the same place and size, and again to swap back. Rest on a **From** label for a look at that option; click it to go there. Labels are found across the task’s screens, and `TASK-0101 R1-A` names another task’s.
+- **Leave a note.** With a picture big, click the spot and type. `Enter` saves it as a numbered mark that shows in both views, and the rail lists every note; click either to read or remove it.
 - **Pick, Blend, Drop** sit beside each option's name. Click the chosen one again to clear it.
-- **Rounds, cases and widths** are in the header (`←` `→` change the round when side by side). `T` puts today's screen beside the options when the file has one. The line under the header says what changed in this round and what you said; click it for the full text.
+- **Rounds and widths** are in the header (`←` `→` change the round when side by side). `↑` `↓` step through the cases. `T` puts today's screen beside the options when the file has one. The line under the header says what changed in this round and what you said; click it for the full text.
 - **Open live** opens an option's running app. It's dimmed when that server has stopped.
-- **J / K** go to the next or previous screen at the same stage.
+- **J / K** go to the next or previous screen at the same stage, in the page’s order and within the task it is filtered to.
 
-**Add recording** (`R` in the viewer, or on a task's group) links a [Context Recorder](https://github.com/byronwall/context-recorder) session as the feedback on the newest round, for every waiting screen of the task or only this one. It shows on the round as **Feedback**, which opens the recording. It needs `mockups.recordings` in `config/viewer.json`. **Ask for the next round** then drafts a prompt with the recording, notes and verdicts (`prompts/mockup-round.md`), saved to Up next or opened in an agent.
+**Add recording** (`R` in the viewer, or on a task's group) links a [Context Recorder](https://github.com/byronwall/context-recorder) session as the feedback on the newest round. A session that had these mockups open says which ones, and goes on those by default; you can pick every waiting screen of the task or only this one instead. The toast that confirms it has **Undo**. It shows on the round as **Feedback**, which opens the recording. It needs `mockups.recordings` in `config/viewer.json`. **Ask for the next round** then drafts a prompt with the recording, notes and verdicts (`prompts/mockup-round.md`), saved to Up next or opened in an agent.
 
-A task with mockups shows a strip of previews above its sections: up to six screens, each with its state or the option that was picked. They open the viewer; nothing is decided on the task page.
+A task with mockups shows a strip of previews above its sections: up to six screens, each with its state or the option that was picked. Rest on one for a larger look. They open the viewer; nothing is decided on the task page.
 
 ## Steps and the Outbox
 
