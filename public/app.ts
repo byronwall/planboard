@@ -44,7 +44,7 @@ import { openNewItem, openNotePopover } from "./note-popover.ts";
 import { diagramsPageHtml, filterDiagrams } from "./diagrams-page.ts";
 import { isScreenPath } from "./mockups.ts";
 import { cachedScreens, loadScreens, onScreens, screenAt, setMockupNotice } from "./mockup-data.ts";
-import { mockupsClick, mockupsList, mockupsToolbar, placeStrips, readMockupFilters, taskMockups } from "./mockups-page.ts";
+import { mockupsClick, mockupsList, mockupsToolbar, readMockupFilters, taskMockups } from "./mockups-page.ts";
 import { mockupTitle, openMockup } from "./mockup-viewer.ts";
 import { updateToolbar } from "./toolbar.ts";
 import { setupKey, setupFieldKey, renderSetupPage } from "./setup-page.ts";
@@ -1210,7 +1210,6 @@ function drawMockups() {
   if (list.dataset.html === html) return; // the same pictures stay where they are
   list.dataset.html = html;
   list.innerHTML = html;
-  placeStrips(list);
 }
 onScreens(() => { drawMockups(); updateNavCounts(); });
 // Settles when the pictures in view have drawn, or after three seconds.
@@ -1219,10 +1218,7 @@ async function mockupPictures() {
   const pause = () => new Promise((resolve) => setTimeout(resolve, 50));
   while (!cachedScreens() && performance.now() < deadline) await pause();
   await pause(); // the pictures ask for their files once laid out
-  const inView = [...document.querySelectorAll<HTMLImageElement>(topDialog() ? ".mk-pic img" : ".mk-thumb img")].filter((img) => {
-    const box = img.getBoundingClientRect();
-    return box.top < innerHeight && box.right > (img.closest(".mk-rounds")?.getBoundingClientRect().left ?? 0); // older rounds are scrolled away
-  });
+  const inView = [...document.querySelectorAll<HTMLImageElement>(topDialog() ? ".mk-pic img" : ".mk-thumb img")].filter((img) => img.getBoundingClientRect().top < innerHeight);
   while (inView.some((img) => img.isConnected && !img.complete) && performance.now() < deadline) await pause();
 }
 elements.chunks.addEventListener("click", (event) => {

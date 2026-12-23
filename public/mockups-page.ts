@@ -30,15 +30,17 @@ function thumb(screen: Screen, shot: Round["shots"][number] | undefined, at: str
 
 function roundCell(screen: Screen, round: Round, last: boolean) {
   const index = screen.rounds.indexOf(round);
-  const pictures = round.kind === "built" ? thumb(screen, round.shots[0], `built-${index}`, "Built", round.shots[0]?.state || "")
-    : round.options.map((option) => thumb(screen, option.shots[0], option.label, option.label, option.name, option)).join("");
+  const pictures = round.kind === "built" ? [thumb(screen, round.shots[0], `built-${index}`, "Built", round.shots[0]?.state || "")]
+    : round.options.map((option) => thumb(screen, option.shots[0], option.label, option.label, option.name, option));
+  // The arrow travels with the last picture, so it stays beside it when the round wraps.
+  if (!last) pictures.push(`<span class="mk-to-next">${pictures.pop() || ""}<span class="mk-arrow">${glyph("arrow-right", "mk-glyph")}</span></span>`);
   const waiting = last && screen.stage === "waiting";
-  return `<div class="mk-round is-${round.kind}${waiting ? " is-waiting" : ""}"><p><b>${round.name}</b> ${roundDate(round)}${round.recordings.map(recordingChip).join("")}</p><div>${pictures}</div></div>`;
+  return `<div class="mk-round is-${round.kind}${waiting ? " is-waiting" : ""}"><p><b>${round.name}</b> ${roundDate(round)}${round.recordings.map(recordingChip).join("")}</p><div>${pictures.join("")}</div></div>`;
 }
 
 function strip(screen: Screen) {
   return `<section class="mk-strip" data-mk-screen="${escapeHtml(screen.path)}"><header>${stageMark(screen.stage)}<div><h3>${escapeHtml(screen.title)}</h3><p>${escapeHtml(screen.question)}</p><p class="mk-stage-text is-${screen.stage}">${escapeHtml(stageText(screen))}</p></div></header>
-    <div class="mk-rounds" data-mk-rounds tabindex="-1">${screen.rounds.map((round, index) => roundCell(screen, round, index === screen.rounds.length - 1)).join(`<span class="mk-arrow">${glyph("arrow-right", "mk-glyph")}</span>`)}</div></section>`;
+    <div class="mk-rounds">${screen.rounds.map((round, index) => roundCell(screen, round, index === screen.rounds.length - 1)).join("")}</div></section>`;
 }
 
 const visible = (screens: Screen[], documents: Documents, { q, task }: MockupFilters) => {
@@ -69,16 +71,6 @@ export function mockupsList(screens: Screen[], documents: Documents, filters: Mo
       ${waiting && config().mockups.recordings ? `<button type="button" class="code-bar-button" data-mk-record="${task}">${glyph("play", "mk-glyph")}Add recording</button>` : ""}</header>
       <div class="mk-strips">${list.sort((a, b) => ORDER[a.stage] - ORDER[b.stage] || b.date.localeCompare(a.date)).map(strip).join("")}</div></section>`;
   }).join("");
-}
-
-// Each strip opens on its newest round, then stays where it was scrolled while the page redraws.
-const scrolled = new Map<string, number>();
-export function placeStrips(host: HTMLElement) {
-  for (const rounds of host.querySelectorAll<HTMLElement>("[data-mk-rounds]")) {
-    const key = rounds.closest<HTMLElement>("[data-mk-screen]")?.dataset.mkScreen || "";
-    rounds.scrollLeft = scrolled.get(key) ?? rounds.scrollWidth;
-    rounds.addEventListener("scroll", () => scrolled.set(key, rounds.scrollLeft), { passive: true });
-  }
 }
 
 export function mockupsClick(event: MouseEvent, openScreen: (path: string, at: string) => void, redraw: () => void) {

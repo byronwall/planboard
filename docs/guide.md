@@ -270,7 +270,7 @@ A mockup is a screen being designed: one file, `tasks/TASK-NNNN/mockups/<screen>
 
 Whose turn it is comes from the file. A screen is **waiting for you** until its newest round has a recording, a read, a verdict or a note, then **feedback given**, then **built** once a `## Built` section follows. `- Status: parked` sets it aside.
 
-The **Mockups** page (sidebar, `?view=mockups`) shows every screen as a strip: its rounds left to right, what was built, and the round after that, with what was picked, blended and dropped. Strips group by task, with waiting ones first, and open on their newest round. `F` filters by screen, task or option; the segments and the task menu narrow it. The page is for looking. Click a picture to open it in the viewer.
+The **Mockups** page (sidebar, `?view=mockups`) shows every screen as a strip: its rounds left to right, what was built, and the round after that, with what was picked, blended and dropped. Rounds that don't fit wrap onto the next line, so every picture shows. Strips group by task, with waiting ones first. `F` filters by screen, task or option; the segments and the task menu narrow it. The page is for looking. Click a picture to open it in the viewer.
 
 The **mockup viewer** (`?mockup=<file>&at=<option>`) fills the window. A round's options sit side by side, each with its direction, trade-off and what you said above the picture. Pictures are always whole, as large as the window allows.
 
