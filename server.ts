@@ -38,6 +38,7 @@ import { editStep } from "./steps.ts"; // the Steps table's inline edits
 import { walkFiles } from "./task-files.ts";
 import { approveOutbound, draftFromText, dropOutbound, listOutbound, markOutboundSent, outboundFields, readyOutbound, sendBackOutbound, stripFrontMatter } from "./outbound.ts";
 import { enableMemo, invalidateMemo, memo } from "./memo.ts";
+import { fileCache } from "./file-cache.ts";
 import { routineCatalog, decideRoutine } from "./routines.ts";
 import { activityExtras } from "./activity.ts";
 import { editScreen, feedbackText, imageType, listRecordings, listScreens, liveUp, openRecording, smallCopy } from "./mockups.ts";
@@ -307,13 +308,13 @@ function taskReferences(path: string, fields: Map<string, string>, body: string)
   return refs;
 }
 
+// Building a formatter costs far more than using one, and the document index asks for the day once per file.
+const dayFormats = new Map<string, Intl.DateTimeFormat>();
 function todayPath() {
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone: process.env.TZ || undefined,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).formatToParts(new Date());
+  const timeZone = process.env.TZ || "";
+  let format = dayFormats.get(timeZone);
+  if (!format) dayFormats.set(timeZone, format = new Intl.DateTimeFormat("en-CA", { timeZone: timeZone || undefined, year: "numeric", month: "2-digit", day: "2-digit" }));
+  const parts = format.formatToParts(new Date());
   const get = (type: string) => parts.find((part) => part.type === type)?.value;
   return dailyFile(`${get("year")}-${get("month")}-${get("day")}`);
 }
@@ -476,8 +477,8 @@ export function describeChange(path: string, before: string | undefined, after: 
 }
 
 async function seedSnapshots() {
-  const paths = await documentPaths();
-  await Promise.all(paths.map(async (path) => snapshots.set(path, await readFile(join(ROOT, path), "utf8").catch(() => ""))));
+  // The index's own strings, so the text of every document is held once.
+  for (const { path, contents } of await readSources((await documentPaths()).map((path) => join(ROOT, path)))) snapshots.set(path, contents);
 }
 
 async function recordChange(path: string) {
@@ -617,50 +618,51 @@ export const listDocuments = async () => (await documentIndex()).documents;
 let activitySince = 0;
 const activityMemo = memo(() => activityExtras(ROOT, activitySince), () => String(activitySince));
 
-async function readDocuments() {
-  const paths = await documentPaths();
-  const files = await Promise.all(paths.map(async (path) => {
-    const { mtimeMs, birthtimeMs } = await stat(join(ROOT, path));
-    return { path, contents: await readFile(join(ROOT, path), "utf8"), modified: mtimeMs, created: birthtimeMs };
-  }));
+type IndexedDocument = DocumentSummary & { modified: number; created: number };
+// Everything the index takes from one file on its own, reused while the file is unchanged (file-cache.ts).
+const readSources = fileCache((file, contents, { mtimeMs: modified, birthtimeMs: created }) => {
+  const path = relative(ROOT, file).split(sep).join("/");
+  const { summary, body } = documentSource(path, contents);
+  const { task } = summary;
+  if (task) {
+    // Work items for ⌘K use the same section as the task reader.
+    const { nodes } = documentWork(parseChunks(body));
+    if (nodes.length) task.work = nodes.map(({ id, title, status, parent, deps, ready }) => ({ id, title, status, parent, deps, ready }));
+    if (task.status === "waiting") task.watch = watchedReferences(body, path);
+  }
   // `modified` orders the Activity page; both order a task's Documents popover.
-  const docs = files.map(({ path, contents, modified, created }) => {
-    const { summary, body } = documentSource(path, contents);
-    const { task } = summary;
-    if (task) {
-      // Work items for ⌘K use the same section as the task reader.
-      const { nodes } = documentWork(parseChunks(body));
-      if (nodes.length) task.work = nodes.map(({ id, title, status, parent, deps, ready }) => ({ id, title, status, parent, deps, ready }));
-      if (task.status === "waiting") task.watch = watchedReferences(body, path);
-    }
-    return { ...summary, modified, created };
-  });
+  const doc: IndexedDocument = { ...summary, modified, created };
+  // Tracker keys (ACME-123, ENG-45, bare or inside a URL) each document mentions, so an issue can list its planning docs.
+  const keys = [...new Set(contents.match(/\b[A-Z][A-Z0-9]+-\d+\b/g) || [])].filter((key) => !key.startsWith("TASK-"));
+  if (keys.length) doc.issueKeys = keys;
+  // PRs as `owner/repo#N` (links, `<repo>#N` and bare `#N`), so a PR overview can list the planning docs that name it.
+  const prs = pullRequestRefs(contents);
+  if (prs.length) doc.pullRequests = prs;
+  // Slack permalinks as `channel/thread/message`, so a thread overlay can list (and mark) the documents that cite it.
+  const slack = [...new Set([...contents.matchAll(/https:\/\/([a-z0-9-]+)\.slack\.com\/archives\/([A-Z0-9]+)\/p(\d{10})(\d{6})(?:\?[^\s)>\]]*?thread_ts=(\d{10}\.\d{6}))?/g)].map(([, host, channel, seconds, micros, thread]) => {
+    slackHosts.set(`${channel}/${thread || `${seconds}.${micros}`}`, host);
+    return `${channel}/${thread || `${seconds}.${micros}`}/${seconds}.${micros}`;
+  }))];
+  if (slack.length) doc.slackLinks = slack;
+  // What it mentions: task IDs, links to documents, and repository paths. The index turns these into backlinks.
+  const mentions = new Set<string>();
+  for (const [, n] of contents.matchAll(/TASK-(\d{4})/gi)) mentions.add(taskFile(`TASK-${n}`));
+  for (const [, target] of contents.matchAll(/\]\(([^)\s#]+)/g)) mentions.add(repositoryLinkPath(path, target));
+  for (const [, target] of contents.matchAll(/`((?:daily|tasks|plans|reference)\/[^`\s]+)`/g)) mentions.add(target);
+  return { path, contents, modified, doc, mentions };
+}, () => [todayPath(), config()]);
+
+async function readDocuments() {
+  const files = await readSources((await documentPaths()).map((path) => join(ROOT, path)));
+  // Backlinks go on copies, since the parsed rows are kept for the next read.
+  const docs = files.map(({ doc }): IndexedDocument => ({ ...doc, ...(doc.task ? { task: { ...doc.task } } : {}) }));
   // Backlinks: every other document that mentions a task ID, links to a document, or names one by repository path.
   const known = new Set(docs.map((doc) => doc.path));
   const backlinks = new Map<string, Set<string>>();
-  const addBacklink = (target: string, from: string) => {
-    if (target === from || !known.has(target)) return;
+  for (const { path, mentions } of files) for (const target of mentions) {
+    if (target === path || !known.has(target)) continue;
     if (!backlinks.has(target)) backlinks.set(target, new Set());
-    backlinks.get(target)!.add(from);
-  };
-  for (const { path, contents } of files) {
-    for (const [, n] of contents.matchAll(/TASK-(\d{4})/gi)) addBacklink(taskFile(`TASK-${n}`), path);
-    for (const [, target] of contents.matchAll(/\]\(([^)\s#]+)/g)) addBacklink(repositoryLinkPath(path, target), path);
-    for (const [, target] of contents.matchAll(/`((?:daily|tasks|plans|reference)\/[^`\s]+)`/g)) addBacklink(target, path);
-  }
-  // Tracker keys (ACME-123, ENG-45, bare or inside a URL) each document mentions, so an issue can list its planning docs.
-  for (const [index, { contents }] of files.entries()) {
-    const keys = [...new Set(contents.match(/\b[A-Z][A-Z0-9]+-\d+\b/g) || [])].filter((key) => !key.startsWith("TASK-"));
-    if (keys.length) docs[index].issueKeys = keys;
-    // PRs as `owner/repo#N` (links, `<repo>#N` and bare `#N`), so a PR overview can list the planning docs that name it.
-    const prs = pullRequestRefs(contents);
-    if (prs.length) docs[index].pullRequests = prs;
-    // Slack permalinks as `channel/thread/message`, so a thread overlay can list (and mark) the documents that cite it.
-    const slack = [...new Set([...contents.matchAll(/https:\/\/([a-z0-9-]+)\.slack\.com\/archives\/([A-Z0-9]+)\/p(\d{10})(\d{6})(?:\?[^\s)>\]]*?thread_ts=(\d{10}\.\d{6}))?/g)].map(([, host, channel, seconds, micros, thread]) => {
-      slackHosts.set(`${channel}/${thread || `${seconds}.${micros}`}`, host);
-      return `${channel}/${thread || `${seconds}.${micros}`}/${seconds}.${micros}`;
-    }))];
-    if (slack.length) docs[index].slackLinks = slack;
+    backlinks.get(target)!.add(path);
   }
   for (const doc of docs) {
     const sources = [...(backlinks.get(doc.path) || [])];

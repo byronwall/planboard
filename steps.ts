@@ -4,8 +4,8 @@
 import { createOnce } from "./routine-files.ts";
 import { randomUUID } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
-import { constants, copyFile, mkdir, readFile, readdir, stat, unlink, writeFile } from "node:fs/promises";
-import { basename, dirname, extname, join, posix, resolve, sep } from "node:path";
+import { constants, copyFile, mkdir, readFile, readdir, unlink, writeFile } from "node:fs/promises";
+import { basename, dirname, extname, join, posix, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { CHOICE_KINDS, EDITABLE_KINDS, EDITABLE_STATUSES, OUTBOUND_KINDS, documentActions, heldByChoice, isReadOnlyStatement, isSettled, parseStepSuffix, parseWorkBreakdown, STEP_PRS, STEP_SIZES, type WorkNode } from "./public/actions.ts";
 import { config, withNote } from "./public/config.ts";
@@ -13,6 +13,7 @@ import { plainInline } from "./public/markdown.ts";
 import { afterSending, draftFromText, outboundFields, type OutboundDraft } from "./outbound.ts";
 import { isTaskAsset, isTaskFile, notesFolder, taskDir, taskFile as taskPathOf } from "./public/layout.ts";
 import { taskFolderFiles } from "./task-files.ts";
+import { fileCache } from "./file-cache.ts";
 
 export { EDITABLE_KINDS, OUTBOUND_KINDS, isReadOnlyStatement };
 export type Priority = "p1" | "p2" | "p3";
@@ -242,23 +243,26 @@ async function taskFolders(root: string) {
   return entries.filter(entry => entry.isDirectory() && /^TASK-\d{4}$/.test(entry.name)).map(entry => entry.name);
 }
 
+const readMachinery = fileCache((file, text, { mtimeMs: modified }) => {
+  if (!text.startsWith("---\n")) return null;
+  const fields = outboundFields(text);
+  if (fields.note || (!fields.step && !fields.outbound)) return null; // a note names its step too, but isn't machinery
+  return { file, fields, draft: draftFromText(file, text, modified), modified };
+});
+
 // Task assets whose front matter names a step (outbound drafts and `kind: byron` actions).
 export async function listMachinery(root: string) {
-  const out: Machinery[] = [];
+  const files: string[] = [];
   for (const task of await taskFolders(root)) {
     const folder = taskDir(task);
     for (const file of await taskFolderFiles(join(root, folder))) {
-      const path = `${folder}/${file}`;
-      if (!path.endsWith(".md") || isTaskFile(path)) continue;
-      const text = await readFile(join(root, path), "utf8").catch(() => "");
-      if (!text.startsWith("---\n")) continue;
-      const fields = outboundFields(text);
-      if (fields.note || (!fields.step && !fields.outbound)) continue; // a note names its step too, but isn't machinery
-      const modified = (await stat(join(root, path))).mtimeMs;
-      out.push({ path, fields, draft: draftFromText(path, text, modified) || undefined, modified });
+      if (file.endsWith(".md") && !isTaskFile(`${folder}/${file}`)) files.push(join(root, folder, file));
     }
   }
-  return out;
+  return (await readMachinery(files)).map(({ file, fields, draft, modified }) => {
+    const path = relative(root, file).split(sep).join("/");
+    return { path, fields, draft: draft ? { ...draft, path } : undefined, modified };
+  });
 }
 
 export async function loadSteps(root: string, tasks: TaskInput[], planOrder: string[]) {

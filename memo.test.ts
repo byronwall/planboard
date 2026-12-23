@@ -23,6 +23,40 @@ test("memo shares one computation until the workspace changes or the key moves",
   assert.equal(await flaky(), "ok", "a failure is not kept");
 });
 
+test("changes during a run queue one run behind it, which sees all of them", async () => {
+  enableMemo();
+  let saved = 1, active = 0, most = 0;
+  const seen: number[] = [];
+  let finish = Promise.withResolvers<void>();
+  const cached = memo(async () => {
+    const value = saved;
+    seen.push(value);
+    most = Math.max(most, ++active);
+    await finish.promise;
+    active--;
+    return value;
+  });
+  const first = cached();
+  const later = [2, 3, 4].map((value) => { saved = value; invalidateMemo(); return cached(); });
+  assert.deepEqual(seen, [1], "no second run starts beside the first");
+  finish.resolve();
+  assert.equal(await first, 1);
+  assert.deepEqual(await Promise.all(later), [4, 4, 4]);
+  assert.deepEqual([seen, most], [[1, 4], 1]);
+  assert.equal(await cached(), 4, "the queued run is current");
+  assert.equal(seen.length, 2);
+
+  let fail = true;
+  finish = Promise.withResolvers<void>();
+  const flaky = memo(async () => { await finish.promise; if (fail) { fail = false; throw new Error("boom"); } return "ok"; });
+  const failed = assert.rejects(flaky());
+  invalidateMemo();
+  const queued = flaky();
+  finish.resolve();
+  await failed;
+  assert.equal(await queued, "ok", "a failed run still lets the queued one start");
+});
+
 test("slow refreshes serve the warm snapshot and cannot overwrite a workspace invalidation", async () => {
   enableMemo();
   let calls = 0;

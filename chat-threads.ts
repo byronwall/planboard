@@ -10,6 +10,7 @@ import {
   type ClaudeBlock, type ClaudeDesktop, type ConversationMessage, type Fields,
 } from "./agent-logs.ts";
 import { conversationLine } from "./agent-session.ts";
+import { fileCache } from "./file-cache.ts";
 
 const run = promisify(execFile);
 const uuid = "[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}";
@@ -412,16 +413,16 @@ async function includeDescendants(parents: Map<string, string>, listed: Set<stri
   }
 }
 
+// Desktop keeps every session it ever had, up to 400 KB each, and a poll finds one or two of them changed.
+const readDesktopSessions = fileCache((_file, contents) => {
+  try { return claudeDesktop(parseRecord(contents)); }
+  catch (error: unknown) { if (error instanceof SyntaxError) return null; throw error; }
+});
+
 async function claudeDesktopThreads(home: string) {
-  const paths = await desktopSessionFiles(home);
-  // Bound file concurrency when a Desktop history has thousands of entries.
   const sessions = new Map<string, ClaudeDesktop>();
-  for (let i = 0; i < paths.length; i += 32) {
-    for (const data of await Promise.all(paths.slice(i, i + 32).map(readObject))) {
-      if (!data) continue;
-      const session = claudeDesktop(data);
-      if (claudeDesktopId.test(session.sessionId)) sessions.set(session.sessionId, session);
-    }
+  for (const session of await readDesktopSessions(await desktopSessionFiles(home))) {
+    if (claudeDesktopId.test(session.sessionId)) sessions.set(session.sessionId, session);
   }
   return sessions;
 }

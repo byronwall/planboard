@@ -4,11 +4,12 @@
 // config/viewer.json does.
 import { execFile, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { readFile, readdir, stat, writeFile } from "node:fs/promises";
-import { join, resolve, sep } from "node:path";
+import { readFile, readdir, writeFile } from "node:fs/promises";
+import { join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { config } from "./public/config.ts";
 import { taskFolderFiles } from "./task-files.ts";
+import { fileCache } from "./file-cache.ts";
 
 export type OutboundFields = Record<string, string>;
 export interface OutboundDraft {
@@ -67,23 +68,22 @@ export function draftFromText(path: string, text: string, modified = 0): Outboun
   return { path, fields, sha: outboundHash(text), body: outboundBody(text), title: rest.match(/^#\s+(.+)$/m)?.[1].trim() || path.split("/").pop()!, modified };
 }
 
+const readDrafts = fileCache((file, text, { mtimeMs }) => {
+  const draft = text.startsWith("---\n") ? draftFromText(file, text, mtimeMs) : null;
+  return draft && { file, draft };
+});
+
 export async function listOutbound(root: string): Promise<OutboundDraft[]> {
-  const drafts: OutboundDraft[] = [];
+  const files: string[] = [];
   const tasks = join(root, "tasks");
   for (const entry of await readdir(tasks, { withFileTypes: true }).catch(() => [])) {
     if (!entry.isDirectory() || !/^TASK-\d{4}$/.test(entry.name)) continue;
     for (const file of await taskFolderFiles(join(tasks, entry.name))) {
       if (!String(file).endsWith(".md") || file === `${entry.name}.md`) continue;
-      const path = `tasks/${entry.name}/${file}`;
-      const absolute = join(root, path);
-      const text = await readFile(absolute, "utf8").catch(() => "");
-      if (!text.startsWith("---\n")) continue;
-      const { mtimeMs } = await stat(absolute);
-      const draft = draftFromText(path, text, mtimeMs);
-      if (draft) drafts.push(draft);
+      files.push(join(tasks, entry.name, file));
     }
   }
-  return drafts;
+  return (await readDrafts(files)).map(({ file, draft }) => ({ ...draft, path: relative(root, file).split(sep).join("/") }));
 }
 
 function draftFile(root: string, path: string) {
