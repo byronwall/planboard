@@ -10,7 +10,7 @@ import { withNote } from "./config.ts";
 import { openNotePopover } from "./note-popover.ts";
 import { command, findings, findingsMarkdown, parseArgs, toolFiles, type Finding } from "./session-findings.ts";
 import { commandNames } from "./shell.ts";
-import { agentColor, agentName, clock, exact, glyph, home, IDLE, messagePreview, minute, modelName, num, pct,
+import { agentColor, agentName, clock, exact, glyph, home, IDLE, messagePreview, minute, modelName, NO_COUNT, num, pct,
   relative, SEVERITY_ICON, span, toolChip, toolSummary, turnFacts, turnStats, usd, type View } from "./session-format.ts";
 import { chartLayers } from "./session-chart.ts";
 import { inspector } from "./session-inspector.ts";
@@ -392,6 +392,7 @@ function requestTools(calls: Tool[]) {
 }
 
 function requestTokens(request: Request) {
+  if (request.pending) return `<td colspan="4" class="session-n is-soft">${NO_COUNT}</td>`;
   const fresh = request.input - request.cached;
   const cache = request.input ? request.cached / request.input : 1;
   return `<td class="session-n is-context">${num(request.input)}</td>
@@ -429,7 +430,7 @@ function timelineTable({ requests, tools, messages, marks }: View) {
       const cold = request.input && request.cached / request.input < 0.5;
       // A gap the cache rode out is worth a row only when it is long; an expired cache always is.
       if (idle <= IDLE || (!cold && idle < 30 * 60_000) || ui.find.trim()) return null;
-      return { t: prior.t + 1, order: 3, html: `<tr class="session-gap-row${cold ? " is-cold" : ""}"><td class="session-num">${glyph("hourglass")}</td><td class="session-time">${minute(prior.t)}</td><td colspan="${width - 2}"><b>${span(idle)} idle</b>${cold ? ` · the prompt cache expired, so the next request wrote ${num(request.input - request.cached)} tokens again` : " · the prompt cache held"}</td></tr>` };
+      return { t: prior.t + 1, order: 3, html: `<tr class="session-gap-row${cold ? " is-cold" : ""}"><td class="session-num">${glyph("hourglass")}</td><td class="session-time">${minute(prior.t)}</td><td colspan="${width - 2}"><b>${span(idle)} idle</b>${cold ? ` · the prompt cache expired, so the next request wrote ${num(request.input - request.cached)} tokens again` : request.pending ? "" : " · the prompt cache held"}</td></tr>` };
     }).filter((row) => row !== null),
     ...requests.map((request, position) => {
       const own = byRequest.get(request.index) || [];

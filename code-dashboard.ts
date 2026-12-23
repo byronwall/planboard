@@ -904,10 +904,10 @@ export function createCodeDashboard(root: string) {
     return "";
   }
 
-  async function reviewDraft(action: NoteAction, slug: string, number: number, url: string, where: string, stack: number[]) {
+  async function reviewDraft(action: NoteAction, slug: string, number: number, url: string, where: string, stack: number[], ids: string[]) {
     const stacked = action.target === "stack";
     if (stacked && stack.length < 2) throw new Error("Not a stack.");
-    const notes = stacked ? await prNotes.stackDrafts(slug, stack) : await prNotes.drafts(slug, number);
+    const notes = stacked ? await prNotes.stackDrafts(slug, ids) : await prNotes.drafts(slug, number);
     if (!notes.text) throw new Error(stacked ? "No draft notes on this stack." : "No draft notes on this PR.");
 
     // Stacks list their PRs bottom first. Keep the two template slot sets distinct for workspace overrides.
@@ -920,7 +920,7 @@ export function createCodeDashboard(root: string) {
 
   // Both desktop apps take a prefilled draft and wait for Enter, so the user can edit before sending.
   // `copy` returns the prompt instead of opening the app (⌥-click), for pasting into a chat already open.
-  async function launchAgent(app: string, skill: string, prUrl: string, workspace: string, commentId = "", copy = false, note = "", stack: number[] = []) {
+  async function launchAgent(app: string, skill: string, prUrl: string, workspace: string, commentId = "", copy = false, note = "", stack: number[] = [], noteIds: string[] = []) {
     await knownWorktree(workspace);
     const action = reviewActions.get(skill);
     if (!action && !prSkills().some(candidate => candidate.id === skill)) throw new Error("Unknown skill.");
@@ -938,7 +938,7 @@ export function createCodeDashboard(root: string) {
       const quote = comment.body.trim().split("\n").map((line) => `> ${line}`).join("\n");
       draft = `Let's talk through this comment from @${comment.author}${place} on ${prUrl} (${comment.url}).${where} Read the PR and the code it points at first.\n\n${quote}\n\n`;
     } else if (action) {
-      draft = await reviewDraft(action, pull[1], Number(pull[2]), prUrl, where, stack);
+      draft = await reviewDraft(action, pull[1], Number(pull[2]), prUrl, where, stack, noteIds);
     } else if (skill === "discuss") {
       draft = `Let's talk through this pull request: ${prUrl}.${where} Read it first, then `;
     } else if (app === "claude") {

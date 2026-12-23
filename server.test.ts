@@ -12,7 +12,7 @@ import { comparePanels, isDiffDiagram, sourceHtml, statementId } from "./public/
 import { taskFileCounts } from "./public/task-activity.ts";
 import { parseUpdates, renderUpdates } from "./public/markdown.ts";
 import { requestJson } from "./fixtures/http.ts";
-import { handleRequest, ROOT, buildCodexPrompt, describeChange, saveHandoffImages, planFocus, buildDocumentCodexPrompt, buildGlobalCodexPrompt, isViewableDocumentPath, listDocuments, watchMarkdownSources, loadDocument, markdownHeadingId, outline, parseChunks, parseTaskDocument, buildDiagramPrompt, buildItemPrompt, chatItem, listDiagrams, listTaskFiles, parseOutline, diagramPages, renderDiagram, copyDiagram, diagramReportLink, forgetDiagramDrawings, safeAssetPath, withDiagramFile, withPanels, setTaskStatus, slackDeepLink, summarize, waitingSignals, watchedReferences } from "./server.ts";
+import { handleRequest, ROOT, buildCodexPrompt, describeChange, saveHandoffImages, planFocus, buildDocumentCodexPrompt, buildGlobalCodexPrompt, isViewableDocumentPath, listDocuments, watchMarkdownSources, loadDocument, markdownHeadingId, outline, parseChunks, parseTaskDocument, buildDiagramPrompt, buildItemPrompt, chatItem, listDiagrams, listTaskFiles, parseOutline, diagramPages, renderDiagram, claimClipboard, copyDiagram, diagramReportLink, forgetDiagramDrawings, safeAssetPath, withDiagramFile, withPanels, setTaskStatus, slackDeepLink, summarize, waitingSignals, watchedReferences } from "./server.ts";
 
 test("HTTP routes distinguish methods, exact paths and action families", async () => {
   const headers = { host: "localhost" };
@@ -432,11 +432,11 @@ test("Copy PNG asks draftably for the PNG and SVG and copies them itself, a deck
   const write = async (png: string, svg: string) => { copied.push({ png: await readFile(png), svg: await readFile(svg, "utf8") }); };
   try {
     setConfig({ ...previous, diagrams: { command: fake() } });
-    assert.deepEqual(await copyDiagram("tasks/TASK-0001/deck.draft", "", "intro", write), { width: 1920, height: 1080 });
+    assert.deepEqual(await copyDiagram("tasks/TASK-0001/deck.draft", "", "intro", Date.now(), write), { copied: true, width: 1920, height: 1080 });
     assert.equal(copied[0].png.subarray(1, 4).toString(), "PNG");
     assert.equal(copied[0].svg.trim(), "<svg>deck.draft#intro</svg>");
-    await copyDiagram("tasks/TASK-0001/deck.draft", "right", "", write);
-    await copyDiagram("tasks/TASK-0001/flow.draft", "", "", write);
+    await copyDiagram("tasks/TASK-0001/deck.draft", "right", "", Date.now(), write);
+    await copyDiagram("tasks/TASK-0001/flow.draft", "", "", Date.now(), write);
     const calls = (await readFile(log, "utf8")).trim().split("\n").map((line) => line.replace(/\S*\/(?=[^/\s]+\.(draft|png)\b)/g, ""));
     assert.ok(calls.includes("inspect deck.draft#intro --png deck.png --max-width 3840"), calls.join("\n"));
     assert.ok(calls.includes("inspect deck.draft --png deck.png --max-width 3840"), "a deck with no page copies its first page");
@@ -444,10 +444,52 @@ test("Copy PNG asks draftably for the PNG and SVG and copies them itself, a deck
     assert.ok(calls.includes("inspect deck.draft#intro --svg"));
     assert.equal(copied.length, 3);
     setConfig({ ...previous, diagrams: { command: fake(true) } });
-    await assert.rejects(copyDiagram("tasks/TASK-0001/deck.draft", "", "intro", write), /wrote no PNG for deck\.draft#intro/);
-    await assert.rejects(copyDiagram("tasks/TASK-0001/deck.draft", "", "intro; rm", write), /Invalid diagram page/);
-    await assert.rejects(copyDiagram("reference/topic/diagram.dot", "", "", write), /Not a \.draft diagram/);
+    await assert.rejects(copyDiagram("tasks/TASK-0001/deck.draft", "", "intro", Date.now(), write), /wrote no PNG for deck\.draft#intro/);
+    await assert.rejects(copyDiagram("tasks/TASK-0001/deck.draft", "", "intro; rm", Date.now(), write), /Invalid diagram page/);
+    await assert.rejects(copyDiagram("reference/topic/diagram.dot", "", "", Date.now(), write), /Not a \.draft diagram/);
     assert.equal(copied.length, 3, "nothing reaches the clipboard after a failure");
+  } finally {
+    setConfig(previous);
+    await rm(work, { recursive: true, force: true });
+  }
+});
+
+test("an older Copy PNG that finishes last leaves the clipboard to the newer copy", async () => {
+  const previous = config();
+  const work = await mkdtemp(join(tmpdir(), "plan-viewer-copy-order-"));
+  // A fake draftably whose PNG waits for a file named after its page.
+  const command = ["/bin/sh", "-c", `gate=$1; shift; prev=; for a; do [ "$prev" = --png ] && out=$a; prev=$a; done
+    if [ -n "$out" ]; then while [ ! -f "$gate/\${2##*#}" ]; do sleep 0.01; done; printf '\\211PNG\\r\\n\\032\\n\\000\\000\\000\\015IHDR\\000\\000\\007\\200\\000\\000\\004\\070' > "$out"; else echo "\${2##*#}"; fi`, "sh", work];
+  const copied: string[] = [];
+  const order = Date.now() + 1;
+  const copy = (page: string, place: number) => copyDiagram("tasks/TASK-0001/deck.draft", "", page, place, async (_, svg) => { copied.push((await readFile(svg, "utf8")).trim()); });
+  const finish = (page: string) => writeFile(join(work, page), "");
+  try {
+    setConfig({ ...previous, diagrams: { command } });
+    const older = copy("intro", order), newer = copy("steps", order + 1);
+    await finish("steps");
+    assert.equal((await newer).copied, true);
+    await finish("intro");
+    assert.equal((await older).copied, false, "the older answer does not say it copied");
+    assert.deepEqual(copied, ["steps"]);
+    // A copy the page writes itself claims its place through the route.
+    await rm(join(work, "intro"));
+    const pending = copy("intro", order + 2);
+    assert.equal((await requestJson(handleRequest, "/api/clipboard/claim", { host: "localhost" }, { order: order + 3 })).status, 200);
+    await finish("intro");
+    assert.equal((await pending).copied, false);
+    assert.deepEqual(copied, ["steps"]);
+    // A claim made while the server writes is answered after that write, so the page's text lands last.
+    const started = Promise.withResolvers<void>(), written = Promise.withResolvers<void>();
+    const writing = copyDiagram("tasks/TASK-0001/deck.draft", "", "intro", order + 4, () => { started.resolve(); return written.promise; });
+    await started.promise;
+    let answered = false;
+    const claim = Promise.resolve(claimClipboard(order + 5)).then(() => { answered = true; });
+    await new Promise(setImmediate);
+    assert.equal(answered, false);
+    written.resolve();
+    await claim;
+    assert.equal((await writing).copied, false);
   } finally {
     setConfig(previous);
     await rm(work, { recursive: true, force: true });

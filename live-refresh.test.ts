@@ -17,15 +17,13 @@ test("opening a document draws only if no newer open started and the reader stay
   assert.ok(guard < select.indexOf("state.selectedPath = path;"), "the guard comes before anything is drawn");
 });
 
-test("a live refresh checks the page after every await before it draws", () => {
+// The refreshed index belongs to whichever list is open now, so only the document answer is guarded. The browser check
+// (scripts/check-rail.ts) covers the list.
+test("a live refresh checks the page before it draws a document", () => {
   const refresh = between("async function refreshFromMarkdown(", "\n}\n");
   assert.match(refresh, /const moved = \(\) => pageMoved\(opens, view, currentPath\);/);
-  // Every await of the server's answer is followed by a moved() check before the next draw.
-  for (const answer of ["await libraryResponse.json();", "await documentResponse.json();"]) {
-    const at = refresh.indexOf(answer);
-    assert.ok(at > 0, answer);
-    const next = refresh.slice(at, refresh.indexOf("\n\n", at));
-    assert.match(next, /if \(moved\(\)\) return/, `no moved() check after ${answer}`);
-  }
+  const answer = refresh.indexOf("await documentResponse.json();");
+  assert.ok(answer > 0);
+  assert.match(refresh.slice(answer, refresh.indexOf("\n\n", answer)), /if \(moved\(\)\) return/, "no moved() check after the document answer");
   assert.ok(refresh.indexOf("if (moved()) return;") < refresh.indexOf("selectDocument(fallback"), "the fallback open waits for the guard too");
 });

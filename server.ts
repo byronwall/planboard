@@ -1235,7 +1235,9 @@ export async function diagramReportLink(requested: string, panels = "") {
 // copies only a plain diagram: on a deck, poster or document (draftably 0.26) it prints the page's geometry, copies
 // nothing and still succeeds. A plain diagram is copied at 2×, as drawn under the viewer's layout; a page at the size
 // draftably exports it (a slide at 1×, a print page at 150 dpi), at most 3840 pixels wide so an A0 poster still pastes.
-export async function copyDiagram(requested: string, panels = "", page = "", write = writeClipboard) {
+// `order` is its place among the reader's copies; when a newer one has started, nothing is written and `copied` is false.
+export async function copyDiagram(requested: string, panels = "", page = "", order = Date.now(), write = writeClipboard) {
+  claimClipboard(order);
   const asset = await draftAsset(requested);
   pageTarget(page);
   const [command, ...args] = config().diagrams.command;
@@ -1256,11 +1258,29 @@ export async function copyDiagram(requested: string, panels = "", page = "", wri
     const bytes = await readFile(png).catch(() => Buffer.alloc(0));
     if (bytes.subarray(1, 4).toString() !== "PNG") throw new Error(`${command} inspect --png wrote no PNG for ${basename(asset.relative)}${page ? `#${page}` : ""}.`);
     await writeFile(svg, drawn[1].stdout);
-    await write(png, svg);
-    return { width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
+    const copied = await writeInOrder(order, () => write(png, svg));
+    return { copied, width: bytes.readUInt32BE(16), height: bytes.readUInt32BE(20) };
   } finally {
     await rm(folder, { recursive: true, force: true });
   }
+}
+
+// The clipboard holds what the reader asked for last, not what finished last (public/clipboard.ts numbers the clicks). A
+// claim makes every older copy skip its write, and resolves once a write already running has ended.
+let newestCopy = 0;
+let clipboardWrite: Promise<unknown> = Promise.resolve();
+export function claimClipboard(order: number) {
+  newestCopy = Math.max(newestCopy, order);
+  return clipboardWrite;
+}
+function writeInOrder(order: number, write: () => Promise<void>) {
+  const turn = clipboardWrite.then(async () => {
+    if (order < newestCopy) return false;
+    await write();
+    return order === newestCopy;
+  });
+  clipboardWrite = turn.catch(() => {});
+  return turn;
 }
 
 // The same clipboard draftably writes: the PNG's bytes as they are, and the SVG as UTF-8 text.
@@ -1402,7 +1422,7 @@ async function removeReviewer(slug: string, number: number) {
 const readSession = createSessionReader();
 const sessionNotes = createSessionNotes(ROOT);
 
-const READ_ONLY_POSTS = new Set(["/api/nav-log", "/api/link-metadata", "/api/diagram/copy", "/api/diagram/open", "/api/diagram/report", "/api/open-slack", "/api/issues/fetch", "/api/session-notes/prompt"]);
+const READ_ONLY_POSTS = new Set(["/api/nav-log", "/api/link-metadata", "/api/diagram/copy", "/api/clipboard/claim", "/api/diagram/open", "/api/diagram/report", "/api/open-slack", "/api/issues/fetch", "/api/session-notes/prompt"]);
 
 type Result = void | ServerResponse;
 type Handler = (request: IncomingMessage, response: ServerResponse, url: URL) => Result | Promise<Result>;
@@ -1609,7 +1629,7 @@ const batchActions: Record<string, (body: Body, paths: string[]) => unknown> = {
   "/api/code/cleanup-prompt": (body, paths) => codeDashboard.cleanupPrompt(paths),
   "/api/code/cleanup-agent": (body, paths) => codeDashboard.launchCleanup(fieldText(body.app), paths, body.copy === true, fieldText(body.note)).then((copied) => copied || { opened: true }),
   "/api/code/session": body => codeDashboard.launchSession(fieldText(body.app), fieldText(body.path), fieldText(body.note)).then(() => ({ opened: true })),
-  "/api/code/agent": body => codeDashboard.launchAgent(fieldText(body.app), fieldText(body.skill), fieldText(body.url), fieldText(body.path), fieldText(body.comment), body.copy === true, fieldText(body.note), Array.isArray(body.stack) && body.stack.length ? checkedNumbers(body.stack) : []).then((copied) => copied || { opened: true }),
+  "/api/code/agent": body => codeDashboard.launchAgent(fieldText(body.app), fieldText(body.skill), fieldText(body.url), fieldText(body.path), fieldText(body.comment), body.copy === true, fieldText(body.note), Array.isArray(body.stack) && body.stack.length ? checkedNumbers(body.stack) : [], Array.isArray(body.notes) ? body.notes.map(String) : []).then((copied) => copied || { opened: true }),
   // The Stacks board's section moves: a prompt the page built from the PRs on screen, drafted in the agent app,
   // copied, or saved as an Up next note. Like every draft, nothing runs until the user sends it.
   "/api/code/group-move": async body => {
@@ -1769,8 +1789,13 @@ const routes: Record<string, Handler> = {
     sendDiagramResult(response, async () => ({ pages: await diagramPages(url.searchParams.get("path") || "") })),
   "POST /api/diagram/copy": async (request, response) => {
     const body: Body = await readJson(request);
-    return sendDiagramResult(response, async () => ({ copied: true, ...await copyDiagram(fieldText(body.path), fieldText(body.panels), fieldText(body.page)) }));
+    return sendDiagramResult(response, () => copyDiagram(fieldText(body.path), fieldText(body.panels), fieldText(body.page), Number(body.order) || Date.now()));
   },
+  // A copy the page writes itself, made while the server may still be drawing an older Copy PNG.
+  "POST /api/clipboard/claim": post(async body => {
+    await claimClipboard(Number(body.order) || Date.now());
+    return {};
+  }),
   "POST /api/diagram/report": async (request, response) => {
     const body: Body = await readJson(request);
     return sendDiagramResult(response, async () => ({ url: await diagramReportLink(fieldText(body.path), fieldText(body.panels)) }));

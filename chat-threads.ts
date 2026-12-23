@@ -6,8 +6,8 @@ import { basename, join } from "node:path";
 import { promisify } from "node:util";
 import { emptyReport, firstPull, questionParts, readReportLine, reports, running } from "./streams.ts";
 import {
-  children, claudeDesktop, desktopSessionFiles, claudeMessage, claudeSettings, claudeTitle, codexInput, codexQuery, codexResponse, codexSettings, fileInfo, parseRecord, string, threadSpawn,
-  type ClaudeBlock, type ClaudeDesktop, type ClaudeMessage, type ConversationMessage, type Fields,
+  children, claudeDesktop, desktopSessionFiles, claudeMessage, claudeSettings, claudeTitle, codexInput, codexResponse, codexSettings, codexThreadIndex, countReply, fileInfo, parseRecord, spawnLabels, string, threadSpawn,
+  type ClaudeBlock, type ClaudeDesktop, type ConversationMessage, type Fields,
 } from "./agent-logs.ts";
 import { conversationLine } from "./agent-session.ts";
 
@@ -22,9 +22,10 @@ const historyLimit = 50;
 type Provider = "Codex" | "Claude";
 // parent: the thread that spawned this one (a Codex subagent or a Claude side session). kind says how it started.
 type Usage = { tokens: number; input: number; cached: number; output: number };
+// live: when the running process that holds a Claude session started; unset when none does.
 // label is short enough for one line; detail, when present, is the full command for a tooltip.
 type Task = { kind: "command" | "agent"; label: string; detail?: string };
-type AgentDetails = { model?: string; usage?: Usage; cliId?: string; live?: boolean; tasks?: Task[]; effort?: string; role?: string; nickname?: string; parent?: string; kind?: "subagent" | "automation" | "agent";
+type AgentDetails = { model?: string; usage?: Usage; cliId?: string; live?: number; tasks?: Task[]; effort?: string; role?: string; nickname?: string; parent?: string; kind?: "subagent" | "automation" | "agent";
   tokens?: number | null; branch?: string | null; startedAt?: number;
   // session: the key /api/chat-session reads this thread's log by ("codex:<id>" or "claude:<cli session id>").
   session?: string };
@@ -232,18 +233,15 @@ async function firstRecord(path: string) {
 }
 
 async function codexIndex(home: string): Promise<CodexIndexRow[]> {
-  const query = await codexQuery(home);
-  if (!query) return [];
-  // Columns arrive independently across Codex releases. Select only fields this index supports.
-  const schema = await query("PRAGMA table_info(threads)");
-  const columns = new Set(schema.map(column => column.name));
-  const field = (name: string) => columns.has(name) ? name : "NULL";
+  const index = await codexThreadIndex(home);
+  if (!index) return [];
+  const { query, field } = index;
   const result = await query(`
     SELECT id, rollout_path AS path, cwd, substr(coalesce(nullif(${field("name")}, ''), title), 1, 400) AS title,
       source, ${field("originator")} AS originator, ${field("tokens_used")} AS tokens,
       ${field("model")} AS model, ${field("agent_role")} AS role, ${field("git_branch")} AS branch,
       ${field("reasoning_effort")} AS effort, ${field("agent_nickname")} AS nickname, ${field("thread_source")} AS origin,
-      ${columns.has("created_at") ? "created_at * 1000" : "NULL"} AS startedAt
+      ${field("created_at")} * 1000 AS startedAt
     FROM threads WHERE archived = 0 AND source NOT LIKE '%"guardian"%'
     ORDER BY updated_at DESC`);
   return result.map(row => ({
@@ -267,11 +265,10 @@ async function rolloutRow(id: string, path: string): Promise<CodexIndexRow | nul
 function codexOrigin(row: CodexIndexRow) {
   const cli = ["exec", "cli"].includes(row.source) || ["codex_exec", "codex-tui"].includes(row.originator);
   const source = cli ? "CLI" : row.originator === "Codex Desktop" ? "Desktop" : "Local";
-  const spawned = threadSpawn(row.source);
-  const role = row.role || spawned?.role || spawned?.taskName || "";
+  const { spawn: spawned, role, nickname } = spawnLabels(row);
   const kind: Thread["kind"] = spawned || row.source.includes('"subagent"') ? "subagent"
     : row.origin === "automation" ? "automation" : row.origin === "agent_created_thread" ? "agent" : undefined;
-  return { source, role, nickname: row.nickname || spawned?.nickname || undefined,
+  return { source, role, nickname: nickname || undefined,
     parent: spawned?.parent || undefined, kind };
 }
 
@@ -471,10 +468,12 @@ function claudeState(row: ClaudeProcess): Thread["state"] {
   return /^waiting/.test(row.status) ? "waiting" : "active";
 }
 
+const processStart = (row: ClaudeProcess) => Number(row.startedAt) || 0;
+
 function desktopThread(session: ClaudeDesktop, cliId: string, state: Thread["state"], row?: ClaudeProcess): Thread {
   const cwd = string(session.cwd || row?.cwd);
   const parent = session.parent;
-  return { id: session.sessionId, cliId, live: !!row, provider: "Claude", source: "Desktop", cwd, state, model: session.model, effort: session.effort || undefined,
+  return { id: session.sessionId, cliId, live: row && processStart(row), provider: "Claude", source: "Desktop", cwd, state, model: session.model, effort: session.effort || undefined,
     parent: parent || undefined, kind: parent ? "agent" : undefined, startedAt: Number(session.createdAt) || undefined,
     title: displayTitle(string(session.title || row?.name), basename(cwd) || "Claude Code session"),
     updatedAt: Number(row?.updatedAt || session.lastActivityAt || session.createdAt) || 0,
@@ -485,7 +484,7 @@ function liveThread(row: ClaudeProcess): Thread {
   const state = claudeState(row);
   const desktopId = claudeDesktopId.test(row.hostSessionId) ? row.hostSessionId : "";
   const cwd = row.cwd;
-  return { id: desktopId || row.sessionId, cliId: row.sessionId, live: true, provider: "Claude", source: desktopId ? "Desktop" : "CLI", cwd, state,
+  return { id: desktopId || row.sessionId, cliId: row.sessionId, live: processStart(row), provider: "Claude", source: desktopId ? "Desktop" : "CLI", cwd, state,
     title: displayTitle(row.name, basename(cwd) || "Claude Code session"), updatedAt: Number(row.updatedAt || row.startedAt) || 0, startedAt: Number(row.startedAt) || undefined,
     url: desktopId ? `claude://claude.ai/epitaxy/${desktopId}` : null };
 }
@@ -519,12 +518,13 @@ async function claudeThreads(config: string, home: string, pids: Set<number>, st
   return [...threads, ...await claudeCliHistory(config, known)];
 }
 
-// Claude Code records each reply's usage in its transcript. Every content block of a reply repeats the same usage, so
-// count each message ID once. Transcripts only grow, so each read resumes where the last one stopped.
+// Claude Code records each reply's usage in its transcript, which countReply totals. Transcripts only grow, so each read resumes where the last one stopped.
 // The same pass tracks background tasks: a tool call with run_in_background starts one, and the <task-notification>
 // naming its tool call ID (or an error result for it) ends it.
 // TaskStop (or KillShell) ends one by the short ID its launch result gave, and writes no notification.
-type Transcript = Usage & { report: ReturnType<typeof emptyReport>; offset: number; ids: Set<string>; tasks: Map<string, Task>; aliases: Map<string, string> };
+type Transcript = Usage & { report: ReturnType<typeof emptyReport>; offset: number; replies: Parameters<typeof countReply>[0];
+  // allTasks: tasks started before a cold scan's offset are known too.
+  allTasks: boolean; tasks: Map<string, { task: Task; at: number }>; aliases: Map<string, string> };
 type UsageCache = Map<string, Transcript>;
 // Reads only what was appended to a log since the last call, line by line. Logs only grow; a shorter file starts over.
 async function readAppended(path: string, entry: { offset: number }, size: number, onLine: (line: string) => void) {
@@ -618,7 +618,7 @@ function taskResults({ tasks, aliases }: Transcript, content: ClaudeBlock[]) {
   }
 }
 
-function taskCalls({ tasks, aliases }: Transcript, content: ClaudeBlock[]) {
+function taskCalls({ tasks, aliases }: Transcript, content: ClaudeBlock[], timestamp: unknown) {
   for (const part of content) {
     if (part.type !== "tool_use") continue;
     const input = recordOrEmpty(part.input);
@@ -626,23 +626,39 @@ function taskCalls({ tasks, aliases }: Transcript, content: ClaudeBlock[]) {
     if (["TaskStop", "KillShell"].includes(name)) tasks.delete(aliases.get(string(input.task_id || input.shell_id)) || "");
     if (input.run_in_background === true) {
       const label = displayTitle(string(input.description || input.command || name), name);
-      tasks.set(part.id, { kind: name === "Bash" ? "command" : "agent", label });
+      tasks.set(part.id, { task: { kind: name === "Bash" ? "command" : "agent", label }, at: Date.parse(string(timestamp)) || 0 });
     }
   }
 }
 
-function countReply(entry: Transcript, id: string, usage: NonNullable<ClaudeMessage["usage"]>) {
-  // Usage repeats across content blocks. Track all calls but count each reply once.
-  if (!id || entry.ids.has(id)) return;
-  entry.ids.add(id);
-  const cached = usage.cached + usage.write;
-  const input = usage.fresh + cached;
-  const { output } = usage;
-  entry.input += input; entry.cached += cached; entry.output += output; entry.tokens += input + output;
+function addReply(entry: Transcript, message: ReturnType<typeof claudeMessage>) {
+  const counted = countReply(entry.replies, message);
+  if (!counted) return;
+  const { usage, first, added } = counted;
+  if (first) {
+    const cached = usage.cached + usage.write;
+    const input = usage.fresh + cached;
+    entry.input += input; entry.cached += cached; entry.tokens += input;
+  }
+  entry.output += added; entry.tokens += added;
 }
 
+// Reads the background tasks from the part of a transcript that a cold Streams scan skips. Parse only lines that can
+// start a task or, while one is open, name or end it. Plain substring checks keep a long transcript fast.
+const TASK_START = 'run_in_background":true';
+const TASK_CHANGES = ['TaskStop"', 'KillShell"', "<task-notification>", 'is_error":true', "running in background with ID: ", "agentId: "];
+async function readEarlierTasks(path: string, entry: Transcript) {
+  const earlier = { ...entry, offset: 0, replies: new Map() };
+  await readAppended(path, earlier, entry.offset, line => {
+    if (line.includes(TASK_START) || (entry.tasks.size && TASK_CHANGES.some(mark => line.includes(mark)))) readTranscriptLine(earlier, line, false);
+  });
+}
+
+// An agent can quote a notification in its reply; only other records carry a real one.
+const isNotification = (line: string) => line.includes("<task-notification>") && !/"type":"assistant"/.test(line);
+
 function readTranscriptLine(entry: Transcript, line: string, streams: boolean) {
-  if (line.includes("<task-notification>")) {
+  if (isNotification(line)) {
     for (const match of line.matchAll(/<tool-use-id>(toolu_\w+)<\/tool-use-id>/g)) entry.tasks.delete(match[1]);
     for (const match of line.matchAll(/<task-id>([\w-]+)<\/task-id>/g)) entry.tasks.delete(entry.aliases.get(match[1]) || "");
     if (streams) {
@@ -662,20 +678,22 @@ function readTranscriptLine(entry: Transcript, line: string, streams: boolean) {
     if (streams) readReportLine(entry.report, event, message);
     if (event.type === "user") return taskResults(entry, message.blocks);
     if (event.type !== "assistant" || !message.usage) return;
-    taskCalls(entry, message.blocks);
-    if (!streams) countReply(entry, message.id, message.usage);
+    taskCalls(entry, message.blocks, event.timestamp);
+    if (!streams) addReply(entry, message);
   } catch { /* a line written mid-read is retried next time */ }
 }
 
-async function transcriptUsage(path: string, cache: UsageCache, streams: boolean) {
+async function transcriptUsage(path: string, cache: UsageCache, streams: boolean, live: boolean) {
   const info = await fileInfo(path);
   if (!info?.isFile()) return null;
   const cached = cache.get(path);
   let entry: Transcript;
-  if (!cached || info.size < cached.offset) {
+  if (!cached || info.size < cached.offset || (live && !cached.allTasks)) {
     const report = emptyReport();
     const offset = streams ? await lastTurnOffset(path, info.size, report) : 0;
-    entry = { report, tokens: 0, input: 0, cached: 0, output: 0, offset, ids: new Set(), tasks: new Map(), aliases: new Map() };
+    entry = { report, tokens: 0, input: 0, cached: 0, output: 0, offset, replies: new Map(), allTasks: !streams || live, tasks: new Map(), aliases: new Map() };
+    // Only a running session can wait on a background task, so only its earlier turns are read.
+    if (streams && live && !report.sdk) await readEarlierTasks(path, entry);
     cache.set(path, entry);
   } else entry = cached;
   await readAppended(path, entry, info.size, line => readTranscriptLine(entry, line, streams));
@@ -754,12 +772,16 @@ async function claudeUsage(threads: Thread[], config: string, cache: UsageCache,
       if (!path) continue;
     }
     if (streams) logPaths.set(thread, path);
-    const usage = await transcriptUsage(path, cache, streams).catch(() => null);
+    const usage = await transcriptUsage(path, cache, streams, live !== undefined).catch(() => null);
     if (streams && usage) reports.set(thread, { ...usage.report, written: new Set(usage.report.written) });
-    // Background tasks die with their session, so only a running session can be waiting on them.
-    if (live && usage?.tasks.size && thread.state === "completed") {
-      thread.state = "background";
-      thread.tasks = [...usage.tasks.values()];
+    // Background tasks die with their process, so only a running session can be waiting on them, and only on those
+    // started since its process did.
+    if (live !== undefined && usage && thread.state === "completed") {
+      const tasks = [...usage.tasks.values()].filter(({ at }) => at >= live).map(({ task }) => task);
+      if (tasks.length) {
+        thread.state = "background";
+        thread.tasks = tasks;
+      }
     }
     if (usage?.tokens) {
       thread.tokens = usage.tokens;

@@ -37,12 +37,31 @@ function claudeBlocks(content: unknown) {
 
 function claudeUsage(usage: unknown) {
   if (!isRecord(usage)) return;
-  const count = (value: unknown) => Number(value) || 0;
+  const count = (value: unknown) => Number.isFinite(Number(value)) ? Math.max(0, Math.round(Number(value))) : 0;
   return {
     fresh: count(usage.input_tokens), cached: count(usage.cache_read_input_tokens), write: count(usage.cache_creation_input_tokens),
     write1h: count(recordOrEmpty(usage.cache_creation).ephemeral_1h_input_tokens),
     output: count(usage.output_tokens), reasoning: count(recordOrEmpty(usage.output_tokens_details).thinking_tokens),
   };
+}
+
+type ClaudeUsage = NonNullable<ReturnType<typeof claudeUsage>>;
+
+// Claude repeats a reply's usage on each content block. The first block sets its input, and a later block can only
+// raise its output. `usage` is the reply's total so far and `added` the output this block adds to it. The session
+// inspector and Chat Threads both count with this, so their totals agree.
+export function countReply(replies: Map<string, ClaudeUsage>, { requestId, model, usage }: ClaudeMessage) {
+  if (!requestId || !usage || model === "<synthetic>") return;
+  const kept = replies.get(requestId);
+  if (!kept) {
+    if (!usage.fresh && !usage.cached && !usage.write && !usage.output) return;
+    replies.set(requestId, usage);
+    return { usage, first: true, added: usage.output };
+  }
+  const added = Math.max(0, usage.output - kept.output);
+  kept.output += added;
+  kept.reasoning = Math.max(kept.reasoning, usage.reasoning);
+  return { usage: kept, first: false, added };
 }
 
 // The Desktop session ID and the CLI transcript ID are distinct.
@@ -125,6 +144,12 @@ export function threadSpawn(source: string) {
   } catch { /* unreadable source metadata */ }
 }
 
+// A subagent's name and role, from the index when it has them, else from the metadata of the call that spawned it.
+export function spawnLabels(row: { source?: unknown; role?: unknown; nickname?: unknown }) {
+  const spawn = threadSpawn(string(row.source));
+  return { spawn, role: string(row.role) || spawn?.role || spawn?.taskName || "", nickname: string(row.nickname) || spawn?.nickname || "" };
+}
+
 async function entries(path: string) {
   try { return await readdir(path, { withFileTypes: true }); }
   catch (error: unknown) {
@@ -153,20 +178,30 @@ export async function fileInfo(path: string) {
 }
 
 // Runs SQL against the newest Codex state database, or returns null when Codex has none.
-export async function codexQuery(home: string) {
+async function codexQuery(home: string) {
   const databases = await children(home, false, /^state_\d+\.sqlite$/);
   const database = databases.sort((a, b) => Number(basename(b).match(/\d+/)?.[0]) - Number(basename(a).match(/\d+/)?.[0]))[0];
   if (!database) return null;
   const open = (file: string, sql: string) => run("/usr/bin/sqlite3", ["-readonly", "-json", "-cmd", ".timeout 1000", file, sql], { timeout: 3000, maxBuffer: 8 * 1024 * 1024 });
   // A read-only open fails (SQLITE_CANTOPEN) when the database is in WAL mode and has no -shm file to share, as after Codex
-  // quits. With no -wal file there are no pending writes, so reading the file as immutable is safe then.
+  // quits. With no -wal file there are no pending writes, so reading the file as immutable is safe then. sqlite3 names
+  // that error in its message, but exits with 1 or 14 depending on its version.
   return async (sql: string): Promise<Fields[]> => {
     const result = await open(database, sql).catch(async (error) => {
-      if (error.code !== 14 || await fileInfo(`${database}-wal`)) throw error;
+      if (!/unable to open database file/.test(error.stderr) || await fileInfo(`${database}-wal`)) throw error;
       return open(`file:${encodeURI(database)}?immutable=1`, sql);
     });
     const rows: unknown = JSON.parse(result.stdout || "[]");
     if (!Array.isArray(rows) || !rows.every(isRecord)) throw new Error("Invalid Codex query result");
     return rows;
   };
+}
+
+// The Codex thread index: its query, and `field`, which names a column or NULL when this index has no such column.
+// Columns arrive independently across Codex releases.
+export async function codexThreadIndex(home: string) {
+  const query = await codexQuery(home);
+  if (!query) return null;
+  const columns = new Set((await query("PRAGMA table_info(threads)")).map(column => column.name));
+  return { query, field: (name: string) => columns.has(name) ? name : "NULL" };
 }

@@ -1,3 +1,4 @@
+import { copyWhenBuilt } from "./clipboard.ts";
 import { escapeHtml } from "./markdown.ts";
 import { bindComposerImages } from "./composer-images.ts";
 import { glyph } from "./icons.js";
@@ -130,8 +131,7 @@ async function act(kind: "save" | "send" | "copy", button?: HTMLButtonElement) {
   if (kind === "copy") {
     if (!options.prompt || !button) return;
     try {
-      const prompt = options.prompt(comment).then((text) => new Blob([text], { type: "text/plain" }));
-      await navigator.clipboard.write([new ClipboardItem({ "text/plain": prompt })]);
+      if (!await copyWhenBuilt(options.prompt(comment))) return;
       button.classList.remove("is-copied"); void button.offsetWidth; button.classList.add("is-copied");
     } catch (error) { if (current === options) hint(error.message); }
     return;

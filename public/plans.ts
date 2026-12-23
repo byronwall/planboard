@@ -1,5 +1,6 @@
 import { hasLinkModifier, hasShortcutModifier } from "./shell-dom.ts";
 import type { Initiative, createPlans } from "../plans.ts";
+import { copyWhenBuilt } from "./clipboard.ts";
 import { escapeHtml } from "./markdown.ts";
 import { PHASE_STAGE, STAGES, milestoneAnchor, milestoneCounts, milestoneState, stageIndex, stageStates } from "./plan-lifecycle.ts";
 import { READER_LINK, figureAt, figureCount, figureFolder, figureKey, figureSrc, figuresHtml, historySection, isMapObject, mapHtml, readerMarkdown, statusMark } from "./plan-content.ts";
@@ -341,8 +342,7 @@ async function draft(kind: string, id: string, doc = "", anchor?: HTMLElement) {
 }
 
 async function copyPrompt(button: HTMLElement, kind: string, id: string, doc = "") {
-  await navigator.clipboard.writeText((await planRequest("plan-prompt", kind, id, doc)).draft);
-  copied(button);
+  if (await copyWhenBuilt(planRequest("plan-prompt", kind, id, doc).then((body) => body.draft))) copied(button);
 }
 
 const openDoc = () => (readerOpen() && reader.doc !== "map" ? reader.doc : "");

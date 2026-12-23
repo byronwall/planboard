@@ -7,7 +7,7 @@ import { execFile, spawn } from "node:child_process";
 import { constants, copyFile, mkdir, readFile, readdir, stat, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, posix, resolve, sep } from "node:path";
 import { promisify } from "node:util";
-import { CHOICE_KINDS, EDITABLE_KINDS, EDITABLE_STATUSES, OUTBOUND_KINDS, isReadOnlyStatement, isSettled, parseActions, parseStepSuffix, parseWorkBreakdown, STEP_PRS, STEP_SIZES, type WorkNode } from "./public/actions.ts";
+import { CHOICE_KINDS, EDITABLE_KINDS, EDITABLE_STATUSES, OUTBOUND_KINDS, documentActions, heldByChoice, isReadOnlyStatement, isSettled, parseStepSuffix, parseWorkBreakdown, STEP_PRS, STEP_SIZES, type WorkNode } from "./public/actions.ts";
 import { config, withNote } from "./public/config.ts";
 import { plainInline } from "./public/markdown.ts";
 import { afterSending, draftFromText, outboundFields, type OutboundDraft } from "./outbound.ts";
@@ -136,21 +136,23 @@ export function planMentions(markdown: string) {
 // Priority first (Up next above all), then today's plan order, then key, so equal scores stay put between reloads.
 export const byPriority = (a: Step, b: Step) => Number(b.next) - Number(a.next) || b.score - a.score || a.order - b.order || a.key.localeCompare(b.key, undefined, { numeric: true });
 
-// Lint and Steps need all direct children. Only unsettled items outside a choice can stand alone.
+// Lint and Steps need all direct children. An unsettled item stands alone unless its choice holds it.
 export function stepFamilies<T extends Pick<WorkNode, "id" | "kind" | "parent" | "status">>(nodes: T[]) {
   const children = Map.groupBy(nodes, node => node.parent);
-  const choices = new Set(nodes.filter(node => CHOICE_KINDS.has(node.kind)).map(node => node.id));
+  const byId = new Map(nodes.map(node => [node.id, node]));
   return nodes.map(node => ({
-    node, children: children.get(node.id) || [], choice: choices.has(node.id),
-    standalone: !choices.has(node.parent) && !isSettled(node.status),
+    node, children: children.get(node.id) || [], choice: CHOICE_KINDS.has(node.kind),
+    option: CHOICE_KINDS.has(byId.get(node.parent)?.kind ?? ""),
+    standalone: !heldByChoice(node, byId.get(node.parent), children.get(node.parent) || []) && !isSettled(node.status),
   }));
 }
 
 type Machinery = { path: string; fields: Record<string, string>; draft?: OutboundDraft; modified: number };
 
-// A written kind wins. Only a step with no declared kind falls back to its action.
-function stepKind(node: WorkNode, asset: Machinery | undefined, hasAction: boolean) {
-  const implied = hasAction ? (node.status === "waiting" ? "check-in" : "agent") : "";
+// A written kind wins. Only a step with no declared kind falls back to its action. An option's suffix has no kind, so
+// a picked one is an agent's work: Steps hides steps without a kind.
+function stepKind(node: WorkNode, asset: Machinery | undefined, hasWork: boolean) {
+  const implied = hasWork ? (node.status === "waiting" ? "check-in" : "agent") : "";
   return node.kind || asset?.fields.outbound || asset?.fields.kind || implied;
 }
 
@@ -161,14 +163,14 @@ export function deriveSteps(tasks: TaskInput[], machinery: Machinery[], planOrde
   for (const task of tasks) {
     if (isSettled(task.status)) continue;
     const { nodes } = parseWorkBreakdown(section(task.markdown, "Work breakdown"));
-    const prompts = new Map(parseActions(section(task.markdown, "Next actions"), task.path).map(a => [a.workItem, a]));
+    const prompts = new Map(documentActions(task.markdown, task.path).map(a => [a.workItem, a]));
     const { byId, downstream } = dependencyGraph(nodes);
     const taskOrder = planOrder.indexOf(task.id);
     const priority = taskPriority(task.markdown);
     const updated = Date.parse(task.updated);
     const inPlan = taskOrder >= 0;
     const order = inPlan ? taskOrder : planOrder.length + 1;
-    for (const { node, children, choice, standalone } of stepFamilies(nodes)) {
+    for (const { node, children, choice, option, standalone } of stepFamilies(nodes)) {
       if (!standalone) continue;
       if (!choice && children.some(child => !isSettled(child.status))) continue; // scope, not a step
       const key = `${task.id} ${node.id}`;
@@ -177,7 +179,7 @@ export function deriveSteps(tasks: TaskInput[], machinery: Machinery[], planOrde
       const blockedBy = node.deps.filter(dep => byId.get(dep)?.status !== "completed");
       const step: Step = {
         key, task: task.id, taskTitle: task.title, path: task.path, id: node.id, title: node.title, status: node.status,
-        kind: stepKind(node, m, !!action),
+        kind: stepKind(node, m, !!action || option),
         size: node.size, deps: node.deps, next: node.flags.includes("next"), move: "unclassified", reason: "", prompt: action?.prompt, actionTitle: action?.title,
         age: daysSince(m?.modified ? Math.trunc(m.modified) : updated, now), order, priority, unblocks: 0, score: 0,
       };

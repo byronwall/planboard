@@ -9,6 +9,7 @@
     "codex",
     "claude-code"
   ],
+  "license": "MIT",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/byronwall/planboard.git"
