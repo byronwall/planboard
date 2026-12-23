@@ -163,3 +163,22 @@ test("the workspace hook checks a commit --only without copying the index", asyn
   await assert.rejects(access(join(root, ".git/index.lock")));
   assert.doesNotMatch(await readFile(join(HOOKS, "pre-commit"), "utf8"), /checkout-index/);
 });
+
+test("the workspace hook refuses a commit that only deletes or renames a linked file", async (t) => {
+  const { root, git, write } = await workspace(t);
+  await write("reference/guide.md", "[shot](a%20shot.png) [data](café.svg)\n");
+  for (const name of ["a shot.png", "café.svg", "spare.png"]) await write(`reference/${name}`, `${name}\n`);
+  await git("add", "-A");
+  await git("commit", "--quiet", "-m", "start");
+  const hook = () => run(join(HOOKS, "pre-commit"), [], { cwd: root, env: clean() });
+  const refused = async (missing: string) => {
+    await assert.rejects(hook(), { code: 1, stderr: new RegExp(`link to missing reference/${missing}`) });
+    await git("reset", "--quiet", "--hard");
+  };
+  await git("rm", "--quiet", "reference/a shot.png");
+  await refused("a shot\\.png");
+  await git("mv", "reference/café.svg", "reference/tea.svg");
+  await refused("café\\.svg");
+  await git("rm", "--quiet", "reference/spare.png");
+  await hook();
+});

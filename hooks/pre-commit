@@ -13,7 +13,9 @@ pv lint --staged
 # On the older layout lint only warns and nothing else can be checked; let the commit through so migrate can run.
 if [ -e viewer.config.json ] || [ -n "$(git ls-files -- viewer.config.json 'plans/*' 'daily/[0-9][0-9][0-9][0-9]/*' 'tasks/TASK-[0-9][0-9][0-9][0-9].md' 'tasks/TASK-[0-9][0-9][0-9][0-9]-assets/*' | head -1)" ]; then exit 0; fi
 staged=$(git diff --cached --name-only --diff-filter=ACMR)
-if echo "$staged" | grep -qE '^(daily|tasks|plans|reference)/.*\.md$'; then
+# Removing any file can break a link to it, and a rename removes the old path. Git quotes paths with unusual characters.
+removed=$(git diff --cached --name-only --no-renames --diff-filter=D)
+if echo "$staged" | grep -qE '^(daily|tasks|plans|reference)/.*\.md$' || echo "$removed" | grep -qE '^"?(daily|tasks|reference|config)/'; then
   # Check the index, not the working tree, so another session's unstaged files can't block this commit. Read it in
   # place: `git commit --only` and `-a` hold .git/index.lock while this runs, and every other session waits on it.
   links=$(pv links --staged) || { echo "$links" | grep -v '^note' >&2; echo "planboard links failed on the staged files; fix the errors above" >&2; exit 1; }
