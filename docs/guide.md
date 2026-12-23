@@ -264,6 +264,27 @@ A diagram with pages, a draftably deck (`slide` lines) or a poster or document (
 
 A plain link to an image in the workspace (`[Proposal gallery](gallery.png)`) also gets a thumbnail like a diagram's. A list whose every item starts with an image link becomes a row of thumbnails: the link text is the caption, and the rest of the item (after an optional `:` or `—`) sits under it. Anywhere else, such as in a paragraph or a mixed list, the link stays in the text and the images it links to follow as a row of thumbnails. A thumbnail or the link opens the image viewer, with the document's other images and diagrams in its rail. A link to an image where no thumbnail is drawn, such as in a table cell, opens the viewer too: the rail holds every image the document shows or links to, in reading order and each once, so ← and → step through a table's screenshots without opening a tab. ⌘-, Ctrl- or Shift-click opens the file in a tab instead; inside an overlay (an issue, an expanded table) the rail holds that overlay's images. An embedded image (`![Alt](shot.png)`) renders at its natural size, no wider than the page and no taller than 90% of the window, so a very tall screenshot shows scaled down; click it to see it whole in the image viewer.
 
+## Mockups
+
+A mockup is a screen being designed: one file, `tasks/TASK-NNNN/mockups/<screen>.md`, that holds every round of it with the pictures beside it. The format is in the workspace's `AGENTS.md`; a Markdown file in that folder without a `## Round N` heading (a spec, a brief) is left alone. `lint` checks the headings, labels, verdicts and that every option has a picture.
+
+Whose turn it is comes from the file. A screen is **waiting for you** until its newest round has a recording, a read, a verdict or a note, then **feedback given**, then **built** once a `## Built` section follows. `- Status: parked` sets it aside.
+
+The **Mockups** page (sidebar, `?view=mockups`) shows every screen as a strip: its rounds left to right, what was built, and the round after that, with what was picked, blended and dropped. Strips group by task, with waiting ones first, and open on their newest round. `F` filters by screen, task or option; the segments and the task menu narrow it. The page is for looking. Click a picture to open it in the viewer.
+
+The **mockup viewer** (`?mockup=<file>&at=<option>`) fills the window. A round's options sit side by side, each with its direction, trade-off and what you said above the picture. Pictures are always whole, as large as the window allows.
+
+- **Make one big.** Click a picture, or press its number. `←` `→` step through the options; `Esc` goes back to side by side.
+- **Leave a note.** With a picture big, click the spot and type. `Enter` saves it as a numbered mark that shows in both views; click a mark to read or remove it.
+- **Pick, Blend, Drop** sit beside each option's name. Click the chosen one again to clear it.
+- **Rounds, cases and widths** are in the header (`←` `→` change the round when side by side). `T` puts today's screen beside the options when the file has one. The line under the header says what changed in this round and what you said; click it for the full text.
+- **Open live** opens an option's running app. It's dimmed when that server has stopped.
+- **J / K** go to the next or previous screen at the same stage.
+
+**Add recording** (`R` in the viewer, or on a task's group) links a [Context Recorder](https://github.com/byronwall/context-recorder) session as the feedback on the newest round, for every waiting screen of the task or only this one. It shows on the round as **Feedback**, which opens the recording. It needs `mockups.recordings` in `config/viewer.json`. **Ask for the next round** then drafts a prompt with the recording, notes and verdicts (`prompts/mockup-round.md`), saved to Up next or opened in an agent.
+
+A task with mockups shows a strip of previews above its sections: up to six screens, each with its state or the option that was picked. They open the viewer; nothing is decided on the task page.
+
 ## Steps and the Outbox
 
 If the first read fails, select **Retry** to load Steps or the Outbox again. A failed refresh keeps the last list.

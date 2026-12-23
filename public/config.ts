@@ -26,6 +26,7 @@ type Config = {
     linear: { teams: string[] }; github: boolean;
   };
   diagrams: { command: string[] };
+  mockups: { recordings: string };
   outbound: Record<"check" | "approve" | "send" | "revise" | "mark", string[]>;
   steps: {
     start: string[]; slots: number; refill: boolean; run: string[]; settingsFile: string;
@@ -131,6 +132,8 @@ export const DEFAULT_CONFIG: Config = {
     // and the image viewer's Edit button runs `<command> open <file>`.
     command: ["draftably"],
   },
+  // Where Context Recorder saves its sessions, so a mockup round can link the feedback recorded on it. Empty hides it.
+  mockups: { recordings: "" },
   // Outbound drafts (task assets with `outbound:` front matter): Approve and send, Send back and Mark sent on the
   // draft's page and the Steps page. `{file}` is the workspace-relative draft, `{sha}` the hash of the text approved.
   outbound: {
@@ -194,6 +197,7 @@ const merge = (overrides: Overrides = {}): Config => ({
   github: { ...DEFAULT_CONFIG.github, ...overrides.github },
   code: { ...DEFAULT_CONFIG.code, ...overrides.code },
   diagrams: { ...DEFAULT_CONFIG.diagrams, ...overrides.diagrams },
+  mockups: { ...DEFAULT_CONFIG.mockups, ...overrides.mockups },
   slack: { ...DEFAULT_CONFIG.slack, ...overrides.slack },
   routines: { ...DEFAULT_CONFIG.routines, ...overrides.routines },
   outbound: { ...DEFAULT_CONFIG.outbound, ...overrides.outbound },
@@ -247,6 +251,10 @@ export function validateConfig(value: unknown) {
   if (value.routines !== undefined) {
     checkObject(value.routines, `${CONFIG_FILE} routines`);
     if (value.routines.runner !== undefined && typeof value.routines.runner !== "string") throw new Error(`${CONFIG_FILE} routines.runner must be a string`);
+  }
+  if (value.mockups !== undefined) {
+    checkObject(value.mockups, `${CONFIG_FILE} mockups`);
+    if (value.mockups.recordings !== undefined && typeof value.mockups.recordings !== "string") throw new Error(`${CONFIG_FILE} mockups.recordings must be a string`);
   }
   checkLists(value.slack, `${CONFIG_FILE} slack`, ["codex"], true);
   if (value.github !== undefined) {

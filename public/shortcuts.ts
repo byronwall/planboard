@@ -142,6 +142,9 @@ export const PAGE_SHORTCUTS: Record<string, { title: string; keys: Shortcut[] }>
   diagrams: { title: "Diagrams", keys: [
     { keys: ["/"], label: "Filter", shadows: "filters the diagrams; ⌘K still searches", hint: "Enter opens the first match; Esc clears the filter" },
   ] },
+  mockups: { title: "Mockups", keys: [
+    { keys: ["F"], label: "Filter", hint: "Enter opens the first match; Esc clears the filter" },
+  ] },
   "chat-threads": { title: "Chat Threads", keys: [
     { keys: ["↓", "↑"], label: "Next / previous thread", hint: "↓ from the search box goes to the first thread", when: "the search box or a thread has focus" },
     { keys: ["→", "←"], label: "Show / hide a thread’s spawned threads", when: "a thread has focus" },
@@ -191,6 +194,14 @@ export const OVERLAY_SHORTCUTS: Record<string, { title: string; dialog: string; 
     { keys: ["L"], label: "Links in the thread" },
     { keys: ["O"], label: "Open in Slack" },
     { keys: ["R"], label: "Reload" },
+  ] },
+  mockup: { title: "Mockup viewer", dialog: ".mockup-overview", keys: [
+    { keys: ["1–9"], label: "Make an option big", hint: "or click its picture" },
+    { keys: ["←", "→"], label: "Previous / next round", hint: "with a picture big: the previous / next option" },
+    { keys: ["J", "K"], label: "Next / previous screen", hint: "among the screens at the same stage" },
+    { keys: ["T"], label: "Show or hide today’s screen beside the options", hint: "when the mockup has one" },
+    { keys: ["R"], label: "Add a recording" },
+    { keys: ["Esc"], label: "Back to side by side, then close" },
   ] },
   plan: { title: "Initiative reader", dialog: ".plan-overview", keys: [
     { keys: ["J", "K"], label: "Next / previous initiative" },

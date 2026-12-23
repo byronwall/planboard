@@ -122,7 +122,7 @@ const INTEGRATIONS = [
 
 // One row per key: top-level keys, and the keys one level inside each settings group.
 export type Setting = { key: string; kind: string; value: unknown; fallback: unknown; set: boolean; meaning: string; restart: boolean };
-const GROUPS = new Set(["github", "code", "issues", "diagrams", "outbound", "steps", "slack", "routines"]);
+const GROUPS = new Set(["github", "code", "issues", "diagrams", "mockups", "outbound", "steps", "slack", "routines"]);
 const RESTART = new Set(["port", "code.reposFile", "code.prNotesDir"]);
 const kindOf = (value: unknown) => value === null ? "null" : Array.isArray(value) ? "array" : typeof value;
 export const SCALAR = new Set(["string", "number", "boolean"]);

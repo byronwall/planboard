@@ -5,7 +5,8 @@ import { shiftClock } from "./clock.ts";
 const BUILD = "__BUILD__";
 // Controls that write, send or start something. They stay in place, dimmed, and a click only says why.
 const WRITES = [
-  ".note-pop-save", "[data-note-send]", "[data-note-save]", "[data-note-new]",
+  ".note-pop-save:not([data-mk-note-cancel])", "[data-mk-verdict]", "[data-mk-next]", "[data-mk-record]", "[data-mk-note-remove]",
+  "[data-note-send]", "[data-note-save]", "[data-note-new]",
   ".composer-actions .note-button", ".composer-actions [type=submit]", ".composer-actions .copy-prompt-button", "[data-copy-as=prompt]",
   "[data-step-action]", "[data-step-done]", "[data-step-next]", "[data-task-priority]", ".step-choice [type=submit]",
   "[data-set-status]", "[data-outbound-action]", "[data-setting]", "[data-setup-reset]", "[data-setup-prompt-reset]",

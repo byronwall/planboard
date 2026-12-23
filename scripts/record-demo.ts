@@ -6,6 +6,7 @@
 // demo-workspace.ts and examples/agent-logs, on a fixed day. scripts/demo/sw.ts replays them in the browser. The
 // server runs with an empty home folder and no `gh`, and Chat Threads is the written sample, so nothing about the
 // machine that records can reach the page. Diagrams draw through `npx draftably`.
+import { imageUrl, type Screen } from "../public/mockups.ts";
 import { spawn } from "node:child_process";
 import { chmod, cp, mkdir, readdir, readFile, realpath, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { createHash } from "node:crypto";
@@ -88,6 +89,7 @@ type Answers = {
   "/api/code": { worktrees: PathEntry[] };
   "/api/documents": { documents: PathEntry[] };
   "/api/diagrams": { diagrams: PathEntry[] };
+  "/api/mockups": { screens: Screen[] };
   "/api/code/diff": { patch: string };
   "/api/code/plans": { initiatives: Initiative[] };
   "/api/code/commits": { commits: Commit[] };
@@ -161,6 +163,12 @@ try {
     for (const panels of path.includes("change") ? ["inline", "right", "down"] : []) await get("/api/diagram", { path, panels });
   }
   if (!diagrams.length || !responses[demoKey(`/api/diagram?${new URLSearchParams({ path: diagrams[0].path })}`)].body.includes("</text>")) throw new Error("Diagrams did not draw (is npx able to run draftably?).");
+
+  // Mockup pictures at each size the page and the viewer ask for.
+  const { screens } = await get("/api/mockups");
+  for (const shot of screens.flatMap((screen) => [...screen.today, ...screen.rounds.flatMap((round) => [...round.shots, ...round.options.flatMap((option) => option.shots)])])) {
+    for (const width of [0, 480, 1800]) await get(imageUrl(shot, width));
+  }
 
   for (const key of Object.keys(issues.issues)) await get("/api/issues/issue", { key: issues.issues[key].key || key });
 

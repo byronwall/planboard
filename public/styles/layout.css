@@ -3,7 +3,7 @@
   .chunk-stack { grid-area: content; }
   /* The title ends where the reader column does, beside the contents rail, using the same track sizes as .document-body. */
   .reading-pane:has(> .document-body > .chunk-nav:not([hidden])) .document-header h1 { max-width: clamp(620px, 100% - 240px - clamp(24px, 3vw, 44px), 1050px); }
-  .tasks-page, .code-page, .plans-page, .diagrams-page, .setup-page, .routines-page { grid-area: auto; grid-column: 1 / -1; }
+  .tasks-page, .code-page, .plans-page, .diagrams-page, .mockups-page, .setup-page, .routines-page { grid-area: auto; grid-column: 1 / -1; }
   .chunk-nav {
     grid-area: toc; container-type: inline-size; position: sticky; top: 24px; align-self: start;
     display: block; width: min(100%, 806px); height: calc(100vh - 48px); overflow: hidden;

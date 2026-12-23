@@ -69,6 +69,11 @@ export const sessionItem = (id: string, title = "") => id && { kind: "agent sess
 // A `.draft` diagram drafts through the diagram prompt, as its own Ask box does, with its task file as context.
 export const diagramItem = (path: string | undefined, title = "") => path && { kind: "diagram", title: title || path.split("/").pop() || "", diagram: path, ...(taskOfPath(path) ? { path: taskFile(taskOfPath(path)) } : {}) };
 
+// A mockup drafts about its screen file, with its task as context.
+export const mockupItem = (screen: { path: string; task: string; title: string; question: string }) => ({
+  kind: "mockup", title: screen.title, ref: screen.path, task: screen.task, path: taskFile(screen.task), facts: screen.question && `Question: ${screen.question}`,
+});
+
 // Document notes use the file itself. Other items may also carry a planning file as context.
 export const focusTarget = (item: ChatItem) => item.ref
   ? { scope: "item", item, path: item.path || "" }

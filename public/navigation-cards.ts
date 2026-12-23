@@ -12,6 +12,7 @@ type AttentionRow = {
 import type { cachedIssues, isMyIssue } from "./issues.ts";
 import type { cachedPrIndex } from "./code.ts";
 import type { plansSummary } from "./plans.ts";
+import { stageText, type Screen } from "./mockups.ts";
 
 export type Summary = { count: string; attention?: boolean; card: string };
 type Docs = Awaited<ReturnType<typeof listDocuments>>;
@@ -63,6 +64,12 @@ export function diagrams(loaded: Awaited<ReturnType<typeof listDiagrams>> | unde
   const diagrams = loaded || [];
   return { count: diagrams.length ? String(diagrams.length) : "", card: tipHead("Diagrams", diagrams.length ? `${plural(diagrams.length, "diagram")} · newest first` : "")
     + (diagrams.slice(0, 6).map((diagram) => tipRow(ago(diagram.modified), diagram.title, diagram.task || diagram.path, "", `diagram:${diagram.path}`)).join("") || tipEmpty(loaded ? "No diagrams yet." : "Loading diagrams…")) };
+}
+
+export function mockups(screens: Screen[] | undefined): Summary {
+  const waiting = (screens || []).filter((screen) => screen.stage === "waiting").sort((a, b) => b.date.localeCompare(a.date));
+  return { count: waiting.length ? `${waiting.length} to read` : "", attention: waiting.length > 0, card: tipHead("Mockups", waiting.length ? `${waiting.length} waiting for you` : screens?.length ? plural(screens.length, "screen") : "")
+    + (waiting.slice(0, 7).map((screen) => tipRow(screen.date ? ago(`${screen.date}T12:00:00`) : "", screen.title, `${screen.task} · ${stageText(screen)}`, "attention", `mockup:${screen.path}`)).join("") || tipEmpty(screens ? "Nothing waits for you." : "Loading mockups…")) };
 }
 
 export function library(title: string, group: Docs): Summary {

@@ -10,6 +10,7 @@ import { markdownFenceWarnings, parseUpdates } from "./public/markdown.ts";
 import { isViewableDocumentPath, parseChunks, parseTaskDocument, ROOT } from "./server.ts";
 import { config } from "./public/config.ts";
 import { isTaskFile, taskDir, taskFile, taskOfPath } from "./public/layout.ts";
+import { screenErrors } from "./public/mockups.ts";
 import { outboundBody, outboundFields } from "./outbound.ts";
 
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
@@ -181,7 +182,7 @@ export function planningErrors(path: string, markdown: string): string[] {
   try {
     const parsed = isTaskFile(path) ? parseTaskDocument(path, markdown) : undefined;
     const { work, updates } = taskSections(parsed?.body ?? markdown);
-    const errors = [...routineErrors(path, markdown), ...work.warnings, ...markdownFenceWarnings(markdown)];
+    const errors = [...routineErrors(path, markdown), ...screenErrors(path, markdown), ...work.warnings, ...markdownFenceWarnings(markdown)];
     const body = parsed?.body ?? markdown;
     const actions = documentActions(body, path);
     if (misplacedActions(body, path).length) errors.push("a task keeps its actions under “## Next actions”, and Steps does not read “## Next steps”; rename the heading.");

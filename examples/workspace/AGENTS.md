@@ -63,6 +63,36 @@ Default to drawing. When the work has a shape (a system, a flow or lifecycle, a 
 - Embed it where it is discussed, as an image: `![What it shows](<name>.draft)`. The viewer shows it as a thumbnail captioned with the alt text (diagrams on consecutive lines share a row), draws it live from the source, and opens it beside its source on click. Don't export or commit a PNG for the viewer.
 - The viewer renders neither Mermaid nor ASCII art; draw a `.draft` instead. Export a PNG (`draftably inspect <file> --png <out.png>`) only for somewhere outside the workspace, such as a PR.
 
+## Mockups
+
+Each screen being designed is one file, `tasks/TASK-NNNN/mockups/<screen>.md`, with its pictures beside it. It holds every round, so the viewer can show how the screen got here. Link the file from the task; don't paste its pictures there, since the task page shows a preview on its own.
+
+```markdown
+# Pending invites
+
+Who still has to accept, and what do I do about it?
+
+## Round 2, 2026-10-22
+
+- Changed: Expired invites sort first (“B puts what needs me first”)
+
+### R2-A Table with a callout
+
+One line on the direction.
+
+- Trade-off: What it costs
+- From: R1-A, R1-B
+- Recommended: yes
+- Live: http://localhost:5199/#mock=r2-a
+
+![six people, 1600](r2-a-invites.png)
+![six people, 1000](r2-a-invites-narrow.png)
+```
+
+- A label (`R2-A`) names one option across every round. A picture's alt text is its case, then its width; use the same cases for every option in a round. Show whole screens.
+- After feedback, write it on the round it answers: `- Read:` with the reader's own words, `- Recording:` with the folder of a recorded session, and on each option `- Verdict:` (`picked`, `blended` or `dropped`) and `- Heard:`. The viewer writes the recording, the verdicts and `- Note on <picture> at 48, 52:` lines itself. Never guess a verdict.
+- Add the next round under the last one; don't edit an answered round's options. When the screen ships, add `## Built, YYYY-MM-DD` with a picture of it. `## Today` holds a picture of the screen as it is now, and `- Status: parked` under the question sets a screen aside.
+
 ## Checks
 
 Run these after editing and fix what they report:

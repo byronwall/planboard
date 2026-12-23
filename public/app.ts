@@ -35,13 +35,18 @@ import { openSession, setSessionNotice } from "./session.ts";
 import { activityKey, activityFieldKey, activityChatItem, renderActivityPage } from "./activity.ts";
 import { openSlackThread, refreshSlackStars, setSlackFavorites, setSlackNotice, slackThreadTitle } from "./slack.ts";
 import { slackKey, slackFieldKey, channelLabel, fresh as freshThread, lastActive, opener, permalink, refreshSlackPage, renderSlackPage, slackChatItem } from "./slack-page.ts";
-import { chatThreadItem, diagramItem, docItem, focusTarget, issueItem, sessionItem, slackItem, stepItem, worktreeItem } from "./chat-item.ts";
+import { chatThreadItem, diagramItem, docItem, focusTarget, issueItem, mockupItem, sessionItem, slackItem, stepItem, worktreeItem } from "./chat-item.ts";
 import { announceClosed, createOverlay, onDialogClose, pendingDialog, presentDialog, setOverlayParams, topDialog } from "./overlay.ts";
 import { installBrief } from "./brief.ts";
 import { bindComposerImages } from "./composer-images.ts";
 import { bindMenu, dismissPreview, sharedTrigger, syncExpanded, toggleExpanded } from "./disclosure.ts";
 import { openNewItem, openNotePopover } from "./note-popover.ts";
 import { diagramsPageHtml, filterDiagrams } from "./diagrams-page.ts";
+import { isScreenPath } from "./mockups.ts";
+import { cachedScreens, loadScreens, onScreens, screenAt, setMockupNotice } from "./mockup-data.ts";
+import { mockupsClick, mockupsList, mockupsToolbar, placeStrips, readMockupFilters, taskMockups } from "./mockups-page.ts";
+import { mockupTitle, openMockup } from "./mockup-viewer.ts";
+import { updateToolbar } from "./toolbar.ts";
 import { setupKey, setupFieldKey, renderSetupPage } from "./setup-page.ts";
 import { bindOutbound, outboundPanel } from "./outbound.ts";
 import { MOVE_FILTERS, SORTS, GROUPS, FACETS, isFacet, facetMenuHtml, presetKinds, attachScorePopover, moveCounts, showStepLayer, stepActionsHtml, stepInspectorHtml, noteLike, stepKey, workItemKey, scheduledTasks, stepListHtml, stepRowHtml, stepTitleText, stepsTableHtml, stepsToolbarHtml, taskStepsHtml, visibleSteps } from "./steps-page.ts";
@@ -100,6 +105,7 @@ const elements = {
   referenceButton: required<HTMLButtonElement>("#open-reference"),
   setupButton: required<HTMLButtonElement>("#open-setup"),
   diagramsButton: required<HTMLButtonElement>("#open-diagrams"),
+  mockupsButton: required<HTMLButtonElement>("#open-mockups"),
   activityButton: required<HTMLButtonElement>("#open-activity"),
   codeButton: required<HTMLButtonElement>("#open-code"),
   plansButton: required<HTMLButtonElement>("#open-plans"),
@@ -165,6 +171,7 @@ const viewer = createImageViewer(elements.imageViewer, elements.chunks, { state,
 setPlanViewer(viewer.openImageViewerAt);
 setSlackNotice(showNotice);
 setSessionNotice(showNotice);
+setMockupNotice(showNotice);
 setSlackFavorites({ toggle: (href) => toggleFavorite(href), has: (href) => isFavorite(href) });
 function startToast(entry: Toast) {
   entry.started = Date.now();
@@ -213,7 +220,7 @@ function resetPageNavigation() {
   elements.copyTaskPath.title = "Click to copy path";
   if (state.view !== "needs" && elements.chunks.querySelector(".nv-page")) updateNeedsCount();
   syncRailCurrent();
-  elements.chunks.classList.remove("tasks-page", "steps-page", "library-page", "diagrams-page", "code-page", "plans-page", "issues-page", "slack-page", "activity-page", "setup-page", "routines-page");
+  elements.chunks.classList.remove("tasks-page", "steps-page", "library-page", "diagrams-page", "mockups-page", "code-page", "plans-page", "issues-page", "slack-page", "activity-page", "setup-page", "routines-page");
 }
 
 // The one place that marks rail rows current (rail.test.js holds it to that): the page's nav button, or on a document
@@ -359,6 +366,7 @@ function navSummary(view: string): cards.Summary {
     case "steps":
     case "outbox": return cards.steps(view, stepsData);
     case "diagrams": return cards.diagrams(state.diagrams);
+    case "mockups": return cards.mockups(cachedScreens());
     case "plans": return cards.plans(plansSummary());
     case "code": return cards.code(cachedPrIndex());
     case "issues": return cards.issues(cachedIssues(), isMyIssue);
@@ -1178,6 +1186,54 @@ function diagramsKey(event: KeyboardEvent) {
   if (event.key !== "/") return;
   event.preventDefault();
   elements.chunks.querySelector<HTMLInputElement>(".diagram-filter")?.select();
+}
+
+// ---------- mockups ----------
+
+function renderMockupsPage() {
+  state.view = "mockups";
+  pageHeader("Mockups");
+  const screens = cachedScreens();
+  elements.count.textContent = screens ? plural(screens.length, "screen") : "";
+  elements.chunks.classList.add("mockups-page");
+  if (!elements.chunks.querySelector(".mk-page")) elements.chunks.innerHTML = '<section class="mk-page" aria-label="Mockups"><div data-region="toolbar"></div><div data-region="list"></div></section>';
+  drawMockups();
+}
+function drawMockups() {
+  if (state.view !== "mockups") return;
+  const screens = cachedScreens(), filters = readMockupFilters(new URLSearchParams(location.search));
+  const toolbar = required('[data-region="toolbar"]', elements.chunks), list = required('[data-region="list"]', elements.chunks);
+  if (!screens) { list.innerHTML = '<p class="mk-empty">Loading mockups…</p>'; return; }
+  elements.count.textContent = plural(screens.length, "screen");
+  updateToolbar(elements.chunks, () => { toolbar.innerHTML = mockupsToolbar(screens, state.documents, filters); });
+  const html = mockupsList(screens, state.documents, filters);
+  if (list.dataset.html === html) return; // the same pictures stay where they are
+  list.dataset.html = html;
+  list.innerHTML = html;
+  placeStrips(list);
+}
+onScreens(() => { drawMockups(); updateNavCounts(); });
+elements.chunks.addEventListener("click", (event) => {
+  if (state.view === "mockups" || closest(event, ".mk-task-strip")) mockupsClick(event, openMockup, drawMockups);
+});
+elements.chunks.addEventListener("change", (event) => {
+  const task = closest<HTMLSelectElement>(event, "[data-mk-task]");
+  if (task) { setOverlayParams({ task: task.value }); drawMockups(); }
+});
+elements.chunks.addEventListener("input", (event) => {
+  const filter = closest<HTMLInputElement>(event, "[data-mk-filter]");
+  if (filter) { setOverlayParams({ q: filter.value.trim() ? filter.value : "" }); drawMockups(); }
+});
+function mockupsFieldKey(event: KeyboardEvent, filter: HTMLElement) {
+  if (!(filter instanceof HTMLInputElement) || !filter.matches("[data-mk-filter]")) return;
+  if (event.key === "Escape" && filter.value) { event.preventDefault(); filter.value = ""; filter.dispatchEvent(new Event("input", { bubbles: true })); }
+  else if (event.key === "Escape") filter.blur();
+  else if (event.key === "Enter") elements.chunks.querySelector<HTMLElement>(".mk-thumb")?.click();
+}
+function mockupsKey(event: KeyboardEvent, key: string) {
+  if (key !== "f" || event.repeat || event.shiftKey) return;
+  event.preventDefault();
+  elements.chunks.querySelector<HTMLInputElement>("[data-mk-filter]")?.select();
 }
 
 function pageHeader(title: string) {
@@ -2065,6 +2121,7 @@ function renderDocument() {
     report && { key: "report-meta", html: report },
     doc.outbound && { key: "outbound", html: outboundPanel(doc.outbound, { showBody: true }) },
     doc.path === state.defaultPath && { key: "today", html: todayLeadHtml() },
+    doc.mockups.length && { key: "mockups", html: taskMockups(doc.mockups, !doc.task) },
     ...pageChunks(doc).map((chunk, index) => ({ key: chunk.id, html: `<article class="chunk-card" id="${chunk.id}" data-source-anchor="${escapeHtml(chunk.anchor)}">
     <div class="chunk-heading">
       <span class="chunk-index">${String(index + 1).padStart(2, "0")}</span>
@@ -2151,6 +2208,7 @@ const PAGE_CHAT_ITEMS: Record<string, () => ChatItem | "" | null | undefined> = 
     const link = row?.querySelector(".chat-thread-link");
     return link && chatThreadItem({ title: link.textContent.trim(), link: link.getAttribute("href") || "", folder: row?.querySelector<HTMLElement>(".chat-folder")?.dataset.tip || "" });
   },
+  mockups: () => { const screen = screenAt(pointedAt("[data-mk-screen]")?.dataset.mkScreen || ""); return screen && mockupItem(screen); },
   diagrams: () => { const card = pointedAt("[data-diagram]"); return card && diagramItem(card.dataset.diagram, card.getAttribute("aria-label")?.match(/^Open the (.+) diagram$/)?.[1]); },
 };
 const pointedAt = (selector: string) => (cursorPosition && document.elementFromPoint(cursorPosition.x, cursorPosition.y)?.closest<HTMLElement>(selector)) || document.activeElement?.closest<HTMLElement>(selector);
@@ -2818,6 +2876,7 @@ async function refreshFromMarkdown(changedPaths: Set<string>) {
     setRoutines(libraryBody.routines, state.documents);
     updateNavCounts();
     loadWaiting();
+    loadScreens().catch((error) => { if (state.view === "mockups") showNotice(error.message, true); });
     renderLibrary();
 
     // Every page but a document redraws in place from the new index, or keeps its own data. That holds for a list the
@@ -2959,6 +3018,13 @@ function announceChange(change: DocumentChange) {
 }
 
 let diagramListTimer = 0;
+let mockupTimer = 0;
+// A screen file or one of its pictures changed; an agent drawing a round saves many at once.
+function mockupChanged(path: string) {
+  if (!/^tasks\/TASK-\d{4}\//.test(path) || !(isScreenPath(path) || /\.(png|jpe?g|gif|webp|svg)$/i.test(path))) return;
+  clearTimeout(mockupTimer);
+  mockupTimer = window.setTimeout(() => loadScreens().catch(() => {}), 400);
+}
 let routineTimer = 0;
 type LiveUpdate = { path: string; change?: DocumentChange };
 const LIVE_HANDLERS: Record<string, (update: LiveUpdate) => void> = {
@@ -2970,7 +3036,7 @@ const LIVE_HANDLERS: Record<string, (update: LiveUpdate) => void> = {
       if (peekDialog?.open && peekDialog.dataset.path) peekDocument(peekDialog.dataset.path, peekDialog.dataset.anchor, true);
     }), 180);
   },
-  asset: (update) => viewer.refreshDiagram(update.path),
+  asset: (update) => { viewer.refreshDiagram(update.path); mockupChanged(update.path); },
   diagram: (update) => {
     viewer.refreshDiagram(update.path);
     clearTimeout(diagramListTimer);
@@ -2978,7 +3044,7 @@ const LIVE_HANDLERS: Record<string, (update: LiveUpdate) => void> = {
   },
   markdown: (update) => {
     if (update.change) announceChange(update.change);
-    if (update.path) scheduleMarkdownRefresh(update.path);
+    if (update.path) { scheduleMarkdownRefresh(update.path); mockupChanged(update.path); }
   },
 };
 // One `/api/events` stream serves every viewer tab of this origin. A browser allows six connections per host, and
@@ -3153,6 +3219,7 @@ document.addEventListener("click", (event) => {
 elements.referenceButton.addEventListener("click", () => showPage("reference"));
 elements.setupButton.addEventListener("click", () => showPage("setup"));
 elements.diagramsButton.addEventListener("click", () => showPage("diagrams"));
+elements.mockupsButton.addEventListener("click", () => showPage("mockups"));
 elements.activityButton.addEventListener("click", () => showPage("activity"));
 elements.codeButton.addEventListener("click", () => showPage("code"));
 required("#open-needs").addEventListener("click", () => showPage("needs"));
@@ -3402,6 +3469,7 @@ function openRailItem(target: string) {
   else if (kind === "issue") openIssue(value);
   else if (kind === "slack") openSlackThread(value);
   else if (kind === "diagram") viewer.openDiagram(value);
+  else if (kind === "mockup") openMockup(value);
   else if (kind === "plan") openPlan(value);
 }
 elements.library.addEventListener("pointerover", (event) => {
@@ -3961,6 +4029,7 @@ const SEARCH_ICONS: Record<string, string> = {
   settings: "settings",
   activity: "activity",
   diagram: "workflow",
+  mockup: "image",
 };
 
 const searchIcon = (key: string) => key === "slack" ? brandMark("slack", "search-brand") : glyph(SEARCH_ICONS[key]);
@@ -4058,6 +4127,7 @@ const PAGES: { title: string; detail: string; icon: string; issues?: boolean; sl
   { title: "Activity", detail: "Everything that changed, newest first", icon: "activity", run: () => showPage("activity") },
   ...Object.entries(LIBRARY_VIEWS).map(([view, { title, intro }]) => ({ title, detail: intro, icon: "reference", run: () => showPage(view) })),
   { title: "Diagrams", detail: "Every diagram in the workspace", icon: "diagram", run: () => showPage("diagrams") },
+  { title: "Mockups", detail: "Every screen’s rounds, picks and feedback", icon: "mockup", run: () => showPage("mockups") },
   { title: "Plans", detail: "Initiatives in tracked repositories", icon: "initiative", run: () => showPage("plans") },
   { title: "Needs you", detail: "Agent decisions and review requests", icon: "needs", run: () => showPage("needs") },
   { title: "Chat Threads", detail: "Active and completed Codex and Claude threads", icon: "chats", run: () => showPage("chat-threads") },
@@ -4510,6 +4580,7 @@ const VIEWS: Record<string, PageView> = Object.assign(Object.create(null), {
     refresh: () => keepScroll(() => renderLibraryPage(view)),
   }])),
   diagrams: { key: diagramsKey, fieldKey: diagramFieldKey, boot: () => renderDiagramsPage(), back: () => showPage("diagrams", { historyMode: "none" }), refresh: loadDiagrams }, // task titles label the groups
+  mockups: { key: mockupsKey, fieldKey: mockupsFieldKey, boot: () => renderMockupsPage(), back: () => showPage("mockups", { historyMode: "none" }), refresh: drawMockups }, // task titles label the groups
   code: { key: codeKey, fieldKey: codeFieldKey, boot: () => renderCode(), back: () => showPage("code", { historyMode: "none" }) },
   plans: { key: plansKey, fieldKey: plansFieldKey, boot: () => renderPlans(), back: () => showPage("plans", { historyMode: "none" }) },
   issues: { key: issuesKey, fieldKey: issuesFieldKey, boot: () => renderIssues(), back: () => showPage("issues", { historyMode: "none" }) },
@@ -4698,6 +4769,11 @@ const OVERLAYS: Overlay[] = [
     open: restoreDiagram,
     result: (value) => ({ icon: "diagram", title: escapeHtml(value.split("/").pop()), detail: escapeHtml(value), side: "Diagram" }),
     closed: (value) => ["diagram", value.split("/").pop() || value] },
+  { param: "mockup", extra: ["at", "big"],
+    chat: (path) => { const screen = screenAt(path); return screen && mockupItem(screen); },
+    open: (value, params) => openMockup(value, params.get("at") || "", params.get("big") || ""),
+    result: (value, params) => ({ icon: "mockup", title: escapeHtml(mockupTitle(value)), detail: escapeHtml([taskOfPath(value), params.get("big") || params.get("at")].filter(Boolean).join(" · ")), side: "Mockup" }),
+    closed: (value) => ["mockup", mockupTitle(value)] },
   { param: "plan", extra: ["doc"],
     chat: (plan) => planChatItem(plan) || { kind: "initiative", title: planTitle(plan) || plan.split("/").pop() || plan, ref: plan },
     open: (value, params) => openPlan(value, params.get("doc") || ""),
@@ -4866,6 +4942,7 @@ const visitPages: Record<string, [string, string, string]> = {
   "slack": ["slack", "Slack", "Linked threads"],
   "activity": ["activity", "Activity", "Everything that changed"],
   "diagrams": ["diagram", "Diagrams", "Every diagram in the workspace"],
+  "mockups": ["mockup", "Mockups", "Every screen’s rounds, picks and feedback"],
 };
 
 // A recorded URL as ⌘K would show it: the PR or worktree overview it had open, else the page or document.

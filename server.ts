@@ -40,6 +40,8 @@ import { approveOutbound, draftFromText, dropOutbound, listOutbound, markOutboun
 import { enableMemo, invalidateMemo, memo } from "./memo.ts";
 import { routineCatalog, decideRoutine } from "./routines.ts";
 import { activityExtras } from "./activity.ts";
+import { editScreen, feedbackText, imageType, listRecordings, listScreens, liveUp, openRecording, smallCopy } from "./mockups.ts";
+import { isScreenPath } from "./public/mockups.ts";
 
 // The planning workspace is the current directory (npm scripts run from the content repository); PLANNING_ROOT
 // overrides it, and points tests at fixtures/planning so they never read live planning files.
@@ -609,6 +611,7 @@ export async function listTaskFiles() {
 }
 
 const documentIndex = memo(readDocuments, () => todayPath());
+const mockupScreens = memo(() => listScreens(ROOT));
 export const listDocuments = async () => (await documentIndex()).documents;
 // The Activity page's working files, save counts and updates for its range, reused until the workspace changes.
 let activitySince = 0;
@@ -789,7 +792,10 @@ export async function loadDocument(requested: string) {
   }
   const stalled = stalledTaskReason(summary.task?.status, nextActions, work);
   const actionWarnings = stalled ? [stalled] : [];
-  return { ...summary, outbound, absolutePath: path.absolute, markdown: contents, chatLinks: extractChatLinks(renderedContents), chunks, nextActions, actionWarnings, work };
+  // A task shows its mockups, and a mockup file its own screen, as pictures that open the mockup viewer.
+  const mockups = summary.task || isScreenPath(path.relative)
+    ? (await mockupScreens()).filter((screen) => summary.task ? screen.task === summary.task.id : screen.path === path.relative) : [];
+  return { ...summary, outbound, mockups, absolutePath: path.absolute, markdown: contents, chatLinks: extractChatLinks(renderedContents), chunks, nextActions, actionWarnings, work };
 }
 
 // The task's canonical references carry their cached titles and states, so the line under the dock bar paints complete
@@ -1425,7 +1431,7 @@ async function removeReviewer(slug: string, number: number) {
 const readSession = createSessionReader();
 const sessionNotes = createSessionNotes(ROOT);
 
-const READ_ONLY_POSTS = new Set(["/api/nav-log", "/api/link-metadata", "/api/diagram/copy", "/api/clipboard/claim", "/api/diagram/open", "/api/diagram/report", "/api/open-slack", "/api/issues/fetch", "/api/session-notes/prompt"]);
+const READ_ONLY_POSTS = new Set(["/api/nav-log", "/api/link-metadata", "/api/diagram/copy", "/api/clipboard/claim", "/api/diagram/open", "/api/diagram/report", "/api/open-slack", "/api/issues/fetch", "/api/session-notes/prompt", "/api/mockups/prompt", "/api/mockups/open-recording"]);
 
 type Result = void | ServerResponse;
 type Handler = (request: IncomingMessage, response: ServerResponse, url: URL) => Result | Promise<Result>;
@@ -1782,6 +1788,31 @@ const routes: Record<string, Handler> = {
     response.end(await readFile(asset.absolute));
   },
   "GET /api/task-files": query(() => listTaskFiles()),
+  "GET /api/mockups": query(async () => ({ screens: await mockupScreens() })),
+  // A mockup picture, at 480 or 1800 wide for the lists and the side-by-side view; without `width`, the original.
+  "GET /api/mockups/image": async (_, response, url) => {
+    const asset = safeAssetPath(url.searchParams.get("path") || "");
+    if (!imageType(asset.relative).startsWith("image/")) return json(response, 400, { error: "Not a picture." });
+    const file = await smallCopy(ROOT, asset.absolute, Number(url.searchParams.get("width")) || 0);
+    response.writeHead(200, { "content-type": imageType(file), "cache-control": url.searchParams.has("v") ? "private, max-age=31536000, immutable" : "no-cache", "x-content-type-options": "nosniff", "content-security-policy": "sandbox" });
+    response.end(await readFile(file));
+  },
+  "GET /api/mockups/recordings": localOnly("Recordings require localhost.", query(async () => ({ configured: Boolean(config().mockups.recordings), recordings: await listRecordings() }))),
+  "GET /api/mockups/live": localOnly("Open live requires localhost.", query(async q => ({ up: await liveUp(q.get("url") || "") }))),
+  "POST /api/mockups/edit": async (request, response) => {
+    if (!localViewer(request)) return json(response, 403, { error: "Use the local viewer." });
+    return json(response, 200, { screen: await editScreen(ROOT, await readJson(request), path => viewerWrites.add(path)) });
+  },
+  "POST /api/mockups/open-recording": async (request, response) => {
+    if (!localViewer(request)) return json(response, 403, { error: "Use the local viewer." });
+    return json(response, 200, await openRecording(fieldText((await readJson(request)).folder)));
+  },
+  "POST /api/mockups/prompt": post(async body => {
+    const paths = Array.isArray(body.paths) ? body.paths.map(String) : [];
+    const screens = (await mockupScreens()).filter(screen => paths.includes(screen.path));
+    if (!screens.length) throw new Error("Those mockups are no longer in the workspace.");
+    return { prompt: withNote(fill("mockup-round", { screens: feedbackText(screens), tasks: [...new Set(screens.map(screen => `\`${taskFile(screen.task)}\``))].join(", ") }), fieldText(body.note)) };
+  }),
   "GET /api/diagrams": query(async () => ({ diagrams: await listDiagrams() })),
   "GET /api/diagram": async (_, response, url) => {
     const svg = await renderDiagram(url.searchParams.get("path") || "", url.searchParams.get("panels") || "", url.searchParams.get("page") || "");
