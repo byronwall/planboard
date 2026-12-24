@@ -28,6 +28,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 24
+      # pnpm-lock.yaml makes changesets publish with pnpm.
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 10
       - name: Open the Version Packages PR or publish to npm
         uses: changesets/action@v1
         with:
