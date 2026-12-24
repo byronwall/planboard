@@ -3,7 +3,7 @@ import { browserModule } from "./browser-module.ts";
 import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { execFile, spawn } from "node:child_process";
-import { readFileSync, unwatchFile, watch, watchFile, type FSWatcher } from "node:fs";
+import { unwatchFile, watch, watchFile, type FSWatcher } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, normalize, posix, relative, resolve, sep } from "node:path";
 import { homedir, tmpdir } from "node:os";
@@ -32,10 +32,11 @@ import { appendNavEvents } from "./nav-log.ts";
 import { config, setConfig, withNote } from "./public/config.ts";
 import { customizePrompt, fillPrompt, listPrompts, resetPrompt } from "./prompts.ts";
 import { filePrompt, firstTaskPrompt, integrationPrompt, promptEditPrompt, routinePrompt, listConfigFiles, probeIntegrations, readConfigFile, readSettings, setupData, settingPrompt, writeSetting } from "./setup.ts";
-import { CONFIG_FILE, DOC_ROOTS, dailyFile, isDocumentPath, isTaskAsset, isTaskFile, taskDir, taskFile, taskOfPath } from "./public/layout.ts";
+import { CONFIG_FILE, DOC_ROOTS, dailyFile, isTaskAsset, isTaskFile, taskDir, taskFile, taskOfPath } from "./public/layout.ts";
 import { applyRule, closeNote, followUpNote, stageHandoffImages, saveLaunchNote, loadSteps, markStepDone, pickChoice, planMentions, runStatement, saveNote, setStepNext, setTaskPriority, startStep } from "./steps.ts";
 import { editStep } from "./steps.ts"; // the Steps table's inline edits
-import { walkFiles } from "./task-files.ts";
+import { documentPaths, isExcluded, isViewableDocumentPath, loadConfig, repositoryLinkPath, ROOT, walkDocuments } from "./documents.ts";
+export { documentPaths, isExcluded, isViewableDocumentPath, loadConfig, repositoryLinkPath, ROOT };
 import { approveOutbound, draftFromText, dropOutbound, listOutbound, markOutboundSent, outboundFields, readyOutbound, sendBackOutbound, stripFrontMatter } from "./outbound.ts";
 import { enableMemo, invalidateMemo, memo } from "./memo.ts";
 import { fileCache } from "./file-cache.ts";
@@ -44,9 +45,6 @@ import { activityExtras } from "./activity.ts";
 import { editScreen, feedbackText, imageType, listRecordings, listScreens, liveUp, openRecording, smallCopy } from "./mockups.ts";
 import { isScreenPath } from "./public/mockups.ts";
 
-// The planning workspace is the current directory (npm scripts run from the content repository); PLANNING_ROOT
-// overrides it, and points tests at fixtures/planning so they never read live planning files.
-export const ROOT = resolve(process.env.PLANNING_ROOT || process.cwd());
 // Publish explicit keys and merged values together, only after validation succeeds.
 function applySettings() {
   const raw = loadConfig(ROOT);
@@ -55,17 +53,6 @@ function applySettings() {
 let accepted = applySettings();
 const WORKSPACE = basename(ROOT);
 
-// A missing config/viewer.json means defaults; a broken one stops the viewer rather than silently dropping preferences.
-export function loadConfig(root: string) {
-  try {
-    return JSON.parse(readFileSync(join(root, CONFIG_FILE), "utf8"));
-  } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return {};
-    throw new Error(`${CONFIG_FILE}: ${(error as Error).message}`);
-  }
-}
-
-export const isExcluded = (path: string) => config().exclude.some((folder: string) => path === folder || path.startsWith(`${folder}/`));
 const PUBLIC = fileURLToPath(new URL("public", import.meta.url));
 const lookupLinkMetadata = createLinkMetadataStore(ROOT);
 const codeDashboard = createCodeDashboard(ROOT);
@@ -387,19 +374,6 @@ async function followThroughAsset(path: string, did: string) {
 const followThroughDraft = (path: string, fields: Record<string, string>, did: string) =>
   fields.step ? followThroughStep(fields.step, did, path, fields.result || "") : Promise.resolve();
 
-// `extensions: null` takes every file (a task's folder, for the Tasks page's counts).
-async function walkDocuments(directory: string, extensions: string[] | null = [".md", ".txt"]): Promise<string[]> {
-  const paths = await walkFiles(ROOT, directory, isExcluded);
-  return paths.filter((path) => !extensions || extensions.includes(extname(path))).sort();
-}
-
-export function isViewableDocumentPath(path: string) {
-  return isDocumentPath(path, config().exclude);
-}
-
-// Every document in the working tree, unread.
-export const documentPaths = async () => (await Promise.all(DOC_ROOTS.map((folder) => walkDocuments(folder)))).flat().filter(isViewableDocumentPath);
-
 export function watchMarkdownSources(onChange: (path: string) => void, root = ROOT, onDiagram?: (path: string) => void, onAsset?: (path: string) => void, onRoutine?: (path: string) => void) {
   const watchers: FSWatcher[] = [];
   const pending = new Map<string, NodeJS.Timeout>();
@@ -532,16 +506,6 @@ function documentSource(path: string, contents: string, currentDate = todayDate(
     }
   }
   return source({ path, title, group: "Reference", format, kind: format === "text" ? "Text file" : "Reference", isToday: false });
-}
-
-export function repositoryLinkPath(from: string, target: string) {
-  if (/^[a-z][\w+.-]*:/i.test(target)) return "";
-  try {
-    const decoded = decodeURIComponent(target);
-    return /^(daily|tasks|reference|config)\//.test(decoded) ? decoded : join(dirname(from), decoded).split(sep).join("/");
-  } catch {
-    return "";
-  }
 }
 
 // The workspace subdomain each linked Slack thread came from, so the Slack page can rebuild its permalink.

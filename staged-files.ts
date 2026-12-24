@@ -2,7 +2,8 @@
 // from `git ls-files` and reads only the documents' text, in one `git cat-file`, so a commit is checked as it will land
 // without checking the workspace out: a copy of a 2 GB workspace took a minute, with `.git/index.lock` held throughout.
 import { spawn } from "node:child_process";
-import { access, readdir, readFile } from "node:fs/promises";
+import { existsSync, readFileSync } from "node:fs";
+import { access, readdir } from "node:fs/promises";
 import { dirname, extname, isAbsolute, join, posix } from "node:path";
 
 export interface WorkspaceFiles {
@@ -16,9 +17,13 @@ export interface WorkspaceFiles {
   filesUnder(folder: string): Promise<string[]>;
 }
 
+// `read` and `exists` are synchronous inside: the check asks for thousands of small files, and a round trip through
+// Node's thread pool for each one cost more than the work.
 export const workingFiles = (root: string): WorkspaceFiles => ({
-  read: path => readFile(join(root, path), "utf8").catch(() => ""),
-  exists: path => access(join(root, path)).then(() => true, () => false),
+  read: async path => {
+    try { return readFileSync(join(root, path), "utf8"); } catch { return ""; }
+  },
+  exists: async path => existsSync(join(root, path)),
   entries: folder => readdir(join(root, folder)).catch(() => []),
   filesUnder: async folder => (await readdir(join(root, folder), { recursive: true, withFileTypes: true }).catch(() => []))
     .filter(entry => entry.isFile()).map(entry => join(entry.parentPath, entry.name).slice(root.length + 1)),
