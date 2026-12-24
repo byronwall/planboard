@@ -9,13 +9,14 @@
 import { writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { createLinkMetadataStore, refreshSlackChannels } from "./link-metadata.ts";
-import { documentPaths, isExcluded, isViewableDocumentPath, repositoryLinkPath, ROOT } from "./server.ts";
+import { documentPaths, isExcluded, isViewableDocumentPath, loadConfig, repositoryLinkPath, ROOT } from "./documents.ts";
 import { listedDocuments, stagedFiles, workingFiles } from "./staged-files.ts";
 import { metadataKey } from "./public/dock.ts";
 import { slashListItems } from "./public/markdown.ts";
 import { githubSlug, referenceConfig, setConfig } from "./public/config.ts";
 import { CONFIG_FILE, configPath, DOC_ROOTS, taskDir, taskFile } from "./public/layout.ts";
 
+setConfig(loadConfig(ROOT));
 const args = new Set(process.argv.slice(2));
 const unknown = [...args].filter((arg) => !["--staged", "--fix", "--warm", "--refresh-slack"].includes(arg));
 const USAGE = "Usage: npm run links -- [--staged | [--fix] [--warm] [--refresh-slack]]";
@@ -62,10 +63,12 @@ for (const { path, text } of files) {
 
 // A task folder needs its task file, and each other top-level entry (but notes/) must be linked from that task
 // or from a document beside it (so the task stays the entry point).
+const byPath = new Map(files.map((file) => [file.path, file]));
+const byFolder = Map.groupBy(files, (file) => file.path.split("/", 2).join("/"));
 for (const id of (await workspace.entries("tasks")).filter((name) => /^TASK-\d{4}$/.test(name))) {
-  const parent = files.find((file) => file.path === taskFile(id));
+  const parent = byPath.get(taskFile(id));
   if (!parent) { errors.push(`${taskDir(id)}: no ${taskFile(id)}; move its files into another task or restore the task`); continue; }
-  const siblings = files.filter((file) => file.path.startsWith(`${taskDir(id)}/`) && file !== parent);
+  const siblings = (byFolder.get(taskDir(id)) || []).filter((file) => file !== parent);
   for (const entry of await workspace.entries(taskDir(id))) {
     if (entry.startsWith(".") || entry === `${id}.md` || entry === "notes") continue;
     const names = [entry, encodeURI(entry)];
