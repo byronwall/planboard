@@ -155,8 +155,10 @@ test("a cold Streams scan keeps a background task from before the last prompt, a
   assert.equal(await latest(), "Before");
   await fs.appendFile(path, reply.subarray(cut));
   assert.ok(await latest() === long);
-  await write(path, prompt(0, "Start") + say(1, "Shorter") + launch(6, "b2", "Serve the app"));
-  assert.equal(await latest(), "Shorter");
+  // Its reply starts in one block of the read and ends in another.
+  const shorter = "–".repeat(100_000);
+  await write(path, prompt(0, "Start") + say(1, shorter) + launch(6, "b2", "Serve the app"));
+  assert.ok(await latest() === shorter);
 });
 
 test("Codex terminal sessions count as background tasks until a poll gets no session back", async t => {
