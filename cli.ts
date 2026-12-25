@@ -1,8 +1,8 @@
 #!/usr/bin/env -S node --experimental-strip-types --no-warnings=ExperimentalWarning
-// `planboard [serve|init|lint|links|move|task|next|refs|follow-up|nav-log|migrate] …`, run from a planning workspace (or with PLANNING_ROOT set).
+// `planboard [serve|init|lint|links|move|task|next|refs|space|follow-up|nav-log|migrate] …`, run from a planning workspace (or with PLANNING_ROOT set).
 import { fileURLToPath } from "node:url";
 
-const COMMANDS: Record<string, string> = { routine: "routine-cli.ts", serve: "server.ts", lint: "check-planning.ts", links: "check-links.ts", move: "move-doc.ts", task: "task-context.ts", init: "init-workspace.ts", next: "next-steps.ts", migrate: "migrate.ts", refs: "task-refs.ts", "follow-up": "follow-up.ts", "nav-log": "nav-log.ts" };
+const COMMANDS: Record<string, string> = { routine: "routine-cli.ts", serve: "server.ts", lint: "check-planning.ts", links: "check-links.ts", move: "move-doc.ts", task: "task-context.ts", init: "init-workspace.ts", next: "next-steps.ts", migrate: "migrate.ts", refs: "task-refs.ts", space: "space.ts", "follow-up": "follow-up.ts", "nav-log": "nav-log.ts" };
 const HELP = `Usage: planboard <command> [args], run from a planning workspace (or with PLANNING_ROOT set)
 
   serve                                     open the viewer (the default)
@@ -14,6 +14,7 @@ const HELP = `Usage: planboard <command> [args], run from a planning workspace (
   task <TASK-NNNN>                          print a task's context for an agent
   next [--json]                             print the steps flagged Up next, for an agent thread
   refs [TASK-NNNN … | --all]                list PRs and issues missing from tasks' tracks:/resolves: lines
+  space [TASK-NNNN …]                       show what tasks' working trees take on disk and what looks safe to remove
   follow-up "<TASK-NNNN W1.2>" --did "…"    save a finished step's follow-through note (--source, --result, --by viewer|chat)
   routine publish|propose|apply|due|fail   publish a run, manage edits, list due slots or record a failure
   nav-log [--day YYYY-MM-DD] [--json]        read one local day of navigation (defaults to today)
