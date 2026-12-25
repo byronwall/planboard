@@ -7,7 +7,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { createSessionReader } from "./agent-session.ts";
-import { buildStreams } from "./streams.ts";
+import { buildStreams, reports } from "./streams.ts";
 import { streamDetail, withSent } from "./public/needs-you.ts";
 import { codexProcesses, createStreamThreads, codexTasks, commandLabel, createChatThreads, openAgentFiles, processTable } from "./chat-threads.ts";
 
@@ -135,15 +135,28 @@ test("a cold Streams scan keeps a background task from before the last prompt, a
     + record("user", minute, { message: { content: [{ type: "tool_result", tool_use_id: `toolu_${task}`, content: `Command running in background with ID: ${task}.` }] } });
   const ended = (minute: number, task: string) => record("queue-operation", minute, { content: `<task-notification>\n<task-id>${task}</task-id>` });
   await write(join(claudeConfig, "sessions/300.json"), JSON.stringify({ pid: 300, sessionId: id(1), status: "idle", cwd: "/repo/acme", startedAt: Date.parse(at(5)) }));
-  await write(join(claudeConfig, `projects/-repo-acme/${id(1)}.jsonl`), [
+  const path = join(claudeConfig, `projects/-repo-acme/${id(1)}.jsonl`);
+  await write(path, [
     prompt(0, "Start"), launch(1, "a1", "Lost with an earlier process"),
     launch(6, "b2", "Serve the app"), launch(7, "c3", "Ended before the last prompt"), ended(8, "c3"),
     launch(9, "d4", "Ended after it"), launch(10, "e5", "Stopped after it"),
-    record("user", 11, { message: { content: [{ type: "tool_result", tool_use_id: "toolu_x", content: "a".repeat(200_000) }] } }),
+    record("user", 11, { message: { content: [{ type: "tool_result", tool_use_id: "toolu_x", content: "a—".repeat(200_000) }] } }),
     prompt(20, "Last prompt"), ended(21, "d4"), use(22, { id: "toolu_s", name: "TaskStop", input: { task_id: "e5" } }),
   ].join(""));
-  const { active } = await createStreamThreads({ home, codexHome: home, claudeConfig, readLiveFiles: async () => openAgentFiles("p300\ncclaude") })();
+  const scan = createStreamThreads({ home, codexHome: home, claudeConfig, readLiveFiles: async () => openAgentFiles("p300\ncclaude") });
+  const { active } = await scan();
   assert.deepEqual(active.map(({ state, tasks }) => [state, tasks]), [["background", [{ kind: "command", label: "Serve the app" }]]]);
+
+  // A long reply caught half written, inside a character, is read once it is whole. A log that became shorter starts over.
+  const latest = async () => reports.get((await scan()).active[0])?.latest;
+  const say = (minute: number, text: string) => Buffer.from(record("assistant", minute, { message: { content: [{ type: "text", text }] } }));
+  const long = "—".repeat(200_000), reply = say(23, long), cut = reply.indexOf("—") + 300_001;
+  await fs.appendFile(path, Buffer.concat([say(22, "Before"), reply.subarray(0, cut)]));
+  assert.equal(await latest(), "Before");
+  await fs.appendFile(path, reply.subarray(cut));
+  assert.ok(await latest() === long);
+  await write(path, prompt(0, "Start") + say(1, "Shorter") + launch(6, "b2", "Serve the app"));
+  assert.equal(await latest(), "Shorter");
 });
 
 test("Codex terminal sessions count as background tasks until a poll gets no session back", async t => {
