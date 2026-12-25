@@ -2,4 +2,4 @@
 "planboard": patch
 ---
 
-Opening Needs you and Chat Threads for the first time after a start uses about a sixth of the memory and half the CPU.
+The first load of Needs you and Chat Threads after a start reads your chat logs with about a sixth of the memory allocations and half the CPU.
