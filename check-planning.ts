@@ -12,6 +12,7 @@ import { config } from "./public/config.ts";
 import { isTaskFile, taskDir, taskFile, taskOfPath } from "./public/layout.ts";
 import { screenErrors } from "./public/mockups.ts";
 import { outboundBody, outboundFields } from "./outbound.ts";
+import { taskTrees } from "./space.ts";
 
 const messageOf = (error: unknown) => error instanceof Error ? error.message : String(error);
 const YOURS = new Set(["decision", "byron", ...CHOICE_KINDS]);
@@ -314,7 +315,13 @@ export async function checkPlanning(args: string[], root = ROOT) {
   const indexes = [...new Set(workspacePaths)].filter(path => /^reference\/[^/]+\/README\.md$/.test(path) && isViewableDocumentPath(path));
   const definitions = routineDefinitions(await Promise.all(indexes.map(async path => ({ path, contents: await input.read(path).catch(() => "") }))));
   for (const { path, message } of scheduleErrors(definitions)) errors.push(`${path}: ${message}`);
-  return { files: files.length, errors, warnings: staged ? await stagedWarnings(input) : [] };
+  const warnings = staged ? await stagedWarnings(input) : [];
+  if (!args.length) {
+    // Only names, never sizes: the full run stays fast.
+    const finished = (await taskTrees(root)).filter(tree => tree.status === "completed").length;
+    if (finished) warnings.push(`tmp/tasks/: ${finished} completed ${finished === 1 ? "task still has" : "tasks still have"} working trees. Run planboard space to see their size and what looks safe to remove.`);
+  }
+  return { files: files.length, errors, warnings };
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

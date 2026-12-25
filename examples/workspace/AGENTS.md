@@ -17,6 +17,8 @@ Put a file where its rule says. Work on a task goes in its folder; standing know
 
 Working trees stay out of `tasks/`. A clone or copy of a repository, a fixture repository made with `git init`, installed dependencies, or a generated input corpus goes in `tmp/tasks/TASK-NNNN/<run>/`, which git ignores and the viewer never reads. Keep the evidence in the task folder (the ledger, probe scripts, outputs, the report), and write one line there for each working tree: where it is and the command that made it, so anyone can make it again after `tmp/` is cleared. `lint` fails on a folder under `tasks/` that holds `.git`.
 
+Working trees fill the disk. Reuse one checkout per repository in a task instead of cloning it for each run, and delete a run's `node_modules` when the run ends. When you set a task to `completed`, run `planboard space TASK-NNNN`, push or copy out anything that exists only there, then remove `tmp/tasks/TASK-NNNN/`.
+
 ## Daily plans
 
 - Start with `# Daily plan — <Month D, YYYY>`.
