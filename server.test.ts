@@ -36,6 +36,21 @@ test("HTTP routes distinguish methods, exact paths and action families", async (
   const keys = Array.from({ length: 51 }, (_, index) => `OPS-${index + 1}`);
   assert.deepEqual(await requestJson(handleRequest, "/api/issues/agent", headers, { skill: "discuss", keys, copy: true }), { status: 400, body: { error: "Select 50 issues or fewer (51 selected)." } });
   assert.deepEqual(await requestJson(handleRequest, "/api/code/group-move", headers, { copy: true, prompt: "Move" }), { status: 200, body: { prompt: "Move" } });
+  // Text over a limit is refused, never cut and then reported as saved or copied.
+  const send = (url: string, body: object) => requestJson(handleRequest, url, headers, { app: "codex", copy: true, ...body });
+  assert.equal((await send("/api/code/group-move", { prompt: "x".repeat(40_000) })).status, 200);
+  for (const [url, body] of [
+    ["/api/code/group-move", { prompt: "x".repeat(40_001) }],
+    ["/api/code/group-move", { prompt: "x".repeat(70_000) }],
+    ["/api/notes", { title: "Shakedown", prompt: "Run it", comment: "x".repeat(12_001) }],
+    ["/api/notes", { title: "New", prompt: "x".repeat(60_001), newWork: true }],
+    ["/api/slack/agent", { url: "https://acme.slack.com/archives/C0123456789/p1700000000000100", request: "x".repeat(12_001) }],
+    ["/api/dispatch", { scope: "global", commentary: "x".repeat(12_001) }],
+  ] as const) {
+    const refused = await send(url, body);
+    assert.equal(refused.status, 400, url);
+    assert.match(String(refused.body.error), /nothing was saved or sent\. Shorten it/, url);
+  }
 });
 
 test("Slack refresh updates renamed channels, adds linked channels, and preserves other Markdown", async (t) => {

@@ -15,6 +15,7 @@ import { isTaskAsset, isTaskFile, notesFolder, taskDir, taskFile as taskPathOf }
 import { taskFolderFiles } from "./task-files.ts";
 import { fileCache } from "./file-cache.ts";
 import { withFile } from "./file-queue.ts";
+import { within } from "./text-limit.ts";
 
 export { EDITABLE_KINDS, OUTBOUND_KINDS, isReadOnlyStatement };
 export type Priority = "p1" | "p2" | "p3";
@@ -542,8 +543,8 @@ export async function stageHandoffImages(root: string, images: unknown[]) {
 // agent chat (`/api/notes`). The comment typed in the popover goes on top (`withNote`); these notes aren't tied to a
 // task, so they land in reference/notes/. Steps, the composer and diagrams save through /api/dispatch, which ties them.
 export async function saveLaunchNote(root: string, body: Record<string, unknown>, user: string, now = new Date(), delivery?: Delivery) {
-  const title = String(body.title || "").slice(0, 200), comment = String(body.comment || "").slice(0, 12_000);
-  const prompt = withNote(String(body.prompt || "").slice(0, 60_000), comment, user);
+  const title = String(body.title || "").slice(0, 200), comment = within(String(body.comment || ""), 12_000, "Your comment");
+  const prompt = withNote(within(String(body.prompt || ""), 60_000, body.newWork === true ? "Your text" : "The prompt"), comment, user);
   if (!prompt.trim()) throw new Error("Nothing to save.");
   const newWork = !delivery && body.newWork === true;
   const images = newWork && Array.isArray(body.images) ? await stageHandoffImages(root, body.images) : [];

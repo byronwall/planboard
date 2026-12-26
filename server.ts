@@ -43,6 +43,7 @@ import { enableMemo, invalidateMemo, memo } from "./memo.ts";
 import { fileCache } from "./file-cache.ts";
 import { withFile } from "./file-queue.ts";
 import { findPart, partRefs, type FilePart } from "./section-ref.ts";
+import { within } from "./text-limit.ts";
 import { routineCatalog, decideRoutine } from "./routines.ts";
 import { activityExtras } from "./activity.ts";
 import { editScreen, feedbackText, imageType, listRecordings, listScreens, liveUp, openRecording, smallCopy } from "./mockups.ts";
@@ -826,11 +827,11 @@ export function buildGlobalCodexPrompt(commentary: string, document?: Awaited<Re
 // A request about the item selected or open on a page that is not a document: a pull request, worktree, commit, issue,
 // Slack thread, initiative, step, chat or diagram. The page names it (`chatItem` in public/chat-item.js); the planning
 // file it belongs to, when it has one, goes along as its context.
-const ITEM_FIELDS = { kind: 60, title: 300, ref: 600, link: 600, task: 9, facts: 4000 } as const;
-export type ChatItem = Record<keyof typeof ITEM_FIELDS, string>;
+const ITEM_FIELDS = ["kind", "title", "ref", "link", "task", "facts"] as const;
+export type ChatItem = Record<typeof ITEM_FIELDS[number], string>;
 export function chatItem(raw: unknown): ChatItem {
   const value = recordOrEmpty(raw);
-  const item = Object.fromEntries(Object.entries(ITEM_FIELDS).map(([key, max]) => [key, String(value[key] ?? "").trim().slice(0, max)])) as ChatItem;
+  const item = Object.fromEntries(ITEM_FIELDS.map((key) => [key, String(value[key] ?? "").trim()])) as ChatItem;
   if (!item.kind || !item.title) throw new Error("Select something to draft about, or open it.");
   if (item.task && !/^TASK-\d{4}$/.test(item.task)) item.task = "";
   return item;
@@ -894,13 +895,9 @@ class PartChanged extends Error {
 }
 
 function taskDraft(document: Awaited<ReturnType<typeof loadDocument>>, scope: "work" | "action", body: Body, commentary: string) {
-  const checkLength = () => {
-    if (commentary.length > MAX_COMMENT_LENGTH) throw new Error("Additional context is too long.");
-  };
   if (scope === "action") {
     const action = document.nextActions[findPart(document.nextActions.map(actionPart), fieldText(body.ref))];
     if (!action) throw new PartChanged("action", document.nextActions.map(({ ref, title, prompt }) => ({ ref, title, text: prompt })));
-    checkLength();
     return { title: action.title, prompt: buildActionPrompt(document, action, commentary), details: { actionId: action.id } };
   }
   const workItem = fieldText(body.workItem), mode = fieldText(body.mode);
@@ -908,7 +905,6 @@ function taskDraft(document: Awaited<ReturnType<typeof loadDocument>>, scope: "w
   if (!node) throw new Error(`Work item ${workItem} is no longer in this task. Reload it and try again.`);
   if (!isWorkMode(mode)) throw new Error("Choose to run, update or note the work item.");
   if (mode === "note" && !commentary.trim()) throw new Error("Write the note before saving it.");
-  checkLength();
   const title = `${WORK_TITLES[mode]} ${node.id}: ${node.title}`;
   return { title, prompt: buildWorkItemPrompt(document, node, mode, commentary), step: `${document.task?.id} ${node.id}`, details: { workItem, mode } };
 }
@@ -939,13 +935,13 @@ async function dispatchInTurn(body: Body, requestId: string) {
     dispatchLog(requestId, "draft-opened", { draftOpened: result.draftOpened });
     return { accepted: true, ...result };
   };
+  within(commentary, MAX_COMMENT_LENGTH, "Your text");
   if (scope === "action" || scope === "work") {
     const draft = taskDraft(await loadDocument(path), scope, body, commentary);
     dispatchLog(requestId, "validated", { scope, path, ...draft.details });
     return openDraft(draft.title, draft.prompt, draft.step);
   }
   if (!commentary.trim() && !copy) throw new Error(note ? "Add a note before saving it." : "Add a request before opening a draft.");
-  if (commentary.length > MAX_COMMENT_LENGTH) throw new Error("Commentary is too long for this first version.");
   const context = () => path ? loadDocument(path) : undefined;
   const details = { scope, path, commentaryLength: commentary.length };
   if (scope === "diagram") {
@@ -970,8 +966,7 @@ async function dispatchInTurn(body: Body, requestId: string) {
   }
   const document = await loadDocument(path);
   if (scope === "document") {
-    const selection = fieldText(body.selection);
-    if (selection.length > MAX_COMMENT_LENGTH) throw new Error("The selection is too long; select less text.");
+    const selection = within(fieldText(body.selection), MAX_COMMENT_LENGTH, "The selection");
     const prompt = buildDocumentCodexPrompt(document, commentary, selection, fieldText(body.section));
     dispatchLog(requestId, "validated", { ...details, path: document.path });
     return openDraft(document.title, prompt);
@@ -1024,9 +1019,10 @@ async function readJson(request: IncomingMessage, maxBytes = 64_000) {
   let size = 0;
   for await (const part of request) {
     size += part.length;
-    if (size > maxBytes) throw new Error("Request is too large.");
-    parts.push(part);
+    if (size <= maxBytes) parts.push(part);
   }
+  // Read to the end first: an answer sent before that can reach the page as a dropped connection.
+  if (size > maxBytes) throw new Error("That is too long to send, so nothing was saved or sent. Shorten it and try again.");
   return JSON.parse(Buffer.concat(parts).toString("utf8"));
 }
 
@@ -1655,7 +1651,7 @@ const batchActions: Record<string, (body: Body, paths: string[]) => unknown> = {
   // The Stacks board's section moves: a prompt the page built from the PRs on screen, drafted in the agent app,
   // copied, or saved as an Up next note. Like every draft, nothing runs until the user sends it.
   "/api/code/group-move": async body => {
-    const prompt = fieldText(body.prompt).slice(0, 40_000);
+    const prompt = within(fieldText(body.prompt), 40_000, "The prompt with your comment");
     const title = String(body.title || "PR group").slice(0, 90);
     if (!prompt.trim()) throw new Error("Nothing to send.");
     if (body.copy === true) return { prompt };
@@ -1870,7 +1866,7 @@ const routes: Record<string, Handler> = {
   "POST /api/slack/agent": post(async body => {
     const ref = slackThreadRef(fieldText(body.url));
     const documents = (await listDocuments()).filter((doc) => doc.slackLinks?.some((link) => link.startsWith(`${ref.key}/`))).map((doc) => doc.path);
-    const copied = await slackThreads.discuss(fieldText(body.app), String(body.url), fieldText(body.request).slice(0, MAX_COMMENT_LENGTH), documents, body.copy === true);
+    const copied = await slackThreads.discuss(fieldText(body.app), String(body.url), within(fieldText(body.request), MAX_COMMENT_LENGTH, "Your text"), documents, body.copy === true);
     return copied || { opened: true };
   }),
   "GET /api/slack": query(() => slackIndex()),

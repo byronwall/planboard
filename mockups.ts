@@ -7,6 +7,7 @@ import { homedir } from "node:os";
 import { extname, join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { withFile } from "./file-queue.ts";
+import { within } from "./text-limit.ts";
 import { config } from "./public/config.ts";
 import { isScreenPath, parseScreen, withNote, withoutNote, withoutRecording, withRecording, withVerdict, COPY_WIDTHS, VERDICTS, type Pin, type Screen, type Shot } from "./public/mockups.ts";
 
@@ -128,7 +129,7 @@ export type MockupEdit = { path?: unknown; action?: unknown; label?: unknown; ve
 
 function pin(value: unknown): Pin {
   const note = (value && typeof value === "object" ? value : {}) as Record<string, unknown>;
-  return { file: String(note.file || ""), x: Number(note.x), y: Number(note.y), text: String(note.text || "").slice(0, 4000) };
+  return { file: String(note.file || ""), x: Number(note.x), y: Number(note.y), text: String(note.text || "") };
 }
 
 export async function editScreen(root: string, body: MockupEdit, wrote: (path: string) => void = () => {}): Promise<Screen> {
@@ -144,7 +145,11 @@ export async function editScreen(root: string, body: MockupEdit, wrote: (path: s
       if (!verdict && body.verdict) throw new Error("A verdict is picked, blended or dropped.");
       next = withVerdict(text, label, verdict);
     }
-    else if (body.action === "note") next = withNote(path, text, label, pin(body.note));
+    else if (body.action === "note") {
+      const note = pin(body.note);
+      within(note.text, 4000, "Your note");
+      next = withNote(path, text, label, note);
+    }
     else if (body.action === "remove-note") next = withoutNote(path, text, label, pin(body.note));
     else if (body.action === "recording") next = withRecording(text, await recordingPath(String(body.folder || "")), Number(body.round) || 0);
     else if (body.action === "remove-recording") next = withoutRecording(text, String(body.folder || ""));

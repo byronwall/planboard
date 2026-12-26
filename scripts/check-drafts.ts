@@ -143,6 +143,12 @@ const ways: Record<string, (page: Page) => Promise<void>> = {
     saving.release();
     await settle(page);
     await holds(page, "[data-move-note]", "Typed");
+    // A pasted log over the limit is refused whole: the box keeps all of it.
+    const log = `${"x".repeat(40_000)} the end`;
+    await page.locator("[data-move-note]").fill(log);
+    await page.locator("[data-move-note]").press("Enter");
+    await page.locator(".toast", { hasText: "over the limit" }).waitFor();
+    check(await page.locator("[data-move-note]").inputValue() === log, "a comment over the limit left the box");
     await page.locator("[data-move-note]").press("Escape");
     await page.locator('.view-navigation-link[data-view="tasks"]').click();
     await page.waitForURL("**/?view=tasks*").catch(() => check(false, "Esc did not release the page"));

@@ -155,6 +155,7 @@ test("the server lists screens, marks missing pictures and saves edits in order"
   assert.equal(wrote.length, 2);
   await assert.rejects(edit({ path: "../outside.md", action: "verdict", label: "R1-A", verdict: "picked" }));
   await assert.rejects(edit({ action: "verdict", label: "R1-A", verdict: "loved" }));
+  await assert.rejects(edit({ action: "note", label: "R1-A", note: { file: "", x: 1, y: 1, text: "x".repeat(4001) } }), /nothing was saved/);
   assert.match(feedbackText(await listScreens(root)), /Invite list \(Round 2\).*\n  - R2-A Table, expired first: blended/);
 });
 

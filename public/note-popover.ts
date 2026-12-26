@@ -51,7 +51,6 @@ export function openNotePopover(anchor: Element, options: Options) {
   hint();
   if (options.reply) submit.textContent = "Send";
   if (options.newWork) {
-    textarea.maxLength = 60000;
     submit.textContent = "Save item";
   }
   show(current);
