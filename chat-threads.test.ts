@@ -171,6 +171,24 @@ test("a cold Streams scan keeps a background task from before the last prompt, a
     assert.equal(chat.completed[0].usage?.output, tokens);
     await fs.appendFile(path, last("Two.", 7));
   }
+  // The page that opens second reads nothing again, and a longer log costs only what was added.
+  await fs.appendFile(path, record("system", 25, { content: "a".repeat(100_000) }));
+  await needs();
+  let bytes = 0;
+  const open = fs.open;
+  const mock = t.mock.method(fs, "open", async (...args: Parameters<typeof open>) => {
+    const file = await open(...args);
+    const read = file.read.bind(file) as (...args: unknown[]) => Promise<{ bytesRead: number }>;
+    return Object.assign(file, { read: async (...args: unknown[]) => { const result = await read(...args); bytes += result.bytesRead; return result; } });
+  });
+  syncBuiltinESMExports();
+  t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+  await createChatThreads(options)();
+  assert.equal(bytes, 0);
+  const added = last("Three.", 1);
+  await fs.appendFile(path, added);
+  await Promise.all([needs(), createChatThreads(options)()]);
+  assert.equal(bytes, added.length + 1);
   // A longer log put in its place starts over, for the page that has not read it yet too.
   await write(path, prompt(0, "Start") + last("Restored. ".repeat(100), 9));
   assert.equal((await createChatThreads(options)()).completed[0].usage?.output, 9);
