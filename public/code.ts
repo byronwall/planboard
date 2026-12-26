@@ -1428,7 +1428,7 @@ let prIndexData: PrIndex | null = null;
 let prIndexLoad: Promise<PrIndex> | null = null;
 // Every tracked PR (open ones with CI and reviews, then history) from the server's disk-backed cache; never waits on GitHub.
 export function loadPrIndex() {
-  prIndexLoad ||= fetch("/api/code/pr-index").then((response) => response.json()).then((data) => { prIndexData = data; return data; }).finally(() => { prIndexLoad = null; });
+  prIndexLoad ||= fetch("/api/code/pr-index").then((response) => { if (!response.ok) throw new Error("Could not load pull requests."); return response.json(); }).then((data) => { prIndexData = data; return data; }).finally(() => { prIndexLoad = null; });
   return prIndexLoad;
 }
 export const cachedPrIndex = () => prIndexData;

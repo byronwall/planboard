@@ -722,14 +722,22 @@ function redrawIfCurrent(current: boolean) {
 
 // Data that arrives while text is selected redraws once the selection clears.
 const redraw = () => whenNotSelecting("activity-render", render);
+// A failed read, a JSON error body included, keeps the last good value.
+async function read(url: string) {
+  const response = await fetch(url);
+  if (!response.ok) throw new Error(url);
+  return response.json();
+}
+
+// A first read that fails counts as empty, so the page stops waiting for it.
 function refresh() {
   loadExtras(true);
-  fetch("/api/diagrams").then((response) => response.json()).then((body) => { ui.diagrams = body.diagrams || []; redraw(); }).catch(() => { ui.diagrams ||= []; redraw(); });
-  fetch("/api/changes").then((response) => response.json()).then((body) => { ui.changes = body.changes || []; redraw(); }).catch(() => { ui.changes ||= []; redraw(); });
+  read("/api/diagrams").then((body) => { ui.diagrams = body.diagrams || []; redraw(); }).catch(() => { ui.diagrams ||= []; redraw(); });
+  read("/api/changes").then((body) => { ui.changes = body.changes || []; redraw(); }).catch(() => { ui.changes ||= []; redraw(); });
   activity.loadChats().then(redrawIfCurrent);
-  if (issuesOn()) fetch("/api/issues").then((response) => response.json()).then((data) => { ui.issues = data; redraw(); }).catch(() => {});
-  loadPrIndex().then((data) => { ui.prs = data; redraw(); }).catch(() => {});
-  if (config().slack.codex.length) fetch("/api/slack").then((response) => response.json()).then((data) => { ui.slack = data; redraw(); }).catch(() => {});
+  if (issuesOn()) read("/api/issues").then((data) => { ui.issues = data; redraw(); }).catch(() => { ui.issues ||= { enabled: false }; redraw(); });
+  loadPrIndex().then((data) => { ui.prs = data; redraw(); }).catch(() => { ui.prs ||= { prs: [], me: "", skills: [], previews: [], runnable: [], runs: {}, loading: false }; redraw(); });
+  if (config().slack.codex.length) read("/api/slack").then((data) => { ui.slack = data; redraw(); }).catch(() => { ui.slack ||= { threads: [], syncing: null }; redraw(); });
 }
 
 // ---------- the hover card's body: what this row is and what happened, at a glance ----------
