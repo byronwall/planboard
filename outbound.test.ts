@@ -101,6 +101,8 @@ test("the outbound panel names the GitHub verdict in the chip and send button", 
   const manual = draftFromText("tasks/TASK-0001/review.md", setOutboundFields(PR_DRAFT, { send: "manual" }))!;
   assert.match(outboundPanel(manual), /data-outbound-action="copy">Copy text<\/button>/);
   assert.doesNotMatch(outboundPanel(manual), /data-outbound-action="approve"/);
+  const sentBack = draftFromText("tasks/TASK-0001/review.md", setOutboundFields(PR_DRAFT, { status: "revise" }))!;
+  assert.doesNotMatch(outboundPanel(sentBack), /agent revises|Being revised/i, "no revision command, so no agent is at work");
   const jira = draftFromText("tasks/TASK-0001/comment.md", DRAFT)!;
   assert.match(outboundPanel(jira), /data-outbound-action="approve">Approve and send<\/button>/);
   assert.doesNotMatch(outboundPanel(jira), /data-outbound-verdict/);

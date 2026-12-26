@@ -77,3 +77,26 @@ test("text copied while the server is writing a PNG waits for that write", async
   answer.resolve({ copied: true });
   assert.equal(await png, null, "the PNG does not say it copied");
 });
+
+test("text copied in another tab, or after a reload, claims its place while a PNG is pending", async (t) => {
+  const stored = new Map<string, string>();
+  Object.assign(globalThis, { localStorage: { getItem: (key: string) => stored.get(key) ?? null, setItem: (key: string, value: string) => { stored.set(key, value); }, removeItem: (key: string) => { stored.delete(key); } } });
+  const orders: number[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: string, init: RequestInit) => { orders.push(JSON.parse(String(init.body)).order); return Response.json({}); });
+  // The second tab: its own module instance over its own clipboard, sharing only the storage.
+  Object.assign(navigator, { clipboard: { write: async () => {}, writeText: async () => {} } });
+  const specifier = "./public/clipboard.ts?tab2";
+  await import(specifier);
+  const answer = Promise.withResolvers<{ copied: boolean }>();
+  let sent = 0;
+  const png = copyOnServer((order) => { sent = order; return answer.promise; });
+  await new Promise(setImmediate);
+  await navigator.clipboard.writeText("from the other tab");
+  assert.equal(orders.length, 1, "the other tab claims");
+  assert.ok(orders[0] > 0 && orders[0] >= sent, "with a later place than the PNG");
+  answer.resolve({ copied: false });
+  await png;
+  await navigator.clipboard.writeText("after the PNG");
+  assert.equal(orders.length, 1, "an answered PNG needs no claim");
+  Reflect.deleteProperty(globalThis, "localStorage");
+});
