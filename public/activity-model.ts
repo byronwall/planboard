@@ -62,10 +62,12 @@ export function taskLinks(documents: DocumentSummary[]) {
 export const topLevelMarkdown = (relative: string) => relative.endsWith(".md") && !relative.includes("/");
 const BURST = 45 * 60_000;
 
-// Keep files first so equally recent bursts retain their task order. Measure gaps between adjacent events.
-export function workBursts(files: ActivityExtras["files"], runs: { task: string; at: number }[]) {
+// Keep files first so equally recent bursts retain their task order. Measure gaps between adjacent events. A read
+// kept from a wider range holds earlier events, so only those inside [start, end) are grouped.
+export function workBursts(files: ActivityExtras["files"], runs: { task: string; at: number }[], [start, end]: [number, number] = [-Infinity, Infinity]) {
   const work = new Map<string, { at: number; file: string }[]>();
   function add(task: string, at: number, file: string) {
+    if (at < start || at >= end) return;
     const events = work.get(task) ?? [];
     events.push({ at, file });
     work.set(task, events);

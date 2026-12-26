@@ -55,6 +55,8 @@ test("An agent run can bridge two file saves, but a gap of 45 minutes starts a n
     { task, at: 134 * minute, from: 134 * minute, files: 0, runs: 1, dirs: new Set() },
     { task, at: 89 * minute, from: minute, files: 2, runs: 1, dirs: new Set(["logs/", "notes/"]) },
   ]);
+  // A cached read from a wider range holds earlier files. They do not join a burst inside the range.
+  assert.deepEqual(workBursts(files.slice(0, 2), [], [89 * minute, 200 * minute]), [{ task, at: 89 * minute, from: 89 * minute, files: 1, runs: 0, dirs: new Set(["logs/"]) }]);
 });
 
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };

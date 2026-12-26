@@ -59,7 +59,7 @@ type ActivityState = {
   prs: PrIndex | null; slack: SlackIndex | null; model: Model | null;
   done: boolean; type: keyof typeof SOURCES; range: keyof typeof RANGES; day: string; task: string; query: string;
   sel: string; visible: Row[]; limit: number; picker: boolean; pickerQuery: string; pickerAt: number;
-  pickerList: string[]; pickerFresh: boolean; holdUntil: number; inspected: string | null; taskPanelOpen: string;
+  pickerList: string[]; pickerFresh: boolean; holdUntil: number; inspected: string | null; taskPanelOpen: string; taskRow: Row | null;
   timer: number;
   docCache: Map<string, { markdown: string }>; prCache: Map<string, PrDetail>;
   openDocument: (path: string, anchor: string) => void; openDiagram: (path: string) => void; peek?: (path: string, anchor?: string) => void;
@@ -82,7 +82,7 @@ const updateKind = (text: string) => UPDATE_KINDS.find(([, re]) => re.test(text)
 const PAGE = 150;
 const activity = new ActivityData();
 const ui: ActivityState = {
-  pickerList: [], holdUntil: 0, inspected: "", pickerFresh: false, taskPanelOpen: "",
+  pickerList: [], holdUntil: 0, inspected: "", pickerFresh: false, taskPanelOpen: "", taskRow: null,
   host: null, done: false, documents: [], changes: [], diagrams: null, openDiagram: (_path: string) => {}, issues: null, prs: null, slack: null, type: "all", task: "", range: DEFAULT_RANGE, day: "", query: "", sel: "", visible: [], limit: 0, picker: false, pickerQuery: "", pickerAt: 0, model: null, docCache: new Map(), prCache: new Map(), openDocument: (_path: string, _anchor: string) => {}, timer: 0 };
 
 // Format the local calendar key in UTC so a cached formatter never shifts it to another date.
@@ -257,7 +257,7 @@ function buildRows(range: [number, number]) {
   appendPullRequests(out, taskOfText);
   appendIssues(out, pick);
   appendSlack(out);
-  for (const burst of workBursts(activity.extras?.files || [], runs)) {
+  for (const burst of workBursts(activity.extras?.files || [], runs, range)) {
     const { task, at } = burst;
     out.push({
       id: `fold:${task}:${Math.round(at)}`, type: "fold", label: "", ...burst,
@@ -458,7 +458,12 @@ function render() {
   if (ui.picker && ui.pickerFresh) { ui.pickerFresh = false; ui.host.querySelector<HTMLInputElement>("[data-activity-pick-filter]")?.focus(); }
   const inspected = ui.sel ? `${ui.sel}|` : ui.type === "diagrams" && ui.visible[0] ? `|diagram:${ui.visible[0].id}` : `|${focusTask(m)}`;
   if (!hadInspector || ui.inspected !== inspected) renderInspector();
-  else { if (ui.taskPanelOpen) pane.innerHTML = taskPanel(ui.taskPanelOpen, m); pane.scrollTop = scroll; }
+  else {
+    // A task's counts follow the range and each refresh, whether the task is in focus or its row is selected.
+    if (ui.taskPanelOpen) pane.innerHTML = taskPanel(ui.taskPanelOpen, m);
+    else if (ui.taskRow) pane.innerHTML = panelHtml(selectedRow() || ui.taskRow);
+    pane.scrollTop = scroll;
+  }
 }
 
 // ---------- inspector ----------
@@ -490,6 +495,7 @@ function renderInspector() {
   const task = row ? "" : focusTask();
   ui.inspected = row ? `${ui.sel}|` : ui.sel ? null : `|${task}`; // a selection from the URL waits for its rows to load
   ui.taskPanelOpen = "";
+  ui.taskRow = row && ["fold", "tasks", "asked"].includes(row.type) ? row : null;
   if (!row) {
     // Diagrams only, nothing selected: the newest drawing itself, for "a diagram just landed".
     if (!ui.sel && ui.type === "diagrams" && ui.visible[0]?.type === "diagrams") { pane.innerHTML = diagramPanel(ui.visible[0]); ui.inspected = `|diagram:${ui.visible[0].id}`; return; }
