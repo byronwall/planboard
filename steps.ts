@@ -254,14 +254,13 @@ const readMachinery = fileCache((file, text, { mtimeMs: modified }) => {
 
 // Task assets whose front matter names a step (outbound drafts and `kind: byron` actions).
 export async function listMachinery(root: string) {
-  const files: string[] = [];
-  for (const task of await taskFolders(root)) {
+  // All folders at once: one after the other was the largest part of a Steps load with 2,000 tasks.
+  const files = await Promise.all((await taskFolders(root)).map(async (task) => {
     const folder = taskDir(task);
-    for (const file of await taskFolderFiles(join(root, folder))) {
-      if (file.endsWith(".md") && !isTaskFile(`${folder}/${file}`)) files.push(join(root, folder, file));
-    }
-  }
-  return (await readMachinery(files)).map(({ file, fields, draft, modified }) => {
+    const names = await taskFolderFiles(join(root, folder));
+    return names.filter((file) => file.endsWith(".md") && !isTaskFile(`${folder}/${file}`)).map((file) => join(root, folder, file));
+  }));
+  return (await readMachinery(files.flat())).map(({ file, fields, draft, modified }) => {
     const path = relative(root, file).split(sep).join("/");
     return { path, fields, draft: draft ? { ...draft, path } : undefined, modified };
   });
@@ -616,8 +615,9 @@ const noteField = (fields: Record<string, string>) => fields.kind === "agent-fla
 export async function listNotes(root: string): Promise<Step[]> {
   const folders = ["", ...await taskFolders(root)].map(notesFolder);
   const notes: Step[] = [];
-  for (const folder of folders) {
-    for (const name of await readdir(join(root, folder)).catch(() => [] as string[])) {
+  const listings = await Promise.all(folders.map((folder) => readdir(join(root, folder)).catch(() => [] as string[])));
+  for (const [i, folder] of folders.entries()) {
+    for (const name of listings[i]) {
       if (!name.endsWith(".md")) continue;
       const path = `${folder}/${name}`;
       const text = await readFile(join(root, path), "utf8");
