@@ -227,7 +227,7 @@ function prState(pr: PullRequest) {
 // Your review, one button per row in a fixed-width column: what it says and what you do next (send the draft, look
 // at new commits, or nothing), named on hover. A click peeks the newest draft; a review only on GitHub opens the PR
 // overview, whose discussion holds it. The same state leads the inspector's "You" row and the PR overview.
-const REVIEW_GLYPHS: Record<string, string> = { ready: "doc", draft: "draft", revising: "progress", moved: "refresh", approved: "approved", changes: "diff", commented: "comment", quiet: "review", dropped: "fail" };
+const REVIEW_GLYPHS: Record<string, string> = { ready: "doc", draft: "draft", revising: "progress", moved: "refresh", approved: "approved", changes: "diff", commented: "comment", quiet: "review", dropped: "fail", failed: "fail" };
 const reviewAttrs = (pr: PrRef, review: ReviewSummary) => review.path ? `data-code-review="${escapeHtml(review.path)}"` : `data-code-review-pr="${escapeHtml(`${pr.slug}#${pr.number}`)}"`;
 const reviewTip = (review: ReviewSummary) => `${review.tip}${review.modified ? ` · saved ${ago(review.modified)} ago` : ""}${review.drafts.length > 1 ? ` · ${review.drafts.length} drafts on this PR` : ""} · click to ${review.path ? "peek the draft" : "open the PR overview"}`;
 function reviewButton(pr: PrRef, className = "code-review") {
