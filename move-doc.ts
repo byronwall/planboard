@@ -5,6 +5,7 @@ import { execFile } from "node:child_process";
 import { access, mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
+import { gitBin } from "./git-bin.ts";
 import { listDocuments, repositoryLinkPath, ROOT } from "./server.ts";
 import { taskDir, taskFile, taskOfPath } from "./public/layout.ts";
 
@@ -53,8 +54,8 @@ if (from.endsWith(".md")) {
 }
 
 await mkdir(join(ROOT, dirname(to)), { recursive: true });
-const tracked = await promisify(execFile)("git", ["ls-files", "--error-unmatch", from], { cwd: ROOT }).then(() => true, () => false);
-if (tracked) await promisify(execFile)("git", ["mv", from, to], { cwd: ROOT });
+const tracked = await promisify(execFile)(gitBin(), ["ls-files", "--error-unmatch", from], { cwd: ROOT }).then(() => true, () => false);
+if (tracked) await promisify(execFile)(gitBin(), ["mv", from, to], { cwd: ROOT });
 else await rename(join(ROOT, from), join(ROOT, to));
 
 console.log(`moved  ${from} -> ${to}`);

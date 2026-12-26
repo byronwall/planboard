@@ -14,6 +14,7 @@ import { type Dirent, existsSync } from "node:fs";
 import { mkdir, readdir, readFile, rename, rmdir, writeFile } from "node:fs/promises";
 import { dirname, join, posix, resolve } from "node:path";
 import { promisify } from "node:util";
+import { gitBin } from "./git-bin.ts";
 
 const ROOT = resolve(process.env.PLANNING_ROOT || process.cwd());
 const args = process.argv.slice(2);
@@ -46,7 +47,7 @@ export function newPath(path: string) {
   return path;
 }
 
-const tracked = new Set((await run("git", ["ls-files", "-z"]).then(({ stdout }) => stdout, () => "")).split("\0").filter(Boolean));
+const tracked = new Set((await run(gitBin(), ["ls-files", "-z"]).then(({ stdout }) => stdout, () => "")).split("\0").filter(Boolean));
 // The walk skips node_modules and the like, but a tracked one (a test runner's symlink, say) still has to move.
 const files = [...new Set([...(await Promise.all(OLD_ROOTS.map(walk))).flat(), ...[...tracked].filter((path) => OLD_ROOTS.some((dir) => path.startsWith(`${dir}/`)))])].sort();
 if (existsSync(join(ROOT, "viewer.config.json"))) files.push("viewer.config.json");
@@ -133,7 +134,7 @@ async function leftovers() {
   return found;
 }
 
-const dirty = (await run("git", ["status", "--porcelain"]).then(({ stdout }) => stdout.trim(), () => null));
+const dirty = (await run(gitBin(), ["status", "--porcelain"]).then(({ stdout }) => stdout.trim(), () => null));
 console.log(moves.size ? `Moves (${moves.size}):` : "Nothing to move: this workspace already uses the current layout.");
 for (const [from, to] of moves) console.log(`  ${from} → ${to}`);
 if (contents.size) console.log(`Rewrites: links or path values in ${contents.size} file(s).`);
@@ -153,7 +154,7 @@ if (!write) {
 
 for (const [from, to] of moves) {
   await mkdir(join(ROOT, dirname(to)), { recursive: true });
-  if (tracked.has(from)) await run("git", ["mv", from, to]);
+  if (tracked.has(from)) await run(gitBin(), ["mv", from, to]);
   else await rename(join(ROOT, from), join(ROOT, to));
 }
 for (const [path, text] of contents) await writeFile(join(ROOT, nowAt(path)), text);

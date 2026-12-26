@@ -1,3 +1,4 @@
+import { gitBin } from "./git-bin.ts";
 import { isRecord, recordOrEmpty } from "./json-guards.ts";
 import { browserModule } from "./browser-module.ts";
 import { createHash } from "node:crypto";
@@ -75,7 +76,7 @@ const viewerWrites = new Set<string>();
 
 // The viewer's own checkout: what it runs, what is on disk, and how far origin is ahead (fetched at most every five minutes).
 const VIEWER = fileURLToPath(new URL(".", import.meta.url));
-const viewerGit = async (...args: string[]) => (await promisify(execFile)("git", args, { cwd: VIEWER, timeout: 60_000 })).stdout.trim();
+const viewerGit = async (...args: string[]) => (await promisify(execFile)(gitBin(), args, { cwd: VIEWER, timeout: 60_000 })).stdout.trim();
 // An npm install is no checkout, and git would find the workspace's repository above node_modules instead: no version.
 const checkout = await viewerGit("rev-parse", "--show-toplevel").then(async (top) => await realpath(top) === await realpath(VIEWER), () => false);
 const runningHead = checkout ? await viewerGit("rev-parse", "HEAD").catch(() => "") : "";

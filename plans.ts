@@ -3,6 +3,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { mkdir, readFile, rename, stat, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
+import { gitBin } from "./git-bin.ts";
 import { claudeNewSessionUrl as claudeUrl, codexNewTaskUrl } from "./codex-desktop.ts";
 import { githubAuthor, pullRequests } from "./github.ts";
 import { arrayOf, bool, cacheEntries, checked, fields, isRecord, maybe, nullable, num, optional, recordOrEmpty, str, type Checked } from "./json-guards.ts";
@@ -252,14 +253,14 @@ export function createPlans(root: string, deps: { repos: () => Promise<string[]>
       await writeFile(cachePath, JSON.stringify(cache)).catch(() => {});
     }, 500);
   };
-  const git = async (cwd: string, args: string[]) => (await exec("git", ["-C", cwd, ...args], { maxBuffer: 64 << 20 })).stdout;
+  const git = async (cwd: string, args: string[]) => (await exec(gitBin(), ["-C", cwd, ...args], { maxBuffer: 64 << 20 })).stdout;
 
   // Many blobs in one process: `git cat-file --batch` answers "<sha> blob <size>\n<bytes>\n" or "<spec> missing".
   function catFiles(repo: string, specs: string[]) {
     return new Promise<Map<string, string | null>>((resolve, reject) => {
       const out = new Map<string, string | null>();
       if (!specs.length) return resolve(out);
-      const child = spawn("git", ["-C", repo, "cat-file", "--batch"]);
+      const child = spawn(gitBin(), ["-C", repo, "cat-file", "--batch"]);
       const chunks: Buffer[] = [];
       child.stdout.on("data", (chunk: Buffer) => chunks.push(chunk));
       child.on("error", reject);
@@ -316,7 +317,7 @@ export function createPlans(root: string, deps: { repos: () => Promise<string[]>
   const localScans = new Map<string, LocalInitiative[]>();
   async function scanCheckout(tree: Checkout, main: { sha: string; files: string[]; initiatives: Initiative[] }) {
     checkouts.set(tree.path, tree);
-    const run = async (args: string[]) => (await exec("git", ["-C", tree.path, "-c", "core.fsmonitor=false", ...args], { maxBuffer: 64 << 20, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" } })).stdout;
+    const run = async (args: string[]) => (await exec(gitBin(), ["-C", tree.path, "-c", "core.fsmonitor=false", ...args], { maxBuffer: 64 << 20, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" } })).stdout;
     const since = (base: string[]) => run(["diff", "--name-status", "-z", "--no-renames", ...base, "--", ...PATHSPECS]);
     const [diff, status] = await Promise.all([
       // git refuses --merge-base when the histories meet at more than one commit; `git merge-base` picks one of them.
@@ -589,7 +590,7 @@ export function createPlans(root: string, deps: { repos: () => Promise<string[]>
     if (!existsSync(absolute)) {
       const { repo, slug } = where;
       const options = { encoding: "buffer", maxBuffer: 64 << 20 } satisfies ExecFileOptionsWithBufferEncoding;
-      const { stdout: bytes } = await exec("git", ["-C", repo, "cat-file", "blob", `${ref}:${path}`], options).catch(() => {
+      const { stdout: bytes } = await exec(gitBin(), ["-C", repo, "cat-file", "blob", `${ref}:${path}`], options).catch(() => {
         if (!slug) throw new Error(`${path} isn't in that commit.`);
         return exec("gh", ["api", `repos/${slug}/contents/${path.split("/").map(encodeURIComponent).join("/")}?ref=${ref}`, "-H", "Accept: application/vnd.github.raw"], options);
       });

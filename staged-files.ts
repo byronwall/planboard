@@ -5,6 +5,7 @@ import { spawn } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import { access, readdir } from "node:fs/promises";
 import { dirname, extname, isAbsolute, join, posix } from "node:path";
+import { gitBin } from "./git-bin.ts";
 
 export interface WorkspaceFiles {
   /** A file's text, or "" when it is missing. */
@@ -32,7 +33,7 @@ export const workingFiles = (root: string): WorkspaceFiles => ({
 // Git finds the commit's own index through GIT_INDEX_FILE, which `git commit --only` points at a temporary one.
 function git(root: string, args: string[], input = ""): Promise<Buffer> {
   return new Promise((resolve, reject) => {
-    const child = spawn("git", args, { cwd: root, stdio: ["pipe", "pipe", "pipe"] });
+    const child = spawn(gitBin(), args, { cwd: root, stdio: ["pipe", "pipe", "pipe"] });
     const out: Buffer[] = [];
     let err = "";
     child.stdout.on("data", chunk => out.push(chunk));

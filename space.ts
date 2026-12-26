@@ -7,6 +7,7 @@ import { lstat, readFile, readdir, realpath, statfs } from "node:fs/promises";
 import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { gitBin } from "./git-bin.ts";
 import { ROOT } from "./documents.ts";
 import { taskFile } from "./public/layout.ts";
 
@@ -16,7 +17,7 @@ const SMALL = 100 * 1024;
 const run = promisify(execFile);
 // Set by a git hook, these point every git call at the workspace instead of the tree.
 const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
-const git = async (cwd: string, ...args: string[]) => (await run("git", args, { cwd, env, maxBuffer: 64 * 1024 * 1024 })).stdout.trim();
+const git = async (cwd: string, ...args: string[]) => (await run(gitBin(), args, { cwd, env, maxBuffer: 64 * 1024 * 1024 })).stdout.trim();
 
 async function pool<T, R>(items: T[], work: (item: T) => Promise<R>, size = 8) {
   const results: R[] = [];

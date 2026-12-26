@@ -1,3 +1,4 @@
+import { gitBin } from "./git-bin.ts";
 import { DRAFT_MOVES, stepFamilies, stepReference, unknownStepKind } from "./steps.ts";
 import { routineDefinitions, routineErrors, scheduleErrors } from "./routines.ts";
 import { execFile } from "node:child_process";
@@ -213,7 +214,7 @@ async function planningInput(args: string[], root: string) {
   if (!staged && args.some(arg => arg.startsWith("--"))) {
     throw new Error("Usage: npm run lint -- [planning Markdown paths | --staged]");
   }
-  const git = async (argv: string[]) => (await promisify(execFile)("git", argv, { cwd: root, maxBuffer: 16 * 1024 * 1024 }).catch(error => {
+  const git = async (argv: string[]) => (await promisify(execFile)(gitBin(), argv, { cwd: root, maxBuffer: 16 * 1024 * 1024 }).catch(error => {
     throw /not a git repository/.test(error.stderr) ? new Error("not a git repository; run planboard init") : error;
   })).stdout;
   const paths = async (...argv: string[]) => (await git(argv)).split("\0").filter(Boolean);
