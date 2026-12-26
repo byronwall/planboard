@@ -749,10 +749,10 @@ test("dispatch prompt identifies the source and preserves commentary", async () 
 });
 
 test("a section prompt says which one it is only when another reads the same", async () => {
-  const chunks = parseChunks("## Status\n\nDone.\n\n## Status\n\nPending.\n\n## Status\n\nPending.\n\n## Next\n\nPending.\n").map((chunk) => ({ ...chunk, ref: "" }));
+  const chunks = parseChunks("## Status\n\nDone.\n\n## Status\n\nPending.\n\n## Status\n\nPending.\n\n## Next\n\nPending.\n\n## Risk\n\nNone.\n\n## Risk\n\nNone.\n").map((chunk) => ({ ...chunk, ref: "" }));
   const document = { ...await loadDocument("daily/2026-07-31.md"), chunks };
   const named = chunks.map((chunk) => /^Selected section: (.*)$/m.exec(buildCodexPrompt(document, chunk, "Go"))?.[1]);
-  assert.deepEqual(named, ["Status", "Status (2 of 3)", "Status (3 of 3)", "Next"]);
+  assert.deepEqual(named, ["Status", "Status (2 of 3)", "Status (3 of 3)", "Next", "Risk (1 of 2)", "Risk (2 of 2)"]);
   const long = { ...chunks[0], title: `Review the budget ${"and the plan ".repeat(8)}in Berlin` };
   assert.ok(buildCodexPrompt({ ...document, chunks: [long] }, long, "Go").includes(`Selected section: ${long.title}\n`), "a long heading is whole");
 });
