@@ -9,6 +9,7 @@ import { execFileSync } from "node:child_process";
 import { access, chmod, copyFile, mkdir, readFile, realpath, writeFile } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { gitBin } from "./git-bin.ts";
 
 const fail = (message: string): never => { throw new Error(message); };
 
@@ -27,7 +28,7 @@ export async function initWorkspace(dir: string) {
   const done: string[] = [];
   const skipped: string[] = [];
 
-  const git = (args: string[]) => execFileSync("git", args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
+  const git = (args: string[]) => execFileSync(gitBin(), args, { cwd: root, encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
   let top = "";
   try { top = git(["rev-parse", "--show-toplevel"]); }
   catch (error) { if ((error as NodeJS.ErrnoException).code === "ENOENT") fail("git is not installed"); }

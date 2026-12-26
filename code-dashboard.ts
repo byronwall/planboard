@@ -4,6 +4,7 @@ import { homedir } from "node:os";
 import { mkdir, readdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { promisify } from "node:util";
+import { gitBin } from "./git-bin.ts";
 import { claudeNewSessionUrl as claudeUrl, codexNewTaskUrl } from "./codex-desktop.ts";
 import { reviewActions, type NoteAction } from "./public/review-actions.ts";
 import { fillPrompt } from "./prompts.ts";
@@ -322,7 +323,7 @@ export function createCodeDashboard(root: string) {
   }
 
   const git = async (cwd: string, args: string[], env: Record<string, string> = {}) =>
-    (await exec("git", ["-C", cwd, ...args], { maxBuffer: 32 << 20, env: { ...process.env, ...env } })).stdout;
+    (await exec(gitBin(), ["-C", cwd, ...args], { maxBuffer: 32 << 20, env: { ...process.env, ...env } })).stdout;
 
   async function readRepos(): Promise<string[]> {
     try { return checked(JSON.parse(await readFile(configPath, "utf8")), fields({ repos: arrayOf(str) }), "tracked repositories").repos; } catch { return []; }
@@ -1161,7 +1162,7 @@ export function createCodeDashboard(root: string) {
       const { slug, number, refs } = await prRefs(params);
       const stack = source === "stack" ? stackTarget(params) : null;
       return { patch: await cachedPr("diff", slug, number, async () => {
-        if (refs.repo) return (await exec("git", ["-C", refs.repo, "diff", "-M", "--no-color", refs.base, refs.head], { maxBuffer: 256 << 20 })).stdout;
+        if (refs.repo) return (await exec(gitBin(), ["-C", refs.repo, "diff", "-M", "--no-color", refs.base, refs.head], { maxBuffer: 256 << 20 })).stdout;
         if (stack) return gh(["api", "-H", "Accept: application/vnd.github.diff", `repos/${slug}/compare/${stack.key}`]);
         return gh(["pr", "diff", String(number), "-R", slug, "--color", "never"]).catch((error: unknown) => {
           if (/too_large|exceeded the maximum/.test(messageOf(error))) throw new Error(`This PR's diff is too large for GitHub to send; add a local clone of ${slug} to see it.`);

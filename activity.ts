@@ -5,6 +5,7 @@ import { execFile } from "node:child_process";
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
+import { gitBin } from "./git-bin.ts";
 import { parseUpdates, plainInline } from "./public/markdown.ts";
 import { taskDir, taskFile, taskOfPath } from "./public/layout.ts";
 import { fileTimes, leftOut, taskFolderFiles, type TaskFile } from "./task-files.ts";
@@ -24,7 +25,7 @@ const plain = (markdown: string) => plainInline(markdown.replace(/```[\s\S]*?```
 async function commitTimes(root: string, since: number): Promise<Record<string, number[]>> {
   const out: Record<string, number[]> = {};
   try {
-    const { stdout } = await run("git", ["-C", root, "log", `--since=@${Math.floor(since / 1000)}`, "--format=%x01%ct", "--name-only", "--relative", "--no-renames", "--", "tasks", "daily", "reference"], { maxBuffer: 64 * 1024 * 1024, timeout: 15_000 });
+    const { stdout } = await run(gitBin(), ["-C", root, "log", `--since=@${Math.floor(since / 1000)}`, "--format=%x01%ct", "--name-only", "--relative", "--no-renames", "--", "tasks", "daily", "reference"], { maxBuffer: 64 * 1024 * 1024, timeout: 15_000 });
     let at = 0;
     for (const line of stdout.split("\n")) {
       if (line.startsWith("\x01")) { at = Number(line.slice(1)) * 1000; continue; }

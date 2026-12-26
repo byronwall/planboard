@@ -101,6 +101,7 @@ PLANNING_ROOT=fixtures/planning node --experimental-strip-types --test --test-na
 
 ## Gotchas
 
+- Start git with `gitBin()` from `git-bin.ts`, not `"git"`: on a Mac the name runs a stub that takes most of a short call's time.
 - A new file the server reads at run time (beside `public/`, `prompts/`, `hooks/`, `examples/workspace/` and `docs/configuration.md`) must be added to `files` in `package.json`, or the npm package lacks it. Check with `npm pack --dry-run`.
 
 - `planboard serve` and `pnpm run dev:demo` restart themselves when a `*.ts` file changes (`node --watch`); client changes in `public/` need only a reload.
