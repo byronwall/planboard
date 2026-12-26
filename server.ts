@@ -3,7 +3,7 @@ import { browserModule } from "./browser-module.ts";
 import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { execFile, spawn } from "node:child_process";
-import { unwatchFile, watch, watchFile, type FSWatcher } from "node:fs";
+import { existsSync, unwatchFile, watch, watchFile, type FSWatcher } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, normalize, posix, relative, resolve, sep } from "node:path";
 import { homedir, tmpdir } from "node:os";
@@ -2045,9 +2045,11 @@ export function startServer(port = PORT) {
   codeDashboard.startBackgroundRefresh();
   issueTracker.startBackgroundRefresh();
   // Edits to config/viewer.json apply without a restart; pages pick them up on their next load. A broken edit keeps the
-  // previous settings. `port`, `code.reposFile` and `code.prNotesDir` are read once, at startup.
+  // previous settings, and so does a missing file, which an editor or git can move aside; a start reads it as defaults.
+  // `port`, `code.reposFile` and `code.prNotesDir` are read once, at startup.
   const configPath = join(ROOT, CONFIG_FILE);
   watchFile(configPath, { interval: 1000 }, () => {
+    if (!existsSync(configPath)) return console.error(`${CONFIG_FILE} is missing; keeping the previous settings`);
     try {
       accepted = applySettings();
       invalidateMemo();
