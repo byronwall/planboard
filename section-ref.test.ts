@@ -48,7 +48,7 @@ test("a draft on a section that changed is refused with the sections to choose f
 });
 
 test("a draft on a step carries only the stored action the composer showed", async () => {
-  const send = async (path: string, workItem: string, ref: string) => {
+  const send = async (path: string, workItem: string, ref?: string) => {
     const { status, body } = await requestJson(handleRequest, "/api/dispatch", { host: "localhost" }, { scope: "work", mode: "run", path, workItem, ref, copy: true });
     return { status, choices: body.choices };
   };
@@ -56,6 +56,7 @@ test("a draft on a step carries only the stored action the composer showed", asy
   const linked = "tasks/TASK-0015/TASK-0015.md", [action] = (await loadDocument(linked)).nextActions;
   assert.equal((await send(linked, "W1", action.ref)).status, 202);
   for (const ref of [stale, ""]) assert.deepEqual(await send(linked, "W1", ref), { status: 409, choices: [{ ref: action.ref, title: action.title, text: action.prompt }] });
+  assert.equal((await send(linked, "W1")).status, 202, "Start and Note… send no ref, and still go out");
   // A step with no action: its draft goes out as it was shown, and one written over an action that left does not.
   const bare = "tasks/TASK-0001/TASK-0001.md", { work, nextActions } = await loadDocument(bare), step = work.nodes.find((node) => !nextActions.some((entry) => entry.workItem === node.id))!;
   assert.equal((await send(bare, step.id, "")).status, 202);
