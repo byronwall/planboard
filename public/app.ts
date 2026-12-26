@@ -1450,6 +1450,8 @@ function setComposerBusy(form: HTMLFormElement, busy: boolean) {
   if (!form.isConnected) return;
   const textarea = form.querySelector("textarea");
   if (textarea) textarea.readOnly = busy;
+  const picker = form.querySelector<HTMLSelectElement>(".composer-moved select");
+  if (picker) picker.disabled = busy;
   if (busy) elements.handoffPopover.setAttribute("aria-busy", "true");
   else elements.handoffPopover.removeAttribute("aria-busy");
 }
@@ -3907,7 +3909,7 @@ elements.chunks.addEventListener("click", (event) => {
     if (action) openComposer({ key: `action:${actionButton.dataset.actionKey}:${actionButton.dataset.actionIndex}`, scope: "action", title: action.title, action }, actionButton);
     return;
   }
-  const handoff = closest(event, ".handoff-button");
+  const handoff = closest(event, ".handoff-button[data-chunk-id]");
   if (handoff) {
     const chunk = drawnSection(handoff)?.chunk ?? state.document?.chunks.find((candidate) => candidate.id === handoff.dataset.chunkId);
     if (chunk && state.document) {

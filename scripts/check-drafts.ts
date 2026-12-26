@@ -266,7 +266,12 @@ const ways: Record<string, (page: Page) => Promise<void>> = {
     await live(page, path, () => twins("Done.", "Archived."));
     check(!await save(), "a draft went to the other section with the same name");
     await moved.locator("select").selectOption({ label: "Status (2 of 2) — Archived." });
-    check((await save()).includes("Archived."), "the draft did not go to the picked twin");
+    const saving = await hold(page, "**/api/dispatch");
+    const saved = save();
+    await saving.seen;
+    check(await moved.locator("select").isDisabled(), "the section could change during the save");
+    saving.release();
+    check((await saved).includes("Archived."), "the draft did not go to the picked twin");
     // A card kept for its selected text keeps its buttons on the section it shows.
     await reset();
     await page.locator("#chunk-2 .markdown p").selectText();
@@ -276,13 +281,15 @@ const ways: Record<string, (page: Page) => Promise<void>> = {
     await page.locator('#chunk-2 [data-copy-as="prompt"]').dispatchEvent("click");
     const { prompt } = await (await copied).json();
     check(prompt?.includes("Two."), "Copy prompt took the section that moved in");
+    check(!await page.locator(COMPOSER).isVisible(), "Copy prompt opened a draft");
   },
   "a draft on an action that changed": async (page) => {
-    await open(page, `/?path=${TASK}`);
+    const path = "reference/actions.md";
+    await writeFile(join(workspace, path), "# Actions\n\n## Next actions\n\n### Ship\n\n```prompt\nShip it.\n```\n\n### Report\n\n```prompt\nReport it.\n```\n");
+    await open(page, `/?path=${path}`);
     await page.locator("[data-action-key]").first().dispatchEvent("click");
     await page.locator(COMPOSER).fill("Typed");
-    const line = (await readFile(join(workspace, TASK), "utf8")).split("```prompt\n")[1].split("\n")[0];
-    await live(page, TASK, (text) => text.replace(line, `${line} Then report.`));
+    await live(page, path, (text) => text.replace("Ship it.", "Ship it, then rest."));
     await page.locator(".note-button").click();
     await page.locator(".composer-moved select").selectOption({ index: 1 });
     await holds(page, COMPOSER, "Typed");
