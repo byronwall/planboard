@@ -504,7 +504,8 @@ export async function startStep(root: string, step: Step, today: string, next?: 
       if (!config().steps.refill || !next) return;
       // Picked and started in one turn: two runs that end together take two different steps.
       const following = (await next().catch(() => [])).find((ready) => !runs.has(ready.key));
-      if (following) await startStep(root, following, today, next).catch(() => {});
+      // Nobody waits on a refill's answer, so a start that fails is said in the server's output.
+      if (following) await startStep(root, following, today, next).catch((error) => console.warn(`Refill didn't start ${following.key}: ${error.message}`));
     });
     // A command that can't start says so in an "error" event, with no exit: it rejects here and frees the slot.
     await once(child, "spawn");
