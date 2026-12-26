@@ -1897,7 +1897,9 @@ const routes: Record<string, Handler> = {
   "GET /api/issues/issue": query(q => issueTracker.detail(q.get("key") || "")),
   "POST /api/issues/fetch": post(body => issueTracker.fetchIssue(fieldText(body.key), Boolean(body.refresh))),
   "POST /api/issues/agent": post(async body => {
-    const copied = await issueTracker.launchAgent(fieldText(body.app), fieldText(body.skill), Array.isArray(body.keys) ? body.keys.map(String).slice(0, 50) : [], body.copy === true, fieldText(body.note));
+    const keys = Array.isArray(body.keys) ? body.keys.map(String) : [];
+    if (keys.length > 50) throw new Error(`Select 50 issues or fewer (${keys.length} selected).`);
+    const copied = await issueTracker.launchAgent(fieldText(body.app), fieldText(body.skill), keys, body.copy === true, fieldText(body.note));
     return copied || { opened: true };
   }),
   "POST /api/link-metadata": post(async body => {
