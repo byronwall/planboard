@@ -317,6 +317,15 @@ test("Start marks the step active, holds a slot until the run ends, and refuses 
   setConfig({ steps: { slots: 2 } });
   for (const run of activeRuns()) process.kill(run.pid);
   await new Promise((done) => setTimeout(done, 300));
+  // A refill that can't start says so and holds no slot.
+  const warn = t.mock.method(console, "warn", () => {});
+  setConfig({ steps: { start: [process.execPath, "-e", "setTimeout(() => {}, 20000)"], slots: 1, refill: true } });
+  const last = await startStep(root, w11, "2026-11-12", async () => [w91]);
+  setConfig({ steps: { start: [join(root, "no-such-agent")], slots: 1, refill: true } });
+  process.kill(last.pid!);
+  await new Promise((done) => setTimeout(done, 700));
+  assert.match(String(warn.mock.calls[0]?.arguments[0]), /^Refill didn't start TASK-0001 W9\.1: .*ENOENT/);
+  assert.deepEqual(activeRuns(), []);
 });
 
 test("a saved note re-points the copied chunk's relative links and images from its source to the note", async (t) => {
