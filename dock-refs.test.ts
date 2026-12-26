@@ -6,14 +6,14 @@ const pr = (number: number, tone: "done" | "draft" | "open" | "closed", extra: {
 const issue = { role: "tracks", ref: "ATL-412", href: "https://acme.atlassian.net/browse/ATL-412", key: "jira:ATL-412", steps: [], meta: { title: "Invites by email", state: "In Progress", tone: "progress" } };
 
 test("a PR written as a URL reads as repo#N, short refs keep their spelling", () => {
-  assert.equal(referenceLabel({ ref: "https://github.com/acme/spcs-sql-lib/pull/1508", key: "github:acme/spcs-sql-lib#1508" }), "spcs-sql-lib#1508");
+  assert.equal(referenceLabel({ ref: "https://github.com/acme/mail-queue-lib/pull/1508", key: "github:acme/mail-queue-lib#1508" }), "mail-queue-lib#1508");
   assert.equal(referenceLabel({ ref: "Orbit#12", key: "github:acme/orbit#12" }), "Orbit#12");
 });
 
 test("a title that opens with its tracker key drops the key", () => {
-  assert.equal(referenceTitle("RAI-56056 Remove the modeler service"), "Remove the modeler service");
-  assert.equal(referenceTitle("[MOD-12]: Fix the thing"), "Fix the thing");
-  assert.equal(referenceTitle("Fix RAI-1 later"), "Fix RAI-1 later");
+  assert.equal(referenceTitle("OPS-606 Remove the export service"), "Remove the export service");
+  assert.equal(referenceTitle("[ATL-12]: Fix the thing"), "Fix the thing");
+  assert.equal(referenceTitle("Fix OPS-1 later"), "Fix OPS-1 later");
 });
 
 test("the line paints titles and states from the server's cached metadata, live PRs first", () => {

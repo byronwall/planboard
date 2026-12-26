@@ -58,7 +58,7 @@ function stepHtml(step = "", path = "") {
 }
 
 function readyNote(f: OutboundDraft["fields"], manual: boolean) {
-  if (f.outbound === "it-ticket") return `<p class="outbound-note">To the RAI Help Desk (ITSM). Next: file it with the create-it-ticket skill in a Codex desktop app task (terminal codex has no browser host), then mark it sent.</p>`;
+  if (f.outbound === "it-ticket") return `<p class="outbound-note">To the IT help desk. Next: file it with the create-it-ticket skill in a Codex desktop app task (terminal codex has no browser host), then mark it sent.</p>`;
   if (!manual) return "";
   if (f.outbound === "slack") return `<p class="outbound-note is-friction">You send this by hand. Fix: add a Slack user token with chat:write so it can send on approval.</p>`;
   return `<p class="outbound-note">You send this by hand: copy the text, send it, then mark it sent.</p>`;

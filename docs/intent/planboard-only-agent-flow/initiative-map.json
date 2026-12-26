@@ -497,7 +497,7 @@
         "title": "Stream names, rejoins and suggestions",
         "status": "planned",
         "outcome": "Continued and rejoined work shows as one card; suggestions sit on the card",
-        "proof": "The 13a/13b and icon-size example draws as in diagram 5",
+        "proof": "The bundle split and chart-loading example draws as in diagram 5",
         "valid_intermediate_state": "Unnamed sessions still form streams by lineage",
         "rollback": "Ignore stream names; lineage only"
       },

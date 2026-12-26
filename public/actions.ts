@@ -86,7 +86,7 @@ export const isReadOnlyStatement = (sql: string) => READ_ONLY.test(sql) && !sql.
 
 // A task's canonical references: front-matter lists naming THE issues and PRs the task is about, as opposed to the
 // ones its text merely mentions. Each role is one `key: [ref, ref]` line; a new role is one entry here plus its line
-// in the workspace AGENTS.md. Refs are written as the reader would write them (`RAI-1`, `#12`, `repo#12`, a URL).
+// in the workspace AGENTS.md. Refs are written as the reader would write them (`OPS-1`, `#12`, `repo#12`, a URL).
 export const REFERENCE_ROLES = [
   { key: 'tracks', label: 'Tracks', hint: 'the issue that tracks this task' },
   { key: 'resolves', label: 'Resolves', hint: 'the PRs that resolve it' },

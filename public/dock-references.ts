@@ -26,7 +26,7 @@ function referenceMark(ref: Pick<TaskReference, "key" | "href" | "meta">, tone =
 // Live work first in each role, then merged and closed; written order otherwise.
 const ordered = (items: TaskReference[]) => items.map((ref, index) => ({ ref, index })).toSorted((a, b) => (Number(LIVE(b.ref.meta?.tone)) - Number(LIVE(a.ref.meta?.tone))) || a.index - b.index).map(({ ref }) => ref);
 const referenceGroups = (refs: TaskReference[]) => REFERENCE_ROLES.map((role) => ({ ...role, items: ordered(refs.filter((ref) => ref.role === role.key)) })).filter((group) => group.items.length);
-// A PR title that opens with its tracker key (`RAI-56056 Remove…`, `[MOD-12] Fix…`) repeats what the line already says.
+// A PR title that opens with its tracker key (`OPS-606 Remove…`, `[ATL-12] Fix…`) repeats what the line already says.
 export const referenceTitle = (title = "") => title.replace(/^\[?[A-Z][A-Z0-9]+-\d+\]?\s*[:|-]?\s+/, "");
 const stateWords = (ref: Pick<TaskReference, "meta" | "key">) => ref.meta?.state && !ref.key.includes("@") ? ref.meta.state : "";
 

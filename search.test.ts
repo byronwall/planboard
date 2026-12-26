@@ -45,7 +45,7 @@ test('PR search matches title, branch and author words, open PRs first', () => {
 test('ranking: title word starts beat substrings, and a recent open item beats an old finished one', () => {
   assert.equal(textScore(['delete'], 'Typo in rename'), 0);
   assert.ok(textScore(['delete'], 'Delete modal') > textScore(['delete'], 'Undeleted rows'));
-  assert.equal(textScore(['mod-12'], 'Anything', '', 'MOD-12') > 60, true);
+  assert.equal(textScore(['atl-12'], 'Anything', '', 'ATL-12') > 60, true);
   const now = Date.parse('2026-10-23');
   const recentTask = textScore(['delete'], 'Soft delete for drafts') + contextScore({ live: true, updated: '2026-10-22', mine: true }, now);
   const oldIssue = textScore(['delete'], 'Delete modal does not look good') + contextScore({ done: true, updated: '2026-08-01' }, now);

@@ -1,13 +1,13 @@
 # Issues view: plan
 
-A Jira issues view for Modeler work, built by the same rules as the Code view ([code-view.md](code-view.md)). It is a dense, keyboard-first, read-only workspace that makes sense of everything going on, with agents doing any writing.
+A Jira issues view for Atlas work, built by the same rules as the Code view ([code-view.md](code-view.md)). It is a dense, keyboard-first, read-only workspace that makes sense of everything going on, with agents doing any writing.
 
 Status: milestones 1–6 are built (Oct 21, 2026). [guide.md](guide.md#issues) describes the behavior. Deviations from this plan are listed under "Built" at the end.
 
 ## Decisions already made (Byron, Oct 21, 2026)
 
 - **Jobs:** all four. A triage queue, an epic and initiative map, the join between issues and code, and a my-work and activity feed.
-- **Scope:** `component = Modeler OR project = MOD`, with security-bot tickets hidden by default behind a toggle. The JQL lives in `config/viewer.json`. "Rel app" is the product; Jira has no product field for it.
+- **Scope:** `component = Atlas OR project = ATL`, with security-bot tickets hidden by default behind a toggle. The JQL lives in `config/viewer.json`.
 - **Writes:** read-only. Every change goes through an editable Codex or Claude draft that Byron sends himself.
 - **Docs:** live in `docs/`.
 
@@ -15,14 +15,14 @@ Status: milestones 1–6 are built (Oct 21, 2026). [guide.md](guide.md#issues) d
 
 These facts constrain the design. The raw survey outputs are in the session scratchpad and are not kept here.
 
-- **Volume:** 397 RAI issues carry component `Modeler`, and the Jira `MOD` project holds 58 more. Of the 397, 249 are security-bot tickets (labels `security`, `SecSLA`, `grype-cli`, `dependabot`), and 10 of those are open. That leaves about 77 open real issues, 52 of them unassigned. 74 were created in the last 30 days.
+- **Volume:** the scope holds a few hundred issues, in the `OPS` project under component `Atlas` and in the Jira `ATL` project. More than half are security-bot tickets (labels such as `security` and `dependabot`), nearly all closed. Under a hundred real issues are open, and most of those are unassigned.
 - **Statuses:** Needs Triage → Backlog → (Ready for Development) → In Development → In Review → Merged / Closed, each with a `statusCategory` of new, indeterminate, or done.
-- **Hierarchy:** Initiative → Epic → Task/Bug → Sub-task, all through `parent`. Parents and children often lack the Modeler component, so the hierarchy has to be fetched by `parent`, not by component. Example: RAI-53201 "Gate the Rel App merge path" has 33 children, 19 open, and its parent is the initiative RAI-52729.
-- **No sprints and no story points.** Every board is kanban. Fields in real use are priority, labels, due date, Start date (`customfield_10015`), Confidence (`customfield_10281`, 🟢/🟡/🔴), Greenlight Status (`customfield_10285`), Product Area (`customfield_10279`), the epic status-update text (`customfield_10283`), issue links (Relates, Duplicate, Blocks), and comments.
-- **The Linear migration** (Oct 20) left 23 issues labeled `linear-migration-2026-10-20`, each also labeled with its old Linear key in lowercase (`mod-2836`). Their descriptions contain "Source: MOD-NNNN" and a list of PR links. The issues were placed in Backlog for migration review. Jira's own `MOD-1`…`MOD-58` collide with the old Linear `MOD-NNNN` keys.
+- **Hierarchy:** Initiative → Epic → Task/Bug → Sub-task, all through `parent`. Parents and children often lack the Atlas component, so the hierarchy has to be fetched by `parent`, not by component. Example: the epic OPS-110 "Workspace onboarding flow" has children, and its parent is the initiative OPS-100.
+- **No sprints and no story points.** Every board is kanban. Fields in real use are priority, labels, due date, Start date, Confidence (🟢/🟡/🔴), the epic status-update text (these three are custom fields, whose IDs differ per site), issue links (Relates, Duplicate, Blocks), and comments.
+- **The Linear migration** left some issues labeled `linear-migration-<date>`, each also labeled with its old Linear key in lowercase (`atl-2845`). Their descriptions contain "Source: ATL-NNNN" and a list of PR links. The issues were placed in Backlog for migration review. Jira's own `ATL` keys start again at 1, so they collide with the old Linear `ATL-NNNN` keys.
 - **acli limits:**
   - `workitem search --fields` accepts only `key, summary, status, issuetype, assignee, priority, labels, creator, reporter, description`. It returns no dates, parent, links, or custom fields.
-  - `workitem view KEY --fields '*all' --json` returns everything, including inline comments with ADF bodies. It takes about 0.75 s per issue, so all 397 take about 43 s at 8 in parallel, about 13 MB.
+  - `workitem view KEY --fields '*all' --json` returns everything, including inline comments with ADF bodies. It takes about 0.75 s per issue, so a few hundred take under a minute at 8 in parallel.
   - There is no changelog and there are no remote links.
   - Development info (`customfield_10000`) gives only PR counts and state, with no URLs.
 
@@ -62,19 +62,19 @@ These facts constrain the design. The raw survey outputs are in the session scra
 
 **Decision:** how an issue finds its PRs, branches, worktrees, and commits.
 
-| Approach | Recall on real Modeler PRs | False links | Works for Linear-era issues |
+| Approach | Recall on real PRs | False links | Works for Linear-era issues |
 | --- | ---: | ---: | ---: |
-| A. Key mentions: `RAI-NNNN` in PR titles, bodies, and branch names, plus commit messages, from the Code cache | 7 | 9 | 3 |
+| A. Key mentions: `OPS-NNNN` in PR titles, bodies, and branch names, plus commit messages, from the Code cache | 7 | 9 | 3 |
 | B. Jira's development field | 4 (counts only, no URLs) | 10 | 2 |
 | C. GitHub PR links in the issue description and comments | 5 | 9 | 9 (the migration lists the PRs) |
-| D. A + C, with the migration alias map (`mod-2836` label → RAI key), so a PR that says `MOD-2836` joins the RAI copy. B is used only as a "Jira sees N PRs" hint when nothing else matched. | 9 | 8 | 9 |
+| D. A + C, with the migration alias map (`atl-2845` label → OPS key), so a PR that says `ATL-2845` joins the OPS copy. B is used only as a "Jira sees N PRs" hint when nothing else matched. | 9 | 8 | 9 |
 
 - **Choice:** D. The join is built on the server from data both caches already hold, and it shows up in both views:
   - The issue overview gets a **Code** block listing the PRs (with state, CI, and stack position), the worktrees whose branch names the key, and the commits that mention it.
   - Each PR row and PR overview gets its issue chip.
-  - The same alias map fixes document links: `MOD-2896` in a plan shows its RAI copy's title and state.
+  - The same alias map fixes document links: `ATL-2851` in a plan shows its OPS copy's title and state.
 - **Why:** recall across both eras of keys.
-- **Watch:** a bare `MOD-12` is ambiguous between Jira MOD and Linear MOD. Read it as the Jira key only below the Linear range, and say so in the hover card.
+- **Watch:** a bare `ATL-12` is ambiguous between Jira ATL and Linear ATL. Read it as the Jira key only below the Linear range, and say so in the hover card.
 
 ## Round 4: triage
 
@@ -97,12 +97,12 @@ These facts constrain the design. The raw survey outputs are in the session scra
 
 **Decision:** how the hierarchy and its progress are shown.
 
-| Approach | "What's going on" in one look | Shows dates and slippage | Readable at about 40 epics and 400 tasks |
+| Approach | "What's going on" in one look | Shows dates and slippage | Readable at dozens of epics and hundreds of tasks |
 | --- | ---: | ---: | ---: |
 | A. An indented tree: initiative → epic → task rows, each epic with a done/active/open bar, confidence, start and due dates, and the newest status update | 8 | 6 | 9 |
 | B. A treemap of initiatives → epics → issues, sized by open work and colored by status (reusing `diff-map.js`) | 9 | 2 | 6 |
-| C. A timeline of start → due bars | 6 | 10 | 5 (only 24 issues have start dates) |
-| D. A graph of Blocks links | 3 | 2 | 4 (only 59 such links) |
+| C. A timeline of start → due bars | 6 | 10 | 5 (few issues have start dates) |
+| D. A graph of Blocks links | 3 | 2 | 4 (few such links) |
 
 - **Choice:** A as the Epics tab.
   - The epic overview adds a small timeline strip only when its children have dates.
@@ -132,7 +132,7 @@ These facts constrain the design. The raw survey outputs are in the session scra
   - A bot toggle (off by default) shows the security tickets.
 - **List rows:** key, type icon, priority icon, title (wrapping to two lines), status, assignee avatar, parent epic, a code chip (PR count and state), and the last update, grouped by day, week, and month.
 - **Inspector:** the overview's label/value grid (status, type, priority, assignee, reporter, parent, epic, dates, labels, Linear source), icon rows for skills, and the Code block.
-- **Overview (`Enter`, `?issue=RAI-NNNN`):**
+- **Overview (`Enter`, `?issue=OPS-NNNN`):**
   - The description, with ADF converted to Markdown for the existing renderer, and comments in order.
   - Links grouped by type, children with progress, and the Code block. Clicking a PR opens the PR overview, and `[`/`]` move to the previous and next sibling under the parent.
 - **⌘K:** issue keys and titles alongside PRs. A bare number matches both, and Enter opens the issue overview. Recently viewed includes issues.
@@ -158,16 +158,16 @@ Deferred: the epic treemap, direct Jira writes, and the REST/changelog upgrade.
 
 All six milestones shipped in one pass. Where the build differs from the plan above:
 
-- **Triage queue:** configured statuses plus labels matching a prefix (`linear-migration`), not "unassigned and updated in 14 days". Unassigned is a scope on All instead, because 52 unassigned issues would bury the real queue.
+- **Triage queue:** configured statuses plus labels matching a prefix (`linear-migration`), not "unassigned and updated in 14 days". Unassigned is a scope on All instead, because the many unassigned issues would bury the real queue.
 - **Code join:** PRs come from the Code page's PR index, both open and historical, and worktrees from `git worktree list`. Commit messages are not scanned.
-- **Activity:** mass edits are not collapsed yet. The Oct 20 migration shows as one long day of creations.
+- **Activity:** mass edits are not collapsed yet. The migration shows as one long day of creations.
 - **Search:** `acli` returns null items when `--fields key` is the only field, so searches ask for `status`.
 - **Sync:** the incremental query covers in-scope issues and children of in-scope epics and initiatives. Context parents refresh on the hourly full scan.
-- **Doc links:** a Linear key that was imported into Jira shows the Jira issue's title and "status · now RAI-NNNN".
+- **Doc links:** a Linear key that was imported into Jira shows the Jira issue's title and "status · now OPS-NNNN".
 
 ## Round 7: Linear beside Jira (Oct 21, 2026)
 
-The Linear-to-Jira move used a two-way sync, so the trackers now hold each other's copies. 42 Linear MOD issues are synced from Jira (`integrationSourceType: jira`, with the Jira key in `syncedWith`). 23+ Jira issues are imports of Linear ones (labels `mod-NNNN`). Some go all the way around: MOD-2937 was imported as RAI-55069, which was synced back as MOD-2965.
+The Linear-to-Jira move used a two-way sync, so the trackers now hold each other's copies. Some Linear ATL issues are synced from Jira (`integrationSourceType: jira`, with the Jira key in `syncedWith`). Some Jira issues are imports of Linear ones (labels `atl-NNNN`). Some go all the way around: ATL-1 was imported as OPS-2, which was synced back as ATL-3.
 
 **Decision:** how Linear issues and projects enter the viewer.
 
