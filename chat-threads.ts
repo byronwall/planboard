@@ -1,6 +1,6 @@
 import { recordOrEmpty } from "./json-guards.ts";
 import { execFile, type ExecFileException } from "node:child_process";
-import { open, readFile } from "node:fs/promises";
+import { open, readFile, type FileHandle } from "node:fs/promises";
 import { homedir } from "node:os";
 import { basename, join } from "node:path";
 import { promisify } from "node:util";
@@ -527,33 +527,52 @@ type Transcript = Usage & { report: ReturnType<typeof emptyReport>; offset: numb
   // allTasks: tasks started before a cold scan's offset are known too.
   allTasks: boolean; tasks: Map<string, { task: Task; at: number }>; aliases: Map<string, string> };
 type UsageCache = Map<string, Transcript>;
-// Reads only what was appended to a log since the last call, line by line. Logs only grow; a shorter file starts over.
-async function readAppended(path: string, entry: { offset: number }, size: number, onLine: (line: string) => void) {
+// Most of a log is tool results and request records that no reader uses, so a line is tested as bytes and becomes a
+// string only when a reader wants it. JSON escapes quotes inside strings, so a quoted mark matches keys and values, not prose.
+const marks = (...texts: string[]) => {
+  const all = texts.map(text => Buffer.from(text));
+  return (line: Buffer) => all.some(mark => line.includes(mark));
+};
+const isAssistant = marks('"assistant"'), isUser = marks('"user"'), isSdk = marks('"sdk-cli"');
+const hasResult = marks('"tool_result"'), hasNotification = marks("<task-notification>");
+// Tool results are also "user" records, but only a user record without one can start a turn.
+const isPrompt = (line: Buffer) => isUser(line) && !hasResult(line);
+const isReportLine = (line: Buffer) => isAssistant(line) || isPrompt(line) || isSdk(line);
+
+// Calls onLine with each complete line that `wanted` accepts, until it returns true. Returns the offset after the last
+// complete line, so a line still being written is read from its beginning next time.
+async function readLines(file: FileHandle, from: number, size: number, wanted: (line: Buffer) => boolean, onLine: (line: string) => unknown) {
+  let buffer = Buffer.allocUnsafe(Math.min(256 * 1024, size - from));
+  let consumed = from;
+  // Bytes at the front of the buffer that belong to a line whose end is not read yet.
+  let held = 0;
+  while (consumed + held < size) {
+    if (held === buffer.length) buffer = Buffer.concat([buffer], Math.min(buffer.length * 2, size - consumed));
+    const { bytesRead } = await file.read(buffer, held, Math.min(buffer.length - held, size - consumed - held), consumed + held);
+    if (!bytesRead) break;
+    const end = held + bytesRead;
+    let start = 0;
+    for (let newline = buffer.indexOf(10, held); newline >= 0 && newline < end; newline = buffer.indexOf(10, start)) {
+      const line = buffer.subarray(start, newline);
+      start = newline + 1;
+      if (wanted(line) && onLine(line.toString())) return consumed + start;
+    }
+    buffer.copyWithin(0, start, end);
+    consumed += start;
+    held = end - start;
+  }
+  return consumed;
+}
+
+// Reads only what was appended to a log since the last call. Logs only grow; a shorter file starts over.
+async function readAppended(path: string, entry: { offset: number }, size: number, wanted: (line: Buffer) => boolean, onLine: (line: string) => void) {
   if (size === entry.offset) return;
   const file = await open(path, "r");
-  try {
-    const decoder = new TextDecoder();
-    let partial = "";
-    let consumed = entry.offset;
-    for (let position = entry.offset; position < size;) {
-      const length = Math.min(1 << 20, size - position);
-      const { buffer, bytesRead } = await file.read(Buffer.alloc(length), 0, length, position);
-      if (!bytesRead) break;
-      position += bytesRead;
-      const chunk = buffer.subarray(0, bytesRead);
-      const newline = chunk.lastIndexOf(10);
-      if (newline >= 0) consumed = position - bytesRead + newline + 1;
-      const lines = (partial + decoder.decode(chunk, { stream: true })).split("\n");
-      partial = lines.pop() || "";
-      for (const line of lines) onLine(line);
-    }
-    // Stop before a line still being written, so the next read starts at its beginning.
-    entry.offset = consumed;
-  } finally { await file.close(); }
+  try { entry.offset = await readLines(file, entry.offset, size, wanted, line => { onLine(line); }); }
+  finally { await file.close(); }
 }
 
 function turnStart(line: string) {
-  if (!line.includes('"user"') || line.includes('"tool_result"')) return;
   const report = emptyReport();
   try { if (readReportLine(report, parseRecord(line)) === true) return report; }
   catch { /* A partially written record cannot start a turn. */ }
@@ -568,12 +587,10 @@ async function lastTurnOffset(path: string, size: number, report: ReturnType<typ
   if (size <= block) return 0;
   const file = await open(path, "r");
   try {
-    for await (const line of file.readLines({ autoClose: false })) {
-      try {
-        if (readReportLine(report, parseRecord(line))) break;
-        if (report.sdk) return size;
-      } catch { /* malformed */ }
-    }
+    await readLines(file, 0, size, isReportLine, line => {
+      try { return readReportLine(report, parseRecord(line)) || report.sdk; }
+      catch { /* malformed */ }
+    });
     if (report.sdk) return size;
     const suffix: Buffer[] = [];
     let offset: number | undefined;
@@ -590,8 +607,8 @@ async function lastTurnOffset(path: string, size: number, report: ReturnType<typ
       while (right > 0) {
         const left = chunk.lastIndexOf(10, right - 1);
         if (left < 0) break;
-        const line = chunk.toString("utf8", left + 1, right);
-        const turn = turnStart(line);
+        const line = chunk.subarray(left + 1, right);
+        const turn = isPrompt(line) && turnStart(line.toString());
         if (turn) {
           offset ??= start + left + 1;
           if (turn.commandedAt) {
@@ -646,17 +663,20 @@ function addReply(entry: Transcript, message: ReturnType<typeof claudeMessage>) 
 
 // Reads the background tasks from the part of a transcript that a cold Streams scan skips. Parse only lines that can
 // start a task or, while one is open, name or end it. Plain substring checks keep a long transcript fast.
-const TASK_START = 'run_in_background":true';
-const TASK_CHANGES = ['TaskStop"', 'KillShell"', "<task-notification>", 'is_error":true', "running in background with ID: ", "agentId: "];
+const startsTask = marks('run_in_background":true');
+const changesTask = marks('TaskStop"', 'KillShell"', "<task-notification>", 'is_error":true', "running in background with ID: ", "agentId: ");
 async function readEarlierTasks(path: string, entry: Transcript) {
   const earlier = { ...entry, offset: 0, replies: new Map() };
-  await readAppended(path, earlier, entry.offset, line => {
-    if (line.includes(TASK_START) || (entry.tasks.size && TASK_CHANGES.some(mark => line.includes(mark)))) readTranscriptLine(earlier, line, false);
-  });
+  await readAppended(path, earlier, entry.offset, line => startsTask(line) || (entry.tasks.size > 0 && changesTask(line)),
+    line => readTranscriptLine(earlier, line, false));
 }
 
 // An agent can quote a notification in its reply; only other records carry a real one.
 const isNotification = (line: string) => line.includes("<task-notification>") && !/"type":"assistant"/.test(line);
+
+// A tool result matters only while the task that its call started is open.
+const isTranscriptLine = ({ tasks }: Transcript, line: Buffer, streams: boolean) => isAssistant(line) || hasNotification(line) ||
+  (streams && (isPrompt(line) || isSdk(line))) || (tasks.size > 0 && isUser(line) && [...tasks.keys()].some(id => line.includes(id)));
 
 function readTranscriptLine(entry: Transcript, line: string, streams: boolean) {
   if (isNotification(line)) {
@@ -672,7 +692,6 @@ function readTranscriptLine(entry: Transcript, line: string, streams: boolean) {
     }
     return;
   }
-  if (!line.includes('"assistant"') && !line.includes('"user"') && !(streams && line.includes('"sdk-cli"'))) return;
   try {
     const event = parseRecord(line);
     const message = claudeMessage(event);
@@ -697,7 +716,7 @@ async function transcriptUsage(path: string, cache: UsageCache, streams: boolean
     if (streams && live && !report.sdk) await readEarlierTasks(path, entry);
     cache.set(path, entry);
   } else entry = cached;
-  await readAppended(path, entry, info.size, line => readTranscriptLine(entry, line, streams));
+  await readAppended(path, entry, info.size, line => isTranscriptLine(entry, line, streams), line => readTranscriptLine(entry, line, streams));
   return entry;
 }
 
@@ -705,6 +724,8 @@ async function transcriptUsage(path: string, cache: UsageCache, streams: boolean
 // call that polls that ID and gets no ID back (it gets an exit code) means it ended. A session recorded before the Codex
 // process that holds the thread started belongs to an earlier run and is gone.
 type CodexTaskCache = Map<string, { offset: number; calls: Map<string, { input: string; at: number }>; running: Map<string, { commands: string[]; from: number; at: number }> }>;
+
+const isCodexCall = marks(...["function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output"].map(type => `"type":"${type}"`));
 
 // A shell command as a one-line label: drop a leading `cd <dir> &&`, collapse whitespace, keep 60 characters.
 export function commandLabel(command: string) {
@@ -724,8 +745,7 @@ export async function codexTasks(path: string, size: number, cache: CodexTaskCac
   if (!entry || size < entry.offset) entry = { offset: 0, calls: new Map(), running: new Map() };
   cache.set(path, entry);
   const { calls, running } = entry;
-  await readAppended(path, entry, size, line => {
-    if (!/"type":"(?:custom_tool|function)_call(?:_output)?"/.test(line)) return;
+  await readAppended(path, entry, size, isCodexCall, line => {
     try {
       const record = parseRecord(line);
       const part = codexResponse(recordOrEmpty(record.payload));
@@ -794,6 +814,8 @@ async function claudeUsage(threads: Thread[], config: string, cache: UsageCache,
 const logPaths = new WeakMap<Thread, string>();
 const codexExecRuns = new WeakSet<Thread>();
 
+const isConversationLine = marks('"assistant"', '"turn_context"', '"user_message"', '"UserMessage"');
+
 // Separate from the latest-turn report. Read only active logs, incrementally, and
 // discard the private conversation as soon as the session stops.
 function conversationReader() {
@@ -809,7 +831,7 @@ function conversationReader() {
       if (!info) continue;
       const hit = cache.get(path);
       const entry = hit && hit.offset <= info.size ? hit : { offset: 0, messages: [], commandedAt: 0 };
-      await readAppended(path, entry, info.size, line => {
+      await readAppended(path, entry, info.size, line => isConversationLine(line) || isPrompt(line), line => {
         try {
           const event = parseRecord(line);
           if (event.isSidechain) return;
