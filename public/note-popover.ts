@@ -57,6 +57,9 @@ export function openNotePopover(anchor: Element, options: Options) {
   show(current);
 }
 
+/** Text here, or in a note waiting to come back, that no save has confirmed. */
+export const noteUnsaved = () => unsaved.length > 0 || Boolean(current && hasDraft(current.form));
+
 const hasDraft = (form: HTMLFormElement) => Boolean(form.querySelector("textarea")?.value.trim() || form.querySelector("img"));
 
 function show({ anchor, box, form: pop, textarea }: Editor) {

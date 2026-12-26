@@ -40,7 +40,7 @@ import { announceClosed, createOverlay, onDialogClose, pendingDialog, presentDia
 import { installBrief } from "./brief.ts";
 import { bindComposerImages } from "./composer-images.ts";
 import { bindMenu, dismissPreview, sharedTrigger, syncExpanded, toggleExpanded } from "./disclosure.ts";
-import { openNewItem, openNotePopover } from "./note-popover.ts";
+import { noteUnsaved, openNewItem, openNotePopover } from "./note-popover.ts";
 import { diagramsPageHtml, filterDiagrams } from "./diagrams-page.ts";
 import { isScreenPath } from "./mockups.ts";
 import { cachedScreens, loadScreens, onScreens, screenAt, setMockupNotice } from "./mockup-data.ts";
@@ -1042,13 +1042,16 @@ function tasksKey(event: KeyboardEvent, key: string) {
 // The note popover floats over every page and keeps its own text (note-popover.ts), and the image viewer keeps an ask
 // for each diagram, so neither holds the reader back.
 const unsent = (root: ParentNode = document) => [...root.querySelectorAll<HTMLTextAreaElement | HTMLInputElement>("textarea, .outbound-form input")]
-  .filter((field) => field.value.trim() && field.value !== field.defaultValue && field.checkVisibility() && !field.closest("#note-editor, .diagram-ask, [data-outbound-complete], [popover]:not(:popover-open), dialog:not([open])"));
+  .filter((field) => field.value.trim() && field.value !== field.defaultValue && (field.checkVisibility() || sending(field)) && !field.closest("#note-editor, .diagram-ask, [data-outbound-complete], [popover]:not(:popover-open), dialog:not([open])"));
+
+// Feedback being sent is hidden behind its progress button, and comes back if the save fails.
+const sending = (field: Element) => Boolean(field.closest('.outbound-form:not([hidden])')?.closest('.outbound-panel[aria-busy="true"]'));
 
 function keepDraft(root: ParentNode = document) {
   const field = unsent(root)[0];
   if (!field) return false;
   field.focus();
-  showNotice("Draft kept", false, { kind: "info", description: "Save it or cancel it first." });
+  showNotice("Draft kept", false, { kind: "info", description: sending(field) ? "It is still being sent." : "Save it or cancel it first." });
   return true;
 }
 
@@ -1086,8 +1089,7 @@ function floatEditor(editor: HTMLElement) {
   editor.showPopover();
 }
 window.addEventListener("beforeunload", (event) => {
-  const typed = document.querySelector<HTMLTextAreaElement>("#note-editor:popover-open textarea, .diagram-ask textarea")?.value.trim();
-  if (typed || document.querySelector("#note-editor:popover-open img") || composerHasText() || unsent().length) event.preventDefault();
+  if (document.querySelector<HTMLTextAreaElement>(".diagram-ask textarea")?.value.trim() || noteUnsaved() || composerHasText() || unsent().length) event.preventDefault();
 });
 
 // Back and Forward move the address before the page can refuse, so a refusal goes back to the entry whose page is drawn.
@@ -1468,7 +1470,7 @@ function openComposer(target: Parameters<typeof composerTemplate>[0], trigger: H
   }
   if (composerVisible() && !requestComposerClose()) return;
   state.openComposer = target.key;
-  composerSection = target.scope === "chunk" ? target.chunk : null;
+  trackComposerSection(target.scope === "chunk" ? target.chunk : null, state.document);
   // Over an overview the composer lives inside its <dialog>: anything outside a modal dialog is inert.
   const host = topDialog() ?? document.body;
   if (elements.handoffPopover.parentElement !== host) host.append(elements.handoffPopover);
@@ -2204,14 +2206,21 @@ function renderDocumentHeader(doc: ViewerDocument) {
 
 // Sections are numbered by place, so a save that adds or removes one gives the draft's section another number, or none.
 // A draft whose section is gone keeps its text and goes with the whole document, quoting the section it was about.
-let composerSection: Chunk | null = null;
+// Headings can repeat, so the section is also known by its text and its place among those that share its anchor.
+let composerSection: { chunk: Chunk; place: number; count: number } | null = null;
+const sameHeading = (doc: ViewerDocument | null, chunk: Chunk) => doc?.chunks.filter(({ anchor }) => anchor === chunk.anchor) || [];
+function trackComposerSection(chunk: Chunk | null, doc: ViewerDocument | null) {
+  const same = chunk ? sameHeading(doc, chunk) : [];
+  composerSection = chunk && { chunk, place: same.findIndex(({ id }) => id === chunk.id), count: same.length };
+}
 function followComposerSection(doc: ViewerDocument) {
   const form = elements.handoffPopover.querySelector<HTMLFormElement>('form[data-scope="chunk"]');
-  const section = composerSection;
-  if (!form || !section) return;
-  const now = doc.chunks.find((chunk) => chunk.anchor === section.anchor);
+  if (!form || !composerSection) return;
+  const { chunk: section, place, count } = composerSection;
+  const same = sameHeading(doc, section);
+  const now = [same[place], ...same].find((chunk) => chunk?.markdown === section.markdown) || (same.length === count ? same[place] : undefined);
   state.openComposer = form.dataset.composerKey = now ? `chunk:${now.id}` : "section-removed";
-  if (now) { form.dataset.chunkId = now.id; return; }
+  if (now) { form.dataset.chunkId = now.id; return trackComposerSection(now, doc); }
   form.dataset.scope = "document";
   form.dataset.section = `${section.title} (removed from the file)`;
   form.dataset.selection = section.markdown.slice(0, 4000);
@@ -2929,9 +2938,30 @@ bindOutbound(elements.chunks, {
   refresh: () => state.view === "needs" ? refreshNeeds(updateNeedsCount) : state.view === "steps" ? refreshSteps() : state.selectedPath && refreshFromMarkdown(new Set([state.selectedPath || ""])),
   bodyOf: (path) => state.view === "needs" ? needsOutboundBody(path) : state.view === "steps" ? stepsOutboundBody(path) : state.document?.outbound?.path === path ? state.document.outbound.body : "",
 });
-// Cancel lets go of a panel that waited for its text, so the file's newer version shows.
-elements.chunks.addEventListener("click", (event) => {
-  if (state.view === "document" && closest(event, '[data-outbound-action="cancel"]')) renderDocument();
+// A panel waits for the text typed in it, so its draft can be older than the file. Feedback goes only to the version it
+// was written on, and Cancel lets go of the panel so the newer one shows.
+document.addEventListener("submit", async (event) => {
+  const form = event.target;
+  const panel = form instanceof HTMLFormElement && form.matches(".outbound-form") && form.closest<HTMLElement>(".outbound-panel");
+  if (!panel) return;
+  if (form.dataset.current) return void delete form.dataset.current;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  const now = await fetch(`/api/document?path=${encodeURIComponent(panel.dataset.outboundPath || "")}`).then((response) => response.json()).catch(() => null);
+  if (now?.outbound && (now.outbound.sha !== panel.dataset.outboundSha || (now.outbound.fields.status || "") !== panel.dataset.outboundStatus)) {
+    const text = form.querySelector<HTMLTextAreaElement | HTMLInputElement>("textarea, input")?.value || "";
+    return showNotice("The draft changed while you typed. Nothing was sent.", true, { description: "Cancel shows the new version.", action: { label: "Copy text", run: () => void navigator.clipboard.writeText(text) } });
+  }
+  form.dataset.current = "true"; // read just now; the panel's own handler takes it from here
+  form.requestSubmit();
+}, true);
+document.addEventListener("click", (event) => {
+  const cancel = closest(event, '[data-outbound-action="cancel"]');
+  if (!cancel) return;
+  if (peekDialog?.contains(cancel)) peekDocument(peekDialog.dataset.path || "", peekDialog.dataset.anchor, true);
+  else if (workItemDialog.contains(cancel)) reloadStepDialog();
+  else if (state.view === "steps") renderStepsPage();
+  else if (state.view === "document") renderDocument();
 });
 
 // Bumped each time a document starts opening. Work that awaits (an open, a live refresh) draws only if no newer open

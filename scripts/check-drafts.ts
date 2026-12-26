@@ -136,6 +136,13 @@ const ways: Record<string, (page: Page) => Promise<void>> = {
     await page.keyboard.press("t");
     await settle(page);
     await holds(page, "[data-move-note]", "Typed");
+    const saving = await hold(page, "**/api/code/group-move", 500);
+    await page.locator("[data-move-note]").press("Enter");
+    await saving.seen;
+    await page.keyboard.type(" more");
+    saving.release();
+    await settle(page);
+    await holds(page, "[data-move-note]", "Typed");
     await page.locator("[data-move-note]").press("Escape");
     await page.locator('.view-navigation-link[data-view="tasks"]').click();
     await page.waitForURL("**/?view=tasks*").catch(() => check(false, "Esc did not release the page"));
@@ -147,6 +154,9 @@ const ways: Record<string, (page: Page) => Promise<void>> = {
     await page.keyboard.press("c");
     const box = ".code-note-composer textarea";
     await page.locator(box).fill("Typed");
+    await page.locator("dialog.code-diff").focus();
+    await page.keyboard.press("c");
+    await holds(page, box, "Typed");
     await page.locator("dialog.code-diff[open] [data-dialog-close]").first().click();
     await settle(page);
     await holds(page, box, "Typed");
@@ -155,12 +165,19 @@ const ways: Record<string, (page: Page) => Promise<void>> = {
     await settle(page);
     await holds(page, box, "Typed");
     check(page.url().includes("pr="), `Back left ${page.url()}`);
+    // A saved note opened again is not a draft until it changes.
+    await page.locator(box).fill("");
+    await page.locator(box).press("Escape");
+    await page.locator("[data-note-edit]").first().dispatchEvent("click");
+    await holds(page, box, "Saved");
+    await page.locator("dialog.code-diff[open] [data-dialog-close]").first().click();
+    await page.locator("dialog.code-diff[open]").waitFor({ state: "hidden" });
   },
   "a draft on a section that moves, then goes": async (page) => {
     const path = "reference/sections.md";
-    await writeFile(join(workspace, path), "# Sections\n\n## First\n\nOne.\n\n## Second\n\nTwo.\n\n## Third\n\nThree.\n");
+    await writeFile(join(workspace, path), "# Sections\n\n## First\n\nOne.\n\n## Second\n\nOther.\n\n## Second\n\nTwo.\n\n## Third\n\nThree.\n");
     await open(page, `/?path=${path}`);
-    await page.locator('.handoff-button[data-chunk-id="chunk-2"]').dispatchEvent("click");
+    await page.locator('.handoff-button[data-chunk-id="chunk-3"]').dispatchEvent("click");
     await page.locator(COMPOSER).fill("Typed");
     await live(page, path, (text) => text.replace("## First\n\nOne.\n\n", ""));
     await holds(page, COMPOSER, "Typed");
@@ -172,7 +189,7 @@ const ways: Record<string, (page: Page) => Promise<void>> = {
       await settle(page);
       return body;
     });
-    check((await sent()).chunkId === "chunk-1", "the draft did not follow its section");
+    check((await sent()).chunkId === "chunk-2", "the draft did not follow its section");
     await live(page, path, (text) => text.replace("## Second\n\nTwo.\n\n", ""));
     await holds(page, COMPOSER, "Typed");
     const body = await sent();
@@ -189,9 +206,27 @@ const ways: Record<string, (page: Page) => Promise<void>> = {
     await page.locator('.view-navigation-link[data-view="tasks"]').click();
     await settle(page);
     await holds(page, FEEDBACK, "Shorter");
+    // The file has another version now, so the feedback does not go to it.
+    let sent = 0;
+    await page.route("**/api/outbound/send-back", (route) => { sent++; return route.fulfill({ status: 500, json: { error: "Not saved" } }); });
+    await page.locator(FEEDBACK).first().press("ControlOrMeta+Enter");
+    await page.locator(".toast", { hasText: "The draft changed" }).waitFor();
+    check(!sent, "feedback went to a version the reader has not seen");
+    await holds(page, FEEDBACK, "Shorter");
     await page.locator('form:not([hidden]) > .outbound-actions [data-outbound-action="cancel"]').click();
     await settle(page);
     check((await page.locator(".outbound-body").first().innerText()).includes("Monday"), "Cancel did not show the newer draft");
+    // A slow save keeps the page, and a failed one gives the text back.
+    await openFeedback(page);
+    await page.unroute("**/api/outbound/send-back");
+    const saving = await hold(page, "**/api/outbound/send-back", 500);
+    await page.locator(FEEDBACK).first().press("ControlOrMeta+Enter");
+    await saving.seen;
+    await page.locator('.view-navigation-link[data-view="tasks"]').click();
+    saving.release();
+    await settle(page);
+    await holds(page, FEEDBACK, "Shorter");
+    await page.locator('form:not([hidden]) > .outbound-actions [data-outbound-action="cancel"]').click();
     // The same panel in a peek, whose routine updates redraw it.
     await open(page, `/?view=tasks&peek=${OUTBOUND}`);
     await openFeedback(page, "dialog[open]");
@@ -254,6 +289,12 @@ const ways: Record<string, (page: Page) => Promise<void>> = {
     saving.release();
     await page.locator(".toast", { hasText: "Not saved" }).waitFor();
     await holds(page, NOTE, "Second");
+    await page.locator(NOTE).fill("");
+    let asked = 0;
+    page.on("dialog", (dialog) => { asked++; dialog.dismiss(); });
+    await page.evaluate(() => { location.reload(); });
+    await settle(page);
+    check(asked === 1, "a reload did not ask for the note that waits");
     await page.locator(NOTE).press("Escape");
     await holds(page, NOTE, "First");
     await page.locator(NOTE).press("Enter");
@@ -334,8 +375,8 @@ try {
     await page.route("**/api/code", (route) => route.fulfill({ json: { prs: [pr], donePrs: [], worktrees: [], me: "eve", repos: [pr.repo], errors: [], skills: [], runnable: [], previews: [] } }));
     await page.route("**/api/code/pr-index", (route) => route.fulfill({ json: { prs: [pr] } }));
     await page.route("**/api/code/pr?*", (route) => route.fulfill({ json: { files: [], commits: [], discussion: [] } }));
-    await page.route("**/api/code/notes?*", (route) => route.fulfill({ json: { notes: [], path: "" } }));
-    await page.route("**/api/code/diff?*", (route) => route.fulfill({ json: { patch: ["a.ts", "b.ts"].map((file) => `diff --git a/old/${file} b/new/${file}\nsimilarity index 100%\nrename from old/${file}\nrename to new/${file}\n`).join("") } }));
+    await page.route("**/api/code/notes?*", (route) => route.fulfill({ json: { notes: [{ id: "n1", file: "a.ts", side: "new", line: 1, end: 1, commit: "", sig: "", top: 0, status: "draft", at: "now", quote: "new", body: "Saved" }], path: "" } }));
+    await page.route("**/api/code/diff?*", (route) => route.fulfill({ json: { patch: ["a.ts", "b.ts"].map((file) => `diff --git a/${file} b/${file}\n--- a/${file}\n+++ b/${file}\n@@ -1 +1 @@\n-old\n+new\n`).join("") } }));
     try { await run(page); } catch (error) { check(false, error.message.split("\n").slice(0, 3).join(" ")); }
     await page.close();
     console.log(`${failures.some((failure) => failure.startsWith(way)) ? "FAIL" : "ok  "} ${way}`);
