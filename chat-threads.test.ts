@@ -171,6 +171,10 @@ test("a cold Streams scan keeps a background task from before the last prompt, a
     assert.equal(chat.completed[0].usage?.output, tokens);
     await fs.appendFile(path, last("Two.", 7));
   }
+  // A longer log put in its place starts over, for the page that has not read it yet too.
+  await write(path, prompt(0, "Start") + last("Restored. ".repeat(100), 9));
+  assert.equal((await createChatThreads(options)()).completed[0].usage?.output, 9);
+  assert.match(reports.get((await needs()).completed[0])?.closing || "", /^Restored/);
 });
 
 test("Codex terminal sessions count as background tasks until a poll gets no session back", async t => {

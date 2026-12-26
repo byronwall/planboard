@@ -351,6 +351,7 @@ async function codexThreads(home: string, files: LiveFiles | null, turns: TurnCa
   // A log that can't be read hides only its own row, for this poll.
   const unread = new Set<string>();
   async function load(id: string) {
+    unread.delete(id); // The history pass tries a live log again.
     const thread = await read(id).catch(() => { unread.add(id); return null; });
     if (thread) (running(thread) ? active : completed).push(thread);
     return thread;
@@ -581,8 +582,18 @@ function turnStart(line: string) {
   catch { /* A partially written record cannot start a turn. */ }
 }
 
+// A log that was only added to still has a line break before the place where the last read stopped. One that was
+// replaced almost never does.
+async function isLineStart(path: string, offset: number) {
+  if (!offset) return true;
+  const file = await open(path, "r");
+  try { return (await file.read(Buffer.alloc(1), 0, 1, offset - 1)).buffer[0] === 10; }
+  finally { await file.close(); }
+}
+
 // What was read of each log so far. Needs you and Chat Threads share it, so the page that opens second reads only what
-// was appended since. Both can ask for a log at once: its reads take turns, so no line counts twice.
+// was appended since. Both can ask for a log at once: its reads take turns, so no line counts twice. A log that became
+// shorter or was replaced starts over.
 type LogCache<T> = Map<string, { state: T; turn: Promise<unknown> }>;
 function readLog<T extends { offset: number }>(cache: LogCache<T>, path: string, empty: () => T, wanted: (state: T, line: Buffer) => boolean, onLine: (state: T, line: string) => void): Promise<T | null> {
   const log = cache.get(path) ?? { state: empty(), turn: Promise.resolve() };
@@ -590,7 +601,8 @@ function readLog<T extends { offset: number }>(cache: LogCache<T>, path: string,
   const result = log.turn.then(async () => {
     const info = await fileInfo(path);
     if (!info?.isFile()) return null;
-    if (info.size < log.state.offset) log.state = empty();
+    const { offset } = log.state;
+    if (info.size < offset || (info.size > offset && !await isLineStart(path, offset))) log.state = empty();
     const { state } = log;
     // A read that fails part way has used lines that its offset does not cover, so the next one starts over.
     await readAppended(path, state, info.size, line => wanted(state, line), line => onLine(state, line))
