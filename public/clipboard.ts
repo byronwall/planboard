@@ -6,10 +6,15 @@ let newest = 0;
 let serverCopies = 0; // Copy PNG requests the server has not answered
 let writing: Promise<unknown> = Promise.resolve(); // the page's writes so far; the next one waits for them
 
+// A Copy PNG another tab, or this one before a reload, is waiting on: its order, kept where every tab reads it. Only a
+// recent one counts, since a tab closed mid-copy leaves its own behind.
+const PENDING = "planboard-png-pending";
+const pendingElsewhere = () => { try { return Date.now() - Number(localStorage.getItem(PENDING)) < 5 * 60_000; } catch { return false; } };
+
 // `ready` resolves once no older copy can write any more.
 function startCopy() {
   const order = newest = Math.max(Date.now(), newest + 1);
-  const claimed = serverCopies && fetch("/api/clipboard/claim", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ order }) }).catch(() => {});
+  const claimed = (serverCopies || pendingElsewhere()) && fetch("/api/clipboard/claim", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ order }) }).catch(() => {});
   return { order, isNewest: () => order === newest, ready: Promise.all([writing, claimed]) };
 }
 
@@ -52,11 +57,13 @@ export async function copyWhenBuilt(text: Promise<string>) {
 export async function copyOnServer<T extends { copied: boolean }>(send: (order: number) => Promise<T>) {
   const { order, ready, isNewest } = startCopy();
   serverCopies++;
+  try { localStorage.setItem(PENDING, String(order)); } catch {} // blocked storage leaves the order to this tab alone
   try {
     await ready;
     const result = await send(order);
     return result.copied && isNewest() ? result : null;
   } finally {
     serverCopies--;
+    try { if (localStorage.getItem(PENDING) === String(order)) localStorage.removeItem(PENDING); } catch {}
   }
 }
