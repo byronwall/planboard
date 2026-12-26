@@ -1,4 +1,5 @@
 import { recordOrEmpty } from "./json-guards.ts";
+import { plural } from "./public/labels.ts";
 import { execFile, type ExecFileException } from "node:child_process";
 import { open, readFile, type FileHandle } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -345,8 +346,10 @@ async function codexThreads(home: string, files: LiveFiles | null, turns: TurnCa
     if (forStreams && !includeStream(thread, turn, live, /^"?exec"?$/.test(row.source) || row.originator === "codex_exec")) return null;
     return thread;
   }
+  // A log that can't be read hides only its own row, for this poll.
+  const unread = new Set<string>();
   async function load(id: string) {
-    const thread = await read(id);
+    const thread = await read(id).catch(() => { unread.add(id); return null; });
     if (thread) (running(thread) ? active : completed).push(thread);
     return thread;
   }
@@ -396,7 +399,7 @@ async function codexThreads(home: string, files: LiveFiles | null, turns: TurnCa
     if (thread.state !== "active") roots++;
   }
   await includeDescendants(parents, listed, load);
-  return { threads: [...active, ...completed], issue: index.issue };
+  return { threads: [...active, ...completed], issue: [index.issue, unread.size && `${plural(unread.size, "Codex log")} could not be read.`].filter(Boolean).join(" ") };
 }
 
 // A child can precede its parent in the index. A pass that added no threads

@@ -279,3 +279,23 @@ test("Needs you keeps final Codex decisions actionable with a background termina
   const refresh = fresh();
   for (let i = 0; i < 2; i++) assert.deepEqual((await refresh()).completed.map(t => t.id), [id(5), id(12)]);
 });
+
+test("a Codex log that can't be read this time hides only its own row, until it can be", { skip: process.platform !== "darwin" }, async t => {
+  const home = await mkdtemp(join(tmpdir(), "acme-unreadable-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const log = (num: number) => write(rollout(home, num), line("session_meta", { id: id(num), cwd: "/repo/acme", source: "vscode" }) + edge("task_started"));
+  for (const num of [1, 2, 3]) await log(num);
+  const options = { home, codexHome: home, claudeConfig: join(home, ".claude"),
+    readLiveFiles: async () => openAgentFiles(["p200", "ccodex", ...[1, 2, 3].flatMap(num => ["f4", "aw", `n${rollout(home, num)}`])].join("\n")) };
+  await fs.chmod(rollout(home, 1), 0);
+  const names = ({ active }: Awaited<ReturnType<ReturnType<typeof createStreamThreads>>>) => active.map(thread => thread.id).sort();
+  // The index row stands in for the first line, which can't be read either.
+  execFileSync("/usr/bin/sqlite3", [join(home, "state_5.sqlite"), `CREATE TABLE threads (id TEXT, rollout_path TEXT, cwd TEXT, title TEXT, updated_at INTEGER, source TEXT, archived INTEGER);
+    INSERT INTO threads VALUES ('${id(1)}', '${rollout(home, 1)}', '/repo/acme', 'Invites', 1767272400, 'vscode', 0);`]);
+  const streams = createStreamThreads(options);
+  assert.deepEqual(names(await streams()), [id(2), id(3)]);
+  const chats = await createChatThreads(options)();
+  assert.deepEqual([names(chats), chats.issues], [[id(2), id(3)], ["1 Codex log could not be read."]]);
+  await fs.chmod(rollout(home, 1), 0o600);
+  assert.deepEqual(names(await streams()), [id(1), id(2), id(3)]);
+});
