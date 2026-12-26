@@ -313,9 +313,11 @@ async function codexThreads(home: string, files: LiveFiles | null, turns: TurnCa
     const cached = turns.get(path);
     if (cached?.key === key) return cached.turn;
     const turn = await lastCodexTurn(path, size, forStreams).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return null;
+      if (error.code === "ENOENT") return undefined;
       throw error;
     });
+    // A file moved away after its stat can come back with the same size and time, so only a read is kept.
+    if (turn === undefined) return null;
     turns.set(path, { key, turn });
     return turn;
   }

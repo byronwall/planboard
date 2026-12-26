@@ -289,13 +289,27 @@ test("a Codex log that can't be read this time hides only its own row, until it 
     readLiveFiles: async () => openAgentFiles(["p200", "ccodex", ...[1, 2, 3].flatMap(num => ["f4", "aw", `n${rollout(home, num)}`])].join("\n")) };
   await fs.chmod(rollout(home, 1), 0);
   const names = ({ active }: Awaited<ReturnType<ReturnType<typeof createStreamThreads>>>) => active.map(thread => thread.id).sort();
-  // The index row stands in for the first line, which can't be read either.
+  // The index rows stand in for the first line, which can't be read either.
   execFileSync("/usr/bin/sqlite3", [join(home, "state_5.sqlite"), `CREATE TABLE threads (id TEXT, rollout_path TEXT, cwd TEXT, title TEXT, updated_at INTEGER, source TEXT, archived INTEGER);
-    INSERT INTO threads VALUES ('${id(1)}', '${rollout(home, 1)}', '/repo/acme', 'Invites', 1767272400, 'vscode', 0);`]);
+    ${[1, 2].map(num => `INSERT INTO threads VALUES ('${id(num)}', '${rollout(home, num)}', '/repo/acme', 'Invites', 1767272400, 'vscode', 0);`).join("\n")}`]);
   const streams = createStreamThreads(options);
   assert.deepEqual(names(await streams()), [id(2), id(3)]);
   const chats = await createChatThreads(options)();
   assert.deepEqual([names(chats), chats.issues], [[id(2), id(3)], ["1 Codex log could not be read."]]);
   await fs.chmod(rollout(home, 1), 0o600);
   assert.deepEqual(names(await streams()), [id(1), id(2), id(3)]);
+
+  // Log 2 is moved away between the stat and the open, then comes back with the same size and time.
+  const open = fs.open;
+  let gone = true;
+  const mock = t.mock.method(fs, "open", async (...args: Parameters<typeof open>) => {
+    if (gone && args[0] === rollout(home, 2)) throw Object.assign(new Error("Moved"), { code: "ENOENT" });
+    return open(...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+  const moved = createStreamThreads(options);
+  assert.deepEqual(names(await moved()), [id(1), id(3)]);
+  gone = false;
+  assert.deepEqual(names(await moved()), [id(1), id(2), id(3)]);
 });
