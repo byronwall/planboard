@@ -1,4 +1,4 @@
-import type { Chunk, DocumentSummary, loadDocument } from "../server.ts";
+import type { DocumentSummary, loadDocument } from "../server.ts";
 import type { LinkGroup } from "./dock-links.ts";
 import { diagramHref, escapeHtml, parseUpdates, relativeDate, SERVICE_ICONS } from "./markdown.ts";
 import { glyph } from "./icons.js";
@@ -26,6 +26,7 @@ const ICONS = {
 };
 
 type DockDocument = Awaited<ReturnType<typeof loadDocument>>;
+type Chunk = DockDocument["chunks"][number];
 type RenderBody = (chunk: Chunk) => string;
 type DockDiagram = { path: string; title: string; modified?: number; embedded: boolean };
 type DockOptions = {

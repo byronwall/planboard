@@ -33,6 +33,7 @@ The server is TypeScript run by `node --experimental-strip-types`. The server an
 | Workspace folder layout: task folder and file for an ID, the task of a path, daily file for a date, config paths (shared by server, checks and browser) | `public/layout.ts` |
 | Workspace root, `config/viewer.json` loading, which files are documents, and where a link points; no server code, so `planboard links` starts fast | `documents.ts` |
 | HTTP routes, document loading, task front matter, Codex handoff prompts | `server.ts` |
+| Which section or stored action a draft goes to after the file changed (`ref` on each, checked by `/api/dispatch` in the file's turn; a doubtful match writes nothing) | `section-ref.ts`, `fixtures/section-changes.ts` (generated saves for its test) |
 | Next actions, work breakdown parser and graph, stalled-task reason (shared by server, lint and browser) | `public/actions.ts` |
 | Per-task activity in a time window (every save, working file and chat from `/api/activity` and `/api/chat-threads`), the tick strip that draws it, range windows, and task file counts; shared by the Activity page's task picker and the Tasks page's Activity and Updated columns (`listTaskFiles`, `/api/task-files` in `server.ts`) | `public/task-activity.ts` |
 | `planboard links`: the checks, and the files they read, from the working tree or (`--staged`, the workspace hook) from the git index in place, never through a checked-out copy | `check-links.ts`, `staged-files.ts` |

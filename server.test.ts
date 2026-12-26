@@ -979,10 +979,10 @@ test("action handoff needs no extra typing and includes source, bounded prompt a
   assert.ok(prompt.indexOf('Focus on the released versions') < prompt.indexOf(task.nextActions[0].prompt), "Alex's direction comes before the stored prompt");
   assert.doesNotMatch(buildActionPrompt(task, task.nextActions[0], ''), /Alex's direction/);
   const [action] = task.nextActions;
-  const copy = (expectedPrompt: string) => requestJson(handleRequest, "/api/dispatch", { host: "localhost" },
-    { scope: "action", path: task.path, actionId: action.id, expectedPrompt, copy: true });
-  assert.deepEqual(await copy(action.prompt), { status: 202, body: { accepted: true, prompt: buildActionPrompt(task, action, "") } });
-  assert.deepEqual(await copy("Earlier instructions"), { status: 400, body: { error: "This action changed. Reload the task and prepare it again." } });
+  const copy = (ref: string) => requestJson(handleRequest, "/api/dispatch", { host: "localhost" },
+    { scope: "action", path: task.path, ref, copy: true });
+  assert.deepEqual(await copy(action.ref), { status: 202, body: { accepted: true, prompt: buildActionPrompt(task, action, "") } });
+  assert.equal((await copy("Earlier instructions")).status, 409);
 });
 
 test("action rendering escapes titles, prompts and graph labels", async () => {

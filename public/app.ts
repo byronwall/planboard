@@ -1,7 +1,7 @@
 import { cleanChatTitle, plural } from "./labels.ts";
 import { rowIndex } from "./row-navigation.ts";
 import { reconcileParts, enhanceTaskReferences, type Part, type DrawnPart } from "./document-parts.ts";
-import { composerTemplate, COMPOSER_HINT } from "./composer-template.ts";
+import { composerTemplate, COMPOSER_HINT, movedTemplate, type PartChoice } from "./composer-template.ts";
 import { stripCardHtml } from "./task-strip-card.ts";
 import { workUpdates, workItemTree, workRail, workItemHeader, workItemDetails } from "./work-item.ts";
 import * as cards from "./navigation-cards.ts";
@@ -1497,12 +1497,16 @@ function openComposer(target: Parameters<typeof composerTemplate>[0], trigger: H
   const textarea = elements.handoffPopover.querySelector("textarea");
   resizeComposerTextarea(textarea);
   syncComposerDraftState();
-  const contextBody = elements.handoffPopover.querySelector(".composer-context-body");
-  if (contextBody && contextBody.scrollHeight > contextBody.clientHeight + 1) {
-    contextBody.parentElement?.classList.add("is-clamped");
-    required<HTMLButtonElement>(".context-toggle", elements.handoffPopover).hidden = false;
-  }
+  clampComposerContext();
   textarea?.focus();
+}
+
+function clampComposerContext() {
+  const body = elements.handoffPopover.querySelector(".composer-context-body");
+  if (!body) return;
+  const long = body.scrollHeight > body.clientHeight + 1 || Boolean(body.closest(".is-expanded"));
+  body.parentElement?.classList.toggle("is-clamped", long);
+  required<HTMLButtonElement>(".context-toggle", elements.handoffPopover).hidden = !long;
 }
 
 function flattenOutline(nodes: Heading[], parents: string[] = [], output: FlatHeading[] = []) {
@@ -2249,20 +2253,26 @@ function renderDocument() {
     }
   }
   const report = reportHeader(doc.path, { rollup: true }) || (doc.task && taskOrigins(doc.task.id));
-  patchDocumentParts(doc.path, [
-    report && { key: "report-meta", html: report },
-    doc.outbound && { key: "outbound", html: outboundPanel(doc.outbound, { showBody: true }) },
-    doc.path === state.defaultPath && { key: "today", html: todayLeadHtml() },
-    doc.mockups.length && { key: "mockups", html: taskMockups(doc.mockups, !doc.task) },
-    ...pageChunks(doc).map((chunk, index) => ({ key: chunk.id, html: `<article class="chunk-card" id="${chunk.id}" data-source-anchor="${escapeHtml(chunk.anchor)}">
+  const sections = pageChunks(doc).map((chunk, index) => ({ key: chunk.id, chunk, html: `<article class="chunk-card" id="${chunk.id}" data-source-anchor="${escapeHtml(chunk.anchor)}">
     <div class="chunk-heading">
       <span class="chunk-index">${String(index + 1).padStart(2, "0")}</span>
       <h2>${escapeHtml(chunkTitle(doc, chunk))}</h2>
       <span class="chunk-actions"><button class="handoff-button" type="button" data-chunk-copy="${chunk.id}" aria-label="Copy section as Markdown">Copy</button><button class="handoff-button" type="button" data-chunk-copy="${chunk.id}" data-copy-as="prompt" aria-label="Copy the ${escapeHtml(agentName())} prompt for this section">Copy prompt</button><button class="handoff-button" type="button" data-chunk-id="${chunk.id}" aria-haspopup="dialog" aria-controls="handoff-popover" aria-expanded="false">Open in ${agentName()}</button></span>
     </div>
     ${sectionDecision(doc.path, chunk.anchor)}${chunkBody(doc, chunk)}
-  </article>` })),
+  </article>` }));
+  patchDocumentParts(doc.path, [
+    report && { key: "report-meta", html: report },
+    doc.outbound && { key: "outbound", html: outboundPanel(doc.outbound, { showBody: true }) },
+    doc.path === state.defaultPath && { key: "today", html: todayLeadHtml() },
+    doc.mockups.length && { key: "mockups", html: taskMockups(doc.mockups, !doc.task) },
+    ...sections,
   ].filter((part): part is Part => !!part));
+  // A card kept for a selection still shows the section it was drawn from, and its buttons are about that one.
+  for (const { chunk, html } of sections) {
+    const card = document.getElementById(chunk.id);
+    if (card && renderedParts?.parts.get(chunk.id)?.html === html) drawnSections.set(card, { chunk, outline: chunkOutlines.get(chunk.id), actions: doc.nextActions });
+  }
   markDocumentChanges();
   renderDocumentDock(doc);
   enhanceTaskReferences(elements.chunks, state.documents);
@@ -2287,6 +2297,9 @@ function renderDocument() {
 // one section leaves every other section's DOM (selection, focus, open details, table scroll, find matches) alone.
 // A changed part that holds the text selection keeps its old nodes until the selection clears (`is-update-held`).
 let renderedParts: { path: string; parts: Map<string, DrawnPart> } | null = null;
+// The section each card on the page was drawn from.
+const drawnSections = new WeakMap<Element, { chunk: Chunk; outline: ReturnType<typeof chunkOutlines.get>; actions: ViewerDocument["nextActions"] }>();
+const drawnSection = (element: Element | null | undefined) => { const card = element?.closest(".chunk-card"); return card ? drawnSections.get(card) : undefined; };
 let renderedMeta = "";
 let renderedDock: { html: string; node: Element } | null = null;
 function patchDocumentParts(path: string, parts: Part[]) {
@@ -3256,13 +3269,33 @@ function connectLiveUpdates() {
 async function requestDispatch(body: Record<string, unknown>, copy = false) {
   const response = await fetch("/api/dispatch", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ app: agentApp(), ...body, copy }) });
   const result = await response.json();
-  if (!response.ok) throw new Error(result.error || `${agentName()} could not open the draft.`);
+  if (!response.ok) throw Object.assign(new Error(result.error || `${agentName()} could not open the draft.`), { choices: result.choices });
   return result;
 }
 async function composerRequest(form: HTMLFormElement) {
   const commentary = new FormData(form).get("commentary");
   const path = "sourcePath" in form.dataset ? form.dataset.sourcePath : form.dataset.scope !== "global" || state.view === "document" ? state.selectedPath : "";
-  return { path, item: form.dataset.item ? JSON.parse(form.dataset.item) : undefined, diagram: form.dataset.diagram, scope: form.dataset.scope, chunkId: form.dataset.chunkId, actionId: form.dataset.actionId, expectedPrompt: form.dataset.expectedPrompt, workItem: form.dataset.workItem, mode: form.dataset.workMode, selection: form.dataset.selection, section: form.dataset.section, commentary, images: await composerImages() };
+  return { path, item: form.dataset.item ? JSON.parse(form.dataset.item) : undefined, diagram: form.dataset.diagram, scope: form.dataset.scope, ref: form.dataset.ref, workItem: form.dataset.workItem, mode: form.dataset.workMode, selection: form.dataset.selection, section: form.dataset.section, commentary, images: await composerImages() };
+}
+// The section or action moved out from under the draft. The text stays, and goes only where the reader says.
+function dispatchFailed(form: HTMLFormElement, { message, choices }: Error & { choices?: PartChoice[] }) {
+  if (!choices || !form.isConnected) return showNotice(message, true);
+  form.querySelector(".composer-moved")?.remove();
+  form.querySelector(".composer-field")?.insertAdjacentHTML("beforeend", movedTemplate(message, form.dataset.scope === "action" ? "action" : "section", choices));
+  const box = required(".composer-moved", form), text = required<HTMLTextAreaElement>("textarea", form);
+  box.scrollIntoView({ block: "nearest" });
+  box.querySelector("select")?.addEventListener("change", (event) => {
+    const choice = event.target instanceof HTMLSelectElement && choices[Number(event.target.value)];
+    if (!choice) return;
+    form.dataset.ref = choice.ref;
+    required("h3", form).textContent = choice.title;
+    if (form.dataset.scope === "action") required(".composer-meta", form).textContent = form.dataset.sourcePath?.split("/").pop() ?? "";
+    required(":is(.composer-context, .action-prompt-preview) .markdown", form).innerHTML = renderMarkdownSource(choice.text, form.dataset.sourcePath);
+    clampComposerContext();
+    required("p", box).textContent = `Your text goes to “${choice.title}” when you save it.`;
+    text.focus();
+  });
+  required(".copy-text-button", box).addEventListener("click", () => navigator.clipboard.writeText(text.value).then(() => showNotice("Copied your text."), () => showNotice("Could not copy your text.", true)));
 }
 // The composer closes once copied, as it does once a draft opens; the prompt carries anything typed into it.
 async function copyComposerPrompt(form: HTMLFormElement) {
@@ -3273,7 +3306,7 @@ async function copyComposerPrompt(form: HTMLFormElement) {
     if (form.isConnected) closeComposer();
     showNotice(`Copied the ${agentName()} prompt. Paste it into an open chat.`);
   } catch (error) {
-    showNotice(error.message, true);
+    dispatchFailed(form, error);
   } finally {
     setComposerBusy(form, false);
   }
@@ -3292,7 +3325,7 @@ async function saveComposerNote(form: HTMLFormElement) {
   } catch (error) {
     button.disabled = false;
     setComposerBusy(form, false);
-    showNotice(error.message, true);
+    dispatchFailed(form, error);
   }
 }
 
@@ -3303,20 +3336,18 @@ async function dispatch(form: HTMLFormElement) {
   button.textContent = "Opening draft…";
   setComposerBusy(form, true);
   try {
-    await requestDispatch(await composerRequest(form));
-    const chunkId = form.dataset.chunkId;
-    const scope = form.dataset.scope;
+    const { ref } = await requestDispatch(await composerRequest(form));
     if (form.isConnected) {
       closeComposer();
       if (state.view === "document") renderDocument();
-      if (scope === "chunk") document.querySelector(`#${chunkId}`)?.classList.add("card-drafted");
+      if (ref) [...elements.chunks.querySelectorAll(".chunk-card")].find((card) => drawnSection(card)?.chunk.ref === ref)?.classList.add("card-drafted");
     }
     showNotice(`Draft loaded in ${agentName()}. Review or edit it there, then send it.`);
   } catch (error) {
     button.disabled = false;
     setComposerBusy(form, false);
     button.textContent = ["action", "work"].includes(form.dataset.scope ?? "") ? `Open in ${agentName()}` : `Open draft in ${agentName()}`;
-    showNotice(error.message, true);
+    dispatchFailed(form, error);
   }
 }
 
@@ -3872,18 +3903,18 @@ elements.chunks.addEventListener("click", (event) => {
   }
   const actionButton = closest(event, "[data-action-key]");
   if (actionButton?.dataset.actionKey) {
-    const action = actionGroups.get(actionButton.dataset.actionKey)?.[Number(actionButton.dataset.actionIndex)];
+    const action = (drawnSection(actionButton)?.actions ?? actionGroups.get(actionButton.dataset.actionKey))?.[Number(actionButton.dataset.actionIndex)];
     if (action) openComposer({ key: `action:${actionButton.dataset.actionKey}:${actionButton.dataset.actionIndex}`, scope: "action", title: action.title, action }, actionButton);
     return;
   }
   const handoff = closest(event, ".handoff-button");
   if (handoff) {
-    const chunk = state.document?.chunks.find((candidate) => candidate.id === handoff.dataset.chunkId);
+    const chunk = drawnSection(handoff)?.chunk ?? state.document?.chunks.find((candidate) => candidate.id === handoff.dataset.chunkId);
     if (chunk && state.document) {
       const commentary = handoff.hasAttribute("data-repair-work")
         ? `Repair the Work breakdown in ${state.selectedPath}. Read the repository instructions and the task's context and updates. Resolve these viewer diagnostics:\n\n${state.document.work.warnings.map(w => `- ${w}`).join('\n')}\n\nUse the supported statuses: open, active, waiting, deferred, completed. Preserve recorded outcomes, IDs, hierarchy, and intended prerequisites. Change [done] to [completed] when the task records completion; do not mark unfinished work completed or remove dependencies just to suppress a warning. If intent is unclear, report the unresolved issue. Verify the task parses without warnings and that action availability matches the corrected prerequisites. Keep edits scoped to this task; do not send messages or execute its next actions.`
         : '';
-      openComposer({ key: `chunk:${chunk.id}`, scope: "chunk", title: chunk.title, chunk, commentary }, handoff);
+      openComposer({ key: `chunk:${chunk.id}`, scope: "chunk", title: chunk.title, chunk, commentary, path: state.document.path }, handoff);
     }
   }
 });
@@ -3987,8 +4018,7 @@ function documentSelection() {
   if (!selection?.rangeCount || !text || state.view !== "document" || !elements.chunks.contains(selection.anchorNode)) return null;
   const start = selection.getRangeAt(0).startContainer;
   const card = (start instanceof Element ? start : start.parentElement)?.closest(".chunk-card");
-  const chunk = state.document?.chunks.find((candidate) => candidate.id === card?.id);
-  const outline = card ? chunkOutlines.get(card.id) : undefined;
+  const { chunk, outline } = drawnSection(card) ?? {};
   const heading = [...(card?.querySelectorAll<HTMLElement>("[data-outline-key]") || [])]
     .filter((node) => node.compareDocumentPosition(start) & Node.DOCUMENT_POSITION_FOLLOWING).at(-1);
   const titles = outline && heading?.dataset.outlineKey
@@ -4653,17 +4683,17 @@ function downloadCode(button: HTMLElement) {
 // A section copies as its own Markdown, under its heading unless it is the untitled overview, or as the prompt
 // Open in would draft, for pasting into a chat that is already open.
 async function copyChunk(button: HTMLElement) {
-  const chunk = state.document?.chunks.find((item) => item.id === button.dataset.chunkCopy);
+  const chunk = drawnSection(button)?.chunk;
   if (!chunk) return;
   try {
     if (button.dataset.copyAs === "prompt") {
-      if (!await copyPrompt(requestDispatch({ path: state.selectedPath, scope: "chunk", chunkId: chunk.id }, true))) return;
+      if (!await copyPrompt(requestDispatch({ path: state.selectedPath, scope: "chunk", ref: chunk.ref }, true))) return;
     } else await navigator.clipboard.writeText(chunk.kind === "overview" ? chunk.markdown : `${"#".repeat(chunk.level)} ${chunk.title}\n\n${chunk.markdown}`);
     button.classList.remove("is-copied");
     void button.offsetWidth;
     button.classList.add("is-copied");
-  } catch {
-    showNotice(button.dataset.copyAs === "prompt" ? "Could not copy the prompt." : "Could not copy the section.", true);
+  } catch (error) {
+    showNotice(error.choices ? "This section changed in the file. Read it again, then copy it." : button.dataset.copyAs === "prompt" ? "Could not copy the prompt." : "Could not copy the section.", true);
   }
 }
 document.addEventListener("click", (event) => {

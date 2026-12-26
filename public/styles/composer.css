@@ -59,6 +59,12 @@
   transition: opacity var(--duration-hover), background-color var(--duration-hover);
 }
 .composer-image-remove:hover { background: rgba(0, 0, 0, .8); opacity: 1; }
+.composer-moved { border-radius: var(--radius-md); background: var(--status-waiting-field); padding: var(--space-5) var(--space-6); color: var(--status-waiting-ink); font-size: var(--type-ui); }
+.composer-moved p { margin: 0 0 var(--space-4); font-weight: var(--weight-strong); }
+.composer-moved > div { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); }
+.composer-moved :is(select, button) { height: 28px; border: 1px solid var(--line-strong); border-radius: var(--radius-sm); background: var(--paper); padding: 0 var(--space-4); color: var(--control-ink); font: inherit; }
+.composer-moved select { flex: 1 1 0; min-width: 0; }
+.composer-moved button:hover { background: var(--hover-field); }
 .composer-actions { display: flex; align-items: center; gap: var(--space-2); padding: var(--space-6) 20px var(--space-8) var(--space-12); }
 .composer-hint { margin: 0 auto 0 0; color: var(--muted); font-size: var(--type-caption); }
 /* The note popover every launch button opens (note-popover.js), and the Stacks board's move popover, which shares its footer:

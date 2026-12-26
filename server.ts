@@ -10,7 +10,7 @@ import { basename, dirname, extname, join, normalize, posix, relative, resolve, 
 import { homedir, tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { parseActions, parseWorkBreakdown, REFERENCE_ROLES, stalledTaskReason, type WorkNode, type WorkBreakdown } from "./public/actions.ts";
+import { parseActions, parseWorkBreakdown, REFERENCE_ROLES, stalledTaskReason, type Action, type WorkNode, type WorkBreakdown } from "./public/actions.ts";
 import { extractChatLinks, inlineMarkdown, plainInline, pullRequestRefs } from "./public/markdown.ts";
 import { deckKind, draftMeta, isDiffDiagram, parseGitFileKey } from "./public/diagram.ts";
 import { metadataKey } from "./public/dock.ts";
@@ -42,6 +42,7 @@ import { approveOutbound, draftFromText, dropOutbound, listOutbound, markOutboun
 import { enableMemo, invalidateMemo, memo } from "./memo.ts";
 import { fileCache } from "./file-cache.ts";
 import { withFile } from "./file-queue.ts";
+import { findPart, partRefs, type FilePart } from "./section-ref.ts";
 import { routineCatalog, decideRoutine } from "./routines.ts";
 import { activityExtras } from "./activity.ts";
 import { editScreen, feedbackText, imageType, listRecordings, listScreens, liveUp, openRecording, smallCopy } from "./mockups.ts";
@@ -120,6 +121,7 @@ function getCodexApp() {
 export type Chunk = {
   id: string;
   anchor: string;
+  within: string; // the "##" heading above a "###" section
   title: string;
   markdown: string;
   level: number;
@@ -666,12 +668,13 @@ export function parseChunks(markdown: string, recommendations: string[] = []): C
   const selected = milestones.length ? milestones : priorities.length ? priorities : headings.filter(heading => heading.level === 2);
   const chosen = [...new Set([...selected, ...special])].sort((a, b) => a.index - b.index);
 
+  const parent = (index: number) => headings.findLast((heading) => heading.level === 2 && heading.index < index)?.title ?? "";
   const chunks: Chunk[] = [];
   const firstHeading = chosen[0]?.index ?? lines.length;
   const intro = lines.slice(0, firstHeading).join("\n").trim();
   const introWithoutTitle = intro.replace(/^#\s+.+\n?/, "").trim();
   if (introWithoutTitle && chosen.length) {
-    chunks.push({ id: "overview", anchor: "overview", title: "Overview", markdown: introWithoutTitle, level: 1, kind: "overview" });
+    chunks.push({ id: "overview", anchor: "overview", within: "", title: "Overview", markdown: introWithoutTitle, level: 1, kind: "overview" });
   }
 
   chosen.forEach((heading, position) => {
@@ -680,6 +683,7 @@ export function parseChunks(markdown: string, recommendations: string[] = []): C
     chunks.push({
       id: `chunk-${position + 1}`,
       anchor: recommendations[position] ? "recommendation-" + recommendations[position] : markdownHeadingId(heading.title),
+      within: heading.level > 2 ? parent(heading.index) : "",
       title: heading.title,
       markdown: body,
       level: heading.level,
@@ -688,7 +692,7 @@ export function parseChunks(markdown: string, recommendations: string[] = []): C
   });
 
   if (!chunks.length) {
-    chunks.push({ id: "document", anchor: "document", title: titleFromMarkdown(markdown, "Document"), markdown, level: 1, kind: "overview" });
+    chunks.push({ id: "document", anchor: "document", within: "", title: titleFromMarkdown(markdown, "Document"), markdown, level: 1, kind: "overview" });
   }
   return chunks;
 }
@@ -740,6 +744,15 @@ function actionBlockReason(status: TaskStatus | undefined, work: WorkBreakdown, 
   return waiting.length ? `After ${waiting.join(", ")}` : `${id} is ${node.status}`;
 }
 
+// What tells two sections, or two stored actions, of a file apart (section-ref.ts). A file drawn as one section is that
+// section, whatever it says.
+export const sectionPart = ({ id, within, level, title, markdown }: Chunk): FilePart => id === "document" ? { heading: id, text: "" } : { heading: JSON.stringify([within, level, title]), text: markdown };
+const actionPart = ({ title, workItem, prompt }: Action): FilePart => ({ heading: title, text: JSON.stringify([workItem, prompt]) });
+function withRefs<T>(items: T[], part: (item: T) => FilePart) {
+  const refs = partRefs(items.map(part));
+  return items.map((item, index) => ({ ...item, ref: refs[index] }));
+}
+
 export async function loadDocument(requested: string) {
   const path = safeDocumentPath(requested);
   const contents = await readFile(path.absolute, "utf8");
@@ -749,10 +762,10 @@ export async function loadDocument(requested: string) {
   const renderedContents = summary.task ? body
     : fields.routine ? contents.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "")
     : stripFrontMatter(contents);
-  const chunks = summary.format === "markdown"
+  const chunks = withRefs(summary.format === "markdown"
     ? parseChunks(renderedContents, fields.routine ? fields.recommendations?.split(" ") : [])
-    : [{ id: "document", anchor: "document", title: summary.title, markdown: contents, level: 1, kind: "overview" as const }];
-  const nextActions = chunks.filter(chunk => /^(next actions|next steps)$/i.test(chunk.title)).flatMap(chunk => parseActions(chunk.markdown, path.relative));
+    : [{ id: "document", anchor: "document", within: "", title: summary.title, markdown: contents, level: 1, kind: "overview" as const }], sectionPart);
+  const nextActions = withRefs(chunks.filter(chunk => /^(next actions|next steps)$/i.test(chunk.title)).flatMap(chunk => parseActions(chunk.markdown, path.relative)), actionPart);
   const work = documentWork(chunks);
   for (const action of nextActions) {
     const reason = actionBlockReason(summary.task?.status, work, action.workItem);
@@ -870,16 +883,25 @@ export function buildWorkItemPrompt(document: Awaited<ReturnType<typeof loadDocu
 
 export const saveHandoffImages = (images: unknown[]) => stageHandoffImages(ROOT, images);
 
+// The draft's section or action is not certainly in the file any more. Nothing was written, and the reader picks one.
+type PartChoice = { ref: string; title: string; text: string };
+class PartChanged extends Error {
+  choices: PartChoice[];
+  constructor(what: "section" | "action", choices: PartChoice[]) {
+    super(`This ${what} changed in the file, so nothing was sent.`);
+    this.choices = choices;
+  }
+}
+
 function taskDraft(document: Awaited<ReturnType<typeof loadDocument>>, scope: "work" | "action", body: Body, commentary: string) {
   const checkLength = () => {
     if (commentary.length > MAX_COMMENT_LENGTH) throw new Error("Additional context is too long.");
   };
   if (scope === "action") {
-    const actionId = fieldText(body.actionId);
-    const action = document.nextActions.find(action => action.id === actionId);
-    if (!action || action.prompt !== fieldText(body.expectedPrompt)) throw new Error("This action changed. Reload the task and prepare it again.");
+    const action = document.nextActions[findPart(document.nextActions.map(actionPart), fieldText(body.ref))];
+    if (!action) throw new PartChanged("action", document.nextActions.map(({ ref, title, prompt }) => ({ ref, title, text: prompt })));
     checkLength();
-    return { title: action.title, prompt: buildActionPrompt(document, action, commentary), details: { actionId } };
+    return { title: action.title, prompt: buildActionPrompt(document, action, commentary), details: { actionId: action.id } };
   }
   const workItem = fieldText(body.workItem), mode = fieldText(body.mode);
   const node = document.work.nodes.find(n => n.id === workItem);
@@ -892,12 +914,18 @@ function taskDraft(document: Awaited<ReturnType<typeof loadDocument>>, scope: "w
 }
 
 // Copy, save and open use the same prompt. Only a saved note needs the item's task or work step.
-async function dispatchToCodex(body: Body, requestId: string) {
-  const path = fieldText(body.path), scope = fieldText(body.scope), chunkId = fieldText(body.chunkId);
-  dispatchLog(requestId, "received", { path, scope, chunkId });
+function dispatchToCodex(body: Body, requestId: string) {
+  const scope = fieldText(body.scope), run = () => dispatchInTurn(body, requestId);
+  // Finding the section and writing the note are one turn, so no other save of the viewer comes between them.
+  return scope === "chunk" || scope === "action" ? withFile(safeDocumentPath(fieldText(body.path)).absolute, run) : run();
+}
+
+async function dispatchInTurn(body: Body, requestId: string) {
+  const path = fieldText(body.path), scope = fieldText(body.scope);
+  dispatchLog(requestId, "received", { path, scope });
   const commentary = fieldText(body.commentary), copy = body.copy === true, note = body.note === true;
-  const images = await saveHandoffImages(Array.isArray(body.images) ? body.images : []);
   const openDraft = async (title: string, prompt: string, step = "", item?: ChatItem) => {
+    const images = await saveHandoffImages(Array.isArray(body.images) ? body.images : []);
     if (copy) return { accepted: true, prompt: withImages(prompt, images) };
     if (note) {
       const task = taskOfPath(path) || item?.task;
@@ -949,11 +977,11 @@ async function dispatchToCodex(body: Body, requestId: string) {
     return openDraft(document.title, prompt);
   }
   if (scope !== "chunk") throw new Error("Choose a valid draft context.");
-  const chunk = document.chunks.find(candidate => candidate.id === chunkId);
-  if (!chunk) throw new Error("That chunk is no longer present. Reload the document and try again.");
+  const chunk = document.chunks[findPart(document.chunks.map(sectionPart), fieldText(body.ref))];
+  if (!chunk) throw new PartChanged("section", document.chunks.map(({ ref, title, markdown }) => ({ ref, title, text: markdown })));
   const prompt = buildCodexPrompt(document, chunk, commentary);
-  dispatchLog(requestId, "validated", { path: document.path, chunkId, chunkTitle: chunk.title, commentaryLength: commentary.length });
-  return openDraft(chunk.title, prompt);
+  dispatchLog(requestId, "validated", { path: document.path, chunkId: chunk.id, chunkTitle: chunk.title, commentaryLength: commentary.length });
+  return { ...await openDraft(chunk.title, prompt), ref: chunk.ref };
 }
 
 // Slack's desktop app ignores https permalinks handed to it, so translate them into slack:// deep links. The team ID
@@ -1686,6 +1714,7 @@ async function dispatch(request: IncomingMessage, response: ServerResponse) {
     return json(response, 202, await dispatchToCodex(body, requestId));
   } catch (error) {
     dispatchLog(requestId, "failed", { error: error instanceof Error ? error.message : String(error) });
+    if (error instanceof PartChanged) return json(response, 409, { error: error.message, choices: error.choices });
     throw error;
   }
 }
