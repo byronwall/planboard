@@ -6,6 +6,7 @@ import { mkdir, open, readFile, readdir, realpath, rename, stat, writeFile } fro
 import { homedir } from "node:os";
 import { extname, join, resolve, sep } from "node:path";
 import { promisify } from "node:util";
+import { withFile } from "./file-queue.ts";
 import { config } from "./public/config.ts";
 import { isScreenPath, parseScreen, withNote, withoutNote, withoutRecording, withRecording, withVerdict, COPY_WIDTHS, VERDICTS, type Pin, type Screen, type Shot } from "./public/mockups.ts";
 
@@ -123,8 +124,6 @@ export async function openRecording(folder: string) {
 
 // ---------- edits ----------
 
-// One edit at a time, so two quick clicks never write over each other.
-let writing: Promise<unknown> = Promise.resolve();
 export type MockupEdit = { path?: unknown; action?: unknown; label?: unknown; verdict?: unknown; note?: unknown; folder?: unknown; round?: unknown };
 
 function pin(value: unknown): Pin {
@@ -132,11 +131,11 @@ function pin(value: unknown): Pin {
   return { file: String(note.file || ""), x: Number(note.x), y: Number(note.y), text: String(note.text || "").slice(0, 4000) };
 }
 
-export function editScreen(root: string, body: MockupEdit, wrote: (path: string) => void = () => {}): Promise<Screen> {
-  const edit = writing.then(async () => {
-    const path = String(body.path || ""), label = String(body.label || "");
-    const absolute = resolve(root, path);
-    if (!isScreenPath(path) || !absolute.startsWith(resolve(root) + sep)) throw new Error("Not a mockup file.");
+export async function editScreen(root: string, body: MockupEdit, wrote: (path: string) => void = () => {}): Promise<Screen> {
+  const path = String(body.path || ""), label = String(body.label || "");
+  const absolute = resolve(root, path);
+  if (!isScreenPath(path) || !absolute.startsWith(resolve(root) + sep)) throw new Error("Not a mockup file.");
+  return withFile(absolute, async () => {
     const text = await readFile(absolute, "utf8");
     if (!parseScreen(path, text)) throw new Error("Not a mockup file.");
     let next: string;
@@ -155,8 +154,6 @@ export function editScreen(root: string, body: MockupEdit, wrote: (path: string)
     await Promise.all([...screen.today, ...screen.rounds.flatMap((round) => [...round.shots, ...round.options.flatMap((option) => option.shots)])].map((shot) => measure(root, shot)));
     return screen;
   });
-  writing = edit.catch(() => {});
-  return edit;
 }
 
 // A mockup's own server is a scratch one that stops with the work, so Open live asks first. Only this computer is asked.

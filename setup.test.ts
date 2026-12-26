@@ -40,9 +40,8 @@ test("a scalar edit changes only its key in config/viewer.json, and Reset remove
   const root = await mkdtemp(join(tmpdir(), "setup-"));
   await mkdir(join(root, "config"));
   await writeFile(join(root, "config/viewer.json"), JSON.stringify({ title: "Acme", github: { owner: "acme" } }));
-  await writeSetting(root, "github.defaultRepo", "atlas");
-  await writeSetting(root, "steps.slots", "6");
-  await writeSetting(root, "issues.github", "true");
+  // Saved together, as two tabs would.
+  await Promise.all([writeSetting(root, "github.defaultRepo", "atlas"), writeSetting(root, "steps.slots", "6"), writeSetting(root, "issues.github", "true")]);
   const read = async () => JSON.parse(await readFile(join(root, "config/viewer.json"), "utf8"));
   assert.deepEqual(await read(), { title: "Acme", github: { owner: "acme", defaultRepo: "atlas" }, steps: { slots: 6 }, issues: { github: true } });
   await writeSetting(root, "steps.slots", null, true);

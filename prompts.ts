@@ -6,6 +6,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { mkdir, rm, writeFile } from "node:fs/promises";
 import { basename, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { withFile } from "./file-queue.ts";
 import { configPath } from "./public/layout.ts";
 
 const DEFAULTS = fileURLToPath(new URL("prompts", import.meta.url));
@@ -50,13 +51,16 @@ export function listPrompts(root: string) {
 export async function customizePrompt(root: string, id: string) {
   known(id);
   const file = join(root, OVERRIDES, `${id}.md`);
-  if (existsSync(file)) return `${OVERRIDES}/${id}.md`;
-  await mkdir(join(root, OVERRIDES), { recursive: true });
-  await writeFile(file, readFileSync(join(DEFAULTS, `${id}.md`), "utf8"));
+  await withFile(file, async () => {
+    if (existsSync(file)) return;
+    await mkdir(join(root, OVERRIDES), { recursive: true });
+    await writeFile(file, readFileSync(join(DEFAULTS, `${id}.md`), "utf8"));
+  });
   return `${OVERRIDES}/${id}.md`;
 }
 
 export async function resetPrompt(root: string, id: string) {
   known(id);
-  await rm(join(root, OVERRIDES, `${id}.md`), { force: true });
+  const file = join(root, OVERRIDES, `${id}.md`);
+  await withFile(file, () => rm(file, { force: true }));
 }

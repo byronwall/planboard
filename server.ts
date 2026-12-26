@@ -40,6 +40,7 @@ export { documentPaths, isExcluded, isViewableDocumentPath, loadConfig, reposito
 import { approveOutbound, draftFromText, dropOutbound, listOutbound, markOutboundSent, outboundFields, readyOutbound, sendBackOutbound, stripFrontMatter } from "./outbound.ts";
 import { enableMemo, invalidateMemo, memo } from "./memo.ts";
 import { fileCache } from "./file-cache.ts";
+import { withFile } from "./file-queue.ts";
 import { routineCatalog, decideRoutine } from "./routines.ts";
 import { activityExtras } from "./activity.ts";
 import { editScreen, feedbackText, imageType, listRecordings, listScreens, liveUp, openRecording, smallCopy } from "./mockups.ts";
@@ -313,14 +314,16 @@ export async function setTaskStatus(path: string, status: string, root = ROOT, t
   if (!isTaskStatus(status)) throw new Error(`Unsupported task status “${status}”.`);
   if (!Number.isInteger(days) || days < 1 || days > 365) throw new Error("A check-in must be 1 to 365 days out.");
   const file = join(root, path);
-  const contents = await readFile(file, "utf8");
-  parseTaskDocument(path, contents);
-  const end = contents.indexOf("\n---", 3);
-  const front = contents.slice(0, end).replace(/^status:.*$/m, `status: ${status}`).replace(/^updated:.*$/m, `updated: ${today}`).replace(/\ncheck_in:[^\n]*/, "")
-    + (status === "waiting" ? `\ncheck_in: ${addDays(today, days)}` : "");
-  const next = front + contents.slice(end);
-  await writeFile(file, next);
-  return parseTaskDocument(path, next).task;
+  return withFile(file, async () => {
+    const contents = await readFile(file, "utf8");
+    parseTaskDocument(path, contents);
+    const end = contents.indexOf("\n---", 3);
+    const front = contents.slice(0, end).replace(/^status:.*$/m, `status: ${status}`).replace(/^updated:.*$/m, `updated: ${today}`).replace(/\ncheck_in:[^\n]*/, "")
+      + (status === "waiting" ? `\ncheck_in: ${addDays(today, days)}` : "");
+    const next = front + contents.slice(end);
+    await writeFile(file, next);
+    return parseTaskDocument(path, next).task;
+  });
 }
 
 export function addDays(date: string, days: number) {

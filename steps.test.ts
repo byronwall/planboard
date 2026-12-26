@@ -1,10 +1,10 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { draftFromText } from "./outbound.ts";
-import { activeRuns, applyRule, closeNote, deriveSteps, downstreamCount, downstreamSteps, followUpNote, planMentions, scoreParts, scoreStep, stepFamilies, totalOf, withTaskPriority, listNotes, loadSteps, pickChoice, runStatement, saveLaunchNote, saveNote, startStep, withStepFlag, withStepStatus, withUpdate } from "./steps.ts";
+import { activeRuns, applyRule, closeNote, deriveSteps, downstreamCount, downstreamSteps, editStep, followUpNote, planMentions, scoreParts, scoreStep, stepFamilies, totalOf, withTaskPriority, listNotes, loadSteps, pickChoice, runStatement, saveLaunchNote, saveNote, setStepNext, setTaskPriority, startStep, withStepFlag, withStepStatus, withUpdate } from "./steps.ts";
 import { setConfig } from "./public/config.ts";
 import { stepErrors } from "./check-planning.ts";
 import { parseWorkBreakdown } from "./public/actions.ts";
@@ -213,6 +213,30 @@ test("Pick completes the choice, defers the options not picked, and records the 
   setConfig({ steps: { requireSizeFrom: "2026-11-01" } });
   t.after(() => setConfig({}));
   assert.deepEqual(stepErrors({ created: "2026-11-01" }, parseWorkBreakdown(md).nodes, []).filter((e) => e.startsWith("W3")), []);
+});
+
+test("changes saved at once to one task file all land, by whichever path names it, and one refusal stops no other", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "steps-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  const path = "tasks/TASK-0001/TASK-0001.md", link = "tasks/TASK-0002/TASK-0002.md";
+  for (const folder of ["TASK-0001", "TASK-0002"]) await mkdir(join(root, "tasks", folder), { recursive: true });
+  await writeFile(join(root, path), TASK);
+  await symlink("../TASK-0001/TASK-0001.md", join(root, link));
+  const saves = await Promise.allSettled([
+    editStep(root, path, "W3", { size: "L" }),
+    setStepNext(root, link, "W2", true),
+    editStep(root, path, "W99", { size: "L" }),
+    setTaskPriority(root, path, "p1"),
+    pickChoice(root, path, "W3", ["W3.1"], "Pat", "2026-11-12"),
+    pickChoice(root, link, "W3", ["W3.2"], "Pat", "2026-11-12"),
+  ]);
+  assert.deepEqual(saves.map((save) => save.status), ["fulfilled", "fulfilled", "rejected", "fulfilled", "fulfilled", "rejected"]);
+  assert.match(String((saves[5] as PromiseRejectedResult).reason), /already decided/);
+  const md = await readFile(join(root, path), "utf8");
+  assert.match(md, /^- W3: Pick a path \[completed\] \{pick-one, L\}$/m);
+  assert.match(md, /^- W2: .*next\}$/m);
+  assert.match(md, /^priority: p1$/m);
+  assert.match(md, /W3\.2: .*not picked\}$/m);
 });
 
 test("Approve and run runs only a single read-only statement, records the output and completes the step", async (t) => {
