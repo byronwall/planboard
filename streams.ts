@@ -537,6 +537,8 @@ const prRef = (pr: Pr) => ({ slug: pr.slug, number: pr.number, title: pr.title }
 
 export const running = (t: Thread) => t.state === "active" || t.state === "background";
 const stoppedAt = (t: Thread) => reports.get(t)?.stoppedAt || t.updatedAt;
+// The stop a stream's row shows, or null while it runs.
+export const lastStop = (t: Thread) => running(t) ? null : stoppedAt(t);
 const closingText = (report: Report) => [report.recap, report.closing, report.ask].join("\n");
 
 function visible(t: Thread, cutoff: number) {
@@ -821,7 +823,7 @@ export function buildStreams(inventory: Inventory, { cachedNames = new Map(), su
       paths: {} as Record<string, string | null>, plans: [] as Pick<StreamPlan, "id" | "title" | "document">[],
       artifacts, suggestions: suggestedNotes, rejoins: members.map(labels).find(pair => pair.length === 2),
       earlier: earlier.map(member => ({
-        id: member.id, title: member.title, url: member.url, session: member.session, stoppedAt: running(member) ? null : stoppedAt(member),
+        id: member.id, title: member.title, url: member.url, session: member.session, stoppedAt: lastStop(member),
       })),
       fromPr, doing: turn.doing, question: turn.question, suggested: turn.suggested, recap: turn.recap, closing: turn.closing, keys: chips,
       commandedAt: Math.max(0, ...members.map(member => reports.get(member)?.commandedAt || 0)),

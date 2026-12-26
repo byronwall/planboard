@@ -702,6 +702,15 @@ test("reply controls are opt-in, the stale reason has its own line and sent surv
   assert.equal(withSent({ ...s, stoppedAt: asked + 1 }, replies).sent, undefined);
   assert.equal(withSent({ ...s, stoppedAt: asked + 1 }, replies).state, "waiting");
   assert.deepEqual(replies, {});
+  // The session stopped again while the reply was being written: the new question stays open.
+  const late = { a: { ...sent, at: asked + 5000, stop: asked } };
+  assert.equal(withSent(s, late).state, "queued");
+  assert.equal(withSent({ ...s, stoppedAt: asked + 1000 }, late).state, "waiting");
+  // An older reply still in flight must not drop the receipt for the newer question.
+  const receipts = { a: { ...sent, stop: asked + 1000 } };
+  assert.equal(withSent({ ...s, stoppedAt: asked + 1000 }, receipts, new Map([["a", { ...sent, stop: asked, pending: true }]])).state, "queued");
+  assert.ok(receipts.a);
+  assert.equal(withSent(s, { a: { ...sent, at: asked + 5000, stop: null } }).state, "waiting");
 });
 
 test("stream replies write addressed Up next notes verbatim, with a no-write dry run and overridable prompts", async t => {
@@ -754,6 +763,30 @@ test("stream replies write addressed Up next notes verbatim, with a no-write dry
   assert.notEqual(saved.note, choice.note);
   const content = await readFile(join(root, saved.note), "utf8");
   assert.equal(content.split("\nto:")[1], preview.note.split("\nto:")[1]);
+  // One reply per stop: two tabs that send at once share a note, another answer is refused, and so is a reply written
+  // for a stop the session has moved past.
+  const answer = (stop: number | null, text: string) => requestJson(handleRequest, "/api/streams/local_acme-123/reply", { host: "localhost" }, { kind: "button", text, stop });
+  const threads = (updatedAt: number, state = "completed") => writeFile(join(root, "sample/streams.json"), JSON.stringify({ prs: [], now: asked, me: "alex",
+    threads: [{ id: "local_acme-123", cliId: "acme-123", title: "Invite expiry", cwd: "/Users/dev/acme/atlas", provider: "Claude", source: "Desktop", url: "", state, updatedAt }] }));
+  await mkdir(join(root, "sample"));
+  await threads(asked);
+  process.env.PLAN_VIEWER_SAMPLE_STREAMS = join(root, "sample");
+  const [first, twin] = await Promise.all([answer(asked, "Extend"), answer(asked, "Extend")]);
+  assert.equal(first.status, 200);
+  assert.deepEqual(twin, first);
+  assert.match(await readFile(join(root, String(first.body.note)), "utf8"), new RegExp(`kind: button\nstop: ${asked}\n---`));
+  assert.equal((await answer(asked, "Keep seven days")).status, 409);
+  await threads(asked + 5000);
+  assert.equal((await answer(asked, "Extend")).status, 409);
+  assert.equal((await answer(null, "Also check the mailer")).status, 409);
+  const next = await answer(asked + 5000, "Extend");
+  assert.equal(next.status, 200);
+  assert.notEqual(next.body.note, first.body.note);
+  await threads(asked + 9000, "active");
+  assert.equal((await answer(null, "Also check the mailer")).status, 200);
+  await writeFile(join(root, "sample/streams.json"), JSON.stringify({ prs: [], threads: [], now: asked, me: "alex" }));
+  assert.equal((await answer(asked + 9000, "Extend")).status, 409);
+  delete process.env.PLAN_VIEWER_SAMPLE_STREAMS;
   setConfig({});
   const work = await postNote("", comment, "localhost", true);
   const note = await readFile(join(root, work.note), "utf8");
