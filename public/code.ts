@@ -995,6 +995,7 @@ const diff = {
   notes: null as NoteList | null, stackNotes: null as (NoteList & { slug: string; numbers: number[] }) | null,
   zoom: "", move: null as number | null,
   wanted: "", // the file to open once the loading patch arrives
+  asked: "", // the file a worktree's patch was read for: the server sends the first 200 new files and this one
 };
 const patches = new Map<string, PatchFile[]>(); // parsed diffs by params for one open overlay, so walking commits back and forth refetches nothing
 let diffDialog: HTMLDialogElement | null = null;
@@ -1359,27 +1360,41 @@ function markViewedAndAdvance() {
   if (next !== undefined) focusFile(next); else renderDiff();
 }
 
+// `git status` names a new folder once, as "dir/", so that path means the folder's first file.
+const fileIndex = (files: PatchFile[], path: string) => files.findIndex((file) => file.path === path || path.endsWith("/") && file.path.startsWith(path));
+const localChanges = () => diff.params?.source === "worktree" || diff.params?.source === "branch";
+
+// Opens the file, or says it isn't here. Another file never opens in its place.
 function focusPath(path: string) {
   if (!diff.files) { diff.wanted = path; return renderDiff(); }
-  const index = diff.files?.findIndex((file) => file.path === path) ?? -1;
-  focusFile(Math.max(0, index));
+  const index = fileIndex(diff.files, path);
+  if (index >= 0) return focusFile(index);
+  if (localChanges() && !diff.error && diff.asked !== path) return loadPatch(path);
+  diff.index = -1;
+  renderDiff();
+  if (!diff.error) notify(`${path} has no changes in this view.`);
 }
 
 // The initial file belongs to this request too. A second open at another file
 // can have the same worktree or PR key but always has its own params object.
-async function loadPatch(file = "") {
+let patchRead = Promise.resolve(); // settles when the newest read has drawn its files, or its error
+function loadPatch(file = "") {
+  return patchRead = readPatch(file);
+}
+async function readPatch(file: string) {
   const { params } = diff;
   if (!params) return;
   diff.error = "";
   diff.wanted = file;
   const key = JSON.stringify(params);
   const cached = patches.get(key);
-  if (cached) diff.files = cached;
+  const asked = diff.asked = localChanges() ? file : "";
+  if (cached && (!asked || fileIndex(cached, asked) >= 0)) diff.files = cached;
   else {
     diff.files = null;
     renderDiff();
     try {
-      const body = await readCode<Awaited<ReturnType<Dashboard["diff"]>>>(`/api/code/diff?${new URLSearchParams(params)}`, "Could not load the diff.");
+      const body = await readCode<Awaited<ReturnType<Dashboard["diff"]>>>(`/api/code/diff?${new URLSearchParams({ ...params, ...(asked && { file: asked }) })}`, "Could not load the diff.");
       if (diff.params !== params || !diffDialog?.open) return;
       diff.files = treeWalk(parsePatch(body.patch)).flatMap((row) => row.dir ? [] : [row.file]); // J/K follows tree order
       if (params.source !== "worktree") patches.set(key, diff.files);
@@ -1493,6 +1508,19 @@ function scopeParams(scope: string): Record<string, string> {
     scope = diff.scope = "all"; // not (or no longer) stacked
   }
   return scope === "all" || scope === "description" ? prDiffParams(slug, number) : { source: "commit", name: slug.split("/")[1], slug, sha: scope };
+}
+
+// The Stack diff on screen always covers the stack as the page knows it, so a note goes on the code it was written on.
+// A scan that adds a PR to the stack, or takes one out, reads the diff again. A PR that left the open list keeps its diff.
+function followStack() {
+  if (diff.scope !== "stack" || !prStack().current) return false;
+  const params = scopeParams("stack");
+  if (JSON.stringify(params) === JSON.stringify(diff.params)) return false;
+  const file = diff.files?.[diff.index]?.path || diff.wanted;
+  Object.assign(diff, { params, files: null, index: 0, texts: new Map(), zoom: "", move: null });
+  notify("The stack changed. Reading its new diff.");
+  loadPatch(file);
+  return true;
 }
 
 function selectScope(scope: string) {
@@ -1999,6 +2027,7 @@ async function changeStackNote(change: NoteChange, { slug, stack: numbers, top }
   try {
     const body = await post("stack-notes", { slug, numbers, ...change, ...(change.op === "add" ? { note: { ...change.note, top } } : {}) });
     if (diff.stackNotes?.slug === slug && String(diff.stackNotes.numbers) === String(numbers)) Object.assign(diff.stackNotes, { path: body.path, list: body.notes.map((note) => ({ ...note, stack: true })) });
+    else if (diff.stackNotes) diff.stackNotes.key = ""; // the stack changed under the composer: read its notes again
     refreshAllFiles();
     renderDiff();
     return true;
@@ -2218,12 +2247,10 @@ function noteOnFile(index: number) {
   openComposer({ file: file.path, side: "new", line: 0, end: 0, quote: "", rect: { left: box.right - 460, bottom: button ? box.bottom : box.top + 8 } });
 }
 
-function jumpToNote(id: string) {
+async function jumpToNote(id: string) {
   const note = allNotes().find((candidate) => candidate.id === id);
-  const index = diff.files?.findIndex((file) => file.path === note?.file) ?? -1;
   if (!note) return;
-  const home = noteHome(note), switching = home !== diff.scope;
-  if (switching) selectScope(home);
+  selectScope(noteHome(note));
   const reveal = () => {
     const at = diff.files?.findIndex((file) => file.path === note.file) ?? -1;
     if (!diff.files || at < 0) return;
@@ -2233,7 +2260,14 @@ function jumpToNote(id: string) {
     // "All files" renders sections as they near the viewport, so look for the card after a couple of frames.
     setTimeout(() => dialogElement().querySelector(`[data-note="${id}"]`)?.scrollIntoView({ block: "center" }), 120);
   };
-  if (index >= 0 && !switching) reveal(); else setTimeout(reveal, 600);
+  if (!diff.files) {
+    // The note's file opens when its diff arrives, unless the reader picks another file or view first.
+    const { params } = diff;
+    diff.wanted = note.file;
+    await patchRead;
+    if (diff.params !== params || diff.wanted !== note.file) return;
+  }
+  reveal();
 }
 
 // Stale notes point at code that changed since (edited, outdated, or a whole file whose diff changed); a moved note's
@@ -2690,7 +2724,7 @@ function diffSelection() {
 }
 
 function renderDiff() {
-  if (!diffDialog) return;
+  if (!diffDialog || followStack()) return;
   const { files, pr, wt } = diff;
   const { description, local, all, file, markdown, rendered } = diffSelection();
   if (rendered && file) loadFileText(file);
