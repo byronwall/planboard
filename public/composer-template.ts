@@ -1,5 +1,5 @@
 import { glyph } from "./icons.js";
-import { escapeHtml, renderMarkdown as renderMarkdownSource } from "./markdown.ts";
+import { escapeHtml, nthOfName, renderMarkdown as renderMarkdownSource } from "./markdown.ts";
 import { workStatusLabel } from "./actions.ts";
 import type { ChatItem } from "./chat-item.ts";
 import type { loadDocument } from "../server.ts";
@@ -97,8 +97,8 @@ function contextForm(target: ContextDraft, selectedPath: string, view: string, {
 // says where it goes. Two with the same title show their count and first words.
 export function movedTemplate(message: string, noun: string, choices: PartChoice[]) {
   const label = ({ title, text }: PartChoice, index: number) => {
-    const same = choices.filter((choice) => choice.title === title);
-    return same.length < 2 ? title : `${title} (${choices.slice(0, index + 1).filter((choice) => choice.title === title).length} of ${same.length}) — ${text.replace(/\s+/g, " ").slice(0, 60) || "empty"}`;
+    const nth = nthOfName(choices.map((choice) => choice.title), index);
+    return !nth ? title : `${title}${nth} — ${text.replace(/\s+/g, " ").slice(0, 60) || "empty"}`;
   };
   return `<div class="composer-moved"><p role="alert">${escapeHtml(message)} Your text is still here.</p><div>
     ${choices.length ? `<select aria-label="Send it to another ${noun}"><option value="" selected disabled>Choose the ${noun}…</option>${choices.map((choice, index) => `<option value="${index}">${escapeHtml(label(choice, index))}</option>`).join("")}</select>` : ""}

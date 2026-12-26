@@ -748,6 +748,13 @@ test("dispatch prompt identifies the source and preserves commentary", async () 
   assert.match(buildGlobalCodexPrompt(""), /AGENTS\.md[\s\S]*request:\n\n$/);
 });
 
+test("a section prompt says which one it is only when another reads the same", async () => {
+  const chunks = parseChunks("## Status\n\nDone.\n\n## Status\n\nPending.\n\n## Status\n\nPending.\n\n## Next\n\nPending.\n").map((chunk) => ({ ...chunk, ref: "" }));
+  const document = { ...await loadDocument("daily/2026-07-31.md"), chunks };
+  const named = chunks.map((chunk) => /^Selected section: (.*)$/m.exec(buildCodexPrompt(document, chunk, "Go"))?.[1]);
+  assert.deepEqual(named, ["Status", "Status (2 of 3)", "Status (3 of 3)", "Next"]);
+});
+
 test("file handoff attaches the path without copying the file contents", async () => {
   const document = await loadDocument("daily/2026-07-31.md");
   const prompt = buildDocumentCodexPrompt(document, "Review the whole file.");

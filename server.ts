@@ -11,7 +11,7 @@ import { homedir, tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { parseActions, parseWorkBreakdown, REFERENCE_ROLES, stalledTaskReason, type Action, type WorkNode, type WorkBreakdown } from "./public/actions.ts";
-import { extractChatLinks, inlineMarkdown, plainInline, pullRequestRefs } from "./public/markdown.ts";
+import { extractChatLinks, inlineMarkdown, nthOfName, plainInline, pullRequestRefs } from "./public/markdown.ts";
 import { deckKind, draftMeta, isDiffDiagram, parseGitFileKey } from "./public/diagram.ts";
 import { metadataKey } from "./public/dock.ts";
 import { CodexDesktopClient, taskTitle, withImages } from "./codex-desktop.ts";
@@ -809,7 +809,11 @@ function withAsk(heading: string, commentary: string, render: (ask: string) => s
 }
 
 export function buildCodexPrompt(document: Awaited<ReturnType<typeof loadDocument>>, chunk: Chunk, commentary: string) {
-  return withAsk(`${config().user}'s commentary:`, commentary, (ask) => fill("chunk", { card: taskTitle(chunk.title), source: sourceLines(document), document: document.title, kind: chunk.kind, chunk: chunk.markdown, ask }));
+  const { chunks } = document, names = chunks.map(({ title }) => taskTitle(title)), index = chunks.findIndex(({ id }) => id === chunk.id);
+  // Two sections that read the same are told apart by their place among those with that heading.
+  const twin = chunks.some((other, at) => at !== index && names[at] === names[index] && other.markdown === chunk.markdown);
+  const card = `${taskTitle(chunk.title)}${twin ? nthOfName(names, index) : ""}`;
+  return withAsk(`${config().user}'s commentary:`, commentary, (ask) => fill("chunk", { card, source: sourceLines(document), document: document.title, kind: chunk.kind, chunk: chunk.markdown, ask }));
 }
 
 // A selection narrows the document to the excerpt the user highlighted, quoted with the section it sits under.
