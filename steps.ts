@@ -312,11 +312,13 @@ function withPick(markdown: string, choiceId: string, picked: string[], user: st
     return option;
   });
   if (choice.kind === "pick-one" && picked.length !== 1) throw new Error("Pick exactly one option.");
+  const trailingPrs = new RegExp(`${STEP_PRS.source}\\s*$`);
   const rewrite = (id: string, status: string, addFlag = "") => {
     markdown = markdown.replace(new RegExp(`^(\\s*-\\s+${id.replace(/\./g, "\\.")}:\\s.*?)\\[(open|active|waiting|deferred|completed)\\](.*)$`, "m"), (_line, head, _status, tail) => {
-      let rest = tail;
-      if (addFlag) rest = /\{[^}]*\}\s*$/.test(rest) ? rest.replace(/\}\s*$/, `, ${addFlag}}`) : `${rest} {${addFlag}}`;
-      return `${head}[${status}]${rest}`;
+      if (!addFlag) return `${head}[${status}]${tail}`;
+      const prs = tail.match(trailingPrs)?.[0] || ""; // a (pr: …) tag stays behind the braces
+      const rest = tail.slice(0, tail.length - prs.length);
+      return `${head}[${status}]${/\{[^}]*\}\s*$/.test(rest) ? rest.replace(/\}\s*$/, `, ${addFlag}}`) : `${rest} {${addFlag}}`}${prs}`;
     });
   };
   rewrite(choiceId, "completed");

@@ -202,6 +202,10 @@ test("Pick completes the choice, defers the options not picked, and records the 
   assert.match(md, /^## Updates\n\n- \*\*2026-11-12 — Picked W3\.1 \(Fast\) for W3 \(Pat, in the viewer\):\*\* Pick a path\.\n/m);
   assert.match(md, /^updated: 2026-11-12$/m);
   await assert.rejects(pickChoice(root, "tasks/TASK-0001/TASK-0001.md", "W3", ["W3.1"], "Pat", "2026-11-12"), /already decided/);
+  // An option's PR tag stays last on its line, so the line still parses.
+  await writeFile(join(root, "tasks/TASK-0001/TASK-0001.md"), TASK.replace("waits a week [open] {option}", "waits a week [open] {option} (pr: #12)"));
+  await pickChoice(root, "tasks/TASK-0001/TASK-0001.md", "W3", ["W3.1"], "Pat", "2026-11-12");
+  assert.match(await readFile(join(root, "tasks/TASK-0001/TASK-0001.md"), "utf8"), /^ {2}- W3\.2: Safe — waits a week \[deferred\] \{option, not picked\} \(pr: #12\)$/m);
   // The picked option is open work now; the one not picked is not. Lint must accept what Pick wrote.
   const open = deriveSteps([{ path: "tasks/TASK-0001/TASK-0001.md", id: "TASK-0001", title: "Ship invites", status: "active", updated: "2026-11-12", markdown: md }], []).map((s) => `${s.id} ${s.move}`);
   assert.ok(open.includes("W3.1 agent") && !open.some((s) => s.startsWith("W3.2")), String(open));
