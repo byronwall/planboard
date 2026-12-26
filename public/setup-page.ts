@@ -68,7 +68,9 @@ export async function renderSetupPage(element: HTMLElement, options: { showNotic
   await load();
 }
 
+let reads = 0;
 async function load() {
+  const read = ++reads; // Only the newest read may answer: an older one can finish last with what was true before.
   // A save or recheck starts a new snapshot. Earlier reads keep their own cache.
   fileText = new Map();
   loading = true;
@@ -77,10 +79,11 @@ async function load() {
     const response = await fetch("/api/setup");
     const body: Setup & { error?: string } = await response.json();
     if (!response.ok) throw new Error(body.error || "Could not load setup.");
+    if (read !== reads) return;
     snapshot = body;
   }
-  catch (error) { notify(error.message, true); return; }
-  finally { loading = false; }
+  catch (error) { if (read === reads) notify(error.message, true); return; }
+  finally { if (read === reads) loading = false; }
   if (onPage()) updateToolbar(host, draw);
 }
 
