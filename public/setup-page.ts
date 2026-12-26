@@ -90,11 +90,11 @@ async function load() {
   updateToolbar(host, draw);
 }
 
-// The focused setting field holds text the reader has neither committed nor seen stored.
+// The focused setting field holds text the reader typed that is not what is stored.
 function typing() {
   const input = document.activeElement;
   if (!(input instanceof HTMLInputElement) || input.type === "checkbox" || !input.dataset.setting) return false;
-  return input.value !== String(setup().settings.find((row) => row.key === input.dataset.setting)?.value ?? "");
+  return input.value !== input.defaultValue && input.value !== String(setup().settings.find((row) => row.key === input.dataset.setting)?.value ?? "");
 }
 
 const onPage = () => host?.isConnected && host.classList.contains("setup-page");
