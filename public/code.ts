@@ -1377,7 +1377,11 @@ function focusPath(path: string) {
 
 // The initial file belongs to this request too. A second open at another file
 // can have the same worktree or PR key but always has its own params object.
-async function loadPatch(file = "") {
+let patchRead = Promise.resolve(); // settles when the newest read has drawn its files, or its error
+function loadPatch(file = "") {
+  return patchRead = readPatch(file);
+}
+async function readPatch(file: string) {
   const { params } = diff;
   if (!params) return;
   diff.error = "";
@@ -2243,12 +2247,10 @@ function noteOnFile(index: number) {
   openComposer({ file: file.path, side: "new", line: 0, end: 0, quote: "", rect: { left: box.right - 460, bottom: button ? box.bottom : box.top + 8 } });
 }
 
-function jumpToNote(id: string) {
+async function jumpToNote(id: string) {
   const note = allNotes().find((candidate) => candidate.id === id);
-  const index = diff.files?.findIndex((file) => file.path === note?.file) ?? -1;
   if (!note) return;
-  const home = noteHome(note), switching = home !== diff.scope;
-  if (switching) selectScope(home);
+  selectScope(noteHome(note));
   const reveal = () => {
     const at = diff.files?.findIndex((file) => file.path === note.file) ?? -1;
     if (!diff.files || at < 0) return;
@@ -2258,7 +2260,14 @@ function jumpToNote(id: string) {
     // "All files" renders sections as they near the viewport, so look for the card after a couple of frames.
     setTimeout(() => dialogElement().querySelector(`[data-note="${id}"]`)?.scrollIntoView({ block: "center" }), 120);
   };
-  if (index >= 0 && !switching) reveal(); else setTimeout(reveal, 600);
+  if (!diff.files) {
+    // The note's file opens when its diff arrives, unless the reader picks another file or view first.
+    const { params } = diff;
+    diff.wanted = note.file;
+    await patchRead;
+    if (diff.params !== params || diff.wanted !== note.file) return;
+  }
+  reveal();
 }
 
 // Stale notes point at code that changed since (edited, outdated, or a whole file whose diff changed); a moved note's
