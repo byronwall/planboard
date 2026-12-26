@@ -1,0 +1,347 @@
+// Browser check that typed text leaves the page only after a confirmed save or an explicit discard.
+//
+//   node --experimental-strip-types scripts/check-drafts.ts [name]
+//
+// Serves a temporary copy of examples/workspace from this checkout on a free port, then types into each editor in
+// installed Google Chrome and tries every way out: navigation, Back, a late page load, tabs, a reload, a live update,
+// a second editor, an overview that closes, and a save that fails. Exits 1 with the ways that lost text. The Check
+// workflow runs it.
+import { spawn } from "node:child_process";
+import { cp, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { fileURLToPath } from "node:url";
+import { chromium, type Page } from "playwright-core";
+
+const repo = fileURLToPath(new URL("..", import.meta.url));
+const workspace = await mkdtemp(join(tmpdir(), "plan-viewer-drafts-"));
+await cp(join(repo, "examples/workspace"), workspace, { recursive: true });
+const server = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", join(repo, "server.ts")], { env: { ...process.env, PLANNING_ROOT: workspace, PLAN_VIEWER_PORT: "0", PLAN_VIEWER_DRY_RUN: "1" }, stdio: ["ignore", "pipe", "ignore"] });
+const base = await new Promise<string>((done) => server.stdout.on("data", (chunk) => { const url = /is ready .* at (\S+)/.exec(chunk)?.[1]; if (url) done(url); }));
+
+const TASK = "tasks/TASK-0101/TASK-0101.md", OUTBOUND = "tasks/TASK-0101/rollout-email.md";
+const COMPOSER = "#handoff-popover textarea", NOTE = "form.note-pop:not(.mk-note) textarea", FEEDBACK = '[data-outbound-form="feedback"] textarea';
+const pr = { number: 3, slug: "acme/core", url: "https://example.test/p/3", repo: "/acme/core", title: "Fix selection", author: "kim", branch: "feature",
+  base: "main", requestedOfMe: true, reviewers: [], additions: 3, deletions: 1, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
+
+const failures: string[] = [];
+let name = "";
+const check = (ok: unknown, message: string) => { if (!ok) failures.push(`${name}: ${message}`); };
+const settle = (page: Page) => page.waitForTimeout(500);
+const open = async (page: Page, path: string) => { await page.goto(new URL(path, base).href, { waitUntil: "domcontentloaded" }); await page.locator(".day-row").first().waitFor(); await settle(page); };
+const holds = async (page: Page, selector: string, text: string) => {
+  const field = page.locator(selector).first();
+  const value = await field.isVisible() ? await field.inputValue() : "nothing";
+  check(value === text, `expected "${text}" on the page, got "${value}"`);
+};
+// Holds the next answer from `glob` until it is released.
+const hold = async (page: Page, glob: string, status?: number) => {
+  const seen = Promise.withResolvers<void>(), held = Promise.withResolvers<void>();
+  await page.route(glob, async (route) => {
+    seen.resolve();
+    await held.promise;
+    if (status) await route.fulfill({ status, json: { error: "Not saved" } }); else await route.fallback();
+  }, { times: 1 });
+  return { seen: seen.promise, release: held.resolve };
+};
+const typeInComposer = async (page: Page, text = "Typed") => { await page.keyboard.press("c"); await page.locator(COMPOSER).fill(text); };
+const edit = async (path: string, change: (text: string) => string) => writeFile(join(workspace, path), change(await readFile(join(workspace, path), "utf8")));
+const live = async (page: Page, path: string, change: (text: string) => string) => {
+  const refresh = page.waitForRequest("**/api/documents");
+  await edit(path, change);
+  await refresh;
+  await settle(page);
+};
+const openFeedback = async (page: Page, root = "") => { await page.locator(`${root} [data-outbound-action="open-feedback"]`).first().click(); await page.locator(FEEDBACK).first().fill("Shorter"); };
+
+const ways: Record<string, (page: Page) => Promise<void>> = {
+  "a draft typed while a document loads": async (page) => {
+    await open(page, "/?view=reference");
+    const read = await hold(page, "**/api/document?*");
+    await page.locator('.library-row[data-document-path="reference/team.md"]').click();
+    await read.seen;
+    await typeInComposer(page);
+    read.release();
+    await settle(page);
+    await holds(page, COMPOSER, "Typed");
+    check(page.url().includes("view=reference"), `address moved to ${page.url()}`);
+  },
+  "a draft typed while Back loads a document": async (page) => {
+    await open(page, `/?path=${TASK}`);
+    await page.locator('.view-navigation-link[data-view="tasks"]').click();
+    await settle(page);
+    const read = await hold(page, "**/api/document?*");
+    await page.goBack();
+    await read.seen;
+    await typeInComposer(page);
+    read.release();
+    await settle(page);
+    await holds(page, COMPOSER, "Typed");
+    check(page.url().includes("view=tasks"), `address moved to ${page.url()}`);
+    await page.locator(".cancel-button").click();
+    await page.goBack();
+    await page.locator(".chunk-card").first().waitFor();
+    check(page.url().includes(TASK), "Back works again after Cancel");
+  },
+  "Back to each page with a draft": async (page) => {
+    for (const view of ["needs", "chat-threads", "setup", "code", "steps"]) {
+      await open(page, `/?view=${view}`);
+      await page.evaluate((path) => { history.pushState(null, "", `?path=${path}`); dispatchEvent(new PopStateEvent("popstate")); }, TASK);
+      await page.locator(".chunk-card").first().waitFor();
+      await settle(page);
+      const visits = () => page.evaluate(() => JSON.parse(localStorage.getItem("viewer-visits") || "[]")[0]?.key);
+      const before = await visits();
+      await typeInComposer(page);
+      await page.evaluate(() => history.back());
+      await settle(page);
+      await holds(page, COMPOSER, "Typed");
+      check(page.url().includes(TASK) && await page.locator(".chunk-card").count(), `Back to ${view} left ${page.url()} over the drawn page`);
+      check(await visits() === before, `Back to ${view} recorded a visit`);
+      await page.evaluate(() => history.back());
+      await settle(page);
+      await holds(page, COMPOSER, "Typed");
+      await page.locator(".cancel-button").click();
+      await page.evaluate(() => history.back());
+      await settle(page);
+      check(page.url().includes(`view=${view}`), `Back to ${view} fails after Cancel: ${page.url()}`);
+    }
+  },
+  "sidebar, tabs and shortcuts with a draft": async (page) => {
+    for (const [view, tab] of [["code", '[data-code-tab="commits"]'], ["issues", "[data-issue-tab][aria-pressed=false], [data-issue-tab][aria-selected=false]"], ["setup", "[data-setup-tab][aria-pressed=false], [data-setup-tab][aria-selected=false]"]]) {
+      await open(page, `/?view=${view}`);
+      await page.locator(tab).first().waitFor();
+      await typeInComposer(page);
+      const url = page.url();
+      for (const way of [tab, '.view-navigation-link[data-view="tasks"]', ".library .day-row"]) {
+        await page.locator(way).first().dispatchEvent("click");
+        await settle(page);
+        await holds(page, COMPOSER, "Typed");
+        check(page.url() === url, `${way} on ${view} moved the address to ${page.url()}`);
+      }
+    }
+  },
+  "a Stacks comment": async (page) => {
+    await open(page, "/?view=code&layout=stacks");
+    const move = page.locator("[data-board-move]").first();
+    await move.click();
+    await page.locator("[data-move-note]").fill("Typed");
+    const url = page.url();
+    for (const way of ['.view-navigation-link[data-view="tasks"]', "[data-code-tab=commits]", "[data-board-move]", ".library .day-row"]) {
+      await page.locator(way).first().dispatchEvent("click");
+      await settle(page);
+      await holds(page, "[data-move-note]", "Typed");
+      check(page.url() === url, `${way} moved the address`);
+    }
+    await page.locator("[data-code-tab=prs]").focus();
+    await page.keyboard.press("t");
+    await settle(page);
+    await holds(page, "[data-move-note]", "Typed");
+    await page.locator("[data-move-note]").press("Escape");
+    await page.locator('.view-navigation-link[data-view="tasks"]').click();
+    await page.waitForURL("**/?view=tasks*").catch(() => check(false, "Esc did not release the page"));
+  },
+  "a line note in the PR overview": async (page) => {
+    await open(page, "/?view=tasks&pr=acme%2Fcore%233&scope=all");
+    await page.locator('[data-diff-file="1"]').first().waitFor();
+    await page.locator("dialog.code-diff").focus();
+    await page.keyboard.press("c");
+    const box = ".code-note-composer textarea";
+    await page.locator(box).fill("Typed");
+    await page.locator("dialog.code-diff[open] [data-dialog-close]").first().click();
+    await settle(page);
+    await holds(page, box, "Typed");
+    // An older entry of the same page, as if the overview had been opened from another view.
+    await page.evaluate(() => { const url = location.href; history.replaceState(null, "", "?view=steps"); history.pushState(null, "", url); history.back(); });
+    await settle(page);
+    await holds(page, box, "Typed");
+    check(page.url().includes("pr="), `Back left ${page.url()}`);
+  },
+  "a draft on a section that moves, then goes": async (page) => {
+    const path = "reference/sections.md";
+    await writeFile(join(workspace, path), "# Sections\n\n## First\n\nOne.\n\n## Second\n\nTwo.\n\n## Third\n\nThree.\n");
+    await open(page, `/?path=${path}`);
+    await page.locator('.handoff-button[data-chunk-id="chunk-2"]').dispatchEvent("click");
+    await page.locator(COMPOSER).fill("Typed");
+    await live(page, path, (text) => text.replace("## First\n\nOne.\n\n", ""));
+    await holds(page, COMPOSER, "Typed");
+    const sent = () => page.locator(".copy-prompt-button").count().then(async () => {
+      const request = page.waitForRequest("**/api/dispatch");
+      await page.route("**/api/dispatch", (route) => route.fulfill({ status: 500, json: { error: "Not saved" } }), { times: 1 });
+      await page.locator(".note-button").click();
+      const body = (await request).postDataJSON();
+      await settle(page);
+      return body;
+    });
+    check((await sent()).chunkId === "chunk-1", "the draft did not follow its section");
+    await live(page, path, (text) => text.replace("## Second\n\nTwo.\n\n", ""));
+    await holds(page, COMPOSER, "Typed");
+    const body = await sent();
+    check(body.scope === "document" && body.section?.startsWith("Second") && body.selection === "Two.", `a removed section sends ${JSON.stringify(body)}`);
+    await holds(page, COMPOSER, "Typed");
+    await page.locator(".note-button").click();
+    await page.locator(COMPOSER).waitFor({ state: "hidden" });
+  },
+  "feedback on an outbound draft": async (page) => {
+    await open(page, `/?path=${OUTBOUND}`);
+    await openFeedback(page);
+    await live(page, OUTBOUND, (text) => text.replace("pilot group on Friday.\n\nIf", "pilot group on Monday.\n\nIf"));
+    await holds(page, FEEDBACK, "Shorter");
+    await page.locator('.view-navigation-link[data-view="tasks"]').click();
+    await settle(page);
+    await holds(page, FEEDBACK, "Shorter");
+    await page.locator('form:not([hidden]) > .outbound-actions [data-outbound-action="cancel"]').click();
+    await settle(page);
+    check((await page.locator(".outbound-body").first().innerText()).includes("Monday"), "Cancel did not show the newer draft");
+    // The same panel in a peek, whose routine updates redraw it.
+    await open(page, `/?view=tasks&peek=${OUTBOUND}`);
+    await openFeedback(page, "dialog[open]");
+    await page.locator("dialog[open] [data-dialog-close]").first().click();
+    await page.keyboard.press("Escape");
+    await settle(page);
+    await holds(page, `dialog[open] ${FEEDBACK}`, "Shorter");
+  },
+  "feedback in the Steps inspector": async (page) => {
+    await page.setViewportSize({ width: 2000, height: 1000 });
+    await open(page, "/?view=steps&kind=outbound");
+    await page.locator("tr[data-select-step]").first().click();
+    await openFeedback(page, "#task-detail");
+    await live(page, TASK, (text) => text.replace("## Updates", "## Updates\n\n- 2026-10-23: Saved while typing."));
+    await holds(page, `#task-detail ${FEEDBACK}`, "Shorter");
+    check(await page.locator(`#task-detail ${FEEDBACK}`).evaluate((field) => document.activeElement === field), "the live update took the focus");
+    await page.locator("tr[data-select-step]").last().click();
+    await settle(page);
+    await holds(page, `#task-detail ${FEEDBACK}`, "Shorter");
+    await page.locator("tr[data-select-step]").first().focus();
+    await page.keyboard.press("j");
+    await page.locator("[data-step-move=all]").first().dispatchEvent("click");
+    await settle(page);
+    await holds(page, `#task-detail ${FEEDBACK}`, "Shorter");
+  },
+  "a note on a step": async (page) => {
+    await open(page, `/?path=${TASK}&step=TASK-0101:W2.2`);
+    const note = page.locator('dialog[open] [data-step-action="note"]').first();
+    await note.click();
+    await page.locator(NOTE).fill("Typed");
+    await live(page, TASK, (text) => text.replace("## Updates", "## Updates\n\n- 2026-10-23: Another save."));
+    await holds(page, NOTE, "Typed");
+    // The dialog's own reload redraws all of it.
+    await page.locator('dialog[open] [data-work-view="graph"], dialog[open] [data-work-item]').first().dispatchEvent("click");
+    await settle(page);
+    await holds(page, NOTE, "Typed");
+  },
+  "a second note": async (page) => {
+    await open(page, "/?view=setup");
+    const help = page.locator("[data-setup-help]");
+    await help.first().click();
+    await page.locator(NOTE).fill("Typed");
+    await help.last().dispatchEvent("click");
+    await holds(page, NOTE, "Typed");
+    await page.locator("#new-item").click();
+    await holds(page, NOTE, "Typed");
+    await page.locator(NOTE).press("Escape");
+    await help.last().dispatchEvent("click");
+    await holds(page, NOTE, "");
+  },
+  "a note whose save fails after another opened": async (page) => {
+    await open(page, "/?view=tasks");
+    const saving = await hold(page, "**/api/notes", 500);
+    await page.locator("#new-item").click();
+    await page.locator(NOTE).fill("First");
+    await page.locator(NOTE).press("Enter");
+    await saving.seen;
+    await page.locator("#new-item").click();
+    await page.locator(NOTE).fill("Second");
+    saving.release();
+    await page.locator(".toast", { hasText: "Not saved" }).waitFor();
+    await holds(page, NOTE, "Second");
+    await page.locator(NOTE).press("Escape");
+    await holds(page, NOTE, "First");
+    await page.locator(NOTE).press("Enter");
+    await page.locator(NOTE).waitFor({ state: "hidden" });
+  },
+  "a note whose save fails after Esc": async (page) => {
+    await open(page, "/?view=tasks");
+    const saving = await hold(page, "**/api/notes", 500);
+    await page.locator("#new-item").click();
+    await page.locator(NOTE).fill("First");
+    await page.locator(NOTE).press("Enter");
+    await saving.seen;
+    await page.locator(NOTE).press("Escape");
+    saving.release();
+    await settle(page);
+    await holds(page, NOTE, "First");
+  },
+  "an overview that closes under a note": async (page) => {
+    await open(page, `/?view=tasks&peek=${TASK}`);
+    await page.locator("dialog[open] article").waitFor();
+    await page.locator("dialog[open]").focus();
+    await page.keyboard.press("c");
+    await page.locator(COMPOSER).fill("Typed");
+    const close = () => page.evaluate(() => document.querySelector<HTMLDialogElement>("dialog[open]")?.close());
+    await close();
+    await settle(page);
+    await holds(page, COMPOSER, "Typed");
+    await open(page, `/?path=${TASK}&step=TASK-0101:W2.2`);
+    await page.locator('dialog[open] [data-step-action="note"]').first().click();
+    await page.locator(NOTE).fill("Typed");
+    await close();
+    await settle(page);
+    await holds(page, NOTE, "Typed");
+  },
+  "a composer save that fails, or is slow": async (page) => {
+    await open(page, "/?view=tasks");
+    await typeInComposer(page);
+    const saving = await hold(page, "**/api/dispatch", 500);
+    await page.locator(COMPOSER).press("Enter");
+    await saving.seen;
+    await page.locator(COMPOSER).press("End");
+    await page.keyboard.type(" more");
+    saving.release();
+    await settle(page);
+    await holds(page, COMPOSER, "Typed");
+    await page.keyboard.type(" more");
+    await holds(page, COMPOSER, "Typed more");
+    const second = await hold(page, "**/api/dispatch");
+    await page.locator(COMPOSER).press("Enter");
+    await second.seen;
+    await page.keyboard.type(" lost");
+    second.release();
+    await page.locator(COMPOSER).waitFor({ state: "hidden" });
+  },
+  "a reload": async (page) => {
+    let asked = 0;
+    page.on("dialog", (dialog) => { asked++; dialog.dismiss(); });
+    await open(page, "/?view=tasks");
+    await typeInComposer(page);
+    await page.evaluate(() => { location.reload(); });
+    await settle(page);
+    check(asked === 1, "the reload did not ask");
+    await holds(page, COMPOSER, "Typed");
+    await page.locator(".cancel-button").click();
+    await page.reload();
+    check(asked === 1, "a reload asked with no draft");
+  },
+};
+
+const browser = await chromium.launch({ channel: "chrome", args: ["--use-mock-keychain", "--password-store=basic"] });
+try {
+  for (const [way, run] of Object.entries(ways)) {
+    if (process.argv[2] && !way.includes(process.argv[2])) continue;
+    name = way;
+    const page = await browser.newPage({ viewport: { width: 1440, height: 900 } });
+    page.setDefaultTimeout(15000);
+    page.on("pageerror", (error) => check(false, `page error: ${error.message}`));
+    await page.route("**/api/code", (route) => route.fulfill({ json: { prs: [pr], donePrs: [], worktrees: [], me: "eve", repos: [pr.repo], errors: [], skills: [], runnable: [], previews: [] } }));
+    await page.route("**/api/code/pr-index", (route) => route.fulfill({ json: { prs: [pr] } }));
+    await page.route("**/api/code/pr?*", (route) => route.fulfill({ json: { files: [], commits: [], discussion: [] } }));
+    await page.route("**/api/code/notes?*", (route) => route.fulfill({ json: { notes: [], path: "" } }));
+    await page.route("**/api/code/diff?*", (route) => route.fulfill({ json: { patch: ["a.ts", "b.ts"].map((file) => `diff --git a/old/${file} b/new/${file}\nsimilarity index 100%\nrename from old/${file}\nrename to new/${file}\n`).join("") } }));
+    try { await run(page); } catch (error) { check(false, error.message.split("\n").slice(0, 3).join(" ")); }
+    await page.close();
+    console.log(`${failures.some((failure) => failure.startsWith(way)) ? "FAIL" : "ok  "} ${way}`);
+  }
+} finally {
+  await browser.close();
+  server.kill();
+}
+if (failures.length) { console.error(failures.join("\n")); process.exit(1); }

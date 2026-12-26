@@ -70,3 +70,5 @@ jobs:
           version: 11.9.0
       - run: pnpm install --frozen-lockfile
       - run: node --experimental-strip-types scripts/check-rail.ts
+      # Typed text survives every way out of a page (scripts/check-drafts.ts).
+      - run: node --experimental-strip-types scripts/check-drafts.ts
