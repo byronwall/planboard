@@ -8,8 +8,8 @@ import { promisify } from "node:util";
 import { CHOICE_KINDS, EDITABLE_KINDS, OUTBOUND_KINDS, documentActions, isSettled, misplacedActions, parseWorkBreakdown, stalledTaskReason, type WorkNode } from "./public/actions.ts";
 import { markdownFenceWarnings, parseUpdates } from "./public/markdown.ts";
 import { isViewableDocumentPath, parseChunks, parseTaskDocument, ROOT } from "./server.ts";
-import { config } from "./public/config.ts";
-import { isTaskFile, taskDir, taskFile, taskOfPath } from "./public/layout.ts";
+import { config, setConfig } from "./public/config.ts";
+import { CONFIG_FILE, isTaskFile, taskDir, taskFile, taskOfPath } from "./public/layout.ts";
 import { screenErrors } from "./public/mockups.ts";
 import { outboundBody, outboundFields } from "./outbound.ts";
 import { taskTrees } from "./space.ts";
@@ -280,6 +280,13 @@ async function checkFile(path: string, { read, head, renamedFrom }: PlanningInpu
 export async function checkPlanning(args: string[], root = ROOT) {
   const input = await planningInput(args, root);
   const { staged, named, listed } = input;
+  // The commit's own settings: an unstaged edit to the settings file must neither fail nor pass it.
+  // With none in the index, the defaults the command started with stand.
+  const settings = staged ? await input.read(CONFIG_FILE).catch(() => "") : "";
+  if (settings) {
+    try { setConfig(JSON.parse(settings)); }
+    catch (error) { throw new Error(`staged ${CONFIG_FILE}: ${messageOf(error)}`); }
+  }
   // The older layout (tasks/TASK-NNNN.md, -assets folders, daily/YYYY/MM/DD/, plans/, viewer.config.json) is not read at all.
   const old = listed.find((path) => /^tasks\/TASK-\d{4}(\.md|-assets\/)|^daily\/\d{4}\/|^plans\/|^viewer\.config\.json$/.test(path))
     || (await access(resolve(root, "viewer.config.json")).then(() => "viewer.config.json", () => ""));

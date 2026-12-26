@@ -16,7 +16,8 @@ import { slashListItems } from "./public/markdown.ts";
 import { githubSlug, referenceConfig, setConfig } from "./public/config.ts";
 import { CONFIG_FILE, configPath, DOC_ROOTS, taskDir, taskFile } from "./public/layout.ts";
 
-setConfig(loadConfig(ROOT));
+// `--staged` reads the settings from the index below, so an unstaged broken file can't stop it.
+if (!process.argv.includes("--staged")) setConfig(loadConfig(ROOT));
 const args = new Set(process.argv.slice(2));
 const unknown = [...args].filter((arg) => !["--staged", "--fix", "--warm", "--refresh-slack"].includes(arg));
 const USAGE = "Usage: npm run links -- [--staged | [--fix] [--warm] [--refresh-slack]]";
