@@ -390,7 +390,9 @@ function placeClick(event: MouseEvent, pic: HTMLElement) {
   const x = Math.round((event.clientX - box.left) / box.width * 1000) / 10, y = Math.round((event.clientY - box.top) / box.height * 1000) / 10;
   pic.querySelector(".mk-pin.is-new")?.remove();
   pic.insertAdjacentHTML("beforeend", `<span class="mk-pin is-new" style="left:${x}%;top:${y}%">${glyph("plus", "mk-glyph")}</span>`);
-  openNote({ path: at.path, label: cell.option.label, pin: { file: shot.file, x, y, text: "" }, saved: false }, event.clientX, event.clientY);
+  // A note being moved stays on the picture it was opened on, which the file can have replaced since.
+  const file = unsent(dialog!).length && noteAt ? noteAt.pin.file : shot.file;
+  openNote({ path: at.path, label: cell.option.label, pin: { file, x, y, text: "" }, saved: false }, event.clientX, event.clientY);
 }
 
 // ---------- moves ----------

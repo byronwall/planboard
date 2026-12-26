@@ -2705,8 +2705,8 @@ function selectStepRow(key: string) {
 // Inline edits from the table: each posts one change for one step line, then the table redraws from the files.
 async function editStepInline(key: string, route: string, body: Record<string, string | boolean>, done?: (step: Step) => string) {
   const step = stepByKey(key);
-  if (!step) return;
   try {
+    if (!step) throw new Error("That step isn't open any more.");
     const response = await fetch(`/api/steps/${route}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: step.path, id: step.id, ...body }) });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || "The viewer couldn't save that.");

@@ -434,6 +434,15 @@ const ways: Record<string, (page: Page) => Promise<void>> = {
     await viewer.locator("[data-mk-pin]").first().waitFor();
     await kept("a note saved to the file");
     for (const way of ["[data-mk-pin]", "[data-mk-note]"]) { await viewer.locator(way).first().dispatchEvent("click"); await kept(way); }
+    // The file gives the option another picture: a note moved on the picture still on the page stays on that one.
+    await edit(path, (now) => now.replace("![six people, 1600](r2-a-invites.svg)", "![six people, 1600](r2-b-invites.svg)"));
+    await settle(page);
+    await picture.click({ position: { x: 20, y: 20 } });
+    const moved = page.waitForRequest("**/api/mockups/edit");
+    await page.locator(MOCKUP).press("Enter");
+    check((await moved).postDataJSON().note.file.endsWith("r2-a-invites.svg"), "a moved note went to a picture the page did not show");
+    await settle(page);
+    await kept("a save for a picture that is gone");
     // The file drops the option, or its picture, under the note. Cancel then shows the file as it is.
     const gone = page.waitForResponse("**/api/mockups");
     await edit(path, (now) => now.replace(/### R2-A[\s\S]*?(?=### R2-B)/, ""));
@@ -542,6 +551,18 @@ const ways: Record<string, (page: Page) => Promise<void>> = {
     await page.locator(box).press("Enter");
     check((await saved).ok(), "the title was not saved");
     await page.locator("[data-step-title-edit]", { hasText: "Typed" }).first().waitFor();
+    // A step that is done by the time the title is saved.
+    const row = page.locator('tr[data-select-step="TASK-0101:W3.1"] [data-step-title-edit]');
+    await row.click();
+    await settle(page);
+    await row.dblclick();
+    await page.locator(box).fill("Typed again");
+    const listed = page.waitForResponse("**/api/steps");
+    await edit(TASK, (text) => text.replace(/^(\s*- W3\.1:.*)\[open\]/m, "$1[completed]"));
+    await listed;
+    await settle(page);
+    await page.locator(box).press("Enter");
+    await page.locator(".toast", { hasText: "Typed again" }).waitFor();
   },
   "a setting the server refuses": async (page) => {
     await open(page, "/?view=setup&tab=settings");
