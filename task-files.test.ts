@@ -1,12 +1,13 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
-import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import promises, { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import test from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
-import { taskFolderFiles } from "./task-files.ts";
+import { fileTimes, taskFolderFiles } from "./task-files.ts";
 
 test("a task folder walk skips symlinks, node_modules, dot folders and checkouts", async (t) => {
   const root = await mkdtemp(join(tmpdir(), "task-files-"));
@@ -27,6 +28,21 @@ test("a task folder walk skips symlinks, node_modules, dot folders and checkouts
   await mkdir(join(task, "break-it", "probes", "app", ".git"), { recursive: true });
   await writeFile(join(task, "break-it", "probes", "app", "README.md"), "# App\n");
   assert.deepEqual((await taskFolderFiles(task)).sort(), ["TASK-0001.md", "break-it/report.md"]);
+});
+
+test("a read that fails for a moment rejects, so no listing with holes is kept", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "task-files-"));
+  t.after(() => rm(root, { recursive: true, force: true }));
+  await writeFile(join(root, "a.md"), "# A\n");
+  for (const [name, read] of [["readdir", () => taskFolderFiles(root)], ["stat", () => fileTimes(root, ["a.md"])]] as const) {
+    const failing = t.mock.method(promises, name, async () => { throw Object.assign(new Error("too many open files"), { code: "EMFILE" }); });
+    syncBuiltinESMExports();
+    await assert.rejects(read(), /too many open files/);
+    failing.mock.restore();
+    syncBuiltinESMExports();
+    assert.equal((await read()).length, 1);
+  }
+  assert.deepEqual(await fileTimes(root, ["gone.md"]), []);
 });
 
 test("documents, task files and Activity read one listing, each with its own rules, and see a change made outside", async (t) => {

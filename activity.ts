@@ -2,13 +2,12 @@
 // working files the page folds into "Agent working" rows, Markdown or not), how many times each document was saved
 // (commits in the workspace's git history, plus an uncommitted save), and each task's dated Updates entries in range.
 import { execFile } from "node:child_process";
-import type { Dirent } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { parseUpdates, plainInline } from "./public/markdown.ts";
 import { taskDir, taskFile, taskOfPath } from "./public/layout.ts";
-import { fileTimes, taskFolderFiles, type TaskFile } from "./task-files.ts";
+import { fileTimes, leftOut, taskFolderFiles, type TaskFile } from "./task-files.ts";
 
 const run = promisify(execFile);
 
@@ -38,7 +37,7 @@ async function commitTimes(root: string, since: number): Promise<Record<string, 
 
 // `listed` is every file under tasks/ with its time, which the server keeps for other pages too.
 export async function activityExtras(root: string, since: number, listed: TaskFile[]): Promise<ActivityExtras> {
-  const ids = (await readdir(join(root, "tasks"), { withFileTypes: true }).catch<Dirent[]>(() => [])).filter((entry) => entry.isDirectory() && /^TASK-\d{4}$/.test(entry.name)).map((entry) => entry.name);
+  const ids = (await readdir(join(root, "tasks"), { withFileTypes: true }).catch(leftOut) || []).filter((entry) => entry.isDirectory() && /^TASK-\d{4}$/.test(entry.name)).map((entry) => entry.name);
   // The listing leaves out a task folder that is its own checkout; its files still show here.
   const inListing = new Set(listed.map(({ path }) => taskOfPath(path)));
   const apart = await Promise.all(ids.filter((id) => !inListing.has(id)).map(async (id) => fileTimes(root, (await taskFolderFiles(join(root, taskDir(id)))).map((file) => `${taskDir(id)}/${file}`))));
@@ -46,8 +45,9 @@ export async function activityExtras(root: string, since: number, listed: TaskFi
   const files = [...listed, ...apart.flat()].filter(({ path, modified }) => modified >= since && known.has(taskOfPath(path)));
   const updates: ActivityExtras["updates"] = {};
   const sinceDate = localDate(since);
-  await Promise.all(ids.map(async (id) => {
-    const contents = await readFile(join(root, taskFile(id)), "utf8").catch(() => "");
+  // A few at a time: every task's file open at once can pass the limit on open files.
+  for (let i = 0; i < ids.length; i += 64) await Promise.all(ids.slice(i, i + 64).map(async (id) => {
+    const contents = await readFile(join(root, taskFile(id)), "utf8").catch(leftOut) || "";
     const section = contents.match(/^## Updates[ \t]*\n([\s\S]*?)(?=^## |(?![\s\S]))/m)?.[1] || "";
     const entries = parseUpdates(section).entries.filter((entry) => entry.date >= sinceDate);
     if (entries.length) updates[id] = entries.map(({ date, title, body }) => ({ date, title: plain(title || ""), body: plain(body || "").slice(0, 400) }));
