@@ -160,6 +160,7 @@ test("a cold Streams scan keeps a background task from before the last prompt, a
   await write(path, prompt(0, "Start") + say(1, shorter) + launch(6, "b2", "Serve the app"));
   assert.ok(await latest() === shorter);
 
+  if (process.platform !== "darwin") return; // Chat Threads is available on macOS only.
   // Needs you and Chat Threads read one log at once, then again after it grew: each line still counts once for both.
   const options = { home, codexHome: home, claudeConfig, logs: createChatLogs(), readLiveFiles: async () => openAgentFiles("p300\ncclaude") };
   const needs = createStreamThreads(options);
