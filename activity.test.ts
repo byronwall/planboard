@@ -6,8 +6,8 @@ import { join } from "node:path";
 import test from "node:test";
 import { activityExtras } from "./activity.ts";
 import { fileTimes, walkFiles } from "./task-files.ts";
-import { ActivityData } from "./public/activity-data.ts";
-import { workBursts } from "./public/activity-model.ts";
+import { ActivityData, LatestRead } from "./public/activity-data.ts";
+import { taskLinks, workBursts } from "./public/activity-model.ts";
 import { activityWindow, axisOf, rangeWindow } from "./public/task-activity.ts";
 import { groupThreads } from "./public/thread-groups.ts";
 import type { Thread } from "./chat-threads.ts";
@@ -56,6 +56,8 @@ test("An agent run can bridge two file saves, but a gap of 45 minutes starts a n
     { task, at: 134 * minute, from: 134 * minute, files: 0, runs: 1, dirs: new Set() },
     { task, at: 89 * minute, from: minute, files: 2, runs: 1, dirs: new Set(["logs/", "notes/"]) },
   ]);
+  // A cached read from a wider range holds earlier files. They do not join a burst inside the range.
+  assert.deepEqual(workBursts(files.slice(0, 2), [], [89 * minute, 200 * minute]), [{ task, at: 89 * minute, from: 89 * minute, files: 1, runs: 0, dirs: new Set(["logs/"]) }]);
 });
 
 const today = () => { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`; };
@@ -123,4 +125,41 @@ test("a late week read and a failed refresh cannot replace the selected month", 
   old.resolve(Response.json({ error: "offline" }, { status: 400 }));
   await late;
   assert.equal(activity.unavailable, "");
+
+  // The month's read is still out when the week's arrives.
+  const [short, long] = [Promise.withResolvers<Response>(), Promise.withResolvers<Response>()];
+  answers.push(short.promise, long.promise);
+  const reads = [activity.loadHistory(200, true), activity.loadHistory(0, true)];
+  short.resolve(Response.json({ ...month, files: [] }));
+  await reads[0];
+  assert.deepEqual(activity.extras, month);
+  long.resolve(Response.json(month));
+  await reads[1];
+});
+
+test("reads that each outlast the poll still show, in the order they started", async () => {
+  const source = new LatestRead<number>();
+  const start = () => { const read = Promise.withResolvers<number>(); return { ...read, done: source.run(() => read.promise) }; };
+  const seen = () => [source.value, source.state];
+  const [first, second, third, fourth] = [start(), start(), start(), start()];
+  first.resolve(1); await first.done;
+  assert.deepEqual(seen(), [1, "loading"], "a newer read is pending");
+  third.reject(new Error("offline")); await third.done;
+  assert.deepEqual(seen(), [1, "failed"]);
+  second.resolve(2); await second.done;
+  assert.deepEqual(seen(), [2, "failed"], "newer than the value shown, older than the failure");
+  fourth.resolve(4); await fourth.done;
+  const [late, last] = [start(), start()];
+  last.resolve(6); await last.done;
+  late.resolve(5);
+  assert.equal(await late.done, false);
+  assert.deepEqual(seen(), [6, "ready"]);
+});
+
+test("a PR links to the task that names it in its own repository", () => {
+  const doc = { path: "tasks/TASK-0001/TASK-0001.md", title: "Web #123", modified: 1, task: { id: "TASK-0001", title: "Web #123" }, pullRequests: ["acme/web#123"] } as unknown as Parameters<typeof taskLinks>[0][number];
+  const { taskOfText } = taskLinks([doc]);
+  assert.equal(taskOfText("Retry the invite", { slug: "Acme/Web", number: 123 }), "TASK-0001");
+  assert.equal(taskOfText("Retry the invite", { slug: "acme/api", number: 123 }), "", "the same number in another repository");
+  assert.equal(taskOfText("Review PR #123"), "TASK-0001", "a bare mention names no repository");
 });

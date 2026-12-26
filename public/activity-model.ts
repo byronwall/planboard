@@ -36,18 +36,22 @@ export function taskLinks(documents: DocumentSummary[]) {
     const id = doc.task?.id || taskOfPath(doc.path);
     if (isTaskDoc(doc)) tasks.set(id, doc);
     if (!id) continue;
-    for (const ref of doc.pullRequests || []) add(`#${ref.split("#").pop()}`, id, doc);
+    // A PR is looked up by `owner/repo#N`; the bare `#N` is for text that names no repository.
+    for (const ref of doc.pullRequests || []) { add(ref, id, doc); add(`#${ref.split("#").pop()}`, id, doc); }
     for (const key of doc.issueKeys || []) add(key, id, doc);
   }
   const pick = (key: string) => {
     const found = mentions.get(key);
     if (!found) return "";
-    const named = [...found.keys()].find((id) => tasks.get(id)?.task.title.includes(key));
+    const mention = key.slice(Math.max(key.indexOf("#"), 0)); // a title names a PR by its number
+    const named = [...found.keys()].find((id) => tasks.get(id)?.task.title.includes(mention));
     return named || [...found].sort((a, b) => b[1] - a[1])[0][0];
   };
-  // An explicit task wins. For a PR, check its own number before any references in its title.
-  function taskOfText(text: string, pr?: { number: number }) {
-    const id = text.match(/TASK-\d{4}/)?.[0] || (pr && pick(`#${pr.number}`)) || pick(text.match(/#\d+/)?.[0] || "");
+  // An explicit task wins. For a PR, check the PR itself before any references in its title, which are in its repository.
+  function taskOfText(text: string, pr?: { slug: string; number: number }) {
+    const repo = pr ? pr.slug.toLowerCase() : "";
+    const title = text.match(/#\d+/)?.[0];
+    const id = text.match(/TASK-\d{4}/)?.[0] || (pr && pick(`${repo}#${pr.number}`)) || (title ? pick(`${repo}${title}`) : "");
     if (id) return id;
     for (const [key] of text.matchAll(/\b[A-Z][A-Z0-9]+-\d+\b/g)) {
       const task = pick(key);
@@ -62,10 +66,12 @@ export function taskLinks(documents: DocumentSummary[]) {
 export const topLevelMarkdown = (relative: string) => relative.endsWith(".md") && !relative.includes("/");
 const BURST = 45 * 60_000;
 
-// Keep files first so equally recent bursts retain their task order. Measure gaps between adjacent events.
-export function workBursts(files: ActivityExtras["files"], runs: { task: string; at: number }[]) {
+// Keep files first so equally recent bursts retain their task order. Measure gaps between adjacent events. A read
+// kept from a wider range holds earlier events, so only those inside [start, end) are grouped.
+export function workBursts(files: ActivityExtras["files"], runs: { task: string; at: number }[], [start, end]: [number, number] = [-Infinity, Infinity]) {
   const work = new Map<string, { at: number; file: string }[]>();
   function add(task: string, at: number, file: string) {
+    if (at < start || at >= end) return;
     const events = work.get(task) ?? [];
     events.push({ at, file });
     work.set(task, events);
