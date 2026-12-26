@@ -35,7 +35,7 @@ import { filePrompt, firstTaskPrompt, integrationPrompt, promptEditPrompt, routi
 import { CONFIG_FILE, DOC_ROOTS, dailyFile, isTaskAsset, isTaskFile, taskDir, taskFile, taskOfPath } from "./public/layout.ts";
 import { applyRule, closeNote, followUpNote, stageHandoffImages, saveLaunchNote, saveReply, loadSteps, markStepDone, pickChoice, planMentions, runStatement, saveNote, setStepNext, setTaskPriority, startStep } from "./steps.ts";
 import { editStep } from "./steps.ts"; // the Steps table's inline edits
-import { documentPaths, isExcluded, isViewableDocumentPath, loadConfig, repositoryLinkPath, ROOT, walkDocuments } from "./documents.ts";
+import { documentPaths, isExcluded, isViewableDocumentPath, loadConfig, repositoryLinkPath, ROOT, taskFiles, walkDocuments } from "./documents.ts";
 export { documentPaths, isExcluded, isViewableDocumentPath, loadConfig, repositoryLinkPath, ROOT };
 import { approveOutbound, draftFromText, dropOutbound, listOutbound, markOutboundSent, outboundFields, readyOutbound, sendBackOutbound, stripFrontMatter } from "./outbound.ts";
 import { enableMemo, invalidateMemo, memo } from "./memo.ts";
@@ -569,13 +569,11 @@ const FILE_KINDS: Record<string, string> = { ".md": "document", ".txt": "documen
 // Contents counts and last touch.
 export async function listTaskFiles() {
   const tasks: Record<string, { files: { path: string; kind: string; modified: number }[] }> = {};
-  const paths = await walkDocuments("tasks", null);
-  await Promise.all(paths.map(async (path) => {
+  for (const { path, modified } of await taskFiles()) {
     const id = taskOfPath(path);
-    if (!id || isTaskFile(path)) return;
-    const { mtimeMs } = await stat(join(ROOT, path));
-    (tasks[id] ||= { files: [] }).files.push({ path, kind: FILE_KINDS[extname(path).toLowerCase()] || "file", modified: mtimeMs });
-  }));
+    if (!id || isTaskFile(path) || isExcluded(path)) continue;
+    (tasks[id] ||= { files: [] }).files.push({ path, kind: FILE_KINDS[extname(path).toLowerCase()] || "file", modified });
+  }
   return { tasks };
 }
 
@@ -584,7 +582,7 @@ const mockupScreens = memo(() => listScreens(ROOT));
 export const listDocuments = async () => (await documentIndex()).documents;
 // The Activity page's working files, save counts and updates for its range, reused until the workspace changes.
 let activitySince = 0;
-const activityMemo = memo(() => activityExtras(ROOT, activitySince), () => String(activitySince));
+const activityMemo = memo(async () => activityExtras(ROOT, activitySince, await taskFiles()), () => String(activitySince));
 
 type IndexedDocument = DocumentSummary & { modified: number; created: number };
 // Everything the index takes from one file on its own, reused while the file is unchanged (file-cache.ts).

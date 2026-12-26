@@ -4,11 +4,18 @@
 // the Steps page, and two copied repos put 1,675 of their documents and 334 of their diagrams on the Activity and
 // Diagrams pages. Working trees belong in the workspace's tmp/tasks/ (see the workspace AGENTS.md).
 import type { Dirent } from "node:fs";
-import { readdir } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 
+// A path that is gone, or that we may not read, is left out; a file event tells when that changes. A failure that no
+// event ends (too many open files, a disk error) rejects, so nobody keeps a listing with holes (memo.ts drops the run).
+export function leftOut(error: NodeJS.ErrnoException) {
+  if (["EMFILE", "ENFILE", "EAGAIN", "EIO"].includes(error.code || "")) throw error;
+  return null;
+}
+
 export async function walkFiles(root: string, folder = "", skip: (path: string) => boolean = () => false): Promise<string[]> {
-  const entries = await readdir(join(root, folder), { withFileTypes: true }).catch<Dirent[]>(() => []);
+  const entries: Dirent[] = await readdir(join(root, folder), { withFileTypes: true }).catch(leftOut) || [];
   if (folder && entries.some((entry) => entry.name === ".git")) return [];
   const found = await Promise.all(entries.map((entry) => {
     const path = folder ? `${folder}/${entry.name}` : entry.name;
@@ -17,6 +24,17 @@ export async function walkFiles(root: string, folder = "", skip: (path: string) 
     return entry.isFile() ? [path] : [];
   }));
   return found.flat();
+}
+
+export type TaskFile = { path: string; modified: number };
+
+// Each path with when it last changed.
+export async function fileTimes(root: string, paths: string[]): Promise<TaskFile[]> {
+  const files = await Promise.all(paths.map(async (path) => {
+    const info = await stat(join(root, path)).catch(leftOut);
+    return info && { path, modified: info.mtimeMs };
+  }));
+  return files.filter((file) => file !== null);
 }
 
 export const taskFolderFiles = (folder: string) => walkFiles(folder);

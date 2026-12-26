@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { activityExtras } from "./activity.ts";
+import { fileTimes, walkFiles } from "./task-files.ts";
 import { ActivityData } from "./public/activity-data.ts";
 import { workBursts } from "./public/activity-model.ts";
 import { activityWindow, axisOf, rangeWindow } from "./public/task-activity.ts";
@@ -78,7 +79,7 @@ test("Activity extras list a task's recent files, its updates in range and each 
   git("commit", "-q", "-am", "two");
 
   const since = Date.now() - 60 * 60_000;
-  const extras = await activityExtras(root, since);
+  const extras = await activityExtras(root, since, await fileTimes(root, await walkFiles(root, "tasks")));
   const paths = extras.files.map((file) => file.path).sort();
   assert.deepEqual(paths, ["tasks/TASK-0001/TASK-0001.md", "tasks/TASK-0001/evidence/probe.py.txt", "tasks/TASK-0001/reply.md"]);
   assert.equal(extras.saves["tasks/TASK-0001/reply.md"].length, 2);
@@ -90,7 +91,7 @@ test("Activity extras work in a workspace that is not a git checkout", async (t)
   t.after(() => rm(root, { recursive: true, force: true }));
   await mkdir(join(root, "tasks", "TASK-0002"), { recursive: true });
   await writeFile(join(root, "tasks", "TASK-0002", "TASK-0002.md"), "# Task\n");
-  const extras = await activityExtras(root, Date.now() - 60_000);
+  const extras = await activityExtras(root, Date.now() - 60_000, await fileTimes(root, await walkFiles(root, "tasks")));
   assert.deepEqual(extras.saves, {});
   assert.equal(extras.files.length, 1);
 });
