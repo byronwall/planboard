@@ -1470,7 +1470,6 @@ function openComposer(target: Parameters<typeof composerTemplate>[0], trigger: H
   }
   if (composerVisible() && !requestComposerClose()) return;
   state.openComposer = target.key;
-  trackComposerSection(target.scope === "chunk" ? target.chunk : null, state.document);
   // Over an overview the composer lives inside its <dialog>: anything outside a modal dialog is inert.
   const host = topDialog() ?? document.body;
   if (elements.handoffPopover.parentElement !== host) host.append(elements.handoffPopover);
@@ -2204,29 +2203,6 @@ function renderDocumentHeader(doc: ViewerDocument) {
   elements.count.textContent = doc.format === "text" ? "Plain text" : "";
 }
 
-// Sections are numbered by place, so a save that adds or removes one gives the draft's section another number, or none.
-// A draft whose section is gone keeps its text and goes with the whole document, quoting the section it was about.
-// Headings can repeat, so the section is also known by its text and its place among those that share its anchor.
-let composerSection: { chunk: Chunk; place: number; count: number } | null = null;
-const sameHeading = (doc: ViewerDocument | null, chunk: Chunk) => doc?.chunks.filter(({ anchor }) => anchor === chunk.anchor) || [];
-function trackComposerSection(chunk: Chunk | null, doc: ViewerDocument | null) {
-  const same = chunk ? sameHeading(doc, chunk) : [];
-  composerSection = chunk && { chunk, place: same.findIndex(({ id }) => id === chunk.id), count: same.length };
-}
-function followComposerSection(doc: ViewerDocument) {
-  const form = elements.handoffPopover.querySelector<HTMLFormElement>('form[data-scope="chunk"]');
-  if (!form || !composerSection) return;
-  const { chunk: section, place, count } = composerSection;
-  const same = sameHeading(doc, section);
-  const now = [same[place], ...same].find((chunk) => chunk?.markdown === section.markdown) || (same.length === count ? same[place] : undefined);
-  state.openComposer = form.dataset.composerKey = now ? `chunk:${now.id}` : "section-removed";
-  if (now) { form.dataset.chunkId = now.id; return trackComposerSection(now, doc); }
-  form.dataset.scope = "document";
-  form.dataset.section = `${section.title} (removed from the file)`;
-  form.dataset.selection = section.markdown.slice(0, 4000);
-  required("h3", form).append(" · section removed");
-}
-
 // Keep a draft if its section disappears. Only the trigger goes away.
 function restoreComposerTrigger() {
   const key = state.openComposer;
@@ -2284,7 +2260,6 @@ function renderDocument() {
   }
   renderChunkNavigation();
   syncGlobalHandoff();
-  followComposerSection(doc);
   restoreComposerTrigger();
   syncActiveChunk();
 }
