@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { activityExtras } from "./activity.ts";
 import { fileTimes, walkFiles } from "./task-files.ts";
-import { ActivityData } from "./public/activity-data.ts";
+import { ActivityData, LatestRead } from "./public/activity-data.ts";
 import { taskLinks, workBursts } from "./public/activity-model.ts";
 import { activityWindow, axisOf, rangeWindow } from "./public/task-activity.ts";
 import { groupThreads } from "./public/thread-groups.ts";
@@ -125,6 +125,35 @@ test("a late week read and a failed refresh cannot replace the selected month", 
   old.resolve(Response.json({ error: "offline" }, { status: 400 }));
   await late;
   assert.equal(activity.unavailable, "");
+
+  // The month's read is still out when the week's arrives.
+  const [short, long] = [Promise.withResolvers<Response>(), Promise.withResolvers<Response>()];
+  answers.push(short.promise, long.promise);
+  const reads = [activity.loadHistory(200, true), activity.loadHistory(0, true)];
+  short.resolve(Response.json({ ...month, files: [] }));
+  await reads[0];
+  assert.deepEqual(activity.extras, month);
+  long.resolve(Response.json(month));
+  await reads[1];
+});
+
+test("reads that each outlast the poll still show, in the order they started", async () => {
+  const source = new LatestRead<number>();
+  const start = () => { const read = Promise.withResolvers<number>(); return { ...read, done: source.run(() => read.promise) }; };
+  const seen = () => [source.value, source.state];
+  const [first, second, third, fourth] = [start(), start(), start(), start()];
+  first.resolve(1); await first.done;
+  assert.deepEqual(seen(), [1, "loading"], "a newer read is pending");
+  third.reject(new Error("offline")); await third.done;
+  assert.deepEqual(seen(), [1, "failed"]);
+  second.resolve(2); await second.done;
+  assert.deepEqual(seen(), [2, "failed"], "newer than the value shown, older than the failure");
+  fourth.resolve(4); await fourth.done;
+  const [late, last] = [start(), start()];
+  last.resolve(6); await last.done;
+  late.resolve(5);
+  assert.equal(await late.done, false);
+  assert.deepEqual(seen(), [6, "ready"]);
 });
 
 test("a PR links to the task that names it in its own repository", () => {

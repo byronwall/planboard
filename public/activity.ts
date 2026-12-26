@@ -26,7 +26,7 @@ import { whenNotSelecting } from "./selection-hold.ts";
 import { DEFAULT_RANGE, RANGES, activityWindow, isChatRequest, rangeWindow, stripHtml, taskEvents, windowLabels } from "./task-activity.ts";
 
 import type { DocumentSummary, DocumentChange, listDiagrams, slackIndex, TaskSummary } from "../server.ts";
-import { ActivityData } from "./activity-data.ts";
+import { ActivityData, LatestRead } from "./activity-data.ts";
 import type { Thread } from "../chat-threads.ts";
 import type { Message } from "../agent-session.ts";
 import type { IssueResponse, IssueRow, IssueIndex } from "./issue-model.ts";
@@ -59,7 +59,7 @@ type ActivityState = {
   prs: PrIndex | null; slack: SlackIndex | null; model: Model | null;
   done: boolean; type: keyof typeof SOURCES; range: keyof typeof RANGES; day: string; task: string; query: string;
   sel: string; visible: Row[]; limit: number; picker: boolean; pickerQuery: string; pickerAt: number;
-  pickerList: string[]; pickerFresh: boolean; holdUntil: number; inspected: string | null; taskPanelOpen: string; taskRow: Row | null; failed: Set<string>;
+  pickerList: string[]; pickerFresh: boolean; holdUntil: number; inspected: string | null; taskPanelOpen: string; taskRow: Row | null;
   timer: number;
   docCache: Map<string, { markdown: string }>; prCache: Map<string, PrDetail>;
   openDocument: (path: string, anchor: string) => void; openDiagram: (path: string) => void; peek?: (path: string, anchor?: string) => void;
@@ -82,7 +82,7 @@ const updateKind = (text: string) => UPDATE_KINDS.find(([, re]) => re.test(text)
 const PAGE = 150;
 const activity = new ActivityData();
 const ui: ActivityState = {
-  pickerList: [], holdUntil: 0, inspected: "", pickerFresh: false, taskPanelOpen: "", taskRow: null, failed: new Set(),
+  pickerList: [], holdUntil: 0, inspected: "", pickerFresh: false, taskPanelOpen: "", taskRow: null,
   host: null, done: false, documents: [], changes: [], diagrams: null, openDiagram: (_path: string) => {}, issues: null, prs: null, slack: null, type: "all", task: "", range: DEFAULT_RANGE, day: "", query: "", sel: "", visible: [], limit: 0, picker: false, pickerQuery: "", pickerAt: 0, model: null, docCache: new Map(), prCache: new Map(), openDocument: (_path: string, _anchor: string) => {}, timer: 0 };
 
 // Format the local calendar key in UTC so a cached formatter never shifts it to another date.
@@ -738,24 +738,26 @@ async function read(url: string) {
   if (!response.ok) throw new Error(url);
   return response.json();
 }
-const unavailable = () => [activity.unavailable, ...ui.failed].filter(Boolean).join(", ");
-// Only a source's newest read may publish or report a failure: an older one can finish last.
-const newest = new Map<string, Promise<unknown>>();
-function source<T>(name: string, request: Promise<T>, keep: (value: T) => void, empty: () => void) {
-  newest.set(name, request);
-  const settle = (publish: () => void) => { if (newest.get(name) !== request) return; publish(); redraw(); };
-  request.then((value) => settle(() => { ui.failed.delete(name); keep(value); }), () => settle(() => { ui.failed.add(name); empty(); }));
+const reads = {
+  Diagrams: new LatestRead<{ diagrams?: Diagrams }>(), Edits: new LatestRead<{ changes?: DocumentChange[] }>(),
+  Issues: new LatestRead<IssueResponse>(), PRs: new LatestRead<PrIndex>(), Slack: new LatestRead<SlackIndex>(),
+};
+const unavailable = () => [activity.unavailable, ...Object.entries(reads).filter(([, source]) => source.state === "failed").map(([name]) => name)].filter(Boolean).join(", ");
+// A first read that fails counts as empty, so the page stops waiting for it.
+async function load<T>(source: LatestRead<T>, request: () => Promise<T>, keep: (value: T) => void, empty: () => void) {
+  if (!await source.run(request)) return;
+  if (source.value) keep(source.value); else empty();
+  redraw();
 }
 
-// A first read that fails counts as empty, so the page stops waiting for it.
 function refresh() {
   loadExtras(true);
-  source("Diagrams", read("/api/diagrams"), (body) => { ui.diagrams = body.diagrams || []; }, () => { ui.diagrams ||= []; });
-  source("Edits", read("/api/changes"), (body) => { ui.changes = body.changes || []; }, () => { ui.changes ||= []; });
+  load(reads.Diagrams, () => read("/api/diagrams"), (body) => { ui.diagrams = body.diagrams || []; }, () => { ui.diagrams = []; });
+  load(reads.Edits, () => read("/api/changes"), (body) => { ui.changes = body.changes || []; }, () => { ui.changes = []; });
   activity.loadChats().then(redrawIfCurrent);
-  if (issuesOn()) source("Issues", read("/api/issues"), (data) => { ui.issues = data; }, () => { ui.issues ||= { enabled: false }; });
-  source("PRs", loadPrIndex(), (data) => { ui.prs = data; }, () => { ui.prs ||= { prs: [], me: "", skills: [], previews: [], runnable: [], runs: {}, loading: false }; });
-  if (config().slack.codex.length) source("Slack", read("/api/slack"), (data) => { ui.slack = data; }, () => { ui.slack ||= { threads: [], syncing: null }; });
+  if (issuesOn()) load(reads.Issues, () => read("/api/issues"), (data) => { ui.issues = data; }, () => { ui.issues = { enabled: false }; });
+  load(reads.PRs, loadPrIndex, (data) => { ui.prs = data; }, () => { ui.prs = { prs: [], me: "", skills: [], previews: [], runnable: [], runs: {}, loading: false }; });
+  if (config().slack.codex.length) load(reads.Slack, () => read("/api/slack"), (data) => { ui.slack = data; }, () => { ui.slack = { threads: [], syncing: null }; });
 }
 
 // ---------- the hover card's body: what this row is and what happened, at a glance ----------

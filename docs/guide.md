@@ -49,7 +49,7 @@ Open **Activity** in the sidebar (`?view=activity`) for one newest-first feed of
 
 In the Activity inspector, click a **Task** or **Last edit** section link to peek at the document over Activity. Use a modifier click, or **Open** in the peek, to go to the document.
 
-Activity keeps the last file and chat results if a refresh fails. The toolbar names the unavailable source. Activity retries each minute. A late response for a shorter range cannot remove older rows from the selected range.
+Activity keeps the last file and chat results if a refresh fails. The toolbar names the unavailable source. Activity retries each minute. A read that takes longer than that still shows when it arrives, unless a newer one is already on screen. A late response for a shorter range cannot remove older rows from the selected range.
 
 Activity and Chat Threads group rows by local date. A selected day runs from local midnight up to the next midnight, even when the clocks change. **7d** and **30d** count back 168 and 720 hours from now. On Activity and Tasks, the **Today** strip starts at midnight through 8am, then at 7am local time.
 
