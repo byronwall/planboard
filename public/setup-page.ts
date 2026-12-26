@@ -84,7 +84,17 @@ async function load() {
   }
   catch (error) { if (read === reads) notify(error.message, true); return; }
   finally { if (read === reads) loading = false; }
-  if (onPage()) updateToolbar(host, draw);
+  if (!onPage()) return;
+  // A redraw would replace a half-typed setting with the stored one, and no `change` would save it. Its own save redraws.
+  if (typing()) { host.querySelector(".setup-recheck")?.classList.remove("is-spinning"); return; }
+  updateToolbar(host, draw);
+}
+
+// The focused setting field holds text the reader has neither committed nor seen stored.
+function typing() {
+  const input = document.activeElement;
+  if (!(input instanceof HTMLInputElement) || input.type === "checkbox" || !input.dataset.setting) return false;
+  return input.value !== String(setup().settings.find((row) => row.key === input.dataset.setting)?.value ?? "");
 }
 
 const onPage = () => host?.isConnected && host.classList.contains("setup-page");
