@@ -445,9 +445,11 @@ function saveSends() {
 }
 
 type ReplySource = Pick<SessionRow, "id" | "state" | "stoppedAt" | "replyNote">;
+// A reply covers the stop it was sent for. One sent to a running session (`stop: null`) covers it until it stops.
+const covers = (sent: Reply | undefined, s: ReplySource) => !!sent && (s.stoppedAt == null || s.stoppedAt <= (sent.stop === undefined ? sent.at : sent.stop ?? 0));
 function pendingReply(s: ReplySource, replies: Record<string, Reply>, inFlight = sending) {
-  const sent = inFlight.get(s.id) || replies[s.id];
-  if (!sent || (s.stoppedAt != null && s.stoppedAt > (sent.stop ?? sent.at))) return;
+  const sent = [inFlight.get(s.id), replies[s.id]].find(reply => covers(reply, s));
+  if (!sent) return;
   const note = s.replyNote;
   if (!sent.pending && note && (sent.path ? sent.path === note.path : Math.abs(sent.at - note.at) < 2000)) {
     return { ...sent, path: note.path, closed: note.status === "done" };
@@ -457,7 +459,7 @@ function pendingReply(s: ReplySource, replies: Record<string, Reply>, inFlight =
 
 export function withSent<T extends ReplySource>(s: T, replies: Record<string, Reply>, inFlight = sending) {
   const sent = pendingReply(s, replies, inFlight);
-  if (!sent && replies[s.id]) delete replies[s.id];
+  if (!covers(replies[s.id], s)) delete replies[s.id];
   const state = sent && s.state !== "running" ? (sent.closed ? "resolved" : "queued") : s.state === "stopped" ? "new" : s.state;
   // A newer stop hides the old answer but cannot release a request still in flight.
   return { ...s, state, sent, replyPending: inFlight.has(s.id) };
@@ -815,7 +817,10 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
       || ownedMerges(s.id).some(item => mergePairs.get(item.id)?.running) || mergePairs.get(pr.id)?.accepted) return;
     const pair = { pr, stoppedAt: s.stoppedAt ?? undefined, running: true, message: "", accepted: false };
     mergePairs.set(pr.id, pair);
-    await replyAfterMerge(() => runMerge(pr, through, true), () => reply(s, "button", label, s.question?.follow || label),
+    await replyAfterMerge(() => runMerge(pr, through, true), () => reply(s, "button", label, s.question?.follow || label).catch(error => {
+        notify(`Reply not sent. ${error.message}`, true); // a newer stop also takes this pair's own line off the page
+        throw error;
+      }),
       (message, accepted = false) => {
         pair.message = message;
         pair.accepted = accepted;
@@ -966,12 +971,12 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
     const attrs = el.dataset;
     const kind = attrs.needsReply;
     if (!kind || ownedMerges(s.id).some(pr => mergePairs.get(pr.id)?.running)) return;
-    // A comment refused for a newer stop keeps its text. The next Send answers the stop the refreshed page shows.
+    // A comment refused for a newer stop keeps its text. The next Send answers the new stop once the page shows it.
     let shown = s;
     if (kind === "comment") return openNotePopover(el, {
       heading: `Comment on ${s.name}`, detail: "Queued in Up next for verbatim delivery", required: true, reply: true,
       placeholder: "Write a reply", notify, save: text => reply(shown, kind, text, text).catch(error => {
-        shown = data?.streams.find(row => row.id === s.id) ?? shown;
+        if (view.item?.id === s.id) shown = view.item;
         throw error;
       }),
     });

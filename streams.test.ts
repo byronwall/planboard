@@ -706,6 +706,11 @@ test("reply controls are opt-in, the stale reason has its own line and sent surv
   const late = { a: { ...sent, at: asked + 5000, stop: asked } };
   assert.equal(withSent(s, late).state, "queued");
   assert.equal(withSent({ ...s, stoppedAt: asked + 1000 }, late).state, "waiting");
+  // An older reply still in flight must not drop the receipt for the newer question.
+  const receipts = { a: { ...sent, stop: asked + 1000 } };
+  assert.equal(withSent({ ...s, stoppedAt: asked + 1000 }, receipts, new Map([["a", { ...sent, stop: asked, pending: true }]])).state, "queued");
+  assert.ok(receipts.a);
+  assert.equal(withSent(s, { a: { ...sent, at: asked + 5000, stop: null } }).state, "waiting");
 });
 
 test("stream replies write addressed Up next notes verbatim, with a no-write dry run and overridable prompts", async t => {
@@ -779,6 +784,8 @@ test("stream replies write addressed Up next notes verbatim, with a no-write dry
   assert.notEqual(next.body.note, first.body.note);
   await threads(asked + 9000, "active");
   assert.equal((await answer(null, "Also check the mailer")).status, 200);
+  await writeFile(join(root, "sample/streams.json"), JSON.stringify({ prs: [], threads: [], now: asked, me: "alex" }));
+  assert.equal((await answer(asked + 9000, "Extend")).status, 409);
   delete process.env.PLAN_VIEWER_SAMPLE_STREAMS;
   setConfig({});
   const work = await postNote("", comment, "localhost", true);

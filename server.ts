@@ -1515,10 +1515,10 @@ async function updateStreamBranch(request: IncomingMessage, response: ServerResp
   }
 }
 
-// The session's stop as its log has it now: null while it runs, undefined when the scan can't see it.
+// The session's stop as its log has it now: null while it runs, undefined once it has left the list.
 async function currentStop(id: string) {
   if (process.env.PLAN_VIEWER_SAMPLE_STREAMS) return (await streamsIndex()).streams.find(s => s.id === id)?.stoppedAt;
-  const { active, completed } = await streamThreads().catch(() => ({ active: [], completed: [] }));
+  const { active, completed } = await streamThreads();
   const thread = [...active, ...completed].find(t => t.id === id);
   return thread && lastStop(thread);
 }
@@ -1536,9 +1536,9 @@ async function replyToStream(request: IncomingMessage, response: ServerResponse,
   if (!prompt.trim() || prompt.length > 60_000) return json(response, 400, { error: "Reply must be between 1 and 60,000 characters." });
   const dryRun = process.env.PLAN_VIEWER_DRY_RUN === "1";
   // `stop` is the stop the reader was looking at (null: the session was running). A reply never answers a later one.
-  if (stop !== undefined && (await currentStop(id) ?? 0) > (Number(stop) || 0)) {
-    return json(response, 409, { error: "This session stopped again after you opened it. Read the new report, then send your reply." });
-  }
+  const now = stop === undefined ? null : await currentStop(id);
+  if (now === undefined) return json(response, 409, { error: "This session moved on. Open its thread to reply." });
+  if (now !== null && now > (Number(stop) || 0)) return json(response, 409, { error: "This session stopped again. Check it, then resend." });
   const saved = await saveReply(ROOT, prompt, config().user, { to: id, kind, dryRun, stop: Number(stop) || undefined });
   if (saved.taken) return json(response, 409, { error: "This question already has a reply.", note: saved.path });
   if (dryRun) return json(response, 200, { dryRun, note: saved.content });
