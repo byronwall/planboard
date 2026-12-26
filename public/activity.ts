@@ -59,7 +59,7 @@ type ActivityState = {
   prs: PrIndex | null; slack: SlackIndex | null; model: Model | null;
   done: boolean; type: keyof typeof SOURCES; range: keyof typeof RANGES; day: string; task: string; query: string;
   sel: string; visible: Row[]; limit: number; picker: boolean; pickerQuery: string; pickerAt: number;
-  pickerList: string[]; pickerFresh: boolean; holdUntil: number; inspected: string | null; taskPanelOpen: string; taskRow: Row | null;
+  pickerList: string[]; pickerFresh: boolean; holdUntil: number; inspected: string | null; taskPanelOpen: string; taskRow: Row | null; failed: Set<string>;
   timer: number;
   docCache: Map<string, { markdown: string }>; prCache: Map<string, PrDetail>;
   openDocument: (path: string, anchor: string) => void; openDiagram: (path: string) => void; peek?: (path: string, anchor?: string) => void;
@@ -82,7 +82,7 @@ const updateKind = (text: string) => UPDATE_KINDS.find(([, re]) => re.test(text)
 const PAGE = 150;
 const activity = new ActivityData();
 const ui: ActivityState = {
-  pickerList: [], holdUntil: 0, inspected: "", pickerFresh: false, taskPanelOpen: "", taskRow: null,
+  pickerList: [], holdUntil: 0, inspected: "", pickerFresh: false, taskPanelOpen: "", taskRow: null, failed: new Set(),
   host: null, done: false, documents: [], changes: [], diagrams: null, openDiagram: (_path: string) => {}, issues: null, prs: null, slack: null, type: "all", task: "", range: DEFAULT_RANGE, day: "", query: "", sel: "", visible: [], limit: 0, picker: false, pickerQuery: "", pickerAt: 0, model: null, docCache: new Map(), prCache: new Map(), openDocument: (_path: string, _anchor: string) => {}, timer: 0 };
 
 // Format the local calendar key in UTC so a cached formatter never shifts it to another date.
@@ -354,7 +354,7 @@ function activityToolbar(m: Model, loading: ReturnType<typeof loadingSources>, h
   const tabs = segments("Activity type", "data-activity-type", ui.type, Object.fromEntries(Object.entries(SOURCES)
     .filter(([type]) => !(type in on) || on[type])
     .map(([type, label]) => [type, `${label} <span class="code-count">${holding ? "" : counts[type] || 0}</span>`])), "activity-types");
-  const failed = activity.unavailable;
+  const failed = unavailable();
   const warning = failed ? `<span role="status">${failed} unavailable. Retrying soon.</span> ` : "";
   const ranges = segments("Activity range", "data-activity-range", ui.day ? "" : ui.range, RANGES);
   return `<div class="activity-toolbar" data-region="toolbar">${tabs}${taskButton(m)}<div class="code-segment activity-done" role="group" aria-label="Completed tasks"><button type="button" data-activity-done aria-pressed="${ui.done}" data-tip="${ui.done ? "Hide" : "Show"} completed tasks (${keyFor("activity", "toggle-done")})">Done <span class="code-count">${holding ? "" : m.doneCount}</span></button></div>${filterField("data-activity-filter", "Filter activity", ui.query)}${ranges}<span class="code-muted activity-status">${warning}${loading.length ? `Loading ${loading.join(", ")}…` : ui.day ? `${shortDate(ui.day)} · <button type="button" class="activity-clear-day" data-activity-day-clear>clear day</button>` : ""}</span></div>`;
@@ -404,7 +404,7 @@ function activityTable(m: Model, holding: boolean) {
   if (ui.visible.length && !holding) {
     rows = dayRows(lanes, dayLabel);
   } else {
-    const message = activity.unavailable ? "Some activity is unavailable. Retrying soon." : emptyMessage(m);
+    const message = unavailable() ? "Some activity is unavailable. Retrying soon." : emptyMessage(m);
     const empty = holding || activity.history.waiting ? "Loading…" : message;
     const label = ui.day ? escapeHtml(dayLabel(localDayStart(ui.day))) : RANGES[ui.range];
     rows = `<tbody><tr class="code-group-row activity-day-row"><th colspan="6">${label} <span>${holding ? "" : 0}</span></th></tr><tr><td colspan="6" class="activity-empty">${empty}</td></tr></tbody>`;
@@ -453,7 +453,7 @@ function render() {
   const pane = ui.host.querySelector(".activity-inspector");
   if (!list || !pane) return;
   list.innerHTML = table;
-  ui.host.dataset.activityState = loading.length ? "loading" : activity.unavailable ? "error" : "ready";
+  ui.host.dataset.activityState = loading.length ? "loading" : unavailable() ? "error" : "ready";
   if (holding) { ui.inspected = null; pane.innerHTML = ""; return; }
   if (ui.picker && ui.pickerFresh) { ui.pickerFresh = false; ui.host.querySelector<HTMLInputElement>("[data-activity-pick-filter]")?.focus(); }
   const inspected = ui.sel ? `${ui.sel}|` : ui.type === "diagrams" && ui.visible[0] ? `|diagram:${ui.visible[0].id}` : `|${focusTask(m)}`;
@@ -461,14 +461,23 @@ function render() {
   else {
     // A task's counts follow the range and each refresh, whether the task is in focus or its row is selected.
     if (ui.taskPanelOpen) pane.innerHTML = taskPanel(ui.taskPanelOpen, m);
-    else if (ui.taskRow) pane.innerHTML = panelHtml(selectedRow() || ui.taskRow);
+    else if (ui.taskRow) redrawPanel(pane, panelHtml(selectedRow() || ui.taskRow));
     pane.scrollTop = scroll;
   }
 }
 
 // ---------- inspector ----------
 
-const selectedRow = () => ui.visible.find((row) => row.id === ui.sel) || ui.model?.all.find((row) => row.id === ui.sel);
+// A refresh replaces the panel's buttons; keep the keyboard on the one it was on.
+function redrawPanel(pane: Element, html: string) {
+  const controls = () => [...pane.querySelectorAll<HTMLElement>("button, a")];
+  const held = document.activeElement instanceof HTMLElement ? controls().indexOf(document.activeElement) : -1;
+  pane.innerHTML = html;
+  controls()[held]?.focus({ preventScroll: true });
+}
+
+// A range change can drop the selected row; its panel stays, so Open and Copy must still mean that row.
+const selectedRow = () => ui.visible.find((row) => row.id === ui.sel) || ui.model?.all.find((row) => row.id === ui.sel) || (ui.taskRow?.id === ui.sel ? ui.taskRow : undefined);
 // What C drafts about (chat-item.js): the selected row's document, PR, issue, Slack thread, chat or diagram; a burst of
 // agent work is its task's.
 export function activityChatItem() {
@@ -722,22 +731,26 @@ function redrawIfCurrent(current: boolean) {
 
 // Data that arrives while text is selected redraws once the selection clears.
 const redraw = () => whenNotSelecting("activity-render", render);
-// A failed read, a JSON error body included, keeps the last good value.
+// A failed read, a JSON error body included, keeps the last good value and says the source is unavailable.
 async function read(url: string) {
   const response = await fetch(url);
   if (!response.ok) throw new Error(url);
   return response.json();
 }
+const unavailable = () => [activity.unavailable, ...ui.failed].filter(Boolean).join(", ");
+function source<T>(name: string, request: Promise<T>, keep: (value: T) => void, empty: () => void) {
+  request.then((value) => { ui.failed.delete(name); keep(value); redraw(); }, () => { ui.failed.add(name); empty(); redraw(); });
+}
 
 // A first read that fails counts as empty, so the page stops waiting for it.
 function refresh() {
   loadExtras(true);
-  read("/api/diagrams").then((body) => { ui.diagrams = body.diagrams || []; redraw(); }).catch(() => { ui.diagrams ||= []; redraw(); });
-  read("/api/changes").then((body) => { ui.changes = body.changes || []; redraw(); }).catch(() => { ui.changes ||= []; redraw(); });
+  source("Diagrams", read("/api/diagrams"), (body) => { ui.diagrams = body.diagrams || []; }, () => { ui.diagrams ||= []; });
+  source("Edits", read("/api/changes"), (body) => { ui.changes = body.changes || []; }, () => { ui.changes ||= []; });
   activity.loadChats().then(redrawIfCurrent);
-  if (issuesOn()) read("/api/issues").then((data) => { ui.issues = data; redraw(); }).catch(() => { ui.issues ||= { enabled: false }; redraw(); });
-  loadPrIndex().then((data) => { ui.prs = data; redraw(); }).catch(() => { ui.prs ||= { prs: [], me: "", skills: [], previews: [], runnable: [], runs: {}, loading: false }; redraw(); });
-  if (config().slack.codex.length) read("/api/slack").then((data) => { ui.slack = data; redraw(); }).catch(() => { ui.slack ||= { threads: [], syncing: null }; redraw(); });
+  if (issuesOn()) source("Issues", read("/api/issues"), (data) => { ui.issues = data; }, () => { ui.issues ||= { enabled: false }; });
+  source("PRs", loadPrIndex(), (data) => { ui.prs = data; }, () => { ui.prs ||= { prs: [], me: "", skills: [], previews: [], runnable: [], runs: {}, loading: false }; });
+  if (config().slack.codex.length) source("Slack", read("/api/slack"), (data) => { ui.slack = data; }, () => { ui.slack ||= { threads: [], syncing: null }; });
 }
 
 // ---------- the hover card's body: what this row is and what happened, at a glance ----------
