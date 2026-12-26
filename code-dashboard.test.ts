@@ -90,6 +90,12 @@ test("checkoutPr adds a worktree for a branch only on origin, then reuses it", a
   git(first.path, "commit", "-q", "--allow-empty", "-m", "local work");
   const head = git(first.path, "rev-parse", "HEAD");
   await writeFile(join(first.path, "notes"), "local edits");
+  // The patch holds the first 200 new files, and the one the reader opened: by name, or the first in a new folder.
+  await Promise.all(Array.from({ length: 200 }, (_, index) => writeFile(join(first.path, `draft-${index}`), "draft")));
+  await mkdir(join(first.path, "zz new"));
+  for (const name of ["zz new/a.md", "zz new/b.md"]) await writeFile(join(first.path, name), "past the first 200");
+  const files = async (file: string) => [...(await dashboard.diff(new URLSearchParams({ source: "worktree", path: first.path, file }))).patch.matchAll(/^diff --git a\/(.*) b\//gm)].map((match) => match[1]);
+  assert.deepEqual((await files("zz new/")).slice(200), ["zz new/a.md"]);
   await dashboard.checkoutPr(repo, "acme/feature");
   assert.equal(git(first.path, "rev-parse", "--abbrev-ref", "@{u}").trim(), "origin/acme/feature");
   assert.equal(git(first.path, "rev-parse", "HEAD"), head);

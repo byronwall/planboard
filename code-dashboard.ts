@@ -605,9 +605,12 @@ export function createCodeDashboard(root: string) {
     return (await git(path, ["merge-base", `origin/${name}`, "HEAD"]).catch(() => "HEAD")).trim() || "HEAD";
   }
 
-  // New files git doesn't know about, as patches against /dev/null.
-  async function untrackedPatch(path: string) {
-    const untracked = (await git(path, ["ls-files", "--others", "--exclude-standard", "-z"]).catch(() => "")).split("\0").filter(Boolean).slice(0, 200);
+  // New files git doesn't know about, as patches against /dev/null: the first 200, and the one the reader asked for (a
+  // folder, `dir/`, asks for its first file).
+  async function untrackedPatch(path: string, wanted: string) {
+    const all = (await git(path, ["ls-files", "--others", "--exclude-standard", "-z"]).catch(() => "")).split("\0").filter(Boolean);
+    const asked = wanted && all.find((file, index) => index >= 200 && (file === wanted || wanted.endsWith("/") && file.startsWith(wanted)));
+    const untracked = [...all.slice(0, 200), ...(asked ? [asked] : [])];
     // `git diff --no-index` exits 1 when files differ, so the patch arrives on the rejection.
     const added = await Promise.all(untracked.map((file) => git(path, ["diff", "--no-index", "--no-color", "--", "/dev/null", file]).catch((error: unknown) => output(error, "stdout"))));
     return added.join("");
@@ -1150,7 +1153,7 @@ export function createCodeDashboard(root: string) {
       const base = source === "branch" ? await branchBase(path) : "HEAD";
       const [tracked, added] = await Promise.all([
         git(path, ["-c", "core.fsmonitor=false", "diff", base, "-M", "--no-color"], { GIT_OPTIONAL_LOCKS: "0" }).catch(() => ""),
-        untrackedPatch(path),
+        untrackedPatch(path, params.get("file") || ""),
       ]);
       return { patch: tracked + added };
     }

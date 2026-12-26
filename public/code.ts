@@ -995,6 +995,7 @@ const diff = {
   notes: null as NoteList | null, stackNotes: null as (NoteList & { slug: string; numbers: number[] }) | null,
   zoom: "", move: null as number | null,
   wanted: "", // the file to open once the loading patch arrives
+  asked: "", // the file a worktree's patch was read for: the server sends the first 200 new files and this one
 };
 const patches = new Map<string, PatchFile[]>(); // parsed diffs by params for one open overlay, so walking commits back and forth refetches nothing
 let diffDialog: HTMLDialogElement | null = null;
@@ -1359,10 +1360,19 @@ function markViewedAndAdvance() {
   if (next !== undefined) focusFile(next); else renderDiff();
 }
 
+// `git status` names a new folder once, as "dir/", so that path means the folder's first file.
+const fileIndex = (files: PatchFile[], path: string) => files.findIndex((file) => file.path === path || path.endsWith("/") && file.path.startsWith(path));
+const localChanges = () => diff.params?.source === "worktree" || diff.params?.source === "branch";
+
+// Opens the file, or says it isn't here. Another file never opens in its place.
 function focusPath(path: string) {
   if (!diff.files) { diff.wanted = path; return renderDiff(); }
-  const index = diff.files?.findIndex((file) => file.path === path) ?? -1;
-  focusFile(Math.max(0, index));
+  const index = fileIndex(diff.files, path);
+  if (index >= 0) return focusFile(index);
+  if (localChanges() && !diff.error && diff.asked !== path) return loadPatch(path);
+  diff.index = -1;
+  renderDiff();
+  if (!diff.error) notify(`${path} has no changes in this view.`);
 }
 
 // The initial file belongs to this request too. A second open at another file
@@ -1374,12 +1384,13 @@ async function loadPatch(file = "") {
   diff.wanted = file;
   const key = JSON.stringify(params);
   const cached = patches.get(key);
-  if (cached) diff.files = cached;
+  const asked = diff.asked = localChanges() ? file : "";
+  if (cached && (!asked || fileIndex(cached, asked) >= 0)) diff.files = cached;
   else {
     diff.files = null;
     renderDiff();
     try {
-      const body = await readCode<Awaited<ReturnType<Dashboard["diff"]>>>(`/api/code/diff?${new URLSearchParams(params)}`, "Could not load the diff.");
+      const body = await readCode<Awaited<ReturnType<Dashboard["diff"]>>>(`/api/code/diff?${new URLSearchParams({ ...params, ...(asked && { file: asked }) })}`, "Could not load the diff.");
       if (diff.params !== params || !diffDialog?.open) return;
       diff.files = treeWalk(parsePatch(body.patch)).flatMap((row) => row.dir ? [] : [row.file]); // J/K follows tree order
       if (params.source !== "worktree") patches.set(key, diff.files);
