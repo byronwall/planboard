@@ -283,19 +283,21 @@ export function createPlans(root: string, deps: { repos: () => Promise<string[]>
 
   // The remote default branch, else origin/main, else a local main.
   async function baseRef(repo: string) {
-    for (const ref of ["refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/remotes/origin/master", "refs/heads/main", "refs/heads/master"]) {
-      const sha = (await git(repo, ["rev-parse", "--verify", "--quiet", `${ref}^{commit}`]).catch(() => "")).trim();
-      if (sha) {
-        const name = ref === "refs/remotes/origin/HEAD" ? (await git(repo, ["symbolic-ref", "--short", ref]).catch(() => "origin/HEAD")).trim() : ref.replace(/^refs\/(remotes|heads)\//, "");
-        return { sha, base: name };
-      }
+    const refs = ["refs/remotes/origin/HEAD", "refs/remotes/origin/main", "refs/remotes/origin/master", "refs/heads/main", "refs/heads/master"];
+    const found = new Map((await git(repo, ["for-each-ref", "--format=%(refname)%09%(objectname)%09%(symref:short)", ...refs]).catch(() => "")).split("\n").map((line) => { const [ref, sha, target] = line.split("\t"); return [ref, { sha, target }]; }));
+    for (const ref of refs) {
+      const hit = found.get(ref);
+      if (hit?.sha) return { sha: hit.sha, base: hit.target || ref.replace(/^refs\/(remotes|heads)\//, "") };
     }
     throw new Error("No origin/main or main branch.");
   }
 
+  const commonDirs = new Map<string, string>(); // a repo's .git folder does not move while the viewer runs
   async function fetchedAt(repo: string) {
-    const common = (await git(repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).catch(() => "")).trim();
-    return common ? await stat(join(common, "FETCH_HEAD")).then((info) => info.mtimeMs, () => 0) : 0;
+    const common = commonDirs.get(repo) || (await git(repo, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).catch(() => "")).trim();
+    if (!common) return 0;
+    commonDirs.set(repo, common);
+    return stat(join(common, "FETCH_HEAD")).then((info) => info.mtimeMs, () => 0);
   }
 
   // Every checkout of a repo; the first is the root (the repo's own folder).
@@ -315,20 +317,31 @@ export function createPlans(root: string, deps: { repos: () => Promise<string[]>
   async function scanCheckout(tree: Checkout, main: { sha: string; files: string[]; initiatives: Initiative[] }) {
     checkouts.set(tree.path, tree);
     const run = async (args: string[]) => (await exec("git", ["-C", tree.path, "-c", "core.fsmonitor=false", ...args], { maxBuffer: 64 << 20, env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" } })).stdout;
-    const split = await run(["merge-base", "HEAD", main.sha]).then((out) => out.trim(), () => "");
-    if (!split) return [];
-    const [diff, dirty, untracked] = await Promise.all([
-      run(["diff", "--name-status", "-z", "--no-renames", split, "--", ...PATHSPECS]),
-      run(["diff", "--name-only", "-z", "HEAD", "--", ...PATHSPECS]),
-      run(["ls-files", "-z", "--others", "--exclude-standard", "--", ...PATHSPECS]),
+    const since = (base: string[]) => run(["diff", "--name-status", "-z", "--no-renames", ...base, "--", ...PATHSPECS]);
+    const [diff, status] = await Promise.all([
+      // git refuses --merge-base when the histories meet at more than one commit; `git merge-base` picks one of them.
+      since(["--merge-base", main.sha]).catch(async () => {
+        const split = await run(["merge-base", "HEAD", main.sha]).then((out) => out.trim(), () => "");
+        return split ? since([split]) : null;
+      }),
+      run(["status", "--porcelain", "-z", "--no-renames", "--untracked-files=all", "--", ...PATHSPECS]),
     ]);
+    if (diff === null) return [];
     const changes = new Map<string, string>();
     const parts = diff.split("\0");
     for (let index = 0; index + 1 < parts.length; index += 2) if (parts[index]) changes.set(parts[index + 1], parts[index][0]);
-    const added = untracked.split("\0").filter(Boolean);
-    for (const path of added) changes.set(path, "A");
-    const uncommitted = new Set([...dirty.split("\0").filter(Boolean), ...added]);
-    const candidates = [...changes.keys()].filter((path) => !hidden(path));
+    const uncommitted = new Set<string>();
+    for (const entry of status.split("\0").filter(Boolean)) { // "XY path"; "??" is a new file git does not track
+      uncommitted.add(entry.slice(3));
+      if (entry.startsWith("??")) changes.set(entry.slice(3), "A");
+    }
+    const files = new Set(main.files);
+    for (const [path, status] of changes) if (status === "D") files.delete(path); else files.add(path);
+    const listed = [...files];
+    const folders = mapPaths(listed).map(folderOf);
+    const owner = (path: string) => folders.filter((folder) => inFolder(folder, path)).sort((a, b) => b.length - a.length)[0];
+    // Only files inside an initiative count, so nothing else is hashed: a checkout can hold thousands of other notes.
+    const candidates = [...changes.keys()].filter((path) => !hidden(path) && owner(path) !== undefined);
     if (!candidates.length) return [];
     // A file that already reads the same on main (a squash-merged branch, a change main also made) isn't local work.
     const present = candidates.filter((path) => changes.get(path) !== "D");
@@ -336,20 +349,10 @@ export function createPlans(root: string, deps: { repos: () => Promise<string[]>
     const mainBlobs = new Map(listing.split("\0").filter(Boolean).map((line) => [line.slice(line.indexOf("\t") + 1), line.split(" ")[2].split("\t")[0]]));
     const hashes = new Map(hashed.trim().split("\n").map((hash, index) => [present[index], hash]));
     const changed = candidates.filter((path) => (changes.get(path) === "D" ? mainBlobs.has(path) : mainBlobs.get(path) !== hashes.get(path)));
-    if (!changed.length) return [];
-    const files = new Set(main.files);
-    for (const [path, status] of changes) if (status === "D") files.delete(path); else files.add(path);
-    const listed = [...files];
-    const folders = mapPaths(listed).map(folderOf);
-    const owner = (path: string) => folders.filter((folder) => inFolder(folder, path)).sort((a, b) => b.length - a.length)[0];
     const touched = new Map<string, string[]>();
     for (const path of changed) {
       const folder = owner(path);
-      if (folder !== undefined) {
-        const paths = touched.get(folder) || [];
-        paths.push(path);
-        touched.set(folder, paths);
-      }
+      touched.set(folder, [...touched.get(folder) || [], path]);
     }
     const onMain = new Set(main.initiatives.map((item) => item.folder));
     const items: LocalInitiative[] = [];
