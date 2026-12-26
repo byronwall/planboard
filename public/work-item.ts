@@ -1,7 +1,7 @@
 // Work-item data and rendering. The app owns the dialog, focus, URL and graph DOM.
 import { glyph } from "./icons.js";
 import { escapeHtml, inlineMarkdown, markdownHeadingId, relativeDate, renderMarkdown as renderMarkdownSource } from "./markdown.ts";
-import { workStatusLabel, workStatusIcon, isSettled } from "./actions.ts";
+import { linkedAction, workStatusLabel, workStatusIcon, isSettled } from "./actions.ts";
 import { MOVE_FILTERS, movePill, promptHtml, stepBodyHtml, stepTitleHtml, stepTitleText, stepToggleHtml } from "./steps-page.ts";
 import type { loadDocument, stepsIndex } from "../server.ts";
 
@@ -193,7 +193,7 @@ export function workItemDetails(tree: Tree, step: Step | undefined, own: string,
   const id = node.id, path = doc.path;
   const notes = updates.get(id) || [];
   // The item's own Next actions line only repeats the Prompt section's title.
-  const action = doc.nextActions.find(a => a.workItem === id);
+  const action = linkedAction(doc.nextActions, id);
   const mentions = workMentions(doc, id, notes).filter(m => !(action && /^next actions$/i.test(m.source)));
   const { bodyTitle, body, aside } = moveBody(step);
   const facts = workFacts(tree, step, aside);

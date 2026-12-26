@@ -2,6 +2,7 @@ import type { loadDocument } from "../server.ts";
 import type { buildStreams, routineLines, streamFiles, MergeRow } from "../streams.ts";
 import type { MergeItem } from "./needs-merge.ts";
 import { bulkActions, commitmentRows, commitmentSignals, recommendationRows, recommendationDetail, deliverySummary, setRoutines } from "./routines.ts";
+import { keepDraft, unsent } from "./drafts.ts";
 import { outboundPanel } from "./outbound.ts";
 import { documentHref, escapeHtml as esc, plainInline, renderMarkdown } from "./markdown.ts";
 import { brandMark } from "./icons.js";
@@ -607,6 +608,7 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
   }
 
   function updateDetail(item: SelectionRow | null, changed: boolean) {
+    if (unsent(pane).length) return; // feedback being typed keeps the pane as it is
     if (item?.requestedOfMe && !item.layers) readReviewDetail(item);
     const html = item ? streamDetail(item) : "";
     const links = JSON.stringify((item?.review || item)?.paths);
@@ -733,7 +735,9 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
     const owner = rows.find(s => s.id === selected)?.owner;
     const target = items.find(s => s.id === selected || s.earlier?.some(session => session.id === selected))
       || items.find(s => s.id === owner);
-    select(target || items[0], initial || !live, initial && Boolean(stream && target));
+    // Feedback being typed keeps its row, whatever the list now holds.
+    if (unsent(pane).length) highlightRow(false);
+    else select(target || items[0], initial || !live, initial && Boolean(stream && target));
     if (position.focused) table.querySelector<HTMLElement>('[aria-selected="true"]')?.focus({ preventScroll: true });
     root.dataset.needsState = "ready";
   }
@@ -875,7 +879,7 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
   function moveSelection(action: string) {
     const index = items.findIndex(s => s.id === selected);
     const next = items[index + (action === "next" ? 1 : -1)];
-    if (!next) return;
+    if (!next || keepDraft(pane)) return;
     select(next, true, true);
     table.querySelector<HTMLElement>('[aria-selected="true"]')?.focus({ preventScroll: true });
   }
@@ -1004,7 +1008,7 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
     if (attrs.needsIssue) return openIssue(attrs.needsIssue).then(ok => { if (!ok) notify("Issue unavailable in this workspace.", true); });
     if (modified(event)) return;
     if (attrs.pull) { event.preventDefault(); return openPrOverlay(attrs.pull, Number(attrs.number), "", attrs.mergePreview); }
-    if (attrs.parent) { event.preventDefault(); section = "all"; filter.value = ""; selected = attrs.parent; draw(); }
+    if (attrs.parent) { event.preventDefault(); if (keepDraft(pane)) return; section = "all"; filter.value = ""; selected = attrs.parent; draw(); }
   }
 
   function expandSteps(s: SelectionRow) {
@@ -1085,7 +1089,7 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
   function selectRow(event: MouseEvent) {
     if (modified(event) || !(event.target instanceof Element)) return;
     const tr = event.target.closest<HTMLElement>("tr[data-stream]");
-    if (tr) select(items.find(item => item.id === tr.dataset.stream), false, true);
+    if (tr && (tr.dataset.stream === selected || !keepDraft(pane))) select(items.find(item => item.id === tr.dataset.stream), false, true);
   }
 
   seen.visit = Date.now();

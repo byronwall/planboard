@@ -783,5 +783,5 @@ export function createImageViewer(dialog: HTMLDialogElement, chunks: HTMLElement
     if (currentDiagram()) dismissViewer(false);
   }
 
-  return { openImageViewerAt, openDiagram, closeImageViewer, dismissDiagram, handleMediaClick, refreshDiagram };
+  return { openImageViewerAt, openDiagram, closeImageViewer, dismissDiagram, handleMediaClick, refreshDiagram, hasQuestions: () => [...diagramDrafts.values()].some(({ text }) => text.trim()) };
 }

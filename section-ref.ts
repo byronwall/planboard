@@ -7,6 +7,7 @@
 // A second section can then match only if it took both, and the reader's own section has neither. In every other case
 // the answer is -1 and the caller must write nothing.
 import { createHash } from "node:crypto";
+import type { Action } from "./public/actions.ts";
 
 export type FilePart = { heading: string; text: string };
 
@@ -19,6 +20,13 @@ export function partRefs(parts: FilePart[]) {
   for (const part of parts) { count(headings, part.heading); count(texts, part.text); }
   const file = hash(parts.map(({ heading, text }) => [heading, text]));
   return parts.map(({ heading, text }, index) => `${file}.${index}.${headings.get(heading) === 1 && texts.get(text) === 1 ? hash([heading, text]) : ""}`);
+}
+
+// What tells two stored actions of a file apart.
+export const actionPart = ({ title, workItem, prompt }: Pick<Action, "title" | "workItem" | "prompt">): FilePart => ({ heading: title, text: JSON.stringify([workItem, prompt]) });
+export function withRefs<T>(items: T[], part: (item: NoInfer<T>) => FilePart) {
+  const refs = partRefs(items.map(part));
+  return items.map((item, index) => ({ ...item, ref: refs[index] }));
 }
 
 export function findPart(parts: FilePart[], ref: string) {

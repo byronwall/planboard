@@ -1,3 +1,4 @@
+import { keepDraft } from "./drafts.ts";
 import { hasShortcutModifier } from "./shell-dom.ts";
 import type { DocumentSummary } from "../server.ts";
 import type { SlackForward, SlackMessage, createSlackThreads } from "../slack-thread.ts";
@@ -511,12 +512,13 @@ let walk: Walk = { list: [], onStep: () => {} };
 function step(by: number) {
   if (!current || !overlay) return;
   const next = walk.list[walk.list.indexOf(current.href) + by];
-  if (!next || overlay.form.querySelector("textarea")?.value.trim()) return;
+  if (!next || keepDraft(overlay.dialog)) return;
   walk.onStep(next);
   openSlackThread(next, "", walk);
 }
 
 export function openSlackThread(href: string, channelHint = "", list?: Walk) {
+  if (overlay?.dialog.open && keepDraft(overlay.dialog)) return;
   walk = list || { list: [], onStep: () => {} };
   const { dialog, main, planningStrip, form } = overlay ??= createThreadDialog();
   current = { href, channelHint, channel: new URL(href).pathname.split("/")[2] || "" };

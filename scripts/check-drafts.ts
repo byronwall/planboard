@@ -16,11 +16,14 @@ import { chromium, type Page } from "playwright-core";
 const repo = fileURLToPath(new URL("..", import.meta.url));
 const workspace = await mkdtemp(join(tmpdir(), "plan-viewer-drafts-"));
 await cp(join(repo, "examples/workspace"), workspace, { recursive: true });
+// Start runs a command that does nothing, and Slack links open in the thread overview.
+const settings = join(workspace, "config/viewer.json");
+await writeFile(settings, JSON.stringify({ ...JSON.parse(await readFile(settings, "utf8")), steps: { start: ["true"] }, slack: { codex: ["unused"] } }));
 const server = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", join(repo, "server.ts")], { env: { ...process.env, PLANNING_ROOT: workspace, PLAN_VIEWER_PORT: "0", PLAN_VIEWER_DRY_RUN: "1" }, stdio: ["ignore", "pipe", "ignore"] });
 const base = await new Promise<string>((done) => server.stdout.on("data", (chunk) => { const url = /is ready .* at (\S+)/.exec(chunk)?.[1]; if (url) done(url); }));
 
 const TASK = "tasks/TASK-0101/TASK-0101.md", OUTBOUND = "tasks/TASK-0101/rollout-email.md";
-const COMPOSER = "#handoff-popover textarea", NOTE = "form.note-pop:not(.mk-note) textarea", FEEDBACK = '[data-outbound-form="feedback"] textarea';
+const COMPOSER = "#handoff-popover textarea", NOTE = "form.note-pop:not(.mk-note) textarea", FEEDBACK = '[data-outbound-form="feedback"] textarea', MOCKUP = "form.mk-note textarea";
 const pr = { number: 3, slug: "acme/core", url: "https://example.test/p/3", repo: "/acme/core", title: "Fix selection", author: "kim", branch: "feature",
   base: "main", requestedOfMe: true, reviewers: [], additions: 3, deletions: 1, createdAt: new Date().toISOString(), updatedAt: new Date().toISOString() };
 
@@ -330,6 +333,266 @@ const ways: Record<string, (page: Page) => Promise<void>> = {
       const note = await save();
       check(note.includes("Typed") && !note.includes("Send them.") && (sent ? note.includes(sent) : !note.includes("Stored action prompt")), `the draft did not go with ${choice}`);
     }
+  },
+  "Start on a step whose action changed": async (page) => {
+    const path = "tasks/TASK-0198/TASK-0198.md", pop = page.locator("form.note-pop:popover-open");
+    const task = (first: string, second: string) => `---\nid: TASK-0198\ntitle: Ship invites\nsummary: Invites go out.\nstatus: active\nproject: Acme\ntags: []\ncreated: 2026-10-01\nupdated: 2026-10-01\n---\n# Ship invites\n\n## Work breakdown\n\n- W1: Send the invites [open] {agent, S}\n- W2: Check the list [open] {agent, S}\n\n## Next actions\n\n### Send\n\nWork item: ${first}\n\n\`\`\`prompt\nSend them.\n\`\`\`\n\n### Check\n\nWork item: ${second}\n\n\`\`\`prompt\nCheck it.\n\`\`\`\n`;
+    await mkdir(join(workspace, "tasks/TASK-0198"), { recursive: true });
+    for (const [where, button] of [["the step dialog", ".note-pop-save"], ["Steps", ".note-pop-save"], ["Steps", ".note-pop-send"]]) {
+      await writeFile(join(workspace, path), task("W1", "W2"));
+      await settle(page); // the server reads the save before the page asks
+      await page.setViewportSize({ width: 2000, height: 1000 });
+      await open(page, where === "Steps" ? "/?view=steps&move=agent&select=TASK-0198:W1" : `/?path=${path}&step=TASK-0198:W1`);
+      await page.locator('[data-step-action="start"]').first().click();
+      await page.locator(NOTE).fill("Typed");
+      await live(page, path, () => task("W2", "W1"));
+      const route = button === ".note-pop-send" ? "**/api/steps/start" : "**/api/dispatch";
+      const send = async () => { const answer = page.waitForResponse(route); await pop.locator(button).click(); const response = await answer; await settle(page); return { status: response.status(), note: (await response.json()).note }; };
+      check((await send()).status === 409, `Start from ${where} sent an action the page did not show`);
+      await holds(page, NOTE, "Typed");
+      check((await pop.innerText()).includes("Check"), `Start from ${where} does not name the action it has now`);
+      const { status, note } = await send();
+      check(status < 300, `the second Start from ${where} was refused`);
+      if (note) check((await readFile(join(workspace, note), "utf8")).includes("Check it."), "the note does not carry the action it named");
+    }
+  },
+  "a draft on text selected in one of two identical sections": async (page) => {
+    const path = "reference/twins.md", twin = "## Status\n\nPending review.\n", start = `# Twins\n\n${twin}\n${twin}`;
+    const draftOn = async (id: string) => {
+      await page.locator(`#${id} .markdown p`).first().selectText();
+      await page.keyboard.press("c");
+      await page.locator(COMPOSER).fill("Typed");
+    };
+    const save = async () => {
+      const answer = page.waitForResponse("**/api/dispatch");
+      await page.locator(".note-button").click();
+      const { note } = await (await answer).json();
+      await settle(page);
+      return note ? readFile(join(workspace, note), "utf8") : "";
+    };
+    for (const [id, place] of [["chunk-1", "1 of 2"], ["chunk-2", "2 of 2"]]) {
+      await writeFile(join(workspace, path), start);
+      await open(page, `/?path=${path}`);
+      await draftOn(id);
+      check((await save()).includes(`Section: Status (${place})`), `the prompt does not say ${place}`);
+    }
+    // A save puts another one above it: its place is not certain, so the reader says which.
+    await open(page, `/?path=${path}`);
+    await draftOn("chunk-2");
+    await edit(path, (text) => text.replace(twin, `${twin}\n${twin}`));
+    check(!await save(), "a selection went out with the place of another section");
+    await holds(page, COMPOSER, "Typed");
+    await page.locator(".composer-moved select").selectOption({ index: 3 });
+    check((await page.locator(".composer-selection").innerText()).includes("Pending review."), "the composer lost the selected text");
+    check((await save()).includes("Section: Status (3 of 3)"), "the selection did not go to the picked section");
+    // Headings inside one section, and a section whose heading nothing shares: a save there does not stop the draft.
+    await writeFile(join(workspace, path), "# Twins\n\n## Log\n\n### Run\n\nPassed.\n\n### Run\n\nPassed.\n");
+    await open(page, `/?path=${path}`);
+    await page.locator("#chunk-1 .markdown p").last().selectText();
+    await page.keyboard.press("c");
+    await page.locator(COMPOSER).fill("Typed");
+    check((await save()).includes("Section: Log › Run (2 of 2)"), "the prompt does not say which heading inside the section");
+    await writeFile(join(workspace, path), "# Twins\n\n## Log\n\nPassed.\n");
+    await open(page, `/?path=${path}`);
+    await draftOn("chunk-1");
+    await edit(path, (text) => `${text}\nFailed.\n`);
+    check((await save()).includes("Section: Log\n"), "a save in a section of its own name stopped the draft");
+  },
+  "a note on a mockup": async (page) => {
+    const folder = "tasks/TASK-0101/mockups", path = `${folder}/pending-invites.md`, other = `${folder}/second-screen.md`;
+    const text = await readFile(join(workspace, path), "utf8");
+    await writeFile(join(workspace, other), text.replace("# Pending invites", "# Second screen"));
+    const viewer = page.locator("dialog.mockup-overview"), picture = viewer.locator("[data-mk-place]");
+    const write = async (words = "Typed") => { await picture.click({ position: { x: 60, y: 60 } }); await page.locator(MOCKUP).fill(words); };
+    const start = async () => { await open(page, `/?view=mockups&mockup=${path}&at=R2-A&big=R2-A`); await write(); };
+    const kept = async (way: string, words = "Typed") => {
+      await settle(page);
+      const field = page.locator(MOCKUP);
+      check(await field.isVisible() && await field.inputValue() === words, `${way} dropped the note`);
+      check(page.url().includes("big=R2-A") && page.url().includes("pending-invites"), `${way} left ${page.url()}`);
+    };
+    for (const way of ["[data-mk-big=R2-B]", "[data-mk-all]", "[data-mk-round='0']", "[data-mk-step='1']", "[data-mk-goto]", "[data-mk-flip]", "[data-mk-today]", "[data-mk-verdict=picked]", "[data-dialog-close]"]) {
+      await start();
+      if (!await viewer.locator(way).count()) { if (way === "[data-mk-goto]" || way === "[data-mk-step='1']") continue; check(false, `no ${way}`); }
+      await viewer.locator(way).first().dispatchEvent("click");
+      await kept(way);
+    }
+    await start();
+    for (const key of ["ArrowRight", "ArrowLeft", "2", "j", "k", "b", "t", "Escape"]) {
+      await viewer.evaluate((dialog: HTMLElement) => dialog.focus());
+      await page.keyboard.press(key);
+      await kept(key);
+    }
+    // Another spot moves the note with its words.
+    await picture.click({ position: { x: 12, y: 12 } });
+    await kept("another spot");
+    // Back to an older entry of the page.
+    await page.evaluate(() => { const url = location.href; history.replaceState(null, "", "?view=steps"); history.pushState(null, "", url); history.back(); });
+    await kept("Back");
+    // A saved note's pin and row show it in the same box.
+    await edit(path, (now) => now.replace("- Recommended: yes", "- Recommended: yes\n- Note on r2-a-invites.svg at 70, 40: Saved"));
+    await viewer.locator("[data-mk-pin]").first().waitFor();
+    await kept("a note saved to the file");
+    for (const way of ["[data-mk-pin]", "[data-mk-note]"]) { await viewer.locator(way).first().dispatchEvent("click"); await kept(way); }
+    // The file gives the option another picture: a note moved on the picture still on the page stays on that one.
+    await edit(path, (now) => now.replace("![six people, 1600](r2-a-invites.svg)", "![six people, 1600](r2-b-invites.svg)"));
+    await settle(page);
+    await picture.click({ position: { x: 20, y: 20 } });
+    await page.locator(MOCKUP).fill("");
+    await picture.click({ position: { x: 30, y: 30 } });
+    await page.locator(MOCKUP).fill("Typed");
+    const moved = page.waitForRequest("**/api/mockups/edit");
+    await page.locator(MOCKUP).press("Enter");
+    check((await moved).postDataJSON().note.file.endsWith("r2-a-invites.svg"), "a moved note went to a picture the page did not show");
+    await settle(page);
+    await kept("a save for a picture that is gone");
+    // The file drops the option, or its picture, under the note. Cancel then shows the file as it is.
+    const gone = page.waitForResponse("**/api/mockups");
+    await edit(path, (now) => now.replace(/### R2-A[\s\S]*?(?=### R2-B)/, ""));
+    await gone;
+    await kept("a save that drops the option");
+    await page.locator(MOCKUP).press("Enter");
+    await page.locator(".toast", { hasText: "no longer" }).or(page.locator(".toast.is-error")).first().waitFor();
+    await kept("a save the file refuses");
+    await page.locator(MOCKUP).press("Escape");
+    await settle(page);
+    check(!await viewer.locator("[data-mk-big=R2-A]").count(), "Esc did not show the newer file");
+    await writeFile(join(workspace, path), text);
+    // A save that fails after Esc, another spot or another option gives the words back.
+    await start();
+    const failing = await hold(page, "**/api/mockups/edit", 500);
+    await page.locator(MOCKUP).press("Enter");
+    await failing.seen;
+    await page.locator(MOCKUP).press("Escape");
+    await picture.click({ position: { x: 12, y: 12 } });
+    await viewer.locator("[data-mk-big=R2-B]").first().dispatchEvent("click");
+    failing.release();
+    await kept("a failed save");
+    await page.locator(MOCKUP).press("End");
+    await page.keyboard.type(" more");
+    await page.locator(MOCKUP).press("Enter");
+    await page.locator(MOCKUP).waitFor({ state: "hidden" });
+    check((await readFile(join(workspace, path), "utf8")).includes(": Typed more"), "the note is not in the file");
+    await viewer.locator("[data-mk-big=R2-B]").first().click();
+    await settle(page);
+    check(page.url().includes("big=R2-B"), "the viewer did not move on after the save");
+  },
+  "a question on a Slack thread": async (page) => {
+    const link = (at: number) => `https://acme.slack.com/archives/C0ACME0001/p${at}`;
+    await page.route("**/api/slack/thread?*", (route) => route.fulfill({ json: { key: "C0ACME0001-1", channel: "C0ACME0001", channelName: "#invites", messages: [{ ts: "1792589400.000100", author: "Kim", text: "Ready?", files: [], reactions: [] }] } }));
+    await open(page, `/?view=tasks&slack=${encodeURIComponent(link(1792589400000100))}`);
+    const box = ".slack-composer textarea";
+    await page.locator(box).fill("Typed");
+    await page.locator("dialog.slack-overview").evaluate((dialog, href) => { const other = Object.assign(document.createElement("button"), { type: "button" }); other.dataset.slackThread = href; dialog.append(other); other.click(); other.remove(); }, link(1792177920000400));
+    await settle(page);
+    await holds(page, box, "Typed");
+    check(page.url().includes("1792589400000100"), `another thread took the address: ${page.url()}`);
+  },
+  "feedback in Needs you": async (page) => {
+    // Only the workspace's drafts: this computer's own chats stay out of the check.
+    await page.route("**/api/streams", async (route) => { const response = await route.fetch(); await route.fulfill({ json: { ...await response.json(), streams: [], reviews: [], merges: [], ranToday: [] } }); });
+    await open(page, `/?view=needs&stream=${encodeURIComponent(`outbound:${OUTBOUND}`)}`);
+    await page.locator(".nv-pane .outbound-panel").waitFor();
+    await openFeedback(page, ".nv-pane");
+    const field = `.nv-pane ${FEEDBACK}`, row = page.locator('tr[data-stream][aria-selected="false"]').first();
+    await row.click();
+    await settle(page);
+    await holds(page, field, "Shorter");
+    await page.locator('tr[data-stream][aria-selected="true"]').focus();
+    for (const key of ["j", "k"]) await page.keyboard.press(key);
+    await settle(page);
+    await holds(page, field, "Shorter");
+    // A new item, or a change to the draft, reads the streams again.
+    await page.locator("[data-new-work]").click();
+    await page.locator(NOTE).fill("New");
+    const read = page.waitForResponse("**/api/streams");
+    await page.locator(NOTE).press("Enter");
+    await read;
+    await settle(page);
+    await holds(page, field, "Shorter");
+    await page.locator('[data-section="running"], [data-section="new"]').first().click();
+    await settle(page);
+    await holds(page, field, "Shorter");
+  },
+  "feedback with another button of its draft": async (page) => {
+    await open(page, `/?path=${OUTBOUND}`);
+    await openFeedback(page);
+    let sent = 0;
+    await page.route(/api\/outbound\/(approve|drop|ready)/, (route) => { sent++; return route.fulfill({ status: 500, json: { error: "Not saved" } }); });
+    for (const action of ["open-mark", "approve", "drop"]) {
+      const button = page.locator(`[data-outbound-action="${action}"]`).first();
+      if (!await button.isVisible()) continue;
+      await button.click();
+      await settle(page);
+      await holds(page, FEEDBACK, "Shorter");
+      check(!sent, `${action} went out with feedback in the box`);
+    }
+  },
+  "a composer save that fails after Cancel": async (page) => {
+    await open(page, "/?view=tasks");
+    await typeInComposer(page);
+    const saving = await hold(page, "**/api/dispatch", 500);
+    await page.locator(COMPOSER).press("Enter");
+    await saving.seen;
+    await page.locator(".cancel-button").click();
+    saving.release();
+    await settle(page);
+    await holds(page, COMPOSER, "Typed");
+    await page.locator(".cancel-button").click();
+    await page.locator(COMPOSER).waitFor({ state: "hidden" });
+  },
+  "a step title while a save redraws Steps": async (page) => {
+    await open(page, "/?view=steps&move=all");
+    const title = page.locator("[data-step-title-edit]").first(), box = "input.step-title-input";
+    await title.click();
+    await settle(page);
+    await title.dblclick();
+    await page.locator(box).fill("Typed");
+    await live(page, TASK, (text) => text.replace("## Updates", "## Updates\n\n- 2026-10-23: Saved during a title edit."));
+    await holds(page, box, "Typed");
+    const saved = page.waitForResponse("**/api/steps/edit");
+    await page.locator(box).press("Enter");
+    check((await saved).ok(), "the title was not saved");
+    await page.locator("[data-step-title-edit]", { hasText: "Typed" }).first().waitFor();
+    // A step that is done by the time the title is saved.
+    const row = page.locator('tr[data-select-step="TASK-0101:W3.1"] [data-step-title-edit]');
+    await row.click();
+    await settle(page);
+    await row.dblclick();
+    await page.locator(box).fill("Typed again");
+    const listed = page.waitForResponse("**/api/steps");
+    await edit(TASK, (text) => text.replace(/^(\s*- W3\.1:.*)\[open\]/m, "$1[completed]"));
+    await listed;
+    await settle(page);
+    await page.locator(box).press("Enter");
+    const notice = page.locator(".toast", { hasText: "Typed again" });
+    await notice.waitFor();
+    await page.waitForTimeout(9500);
+    check(await notice.isVisible(), "the notice with the only copy of the title went away");
+    await notice.locator(".toast-close").click();
+  },
+  "a setting the server refuses": async (page) => {
+    await open(page, "/?view=setup&tab=settings");
+    await page.locator("[data-setup-only=all]").first().click();
+    const box = page.locator('.setup-list input.setup-input[type="text"]').first();
+    const refused = await hold(page, "**/api/setup/config", 400);
+    await box.fill("Typed");
+    await box.press("Enter");
+    await refused.seen;
+    refused.release();
+    await page.locator(".toast", { hasText: "Not saved" }).waitFor();
+    check((await page.locator(".toast", { hasText: "Not saved" }).innerText()).includes("Copy text"), "the refused value cannot be copied");
+  },
+  "a reload with a question on another diagram": async (page) => {
+    let asked = 0;
+    page.on("dialog", (dialog) => { asked++; dialog.dismiss(); });
+    await open(page, "/?view=diagrams&diagram=tasks/TASK-0101/invite-flow.draft");
+    await page.keyboard.press("d");
+    await page.locator(".diagram-ask textarea").fill("Typed");
+    await page.locator('[data-image-action="close"]').click();
+    await page.evaluate(() => { location.reload(); });
+    await settle(page);
+    check(asked === 1, "the reload did not ask");
   },
   "feedback cancelled while its draft is checked": async (page) => {
     await open(page, `/?path=${OUTBOUND}`);

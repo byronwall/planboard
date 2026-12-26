@@ -10,7 +10,7 @@ import { basename, dirname, extname, join, normalize, posix, relative, resolve, 
 import { homedir, tmpdir } from "node:os";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
-import { parseActions, parseWorkBreakdown, REFERENCE_ROLES, stalledTaskReason, type Action, type WorkNode, type WorkBreakdown } from "./public/actions.ts";
+import { linkedAction, parseActions, parseWorkBreakdown, REFERENCE_ROLES, stalledTaskReason, type Action, type WorkNode, type WorkBreakdown } from "./public/actions.ts";
 import { extractChatLinks, inlineMarkdown, nthOfName, plainInline, pullRequestRefs } from "./public/markdown.ts";
 import { deckKind, draftMeta, isDiffDiagram, parseGitFileKey } from "./public/diagram.ts";
 import { metadataKey } from "./public/dock.ts";
@@ -42,7 +42,7 @@ import { approveOutbound, draftFromText, dropOutbound, listOutbound, markOutboun
 import { enableMemo, invalidateMemo, memo } from "./memo.ts";
 import { fileCache } from "./file-cache.ts";
 import { withFile } from "./file-queue.ts";
-import { findPart, partRefs, type FilePart } from "./section-ref.ts";
+import { actionPart, findPart, withRefs, type FilePart } from "./section-ref.ts";
 import { within } from "./text-limit.ts";
 import { routineCatalog, decideRoutine } from "./routines.ts";
 import { activityExtras } from "./activity.ts";
@@ -745,14 +745,9 @@ function actionBlockReason(status: TaskStatus | undefined, work: WorkBreakdown, 
   return waiting.length ? `After ${waiting.join(", ")}` : `${id} is ${node.status}`;
 }
 
-// What tells two sections, or two stored actions, of a file apart (section-ref.ts). A file drawn as one section is that
+// What tells two sections of a file apart (section-ref.ts). A file drawn as one section is that
 // section, whatever it says.
 export const sectionPart = ({ id, within, level, title, markdown }: Chunk): FilePart => id === "document" ? { heading: id, text: "" } : { heading: JSON.stringify([within, level, title]), text: markdown };
-const actionPart = ({ title, workItem, prompt }: Action): FilePart => ({ heading: title, text: JSON.stringify([workItem, prompt]) });
-function withRefs<T>(items: T[], part: (item: T) => FilePart) {
-  const refs = partRefs(items.map(part));
-  return items.map((item, index) => ({ ...item, ref: refs[index] }));
-}
 
 export async function loadDocument(requested: string) {
   const path = safeDocumentPath(requested);
@@ -864,8 +859,6 @@ const WORK_TITLES = { run: "Advance", update: "Update", note: "Note on" };
 type WorkMode = keyof typeof WORK_TITLES;
 const isWorkMode = (value: string): value is WorkMode => Object.hasOwn(WORK_TITLES, value);
 
-const linkedAction = (document: Awaited<ReturnType<typeof loadDocument>>, node: WorkNode) => document.nextActions.find((action) => action.workItem === node.id);
-
 // One work breakdown item, either carried out ("run") or rewritten in the task file ("update"). Items that are not ready
 // can be sent too; the prompt says what they still wait on so the agent confirms before acting.
 export function buildWorkItemPrompt(document: Awaited<ReturnType<typeof loadDocument>>, node: WorkNode, mode: WorkMode, commentary: string) {
@@ -878,7 +871,7 @@ export function buildWorkItemPrompt(document: Awaited<ReturnType<typeof loadDocu
   };
   const parent = byId.get(node.parent);
   const waiting = node.deps.filter((id) => byId.get(id)?.status !== "completed");
-  const action = linkedAction(document, node);
+  const action = linkedAction(document.nextActions, node.id);
   const facts = `Planning workspace: ${ROOT}\nSource file: ${document.absolutePath}\nTask: ${document.task?.id || document.title} · ${document.task?.title || document.title}\nWork item: ${line(node)}${parent ? `\nPart of: ${line(parent)}` : ""}${node.deps.length ? `\nAfter: ${node.deps.map(dependency).join("; ")}` : ""}${action ? `\nLinked next action: ${action.title}` : ""}`;
   const base = { id: node.id, item: node.title, facts };
   // A note on a step: a decision, an approval, or direction, in the user's own words, for an agent to act on later.
@@ -900,6 +893,27 @@ class PartChanged extends Error {
   }
 }
 
+// The step's stored action, when it is the one the page showed: `ref` names that one, "" when it showed none.
+function shownAction(document: Awaited<ReturnType<typeof loadDocument>>, step: string, ref: string) {
+  const linked = linkedAction(document.nextActions, step), shown = findPart(document.nextActions.map(actionPart), ref);
+  if (ref ? !linked || document.nextActions[shown] !== linked : linked) {
+    throw new PartChanged("action", [linked ? { ref: linked.ref, title: linked.title, text: linked.prompt } : { ref: "", title: "No stored action", text: "" }]);
+  }
+  return linked;
+}
+
+const sectionChanged = ({ chunks }: Awaited<ReturnType<typeof loadDocument>>) => new PartChanged("section", chunks.map(({ ref, title, markdown }) => ({ ref, title, text: markdown })));
+
+// The headings above selected text, the section by its place now. A section that changed is still named when its heading
+// was, and is, the only one of its name; else nothing says which one it is.
+function selectionSection(document: Awaited<ReturnType<typeof loadDocument>>, raw: unknown) {
+  const place = recordOrEmpty(raw), title = fieldText(place.title), inner = fieldText(place.within);
+  if (!title) return "";
+  const names = document.chunks.map((chunk) => chunk.title), at = findPart(document.chunks.map(sectionPart), fieldText(place.ref));
+  if (at < 0 && (place.twin === true || names.filter((name) => name === title).length !== 1)) throw sectionChanged(document);
+  return [at < 0 ? title : names[at] + nthOfName(names, at), inner].filter(Boolean).join(" › ");
+}
+
 function taskDraft(document: Awaited<ReturnType<typeof loadDocument>>, scope: "work" | "action", body: Body, commentary: string) {
   if (scope === "action") {
     const action = document.nextActions[findPart(document.nextActions.map(actionPart), fieldText(body.ref))];
@@ -911,13 +925,7 @@ function taskDraft(document: Awaited<ReturnType<typeof loadDocument>>, scope: "w
   if (!node) throw new Error(`Work item ${workItem} is no longer in this task. Reload it and try again.`);
   if (!isWorkMode(mode)) throw new Error("Choose to run, update or note the work item.");
   if (mode === "note" && !commentary.trim()) throw new Error("Write the note before saving it.");
-  // The composer sends the ref of the stored action it showed with the step, "" when it showed none.
-  if (mode === "run" && body.ref !== undefined) {
-    const linked = linkedAction(document, node), shown = findPart(document.nextActions.map(actionPart), fieldText(body.ref));
-    if (body.ref ? !linked || document.nextActions[shown] !== linked : linked) {
-      throw new PartChanged("action", [linked ? { ref: linked.ref, title: linked.title, text: linked.prompt } : { ref: "", title: "No stored action", text: "" }]);
-    }
-  }
+  if (mode === "run") shownAction(document, node.id, fieldText(body.ref));
   const title = `${WORK_TITLES[mode]} ${node.id}: ${node.title}`;
   return { title, prompt: buildWorkItemPrompt(document, node, mode, commentary), step: `${document.task?.id} ${node.id}`, details: { workItem, mode } };
 }
@@ -926,15 +934,16 @@ function taskDraft(document: Awaited<ReturnType<typeof loadDocument>>, scope: "w
 function dispatchToCodex(body: Body, requestId: string) {
   const scope = fieldText(body.scope), run = () => dispatchInTurn(body, requestId);
   // Finding the section or action and writing the note are one turn, so no other save of the viewer comes between them.
-  return ["chunk", "action", "work"].includes(scope) ? withFile(safeDocumentPath(fieldText(body.path)).absolute, run) : run();
+  return ["chunk", "action", "work"].includes(scope) || body.place ? withFile(safeDocumentPath(fieldText(body.path)).absolute, run) : run();
 }
 
 async function dispatchInTurn(body: Body, requestId: string) {
   const path = fieldText(body.path), scope = fieldText(body.scope);
   dispatchLog(requestId, "received", { path, scope });
-  const commentary = fieldText(body.commentary), copy = body.copy === true, note = body.note === true;
+  const commentary = within(fieldText(body.commentary), MAX_COMMENT_LENGTH, "Your text"), copy = body.copy === true, note = body.note === true;
+  // Before the file is read, because they take a moment and an editor can save the file meanwhile.
+  const images = await saveHandoffImages(Array.isArray(body.images) ? body.images : []);
   const openDraft = async (title: string, prompt: string, step = "", item?: ChatItem) => {
-    const images = await saveHandoffImages(Array.isArray(body.images) ? body.images : []);
     if (copy) return { accepted: true, prompt: withImages(prompt, images) };
     if (note) {
       const task = taskOfPath(path) || item?.task;
@@ -948,7 +957,6 @@ async function dispatchInTurn(body: Body, requestId: string) {
     dispatchLog(requestId, "draft-opened", { draftOpened: result.draftOpened });
     return { accepted: true, ...result };
   };
-  within(commentary, MAX_COMMENT_LENGTH, "Your text");
   if (scope === "action" || scope === "work") {
     const draft = taskDraft(await loadDocument(path), scope, body, commentary);
     dispatchLog(requestId, "validated", { scope, path, ...draft.details });
@@ -980,13 +988,13 @@ async function dispatchInTurn(body: Body, requestId: string) {
   const document = await loadDocument(path);
   if (scope === "document") {
     const selection = within(fieldText(body.selection), MAX_COMMENT_LENGTH, "The selection");
-    const prompt = buildDocumentCodexPrompt(document, commentary, selection, fieldText(body.section));
+    const prompt = buildDocumentCodexPrompt(document, commentary, selection, selectionSection(document, body.place));
     dispatchLog(requestId, "validated", { ...details, path: document.path });
     return openDraft(document.title, prompt);
   }
   if (scope !== "chunk") throw new Error("Choose a valid draft context.");
   const chunk = document.chunks[findPart(document.chunks.map(sectionPart), fieldText(body.ref))];
-  if (!chunk) throw new PartChanged("section", document.chunks.map(({ ref, title, markdown }) => ({ ref, title, text: markdown })));
+  if (!chunk) throw sectionChanged(document);
   const prompt = buildCodexPrompt(document, chunk, commentary);
   dispatchLog(requestId, "validated", { path: document.path, chunkId: chunk.id, chunkTitle: chunk.title, commentaryLength: commentary.length });
   return { ...await openDraft(chunk.title, prompt), ref: chunk.ref };
@@ -1723,7 +1731,6 @@ async function dispatch(request: IncomingMessage, response: ServerResponse) {
     return json(response, 202, await dispatchToCodex(body, requestId));
   } catch (error) {
     dispatchLog(requestId, "failed", { error: error instanceof Error ? error.message : String(error) });
-    if (error instanceof PartChanged) return json(response, 409, { error: error.message, choices: error.choices });
     throw error;
   }
 }
@@ -1987,7 +1994,9 @@ const routes: Record<string, Handler> = {
     if (!step) throw new Error("That step isn't open any more.");
     viewerWrites.add(step.path);
     const next = async () => (await find()).find((candidate) => candidate.move === "agent" && !candidate.running && candidate.prompt);
-    return startStep(ROOT, step, todayDate(), next, fieldText(body.note));
+    // The prompt is read from the file, since the Steps list can be older than it.
+    const action = shownAction(await loadDocument(step.path), step.id, fieldText(body.ref));
+    return startStep(ROOT, { ...step, prompt: action?.prompt }, todayDate(), next, fieldText(body.note));
   }),
   "POST /api/steps/run": post(async body => {
     const ran = await runStatement(ROOT, fieldText(body.path), config().user, todayDate());
@@ -2080,6 +2089,7 @@ export async function handleRequest(request: IncomingMessage, response: ServerRe
     return await serveStatic(url, response);
   } catch (error) {
     const message = error instanceof Error ? error.message : "Unexpected error.";
+    if (error instanceof PartChanged) return json(response, 409, { error: message, choices: error.choices });
     json(response, message.includes("ENOENT") ? 404 : 400, { error: message });
   }
 }

@@ -1,7 +1,7 @@
 import { cleanChatTitle, plural } from "./labels.ts";
 import { rowIndex } from "./row-navigation.ts";
 import { reconcileParts, enhanceTaskReferences, type Part, type DrawnPart } from "./document-parts.ts";
-import { composerTemplate, COMPOSER_HINT, movedTemplate, type PartChoice } from "./composer-template.ts";
+import { composerTemplate, COMPOSER_HINT, movedTemplate, type PartChoice, type SelectionPlace } from "./composer-template.ts";
 import { stripCardHtml } from "./task-strip-card.ts";
 import { workUpdates, workItemTree, workRail, workItemHeader, workItemDetails } from "./work-item.ts";
 import * as cards from "./navigation-cards.ts";
@@ -11,7 +11,7 @@ import { closest, hasKey, hasLinkModifier, hasShortcutModifier, isPlainClick, re
 import { routinesKey, setRoutines, routineOwner, sectionDecision, reportHeader, currentRoutine, renderRoutines, inReference, installRoutineActions, taskOrigins } from "./routines.ts";
 import { waitsOnMyReview } from "./review-scope.ts";
 import { contextScore, fuzzyChunks, searchDocuments, searchPrs, termMatch, textScore } from "./search.ts";
-import { isSettled, renderActions, renderWorkGraph, workDiagnostics } from "./actions.ts";
+import { isSettled, linkedAction, renderActions, renderWorkGraph, workDiagnostics } from "./actions.ts";
 import { applyLinkMetadata, collectLinks, documentFolder, metadataKey, mountReferenceRow, openDocumentFolder, renderDock, selectDocumentSort, selectDockSource, taskDocumentSequence, toggleDocumentNested, updateDocumentBrowser } from "./dock.ts";
 import { brandMark, glyph } from "./icons.js";
 import { enhanceTable } from "./table-viewer.ts";
@@ -21,7 +21,7 @@ import "./detail-height.ts";
 import "./code-highlight.ts";
 import "./keycaps.ts";
 import { whenNotSelecting } from "./selection-hold.ts";
-import { delimitedTable, documentHref, escapeHtml, inlineMarkdown, isSlackLink, markdownOutline, renderChatLinks, renderMarkdown as renderMarkdownSource, renderUpdates, SERVICE_ICONS, sessionKey } from "./markdown.ts";
+import { delimitedTable, documentHref, escapeHtml, inlineMarkdown, isSlackLink, markdownOutline, nthOfName, renderChatLinks, renderMarkdown as renderMarkdownSource, renderUpdates, SERVICE_ICONS, sessionKey } from "./markdown.ts";
 import { GLOBAL_SHORTCUTS, OVERLAY_SHORTCUTS, PAGE_SHORTCUTS, editableField, overlayFor, modKey } from "./shortcuts.ts";
 import { activePopover, routeKey, type PageKeys } from "./keyboard.ts";
 import { handleAvatarError, icon, setPeople } from "./list-ui.ts";
@@ -33,6 +33,7 @@ import { needsKey, needsScore, needsAttention, needsChatItem, needsOutboundBody,
 import { renderChatThreads } from "./chat-threads.ts";
 import { openSession, setSessionNotice } from "./session.ts";
 import { activityKey, activityFieldKey, activityChatItem, renderActivityPage } from "./activity.ts";
+import { keepDraft, setDraftNotice, unsent } from "./drafts.ts";
 import { openSlackThread, refreshSlackStars, setSlackFavorites, setSlackNotice, slackThreadTitle } from "./slack.ts";
 import { slackKey, slackFieldKey, channelLabel, fresh as freshThread, lastActive, opener, permalink, refreshSlackPage, renderSlackPage, slackChatItem } from "./slack-page.ts";
 import { chatThreadItem, diagramItem, docItem, focusTarget, issueItem, mockupItem, sessionItem, slackItem, stepItem, worktreeItem } from "./chat-item.ts";
@@ -142,12 +143,12 @@ const actionGroups = new Map<string, ViewerDocument["nextActions"]>();
 type Point = { x: number; y: number };
 
 // Sonner-style toasts: stacked bottom-right above the history button, newest in front. Hovering fans the stack out
-// and pauses every timer; a fourth toast pushes the oldest out.
+// and pauses every timer; a fourth toast pushes the oldest out. One with the only copy of typed text (`keep`) stays until it is closed.
 const TOAST_GLYPHS = { success: "circle-check", error: "circle-alert", info: "info" };
 type Toast = { element: HTMLLIElement; remaining: number; timer: number; started: number; height: number };
-type NoticeOptions = { description?: string; action?: { label: string; run: () => void } | null; kind?: string };
+type NoticeOptions = { description?: string; action?: { label: string; run: () => void } | null; kind?: string; keep?: boolean };
 const toasts: Toast[] = [];
-function showNotice(message: string, error = false, { description = "", action = null, kind: requested }: NoticeOptions = {}) {
+function showNotice(message: string, error = false, { description = "", action = null, kind: requested, keep = false }: NoticeOptions = {}) {
   const kind = optionKey(TOAST_GLYPHS, requested, error ? "error" : "success");
   const element = document.createElement("li");
   element.className = `toast toast-${kind}`;
@@ -155,14 +156,14 @@ function showNotice(message: string, error = false, { description = "", action =
   element.innerHTML = `${glyph(TOAST_GLYPHS[kind], "toast-icon")}<div class="toast-text"><p class="toast-title"></p>${description ? '<p class="toast-description"></p>' : ""}</div>${action ? '<button type="button" class="toast-action"></button>' : ""}<button type="button" class="toast-close" aria-label="Dismiss">${glyph("x")}</button>`;
   required(".toast-title", element).textContent = message;
   if (description) required(".toast-description", element).textContent = description;
-  const entry = { element, remaining: error ? 9000 : 6000, timer: 0, started: 0, height: 0 };
+  const entry = { element, remaining: keep ? Infinity : error ? 9000 : 6000, timer: 0, started: 0, height: 0 };
   required(".toast-close", element).addEventListener("click", () => dismissToast(entry));
   if (action) Object.assign(required(".toast-action", element), { textContent: action.label, onclick: () => { dismissToast(entry); action.run(); } });
   placeToaster();
   elements.toaster.prepend(element);
   entry.height = element.offsetHeight;
   toasts.unshift(entry);
-  toasts.slice(3).forEach(dismissToast);
+  toasts.slice(3).filter((toast) => toast.remaining !== Infinity).forEach(dismissToast);
   layoutToasts();
   if (!elements.toaster.matches(":hover, :focus-within")) startToast(entry);
   return entry;
@@ -179,8 +180,10 @@ setPlanViewer(viewer.openImageViewerAt);
 setSlackNotice(showNotice);
 setSessionNotice(showNotice);
 setMockupNotice(showNotice);
+setDraftNotice(showNotice);
 setSlackFavorites({ toggle: (href) => toggleFavorite(href), has: (href) => isFavorite(href) });
 function startToast(entry: Toast) {
+  if (entry.remaining === Infinity) return;
   entry.started = Date.now();
   entry.timer = window.setTimeout(() => dismissToast(entry), entry.remaining);
 }
@@ -1043,24 +1046,6 @@ function tasksKey(event: KeyboardEvent, key: string) {
   input.select();
 }
 
-// Text a person typed leaves the page only after a confirmed save or an explicit discard (Cancel, Esc where the editor
-// offers it, or clearing the box). Every way out asks here first: navigation, Back, a tab, an overview's ×, a redraw.
-// The note popover floats over every page and keeps its own text (note-popover.ts), and the image viewer keeps an ask
-// for each diagram, so neither holds the reader back.
-const unsent = (root: ParentNode = document) => [...root.querySelectorAll<HTMLTextAreaElement | HTMLInputElement>("textarea, .outbound-form input")]
-  .filter((field) => field.value.trim() && field.value !== field.defaultValue && (field.checkVisibility() || sending(field)) && !field.closest("#note-editor, .diagram-ask, [data-outbound-complete], [popover]:not(:popover-open), dialog:not([open])"));
-
-// Feedback being sent is hidden behind its progress button, and comes back if the save fails.
-const sending = (field: Element) => Boolean(field.closest('.outbound-form:not([hidden])')?.closest('.outbound-panel[aria-busy="true"]'));
-
-function keepDraft(root: ParentNode = document) {
-  const field = unsent(root)[0];
-  if (!field) return false;
-  field.focus();
-  showNotice("Draft kept", false, { kind: "info", description: sending(field) ? "It is still being sent." : "Save it or cancel it first." });
-  return true;
-}
-
 // A visible composer can refuse to close when it holds a draft.
 function composerVisible() {
   return state.openComposer && elements.handoffPopover.matches(":popover-open");
@@ -1095,7 +1080,7 @@ function floatEditor(editor: HTMLElement) {
   editor.showPopover();
 }
 window.addEventListener("beforeunload", (event) => {
-  if (document.querySelector<HTMLTextAreaElement>(".diagram-ask textarea")?.value.trim() || noteUnsaved() || composerHasText() || unsent().length) event.preventDefault();
+  if (viewer.hasQuestions() || noteUnsaved() || composerHasText() || unsent().length) event.preventDefault();
 });
 
 // Back and Forward move the address before the page can refuse, so a refusal goes back to the entry whose page is drawn.
@@ -1874,7 +1859,7 @@ function openWorkComposer(id: string | undefined, mode: string | undefined) {
   if (!node || !doc || !leavePage()) return;
   closeQuietly();
   const trigger = elements.chunks.querySelector<HTMLElement>(`[data-open-step="${CSS.escape(workItemKey(doc.task?.id ?? "", id))}"]`);
-  openComposer({ key: `work:${mode}:${id}`, scope: "work", mode, node, nodes, path: doc.path, action: doc.nextActions.find(a => a.workItem === id), title: `${mode === "update" ? "Update" : "Advance"} ${id}: ${node.title}` }, trigger);
+  openComposer({ key: `work:${mode}:${id}`, scope: "work", mode, node, nodes, path: doc.path, action: linkedAction(doc.nextActions, id), title: `${mode === "update" ? "Update" : "Advance"} ${id}: ${node.title}` }, trigger);
 }
 
 const doneNotice = (step: Step) => `Marked ${noteLike(step) ? stepTitleText(step.title) : `${step.task} ${step.id}`} done.`;
@@ -1910,7 +1895,20 @@ async function runStepAction(step: Step, kind: string, action: HTMLButtonElement
 // saves a note tied to the step that waits under Up next; Start keeps launching the agent as the popover's quiet button.
 function openStepNote(step: Step, anchor: HTMLElement, start = false) {
   const decision = step.kind === "decision";
-  const request = (extra: Record<string, unknown>, copy = false) => requestDispatch({ path: step.path, scope: "work", workItem: step.id, mode: start ? "run" : "note", ...extra }, copy);
+  // Start goes only with the stored action the page showed. When another one is linked now, nothing is sent: the note
+  // names it and the page shows it, and the next save is for that one.
+  let ref = step.ref ?? "";
+  const withAction = async <T>(send: Promise<T>) => {
+    try { return await send; } catch (error) {
+      const choice: PartChoice | undefined = error.choices?.[0];
+      if (!choice) throw error;
+      ref = choice.ref;
+      if (workItemDialog.open) reloadStepDialog();
+      if (state.view === "steps") refreshSteps();
+      throw new Error(`Nothing was sent: the stored action changed. ${choice.ref ? `It is “${choice.title}” now. Read it, then save again.` : "The step has none now. Save again to go without one."}`);
+    }
+  };
+  const request = (extra: Record<string, unknown>, copy = false) => withAction(requestDispatch({ path: step.path, scope: "work", workItem: step.id, ...(start ? { mode: "run", ref } : { mode: "note" }), ...extra }, copy));
   const saved = () => {
     showNotice(`Saved a note on ${step.id}; an agent picks it up from Up next.`);
     if (workItemDialog.open) reloadStepDialog();
@@ -1924,9 +1922,10 @@ function openStepNote(step: Step, anchor: HTMLElement, start = false) {
     ...(start ? {
       prompt: async (commentary) => (await request({ commentary }, true)).prompt,
       send: { label: "Start agent now", run: async (note) => {
-        const response = await fetch("/api/steps/start", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key: step.key, note }) });
-        const data = await response.json();
-        if (!response.ok) throw new Error(data.error || "The viewer couldn't start it.");
+        await withAction(fetch("/api/steps/start", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key: step.key, note, ref }) }).then(async (response) => {
+          const data = await response.json();
+          if (!response.ok) throw Object.assign(new Error(data.error || "The viewer couldn't start it."), { choices: data.choices });
+        }));
         showNotice(`Started an agent on ${step.task} ${step.id}.`);
         if (workItemDialog.open) reloadStepDialog();
         if (state.view === "steps") refreshSteps();
@@ -1954,7 +1953,9 @@ workItemDialog.addEventListener("click", async (event) => {
   const stepAction = closest<HTMLButtonElement>(event, "[data-step-action]");
   if (stepAction) {
     const step = dialogStep(dialogDoc, workItemDialog.dataset.item);
-    if (step && stepAction.dataset.stepAction && !stepAction.disabled && await runStepAction(step, stepAction.dataset.stepAction, stepAction)) reloadStepDialog();
+    // The dialog shows its document's action, which can be newer than the Steps list.
+    const shown = step && { ...step, ref: linkedAction(dialogDoc?.nextActions ?? [], step.id)?.ref ?? "" };
+    if (shown && stepAction.dataset.stepAction && !stepAction.disabled && await runStepAction(shown, stepAction.dataset.stepAction, stepAction)) reloadStepDialog();
     return;
   }
   const move = closest(event, "[data-step-list-move]");
@@ -2655,6 +2656,7 @@ function renderStepsPage() {
   elements.chunkNav.hidden = true;
   elements.chunkNav.replaceChildren();
   elements.chunks.classList.add("tasks-page", "steps-page");
+  if (elements.chunks.querySelector(".step-title-input:not(:read-only)")) return; // a title being typed: its save or Esc redraws
   if (!stepsData) {
     elements.count.textContent = "";
     elements.chunks.innerHTML = `<section class="task-browser"><p class="task-empty">Loading steps…</p></section>`;
@@ -2704,8 +2706,8 @@ function selectStepRow(key: string) {
 // Inline edits from the table: each posts one change for one step line, then the table redraws from the files.
 async function editStepInline(key: string, route: string, body: Record<string, string | boolean>, done?: (step: Step) => string) {
   const step = stepByKey(key);
-  if (!step) return;
   try {
+    if (!step) throw new Error("That step isn't open any more.");
     const response = await fetch(`/api/steps/${route}`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ path: step.path, id: step.id, ...body }) });
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || "The viewer couldn't save that.");
@@ -2713,7 +2715,7 @@ async function editStepInline(key: string, route: string, body: Record<string, s
   } catch (error) {
     // The redraw below puts the old title back, so a new one that did not save stays within reach.
     const { title } = body;
-    showNotice(error.message, true, typeof title === "string" ? { description: title, action: { label: "Copy title", run: () => void navigator.clipboard.writeText(title) } } : {});
+    showNotice(error.message, true, typeof title === "string" ? { keep: true, description: title, action: { label: "Copy title", run: () => void navigator.clipboard.writeText(title) } } : {});
   }
   refreshSteps();
 }
@@ -2729,7 +2731,7 @@ function editStepTitle(cell: HTMLElement) {
   let settled = false;
   const finish = (save: boolean) => {
     if (settled) return;
-    settled = true;
+    settled = input.readOnly = true;
     if (save && input.value.trim() && input.value.trim() !== step.title) editStepInline(key, "edit", { title: input.value.trim() });
     else refreshSteps();
   };
@@ -3277,18 +3279,26 @@ async function requestDispatch(body: Record<string, unknown>, copy = false) {
 async function composerRequest(form: HTMLFormElement) {
   const commentary = new FormData(form).get("commentary");
   const path = "sourcePath" in form.dataset ? form.dataset.sourcePath : form.dataset.scope !== "global" || state.view === "document" ? state.selectedPath : "";
-  return { path, item: form.dataset.item ? JSON.parse(form.dataset.item) : undefined, diagram: form.dataset.diagram, scope: form.dataset.scope, ref: form.dataset.ref, workItem: form.dataset.workItem, mode: form.dataset.workMode, selection: form.dataset.selection, section: form.dataset.section, commentary, images: await composerImages() };
+  return { path, item: form.dataset.item ? JSON.parse(form.dataset.item) : undefined, diagram: form.dataset.diagram, scope: form.dataset.scope, ref: form.dataset.ref, workItem: form.dataset.workItem, mode: form.dataset.workMode, selection: form.dataset.selection, place: form.dataset.place ? JSON.parse(form.dataset.place) : undefined, commentary, images: await composerImages() };
 }
 // The section or action moved out from under the draft. The text stays, and goes only where the reader says.
 function dispatchFailed(form: HTMLFormElement, { message, choices }: Error & { choices?: PartChoice[] }) {
   if (!choices || !form.isConnected) return showNotice(message, true);
   form.querySelector(".composer-moved")?.remove();
-  form.querySelector(".composer-field")?.insertAdjacentHTML("beforeend", movedTemplate(message, form.dataset.scope === "chunk" ? "section" : "action", choices));
+  form.querySelector(".composer-field")?.insertAdjacentHTML("beforeend", movedTemplate(message, ["chunk", "document"].includes(form.dataset.scope ?? "") ? "section" : "action", choices));
   const box = required(".composer-moved", form), text = required<HTMLTextAreaElement>("textarea", form);
   box.scrollIntoView({ block: "nearest" });
   box.querySelector("select")?.addEventListener("change", (event) => {
     const choice = event.target instanceof HTMLSelectElement && choices[Number(event.target.value)];
     if (!choice) return;
+    // Selected text stays as it is; only the section it is said to be in changes.
+    if (form.dataset.selection) {
+      const name = `${choice.title}${nthOfName(choices.map(({ title }) => title), choices.indexOf(choice))}`;
+      form.dataset.place = JSON.stringify({ ref: choice.ref, title: choice.title, within: "", twin: true } satisfies SelectionPlace);
+      required(".composer-meta", form).textContent = `${state.selectedPath} · ${name}`;
+      required("p", box).textContent = `Your text goes to “${name}” when you save it.`;
+      return text.focus();
+    }
     form.dataset.ref = choice.ref;
     // A step keeps its own title; the action is the prompt that goes with it.
     const step = form.dataset.scope === "work";
@@ -3972,7 +3982,7 @@ elements.handoffPopover.addEventListener("click", (event) => {
     const expanded = toggleExpanded(toggle);
     toggle.textContent = expanded ? "Show less" : "Show full chunk";
     toggle.closest(".composer-context")?.classList.toggle("is-expanded", expanded);
-  } else if (closest(event, ".cancel-button")) closeComposer(true);
+  } else if (closest(event, ".cancel-button")) { if (!composerBusy()) closeComposer(true); } // text being sent comes back if that fails
   else if (form && closest(event, ".copy-prompt-button")) copyComposerPrompt(form);
   else if (form && closest(event, ".note-button")) saveComposerNote(form);
   else if (closest(event, ".popover-close")) requestComposerClose(true);
@@ -4026,15 +4036,23 @@ function documentSelection() {
   const { chunk, outline } = drawnSection(card) ?? {};
   const heading = [...(card?.querySelectorAll<HTMLElement>("[data-outline-key]") || [])]
     .filter((node) => node.compareDocumentPosition(start) & Node.DOCUMENT_POSITION_FOLLOWING).at(-1);
-  const titles = outline && heading?.dataset.outlineKey
-    ? (outline.paths.get(heading.dataset.outlineKey) || []).map((key) => outline.flat.find((node) => node.key === key)?.title) : [];
-  const section = [chunk?.title, ...titles].filter((title, index, all) => title && title !== all[index - 1]);
-  return { text, section: section.join(" › ") };
+  if (!chunk) return { text, section: "" };
+  // Each heading above the selection, by its place when another one beside it has its name.
+  const within = (outline && heading?.dataset.outlineKey && outline.paths.get(heading.dataset.outlineKey) || []).flatMap((key) => {
+    const node = outline?.flat.find((entry) => entry.key === key);
+    const beside = outline?.flat.filter((entry) => entry.path.at(-2) === node?.path.at(-2)) ?? [];
+    return node ? { title: node.title, nth: nthOfName(beside.map(({ title }) => title), beside.indexOf(node)) } : [];
+  }).filter(({ title }, index, all) => title && title !== (index ? all[index - 1].title : chunk.title));
+  const names = state.document?.chunks.map(({ title }) => title) ?? [];
+  const nth = nthOfName(names, state.document?.chunks.findIndex(({ ref }) => ref === chunk.ref) ?? -1);
+  const inner = within.map(({ title, nth }) => title + nth).join(" › ");
+  const twin = names.filter((name) => name === chunk.title).length > 1 || within.some(({ nth }) => nth);
+  return { text, section: [chunk.title + nth, inner].filter(Boolean).join(" › "), place: { ref: chunk.ref, title: chunk.title, within: inner, twin } };
 }
 
-function openSelectionComposer({ text, section }: { text: string; section: string }) {
+function openSelectionComposer({ text, section, place }: NonNullable<ReturnType<typeof documentSelection>>) {
   if (!state.document) return;
-  openComposer({ key: "selection", scope: "document", title: section.split(" › ").at(-1) || state.document.title, selection: text, section }, elements.documentHandoff);
+  openComposer({ key: "selection", scope: "document", title: section.split(" › ").at(-1) || state.document.title, selection: text, section, place }, elements.documentHandoff);
 }
 
 function openCursorComposer() {
