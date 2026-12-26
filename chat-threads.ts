@@ -1,4 +1,5 @@
 import { recordOrEmpty } from "./json-guards.ts";
+import { plural } from "./public/labels.ts";
 import { execFile, type ExecFileException } from "node:child_process";
 import { open, readFile, type FileHandle } from "node:fs/promises";
 import { homedir } from "node:os";
@@ -300,7 +301,7 @@ function includeStream(thread: Thread, turn: Turn, live: string | undefined, exe
   return true;
 }
 
-async function codexThreads(home: string, files: LiveFiles | null, turns: TurnCache, taskCache: CodexTaskCache, forStreams = false) {
+async function codexThreads(home: string, files: LiveFiles | null, turns: TurnCache, terminals: LogCache<Terminals>, forStreams = false) {
   const rollouts = files?.rollouts;
   const index: { rows: CodexIndexRow[]; issue: string } = await codexIndex(home).then(rows => ({ rows, issue: "" }), () => ({ rows: [], issue: "Codex history is unavailable." }));
   const rows = new Map(index.rows.filter(row => idPattern.test(row.id)).map(row => [row.id, row]));
@@ -312,18 +313,20 @@ async function codexThreads(home: string, files: LiveFiles | null, turns: TurnCa
     const cached = turns.get(path);
     if (cached?.key === key) return cached.turn;
     const turn = await lastCodexTurn(path, size, forStreams).catch((error: NodeJS.ErrnoException) => {
-      if (error.code === "ENOENT") return null;
+      if (error.code === "ENOENT") return undefined;
       throw error;
     });
+    // A file moved away after its stat can come back with the same size and time, so only a read is kept.
+    if (turn === undefined) return null;
     turns.set(path, { key, turn });
     return turn;
   }
 
-  async function liveTasks(id: string, path: string, size: number, files: LiveFiles, turn: Turn) {
+  async function liveTasks(id: string, path: string, files: LiveFiles, turn: Turn) {
     // Only a completed turn without a decision can become a background task.
     if (turn.state !== "completed" || turn.decision) return [];
     const pid = files.writers.get(id) || 0;
-    return codexTasks(path, size, taskCache, files.started.get(pid) || 0, files.descendants?.get(pid) ?? null).catch(() => []);
+    return codexTasks(path, terminals, files.started.get(pid) || 0, files.descendants?.get(pid) ?? null).catch(() => []);
   }
 
   async function read(id: string) {
@@ -340,13 +343,16 @@ async function codexThreads(home: string, files: LiveFiles | null, turns: TurnCa
     if (!turn || (turn.state === "active" && !rollouts)) return null;
     if (forStreams && !live && !turn.decision) return null;
 
-    const tasks = live && files ? await liveTasks(id, live, info.size, files, turn) : [];
+    const tasks = live && files ? await liveTasks(id, live, files, turn) : [];
     const thread = codexThread(row, turn, live, info.mtimeMs, tasks);
     if (forStreams && !includeStream(thread, turn, live, /^"?exec"?$/.test(row.source) || row.originator === "codex_exec")) return null;
     return thread;
   }
+  // A log that can't be read hides only its own row, for this poll.
+  const unread = new Set<string>();
   async function load(id: string) {
-    const thread = await read(id);
+    unread.delete(id); // The history pass tries a live log again.
+    const thread = await read(id).catch(() => { unread.add(id); return null; });
     if (thread) (running(thread) ? active : completed).push(thread);
     return thread;
   }
@@ -396,7 +402,7 @@ async function codexThreads(home: string, files: LiveFiles | null, turns: TurnCa
     if (thread.state !== "active") roots++;
   }
   await includeDescendants(parents, listed, load);
-  return { threads: [...active, ...completed], issue: index.issue };
+  return { threads: [...active, ...completed], issue: [index.issue, unread.size && `${plural(unread.size, "Codex log")} could not be read.`].filter(Boolean).join(" ") };
 }
 
 // A child can precede its parent in the index. A pass that added no threads
@@ -519,14 +525,13 @@ async function claudeThreads(config: string, home: string, pids: Set<number>, st
   return [...threads, ...await claudeCliHistory(config, known)];
 }
 
-// Claude Code records each reply's usage in its transcript, which countReply totals. Transcripts only grow, so each read resumes where the last one stopped.
+// Claude Code records each reply's usage in its transcript, which countReply totals. The report holds the latest turn.
 // The same pass tracks background tasks: a tool call with run_in_background starts one, and the <task-notification>
 // naming its tool call ID (or an error result for it) ends it.
 // TaskStop (or KillShell) ends one by the short ID its launch result gave, and writes no notification.
 type Transcript = Usage & { report: ReturnType<typeof emptyReport>; offset: number; replies: Parameters<typeof countReply>[0];
-  // allTasks: tasks started before a cold scan's offset are known too.
-  allTasks: boolean; tasks: Map<string, { task: Task; at: number }>; aliases: Map<string, string> };
-type UsageCache = Map<string, Transcript>;
+  tasks: Map<string, { task: Task; at: number }>; aliases: Map<string, string> };
+const emptyTranscript = (): Transcript => ({ report: emptyReport(), offset: 0, replies: new Map(), tokens: 0, input: 0, cached: 0, output: 0, tasks: new Map(), aliases: new Map() });
 // Most of a log is tool results and request records that no reader uses, so a line is tested as bytes and becomes a
 // string only when a reader wants it. JSON escapes quotes inside strings, so a quoted mark matches keys and values, not prose.
 const marks = (...texts: string[]) => {
@@ -537,11 +542,10 @@ const isAssistant = marks('"assistant"'), isUser = marks('"user"'), isSdk = mark
 const hasResult = marks('"tool_result"'), hasNotification = marks("<task-notification>");
 // Tool results are also "user" records, but only a user record without one can start a turn.
 const isPrompt = (line: Buffer) => isUser(line) && !hasResult(line);
-const isReportLine = (line: Buffer) => isAssistant(line) || isPrompt(line) || isSdk(line);
 
-// Calls onLine with each complete line that `wanted` accepts, until it returns true. Returns the offset after the last
-// complete line, so a line still being written is read from its beginning next time.
-async function readLines(file: FileHandle, from: number, size: number, wanted: (line: Buffer) => boolean, onLine: (line: string) => unknown) {
+// Calls onLine with each complete line that `wanted` accepts. Returns the offset after the last complete line, so a line
+// still being written is read from its beginning next time.
+async function readLines(file: FileHandle, from: number, size: number, wanted: (line: Buffer) => boolean, onLine: (line: string) => void) {
   let buffer = Buffer.allocUnsafe(Math.min(256 * 1024, size - from));
   let consumed = from;
   // Bytes at the front of the buffer that belong to a line whose end is not read yet.
@@ -555,7 +559,7 @@ async function readLines(file: FileHandle, from: number, size: number, wanted: (
     for (let newline = buffer.indexOf(10, held); newline >= 0 && newline < end; newline = buffer.indexOf(10, start)) {
       const line = buffer.subarray(start, newline);
       start = newline + 1;
-      if (wanted(line) && onLine(line.toString())) return consumed + start;
+      if (wanted(line)) onLine(line.toString());
     }
     buffer.copyWithin(0, start, end);
     consumed += start;
@@ -568,7 +572,7 @@ async function readLines(file: FileHandle, from: number, size: number, wanted: (
 async function readAppended(path: string, entry: { offset: number }, size: number, wanted: (line: Buffer) => boolean, onLine: (line: string) => void) {
   if (size === entry.offset) return;
   const file = await open(path, "r");
-  try { entry.offset = await readLines(file, entry.offset, size, wanted, line => { onLine(line); }); }
+  try { entry.offset = await readLines(file, entry.offset, size, wanted, onLine); }
   finally { await file.close(); }
 }
 
@@ -578,51 +582,35 @@ function turnStart(line: string) {
   catch { /* A partially written record cannot start a turn. */ }
 }
 
-// A cold Needs you scan needs the latest turn (including writes before wrap_up), not lifetime token totals.
-// Walk back in blocks to a real prompt. Tool results and compaction summaries are also "user" records.
-// Read through the first real prompt for stream names and review attribution, even if the brief spans blocks.
-const COMMAND_LOOKBACK = 16 * 1024 * 1024;
-async function lastTurnOffset(path: string, size: number, report: ReturnType<typeof emptyReport>) {
-  const block = 64 * 1024;
-  if (size <= block) return 0;
+// A log that was only added to still has a line break before the place where the last read stopped. One that was
+// replaced almost never does.
+async function isLineStart(path: string, offset: number) {
+  if (!offset) return true;
   const file = await open(path, "r");
-  try {
-    await readLines(file, 0, size, isReportLine, line => {
-      try { return readReportLine(report, parseRecord(line)) || report.sdk; }
-      catch { /* malformed */ }
-    });
-    if (report.sdk) return size;
-    const suffix: Buffer[] = [];
-    let offset: number | undefined;
-    for (let end = size; end > 0;) {
-      // Past the last turn, look this far further back for the user's last command, then give up.
-      if (offset !== undefined && offset - end > COMMAND_LOOKBACK) break;
-      const start = Math.max(0, end - block);
-      const { buffer } = await file.read(Buffer.alloc(end - start), 0, end - start, start);
-      // Large tool results can span many blocks. Join a split line only once.
-      if (!buffer.includes(10)) { suffix.push(buffer); end = start; continue; }
-      const chunk = suffix.length ? Buffer.concat([buffer, ...suffix.reverse()]) : buffer;
-      suffix.length = 0;
-      let right = chunk.lastIndexOf(10);
-      while (right > 0) {
-        const left = chunk.lastIndexOf(10, right - 1);
-        if (left < 0) break;
-        const line = chunk.subarray(left + 1, right);
-        const turn = isPrompt(line) && turnStart(line.toString());
-        if (turn) {
-          offset ??= start + left + 1;
-          if (turn.commandedAt) {
-            report.commandedAt = Math.max(report.commandedAt, turn.commandedAt);
-            return offset;
-          }
-        }
-        right = left;
-      }
-      suffix.push(chunk.subarray(0, right + 1));
-      end = start;
-    }
-    return offset ?? 0;
-  } finally { await file.close(); }
+  try { return (await file.read(Buffer.alloc(1), 0, 1, offset - 1)).buffer[0] === 10; }
+  finally { await file.close(); }
+}
+
+// What was read of each log so far. Needs you and Chat Threads share it, so the page that opens second reads only what
+// was appended since. Both can ask for a log at once: its reads take turns, so no line counts twice. A log that became
+// shorter or was replaced starts over.
+type LogCache<T> = Map<string, { state: T; turn: Promise<unknown> }>;
+function readLog<T extends { offset: number }>(cache: LogCache<T>, path: string, empty: () => T, wanted: (state: T, line: Buffer) => boolean, onLine: (state: T, line: string) => void): Promise<T | null> {
+  const log = cache.get(path) ?? { state: empty(), turn: Promise.resolve() };
+  cache.set(path, log);
+  const result = log.turn.then(async () => {
+    const info = await fileInfo(path);
+    if (!info?.isFile()) return null;
+    const { offset } = log.state;
+    if (info.size < offset || (info.size > offset && !await isLineStart(path, offset))) log.state = empty();
+    const { state } = log;
+    // A read that fails part way has used lines that its offset does not cover, so the next one starts over.
+    await readAppended(path, state, info.size, line => wanted(state, line), line => onLine(state, line))
+      .catch(error => { log.state = empty(); throw error; });
+    return state;
+  });
+  log.turn = result.catch(() => {});
+  return result;
 }
 
 function taskResults({ tasks, aliases }: Transcript, content: ClaudeBlock[]) {
@@ -661,69 +649,37 @@ function addReply(entry: Transcript, message: ReturnType<typeof claudeMessage>) 
   entry.output += added; entry.tokens += added;
 }
 
-// Reads the background tasks from the part of a transcript that a cold Streams scan skips. Parse only lines that can
-// start a task or, while one is open, name or end it. Plain substring checks keep a long transcript fast.
-const startsTask = marks('run_in_background":true');
-const changesTask = marks('TaskStop"', 'KillShell"', "<task-notification>", 'is_error":true', "running in background with ID: ", "agentId: ");
-async function readEarlierTasks(path: string, entry: Transcript) {
-  const earlier = { ...entry, offset: 0, replies: new Map() };
-  await readAppended(path, earlier, entry.offset, line => startsTask(line) || (entry.tasks.size > 0 && changesTask(line)),
-    line => readTranscriptLine(earlier, line, false));
-}
-
 // An agent can quote a notification in its reply; only other records carry a real one.
 const isNotification = (line: string) => line.includes("<task-notification>") && !/"type":"assistant"/.test(line);
 
 // A tool result matters only while the task that its call started is open.
-const isTranscriptLine = ({ tasks }: Transcript, line: Buffer, streams: boolean) => isAssistant(line) || hasNotification(line) ||
-  (streams && (isPrompt(line) || isSdk(line))) || (tasks.size > 0 && isUser(line) && [...tasks.keys()].some(id => line.includes(id)));
+const isTranscriptLine = ({ tasks }: Transcript, line: Buffer) => isAssistant(line) || hasNotification(line) || isPrompt(line) || isSdk(line) ||
+  (tasks.size > 0 && isUser(line) && [...tasks.keys()].some(id => line.includes(id)));
 
-function readTranscriptLine(entry: Transcript, line: string, streams: boolean) {
+function readTranscriptLine(entry: Transcript, line: string) {
   if (isNotification(line)) {
     for (const match of line.matchAll(/<tool-use-id>(toolu_\w+)<\/tool-use-id>/g)) entry.tasks.delete(match[1]);
     for (const match of line.matchAll(/<task-id>([\w-]+)<\/task-id>/g)) entry.tasks.delete(entry.aliases.get(match[1]) || "");
-    if (streams) {
-      // A typed prompt can quote a notification verbatim.
-      const turn = turnStart(line);
-      if (turn?.commandedAt) {
-        try { readReportLine(entry.report, parseRecord(line)); }
-        catch { /* malformed record */ }
-      }
-    }
+    // A typed prompt can quote a notification verbatim.
+    if (turnStart(line)?.commandedAt) readReportLine(entry.report, parseRecord(line));
     return;
   }
   try {
     const event = parseRecord(line);
     const message = claudeMessage(event);
-    if (streams) readReportLine(entry.report, event, message);
+    readReportLine(entry.report, event, message);
     if (event.type === "user") return taskResults(entry, message.blocks);
     if (event.type !== "assistant" || !message.usage) return;
     taskCalls(entry, message.blocks, event.timestamp);
-    if (!streams) addReply(entry, message);
+    addReply(entry, message);
   } catch { /* a line written mid-read is retried next time */ }
-}
-
-async function transcriptUsage(path: string, cache: UsageCache, streams: boolean, live: boolean) {
-  const info = await fileInfo(path);
-  if (!info?.isFile()) return null;
-  const cached = cache.get(path);
-  let entry: Transcript;
-  if (!cached || info.size < cached.offset || (live && !cached.allTasks)) {
-    const report = emptyReport();
-    const offset = streams ? await lastTurnOffset(path, info.size, report) : 0;
-    entry = { report, tokens: 0, input: 0, cached: 0, output: 0, offset, replies: new Map(), allTasks: !streams || live, tasks: new Map(), aliases: new Map() };
-    // Only a running session can wait on a background task, so only its earlier turns are read.
-    if (streams && live && !report.sdk) await readEarlierTasks(path, entry);
-    cache.set(path, entry);
-  } else entry = cached;
-  await readAppended(path, entry, info.size, line => isTranscriptLine(entry, line, streams), line => readTranscriptLine(entry, line, streams));
-  return entry;
 }
 
 // Codex runs commands as terminal sessions. A tool result that still lists a session's ID means it is running; a later
 // call that polls that ID and gets no ID back (it gets an exit code) means it ended. A session recorded before the Codex
 // process that holds the thread started belongs to an earlier run and is gone.
-type CodexTaskCache = Map<string, { offset: number; calls: Map<string, { input: string; at: number }>; running: Map<string, { commands: string[]; from: number; at: number }> }>;
+type Terminals = { offset: number; calls: Map<string, { input: string; at: number }>; running: Map<string, { commands: string[]; from: number; at: number }> };
+const emptyTerminals = (): Terminals => ({ offset: 0, calls: new Map(), running: new Map() });
 
 const isCodexCall = marks(...["function_call", "function_call_output", "custom_tool_call", "custom_tool_call_output"].map(type => `"type":"${type}"`));
 
@@ -740,12 +696,8 @@ function terminalOutput(output: unknown) {
 }
 
 // `processes` holds when each process below the Codex process started; null when the process table is unknown.
-export async function codexTasks(path: string, size: number, cache: CodexTaskCache, since: number, processes: number[] | null = null): Promise<Task[]> {
-  let entry = cache.get(path);
-  if (!entry || size < entry.offset) entry = { offset: 0, calls: new Map(), running: new Map() };
-  cache.set(path, entry);
-  const { calls, running } = entry;
-  await readAppended(path, entry, size, isCodexCall, line => {
+export async function codexTasks(path: string, cache: LogCache<Terminals>, since: number, processes: number[] | null = null): Promise<Task[]> {
+  const terminals = await readLog(cache, path, emptyTerminals, (_, line) => isCodexCall(line), ({ calls, running }, line) => {
     try {
       const record = parseRecord(line);
       const part = codexResponse(recordOrEmpty(record.payload));
@@ -768,14 +720,14 @@ export async function codexTasks(path: string, size: number, cache: CodexTaskCac
   // One script can start several commands; its result does not say which one is still running, so name them all.
   // A terminal's process starts while the call that opened it runs; `ps` times are whole seconds, so allow a little slack.
   const alive = (task: { from: number; at: number }) => !processes || processes.some(start => start >= task.from - 2000 && start <= task.at + 2000);
-  return [...running.values()].filter(task => task.at >= since && alive(task)).map(({ commands }) => ({
+  return [...terminals?.running.values() ?? []].filter(task => task.at >= since && alive(task)).map(({ commands }) => ({
     kind: "command" as const,
     label: commands.length === 1 ? commandLabel(commands[0]) || "Background command" : commands.length ? `One of ${commands.length} commands` : "Background command",
     ...(commands.length ? { detail: commands.map(command => command.length > 400 ? `${command.slice(0, 399)}…` : command).join("\n") } : {}),
   }));
 }
 
-async function claudeUsage(threads: Thread[], config: string, cache: UsageCache, streams = false) {
+async function claudeUsage(threads: Thread[], config: string, cache: LogCache<Transcript>, streams = false) {
   const projects = join(config, "projects");
   let index: Map<string, string> | null = null;
   for (const thread of threads) {
@@ -793,7 +745,7 @@ async function claudeUsage(threads: Thread[], config: string, cache: UsageCache,
       if (!path) continue;
     }
     if (streams) logPaths.set(thread, path);
-    const usage = await transcriptUsage(path, cache, streams, live !== undefined).catch(() => null);
+    const usage = await readLog(cache, path, emptyTranscript, isTranscriptLine, readTranscriptLine).catch(() => null);
     if (streams && usage) reports.set(thread, { ...usage.report, written: new Set(usage.report.written) });
     // Background tasks die with their process, so only a running session can be waiting on them, and only on those
     // started since its process did.
@@ -804,7 +756,7 @@ async function claudeUsage(threads: Thread[], config: string, cache: UsageCache,
         thread.tasks = tasks;
       }
     }
-    if (usage?.tokens) {
+    if (!streams && usage?.tokens) {
       thread.tokens = usage.tokens;
       thread.usage = { tokens: usage.tokens, input: usage.input, cached: usage.cached, output: usage.output };
     }
@@ -884,19 +836,20 @@ export async function sampleThreads(claudeConfig: string, threads: Thread[]): Pr
   return { active: threads.filter(t => t.state === "active"), completed: threads.filter(t => t.state !== "active"), issues: [] };
 }
 
+export const createChatLogs = () => ({ transcripts: new Map() as LogCache<Transcript>, terminals: new Map() as LogCache<Terminals> });
+
 // Independent of Chat Threads’ history window.
 export function createStreamThreads({
-  home = homedir(), codexHome = process.env.CODEX_HOME || join(home, ".codex"), claudeConfig = process.env.CLAUDE_CONFIG_DIR || join(home, ".claude"), readLiveFiles = readOpenFiles,
+  home = homedir(), codexHome = process.env.CODEX_HOME || join(home, ".codex"), claudeConfig = process.env.CLAUDE_CONFIG_DIR || join(home, ".claude"), readLiveFiles = readOpenFiles, logs = createChatLogs(),
 } = {}) {
-  const cache: UsageCache = new Map();
   const conversations = conversationReader();
-  const turns: TurnCache = new Map(), tasks: CodexTaskCache = new Map();
+  const turns: TurnCache = new Map();
   let pending: Promise<Inventory> | undefined;
   async function scan(): Promise<Inventory> {
     const files = await readLiveFiles().catch(() => null);
     const threads = await claudeThreads(claudeConfig, home, files?.claudePids || new Set(), true);
-    await claudeUsage(threads, claudeConfig, cache, true);
-    const codex = await codexThreads(codexHome, files, turns, tasks, true).catch(() => null);
+    await claudeUsage(threads, claudeConfig, logs.transcripts, true);
+    const codex = await codexThreads(codexHome, files, turns, logs.terminals, true).catch(() => null);
     if (codex) threads.push(...codex.threads);
     await conversations(threads);
     return { active: threads.filter(t => t.state !== "completed"), completed: threads.filter(t => t.state === "completed"), issues: [] };
@@ -906,11 +859,9 @@ export function createStreamThreads({
 
 export function createChatThreads({
   home = homedir(), codexHome = process.env.CODEX_HOME || join(home, ".codex"),
-  claudeConfig = process.env.CLAUDE_CONFIG_DIR || join(home, ".claude"), readLiveFiles = liveFiles,
+  claudeConfig = process.env.CLAUDE_CONFIG_DIR || join(home, ".claude"), readLiveFiles = liveFiles, logs = createChatLogs(),
 } = {}) {
   const turns: TurnCache = new Map();
-  const usage: UsageCache = new Map();
-  const codexTaskCache: CodexTaskCache = new Map();
   let pending: Promise<Inventory> | null = null;
   let cached: Inventory | null = null;
   let refreshed = 0;
@@ -922,7 +873,7 @@ export function createChatThreads({
       return null;
     });
     const [codex, claude] = await Promise.allSettled([
-      codexThreads(codexHome, files, turns, codexTaskCache), claudeThreads(claudeConfig, home, files?.claudePids || new Set()),
+      codexThreads(codexHome, files, turns, logs.terminals), claudeThreads(claudeConfig, home, files?.claudePids || new Set()),
     ]);
     const threads: Thread[] = [];
     if (codex.status === "fulfilled") {
@@ -945,7 +896,7 @@ export function createChatThreads({
     // A spawned thread whose parent is not listed (an older orchestrator) stays only while it is live.
     const shown = threads.filter(thread => kept.has(thread.id));
     for (const thread of threads) if (!kept.has(thread.id)) { delete thread.cliId; delete thread.live; }
-    await claudeUsage(shown.filter(thread => thread.provider === "Claude"), claudeConfig, usage);
+    await claudeUsage(shown.filter(thread => thread.provider === "Claude"), claudeConfig, logs.transcripts);
     return { active: shown.filter(thread => !finished(thread)), completed: shown.filter(finished), issues };
   }
   return () => {
