@@ -20,7 +20,7 @@ import { buildStreams, lastStop, mergeRequest, selectedMergeLayers, resolveArtif
 import { focusRows } from "./public/focus.ts";
 import { attachFocusSentences, createSummaries } from "./summaries.ts";
 import { runMergeCommand } from "./merge-command.ts";
-import { createChatThreads, createStreamThreads, sampleThreads } from "./chat-threads.ts";
+import { createChatLogs, createChatThreads, createStreamThreads, sampleThreads } from "./chat-threads.ts";
 import { createSessionReader, streamScreenshot } from "./agent-session.ts";
 import { createSessionNotes } from "./session-notes.ts";
 import { createPeople } from "./people.ts";
@@ -1291,8 +1291,9 @@ async function readSteps() {
   return { ...await loadSteps(ROOT, tasks, order), today: order.filter((entry) => !entry.includes(" ")), startConfigured: Boolean(config().steps.start.length) };
 }
 
-const chatThreads = createChatThreads();
-const streamThreads = createStreamThreads();
+const chatLogs = createChatLogs();
+const chatThreads = createChatThreads({ logs: chatLogs });
+const streamThreads = createStreamThreads({ logs: chatLogs });
 const merging = new Set<string>();
 const updatedBranches = new Map<string, string>();
 const directMergeConfigured = () => !Array.isArray(config().streams.mergeCommand) || config().streams.mergeCommand.length > 0;

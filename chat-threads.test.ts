@@ -9,7 +9,7 @@ import test from "node:test";
 import { createSessionReader } from "./agent-session.ts";
 import { buildStreams, reports } from "./streams.ts";
 import { streamDetail, withSent } from "./public/needs-you.ts";
-import { codexProcesses, createStreamThreads, codexTasks, commandLabel, createChatThreads, openAgentFiles, processTable } from "./chat-threads.ts";
+import { codexProcesses, createStreamThreads, codexTasks, commandLabel, createChatLogs, createChatThreads, openAgentFiles, processTable } from "./chat-threads.ts";
 
 const id = (num: number) => `00000000-0000-4000-8000-${String(num).padStart(12, "0")}`;
 const stamp = "2026-01-01T13:00:00.000Z";
@@ -159,6 +159,18 @@ test("a cold Streams scan keeps a background task from before the last prompt, a
   const shorter = "–".repeat(100_000);
   await write(path, prompt(0, "Start") + say(1, shorter) + launch(6, "b2", "Serve the app"));
   assert.ok(await latest() === shorter);
+
+  // Needs you and Chat Threads read one log at once, then again after it grew: each line still counts once for both.
+  const options = { home, codexHome: home, claudeConfig, logs: createChatLogs(), readLiveFiles: async () => openAgentFiles("p300\ncclaude") };
+  const needs = createStreamThreads(options);
+  const last = (text: string, output_tokens: number) => record("assistant", 24, { requestId: text, message: { id: text, usage: { output_tokens }, content: [{ type: "text", text }] } });
+  await write(path, prompt(0, "Start") + last("One.", 5));
+  for (const [text, tokens] of [["One.", 5], ["One.\n\nTwo.", 12]] as const) {
+    const [stream, chat] = await Promise.all([needs(), createChatThreads(options)()]);
+    assert.equal(reports.get(stream.completed[0])?.closing, text);
+    assert.equal(chat.completed[0].usage?.output, tokens);
+    await fs.appendFile(path, last("Two.", 7));
+  }
 });
 
 test("Codex terminal sessions count as background tasks until a poll gets no session back", async t => {
@@ -173,13 +185,12 @@ test("Codex terminal sessions count as background tasks until a poll gets no ses
     call("b", 'text(await tools.exec_command({cmd:"pnpm test"}))', 2), output("b", '{"chunk_id":"2","session_id":202,"output":""}', 2),
     call("c", "text(await tools.write_stdin({session_id:202,chars:\"\"}))", 3), output("c", '{"chunk_id":"3","exit_code":0,"output":"ok"}', 3),
   ].join(""));
-  const size = (await import("node:fs/promises")).stat(path).then(info => info.size);
-  assert.deepEqual(await codexTasks(path, await size, new Map(), 0), [{ kind: "command", label: "pnpm dev", detail: "pnpm dev" }]);
+  assert.deepEqual(await codexTasks(path, new Map(), 0), [{ kind: "command", label: "pnpm dev", detail: "pnpm dev" }]);
   // Started before this Codex process did: it died with the earlier one.
-  assert.deepEqual(await codexTasks(path, await size, new Map(), Date.parse(at(5))), []);
+  assert.deepEqual(await codexTasks(path, new Map(), Date.parse(at(5))), []);
   // Exited without a later poll: no process below Codex started while the call that opened it ran.
-  assert.deepEqual(await codexTasks(path, await size, new Map(), 0, [Date.parse(at(4))]), []);
-  assert.deepEqual(await codexTasks(path, await size, new Map(), 0, [Date.parse(at(1)) + 500]), [{ kind: "command", label: "pnpm dev", detail: "pnpm dev" }]);
+  assert.deepEqual(await codexTasks(path, new Map(), 0, [Date.parse(at(4))]), []);
+  assert.deepEqual(await codexTasks(path, new Map(), 0, [Date.parse(at(1)) + 500]), [{ kind: "command", label: "pnpm dev", detail: "pnpm dev" }]);
 });
 
 test("the process table finds what runs below each Codex process", () => {
