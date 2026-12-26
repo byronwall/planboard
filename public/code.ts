@@ -2167,7 +2167,7 @@ function openComposer(target: NoteTarget | null, note: LocalNote | null = null) 
   quote.hidden = !where.quote;
 
   text.value = text.defaultValue = note?.body || "";
-  text.readOnly = false; // an unchanged note can still be saving
+  text.readOnly = false; // the overview can close and open again while a note saves
   composer.hidden = false;
   part<HTMLButtonElement>(dialogElement(), "[data-note-new]").hidden = true;
   placeFloating(composer, rect);
@@ -2241,6 +2241,7 @@ async function saveComposer() {
   const composer = part<Composer>(dialogElement(), ".code-note-composer");
   const text = part<HTMLTextAreaElement>(composer, "textarea"), body = text.value, { note } = composer;
   if (!note || !body.trim() || text.readOnly) return;
+  if (body === text.defaultValue) return closeComposer(); // nothing to save, so no late answer can overtake the next note
   text.readOnly = true; // the save closes the box, so nothing more can go in
   const saved = await changeNote(note.id ? { op: "update", id: note.id, note: { body } } : { op: "add", note: { ...note, body } }, note.stack, composer.place);
   if (composer.note !== note) return; // another note opened in the box meanwhile
@@ -3443,7 +3444,7 @@ function overviewAction({ dataset: data }: CodeControl, anchor: CodeControl) {
 function boardAction(target: CodeControl) {
   const { dataset: data } = target;
   if (data.boardMove) return openMovePop(target);
-  if (data.moveSend) return sendMove(data.moveSend, target).catch((error) => notify(error.message));
+  if (data.moveSend) return sendMove(data.moveSend, target).catch((error) => notify(error.message, true));
   if ("codeRefresh" in data) { target.classList.add("is-spinning"); return load(true); }
   return unhandled;
 }
@@ -3859,7 +3860,7 @@ export function renderCodePage(container: HTMLElement, { tab, showNotice }: { ta
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.target.matches("[data-move-note]")) {
         event.preventDefault();
         const kind = event.metaKey || event.ctrlKey ? "draft" : "note";
-        sendMove(kind, part<HTMLButtonElement>(container, `[data-move-send="${kind}"]`)).catch((error) => notify(error.message));
+        sendMove(kind, part<HTMLButtonElement>(container, `[data-move-send="${kind}"]`)).catch((error) => notify(error.message, true));
       }
     });
     document.addEventListener("pointerdown", (event) => {
