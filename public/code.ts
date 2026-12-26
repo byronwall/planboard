@@ -596,7 +596,7 @@ async function sendMove(kind: string, button: CodeControl) {
   if (kind === "copy") return copyPrompt(post("group-move", { title, prompt, copy: true }), button);
   text.readOnly = true; // the save closes the box, so nothing more can go in
   const result = await post("group-move", { title, prompt, app: agentApp(), note: kind === "note", commentary: title }).finally(() => { text.readOnly = false; });
-  pop.hidePopover();
+  if (text.isConnected) pop.hidePopover(); // opening another move replaces the box, and that one stays
   notify("note" in result ? `Saved a note for Up next: ${result.note}` : `Drafted "${title}" in ${appName()}. Review it and press Enter to send.`);
 }
 
@@ -1183,7 +1183,7 @@ function noteAction(noteButton: HTMLElement) {
   if (dataset.noteFile) noteOnFile(Number(dataset.noteFile));
   else if ("noteNew" in dataset) { const target = selectedLines(); if (target) openComposer(target); }
   else if ("noteSave" in dataset) saveComposer();
-  else if ("noteCancel" in dataset) closeComposer();
+  else if ("noteCancel" in dataset) cancelComposer();
   else if (dataset.noteEdit) openComposer(null, allNotes().find((note) => note.id === dataset.noteEdit));
   else if (dataset.noteDelete) changeNote({ op: "delete", id: dataset.noteDelete }, allNotes().find((note) => note.id === dataset.noteDelete)?.stack);
   else if (dataset.noteJump) jumpToNote(dataset.noteJump);
@@ -2167,6 +2167,7 @@ function openComposer(target: NoteTarget | null, note: LocalNote | null = null) 
   quote.hidden = !where.quote;
 
   text.value = text.defaultValue = note?.body || "";
+  text.readOnly = false; // the overview can close and open again while a note saves
   composer.hidden = false;
   part<HTMLButtonElement>(dialogElement(), "[data-note-new]").hidden = true;
   placeFloating(composer, rect);
@@ -2177,6 +2178,9 @@ function openComposer(target: NoteTarget | null, note: LocalNote | null = null) 
 const sizeComposer = (text: HTMLTextAreaElement) => { text.style.height = "auto"; text.style.height = `${Math.min(320, text.scrollHeight + 2)}px`; };
 const composerDirty = () => { const composer = diffDialog?.querySelector<Composer>(".code-note-composer"); return Boolean(composer && !composer.hidden && composer.querySelector("textarea")?.value.trim()); };
 const closeComposer = () => { part<Composer>(dialogElement(), ".code-note-composer").hidden = true; pickLines(null); dialogElement().focus({ preventScroll: true }); };
+
+// Text being saved stays: it comes back to edit if the save fails.
+const cancelComposer = () => { if (!part<HTMLTextAreaElement>(dialogElement(), ".code-note-composer textarea").readOnly) closeComposer(); };
 
 // Click a line number to note that line, or drag down the numbers to note a range, as on GitHub. The picked code cells
 // stay tinted while the composer is open.
@@ -2235,10 +2239,13 @@ function startPick(event: MouseEvent) {
 
 async function saveComposer() {
   const composer = part<Composer>(dialogElement(), ".code-note-composer");
-  const text = part<HTMLTextAreaElement>(composer, "textarea"), body = text.value;
-  if (!composer.note || !body.trim() || text.readOnly) return;
+  const text = part<HTMLTextAreaElement>(composer, "textarea"), body = text.value, { note } = composer;
+  if (!note || !body.trim() || text.readOnly) return;
+  if (body === text.defaultValue) return closeComposer(); // nothing to save, so no late answer can overtake the next note
   text.readOnly = true; // the save closes the box, so nothing more can go in
-  const saved = await changeNote(composer.note.id ? { op: "update", id: composer.note.id, note: { body } } : { op: "add", note: { ...composer.note, body } }, composer.note.stack, composer.place).finally(() => { text.readOnly = false; });
+  const saved = await changeNote(note.id ? { op: "update", id: note.id, note: { body } } : { op: "add", note: { ...note, body } }, note.stack, composer.place);
+  if (composer.note !== note) return; // another note opened in the box meanwhile
+  text.readOnly = false;
   if (saved) { closeComposer(); getSelection()?.removeAllRanges(); }
 }
 
@@ -3437,7 +3444,7 @@ function overviewAction({ dataset: data }: CodeControl, anchor: CodeControl) {
 function boardAction(target: CodeControl) {
   const { dataset: data } = target;
   if (data.boardMove) return openMovePop(target);
-  if (data.moveSend) return sendMove(data.moveSend, target).catch((error) => notify(error.message));
+  if (data.moveSend) return sendMove(data.moveSend, target).catch((error) => notify(error.message, true));
   if ("codeRefresh" in data) { target.classList.add("is-spinning"); return load(true); }
   return unhandled;
 }
@@ -3843,12 +3850,17 @@ export function renderCodePage(container: HTMLElement, { tab, showNotice }: { ta
     }, true);
     container.addEventListener("keydown", (event) => {
       if (!(event.target instanceof HTMLElement) || !event.target.closest<HTMLElement>("#code-move")) return;
-      if (event.key === "Escape") { event.preventDefault(); container.querySelector<HTMLElement>("#code-move")?.hidePopover(); }
+      if (event.key === "Escape") {
+        event.preventDefault();
+        const text = container.querySelector<HTMLTextAreaElement>("[data-move-note]");
+        // A comment being saved stays: it comes back to edit if the save fails.
+        if (!text?.readOnly || !text.value.trim()) container.querySelector<HTMLElement>("#code-move")?.hidePopover();
+      }
       // Enter saves the move as an Up next note, like every launch popover; ⌘Enter drafts it in the agent app now.
       if (event.key === "Enter" && !event.shiftKey && !event.isComposing && event.target.matches("[data-move-note]")) {
         event.preventDefault();
         const kind = event.metaKey || event.ctrlKey ? "draft" : "note";
-        sendMove(kind, part<HTMLButtonElement>(container, `[data-move-send="${kind}"]`)).catch((error) => notify(error.message));
+        sendMove(kind, part<HTMLButtonElement>(container, `[data-move-send="${kind}"]`)).catch((error) => notify(error.message, true));
       }
     });
     document.addEventListener("pointerdown", (event) => {

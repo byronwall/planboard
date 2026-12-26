@@ -147,6 +147,62 @@ const ways: Record<string, (page: Page) => Promise<void>> = {
     await page.locator('.view-navigation-link[data-view="tasks"]').click();
     await page.waitForURL("**/?view=tasks*").catch(() => check(false, "Esc did not release the page"));
   },
+  "a Stacks comment while an earlier one saves": async (page) => {
+    await open(page, "/?view=code&layout=stacks");
+    const move = page.locator("[data-board-move]").first(), box = "[data-move-note]";
+    for (const status of [undefined, 500]) {
+      const first = await hold(page, "**/api/code/group-move", status);
+      await move.click();
+      await page.locator(box).press("Enter");
+      await first.seen;
+      await move.click();
+      await page.locator(box).fill("Second");
+      first.release();
+      await page.locator(".toast", { hasText: status ? "Not saved" : "Saved a note" }).first().waitFor();
+      await settle(page);
+      await holds(page, box, "Second");
+      await page.locator(box).press("Escape");
+    }
+    const failing = await hold(page, "**/api/code/group-move", 500);
+    await move.click();
+    await page.locator(box).fill("First");
+    await page.locator(box).press("Enter");
+    await failing.seen;
+    await page.locator(box).press("Escape");
+    await move.click();
+    failing.release();
+    await settle(page);
+    await holds(page, box, "First");
+    await page.locator(box).press("Enter");
+    await page.locator(box).waitFor({ state: "hidden" });
+  },
+  "a line note while an earlier one saves": async (page) => {
+    await open(page, "/?view=tasks&pr=acme%2Fcore%233&scope=all");
+    await page.locator('[data-diff-file="1"]').first().waitFor();
+    const box = ".code-note-composer textarea";
+    // A note opened and saved without a change sends nothing, so its answer cannot close or undo the next one.
+    let sent = 0;
+    await page.route("**/api/code/notes", (route) => { sent++; return route.fulfill({ status: 500, json: { error: "Not saved" } }); });
+    await page.locator("[data-note-edit]").first().dispatchEvent("click");
+    await page.locator(box).press("Enter");
+    await page.locator(box).waitFor({ state: "hidden" });
+    await page.keyboard.press("c");
+    await page.keyboard.type("Second");
+    await settle(page);
+    await holds(page, box, "Second");
+    check(!sent, "an unchanged note was sent");
+    await page.locator("[data-note-cancel]").first().click();
+    const failing = await hold(page, "**/api/code/notes", 500);
+    await page.locator("dialog.code-diff").focus();
+    await page.keyboard.press("c");
+    await page.locator(box).fill("First");
+    await page.locator(box).press("Enter");
+    await failing.seen;
+    await page.locator("[data-note-cancel]").first().click();
+    failing.release();
+    await settle(page);
+    await holds(page, box, "First");
+  },
   "a line note in the PR overview": async (page) => {
     await open(page, "/?view=tasks&pr=acme%2Fcore%233&scope=all");
     await page.locator('[data-diff-file="1"]').first().waitFor();
