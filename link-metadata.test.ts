@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test from "node:test";
 import { acli } from "./acli.ts";
+import { config, setConfig } from "./public/config.ts";
 import { createLinkMetadataStore } from "./link-metadata.ts";
 
 test("a mixed Jira result caches only valid link titles without repeating the search", async (t) => {
@@ -25,4 +26,11 @@ test("a mixed Jira result caches only valid link titles without repeating the se
   assert.deepEqual(Object.keys(await lookup.cached()), ["jira:AC-0", "jira:AC-1"]);
   assert.deepEqual((await lookup.cached())["jira:AC-0"], previous);
   assert.equal(search.mock.callCount(), 1);
+  // The same command the Issues sync uses, run from the workspace.
+  const saved = config();
+  t.after(() => setConfig(saved));
+  setConfig({ ...saved, issues: { ...saved.issues, command: ["acme-acli", "--site", "acme"] } });
+  await lookup(["jira:AC-4"]);
+  const [command, , options] = search.mock.calls[1].arguments;
+  assert.deepEqual([command, options?.cwd], [["acme-acli", "--site", "acme"], root]);
 });

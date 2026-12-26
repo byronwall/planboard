@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { adfToMarkdown, aliasesOf, createIssueTracker, diffIssue, keysIn, slimIssue } from "./issues.ts";
 import { config, setConfig } from "./public/config.ts";
+import { acli } from "./acli.ts";
 
 const raw: { key: string; inScope: boolean }[] = JSON.parse(await readFile(new URL("./fixtures/jira/issues.json", import.meta.url), "utf8"));
 const fixture = (key: string) => raw.find((issue) => issue.key === key);
@@ -152,9 +153,13 @@ const s = JSON.parse(readFileSync(${JSON.stringify(file)}, "utf8")), a = process
 if (a[2] === "search") {
   const jql = a[a.indexOf("--jql") + 1]; appendFileSync(${JSON.stringify(log)}, jql + "\\n");
   const kind = jql.includes("parent in") ? "children" : "scope";
-  console.log(JSON.stringify((s[jql.startsWith("updated") ? "new" : "all"][kind] || []).map((key) => ({ key }))));
+  const asked = jql.match(/key in \\((.*)\\)/)?.[1].split(",");
+  if (asked?.some((key) => (s.gone || []).includes(key))) { console.error("An issue with that key does not exist"); process.exit(1); }
+  const found = asked ? (s.changed || []).filter((key) => asked.includes(key)) : s[jql.startsWith("updated") ? "new" : "all"][kind] || [];
+  console.log(JSON.stringify(found.map((key) => ({ key }))));
 } else if (a[2] === "view" && (s.fail || []).includes(a[3])) { console.error("Internal server error"); process.exit(1); }
-else if (a[2] === "view") console.log(JSON.stringify({ key: a[3], fields: { issuetype: { hierarchyLevel: a[3] === "OPS-2" ? 1 : 0 }, description: s.text ? { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: s.text }] }] } : null } }));`);
+else if ((s.gone || []).includes(a[3])) { console.error("Work item not found"); process.exit(1); }
+else if (a[2] === "view") console.log(JSON.stringify({ key: a[3], fields: { summary: (s.summary || {})[a[3]], issuetype: { hierarchyLevel: a[3] === "OPS-2" ? 1 : 0 }, description: s.text ? { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: s.text }] }] } : null } }));`);
   setConfig({ ...config(), issues: { ...config().issues, jql: "component = Atlas", command: [process.execPath, acli] } });
   const tracker = createIssueTracker(root, async () => ({ prs, worktrees: [] }));
   const sync = async (state: object, force = false) => {
@@ -164,7 +169,7 @@ else if (a[2] === "view") console.log(JSON.stringify({ key: a[3], fields: { issu
     assert.ok(data.issues, data.error);
     return { data, keys: data.issues.map((issue) => issue.key).sort(), searches: (await readFile(log, "utf8")).split("\n").filter((line) => line.startsWith("parent in")) };
   };
-  return sync;
+  return Object.assign(sync, { tracker, log: () => readFile(log, "utf8") });
 }
 
 test("a PR that an issue only links to is the indexed row, and an untracked one is still listed", async (t) => {
@@ -176,6 +181,8 @@ test("a PR that an issue only links to is the indexed row, and an untracked one 
   const renamed = await lab([{ slug: "acme/atlas-old", number: 7, title: "Keep every row", url: "https://github.com/acme/atlas/pull/7" }]);
   const { data: after } = await renamed({ all: { scope: ["OPS-1"] }, text: "https://github.com/acme/atlas/pull/7" });
   assert.deepEqual(after.code!["OPS-1"].prs.map((pr) => pr.slug), ["acme/atlas-old"]);
+  const { data: old } = await renamed({ all: { scope: ["OPS-2"] }, new: { scope: ["OPS-2"] }, text: "https://github.com/acme/atlas-old/pull/7" });
+  assert.deepEqual(old.code!["OPS-2"].prs.map((pr) => pr.title), ["Keep every row"], "a link with the old name is the same PR");
 });
 
 test("an epic's older children are searched once, again on a full scan, and again after it leaves and returns", async (t) => {
@@ -191,6 +198,62 @@ test("an epic's older children are searched once, again on a full scan, and agai
   await sync({ all: { scope: ["OPS-1"] } }, true);
   assert.ok(!(await sync({ all: { children: ["OPS-6"] }, new: { scope: ["OPS-2", "OPS-6"] }, fail: ["OPS-6"] })).keys.includes("OPS-6"));
   assert.ok((await sync({ all: { children: ["OPS-6"] } })).keys.includes("OPS-6"), "read on the next sync");
+});
+
+test("a failed read is tried again on the next sync, three times in all", async (t) => {
+  const saved = config(); t.after(() => setConfig(saved));
+  const sync = await lab();
+  const title = (data: Awaited<ReturnType<typeof sync>>["data"]) => data.issues!.find((issue) => issue.key === "OPS-1")?.summary;
+  await sync({ all: { scope: ["OPS-1"] }, summary: { "OPS-1": "Before" } });
+  await sync({ new: { scope: ["OPS-1"] }, fail: ["OPS-1"] });
+  // The search no longer lists it: only the failed read remembers the update.
+  assert.equal(title((await sync({ summary: { "OPS-1": "After" } })).data), "After");
+  await sync({ new: { scope: ["OPS-1"] }, fail: ["OPS-1"] });
+  await sync({ fail: ["OPS-1"] });
+  await sync({ fail: ["OPS-1"] });
+  await sync({});
+  assert.ok(!(await sync.log()).includes("view"), "given up after three tries");
+});
+
+test("a context issue outside the searches is read again when it changes", async (t) => {
+  const saved = config(); t.after(() => setConfig(saved));
+  const sync = await lab();
+  await sync({ all: { scope: ["OPS-1"] } });
+  for (const key of ["OPS-8", "OPS-9"]) await sync.tracker.fetchIssue(key);
+  const summaries = () => ["OPS-8", "OPS-9"].map((key) => sync.tracker.detail(key).summary);
+  const now = Date.now;
+  t.mock.method(Date, "now", () => now() + 2 * 3_600_000); // the next refresh is a full scan
+  // OPS-8 was deleted, which fails a `key in` search that names it.
+  await sync({ all: { scope: ["OPS-1"] }, gone: ["OPS-8"], changed: ["OPS-9"], summary: { "OPS-9": "Renamed" } });
+  assert.deepEqual(summaries(), ["", "Renamed"]);
+  await sync({ all: { scope: ["OPS-1"] }, summary: { "OPS-8": "Again", "OPS-9": "Again" } }, true);
+  assert.deepEqual(summaries(), ["Again", "Again"], "R reads every issue, context too");
+});
+
+test("slow context searches do not eat the incremental search's overlap", async (t) => {
+  const saved = config(); t.after(() => setConfig(saved));
+  setConfig({ ...saved, issues: { ...saved.issues, jql: "component = Atlas" } });
+  let clock = 1_800_000_000_000, editedAt = Infinity, title = "Before";
+  t.mock.method(Date, "now", () => clock);
+  // The stand-in reads a relative window from the moment the search arrives, as Jira does. Each context search is slow.
+  t.mock.method(acli, "run", async (_command: string[], args: string[]) => {
+    if (args[1] === "auth") return "";
+    if (args[2] === "view") return JSON.stringify({ key: args[3], fields: { summary: args[3] === "OPS-1" ? title : "" } });
+    const jql = args[args.indexOf("--jql") + 1];
+    if (jql.includes("key in")) { clock += 5 * 60_000; return "[]"; }
+    const minutes = Number(jql.match(/updated >= -(\d+)m/)?.[1]);
+    const hit = minutes ? editedAt >= clock - minutes * 60_000 : true;
+    return JSON.stringify(hit && !jql.startsWith("parent") ? [{ key: "OPS-1" }] : []);
+  });
+  const tracker = createIssueTracker(await mkdtemp(join(tmpdir(), "issues-")), async () => ({ prs: [], worktrees: [] }));
+  await tracker.refresh();
+  await tracker.fetchIssue("OPS-9");
+  clock += 58 * 60_000;
+  await tracker.refresh();
+  editedAt = clock + 30_000; title = "Edited";
+  clock += 5 * 60_000;
+  await tracker.refresh();
+  assert.equal(tracker.detail("OPS-1").summary, "Edited");
 });
 
 const linearRaw = (identifier: string, title: string, state: [string, string], extra: Record<string, unknown> = {}) => ({
