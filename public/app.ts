@@ -40,7 +40,7 @@ import { announceClosed, createOverlay, onDialogClose, pendingDialog, presentDia
 import { installBrief } from "./brief.ts";
 import { bindComposerImages } from "./composer-images.ts";
 import { bindMenu, dismissPreview, sharedTrigger, syncExpanded, toggleExpanded } from "./disclosure.ts";
-import { openNewItem, openNotePopover } from "./note-popover.ts";
+import { noteUnsaved, openNewItem, openNotePopover } from "./note-popover.ts";
 import { diagramsPageHtml, filterDiagrams } from "./diagrams-page.ts";
 import { isScreenPath } from "./mockups.ts";
 import { cachedScreens, loadScreens, onScreens, screenAt, setMockupNotice } from "./mockup-data.ts";
@@ -404,11 +404,15 @@ function updateNeedsCount() {
   updateNavCount(required("#open-needs"));
 }
 
+// Only the newest read counts: a slow older one can hold a watch that the settings have since removed.
+let waitingRead = 0;
 async function loadWaiting(attempt = 0) {
+  const read = ++waitingRead;
   try {
     const response = await fetch("/api/waiting");
     if (!response.ok) return;
     const { waiting, pending } = await response.json();
+    if (read !== waitingRead) return;
     const changed = JSON.stringify(waiting) !== JSON.stringify(waitingSignals);
     waitingSignals = waiting;
     updateNavCounts();
@@ -641,10 +645,12 @@ function updatedCell(doc: TaskDoc) {
 function keepFilter(selector: string) {
   const field = document.activeElement;
   if (!(field instanceof HTMLInputElement) || !field.matches(selector)) return;
-  const { selectionStart, selectionEnd, selectionDirection } = field;
+  const { value, selectionStart, selectionEnd, selectionDirection } = field;
   return () => {
     const input = document.querySelector<HTMLInputElement>(selector);
-    input?.focus();
+    // The page keeps the filter trimmed, so a space just typed is only in the field. A cleared filter stays clear.
+    if (input?.value === value.trim()) input.value = value;
+    input?.focus({ preventScroll: true }); // the reader can be far below the filter
     input?.setSelectionRange(selectionStart, selectionEnd, selectionDirection ?? undefined);
   };
 }
@@ -713,7 +719,7 @@ function renderTasksPage() {
   renderTaskDetail();
   if (!contentCountsAsked) loadContentCounts();
   if (taskActivity.history.state === "idle") loadTaskActivity();
-  if (!stepsData) loadSteps().then((data) => data && state.view === "tasks" && renderTasksPage());
+  if (!stepsData) loadSteps().then((data) => { if (state.view === "tasks") data ? renderTasksPage() : renderTaskDetail(); }); // a failed read redraws only the pane, or it would ask again
 }
 
 // What a waiting task is waiting for: its check-in date and the items its Next actions name, moved ones first.
@@ -951,13 +957,13 @@ function taskDetailSteps(task: TaskSummary) {
   if (!leaves.length) return "";
   const done = leaves.filter((node) => node.status === "completed").length;
   const steps = stepsData?.steps.filter((step) => step.task === task.id) || [];
-  const open = visibleSteps(steps, { move: "all" }).length;
+  // The step dialog lists the task's work items, so a saved note about the task is not in its count.
+  const open = visibleSteps(steps, { move: "all" }).filter((step) => !noteLike(step) && nodes.some((node) => node.id === step.id));
   const { stack } = stepListHtml(steps, { only: true, cap: 5 });
-  const shown = (stack.match(/class="step-row[ "]/g) || []).length;
   // One header line: who holds the open steps, then progress as a short bar and a fraction.
-  const counts = stepCountsHtml(task.id) || "nothing open";
-  return `<section class="task-detail-section task-detail-steps"><h4>Steps <span class="task-detail-steps-head">${counts}<i class="task-detail-bar" style="--done:${done / leaves.length}" data-tip="${done} of ${leaves.length} steps done"></i>${done}/${leaves.length}</span></h4>${stack}
-    ${open > shown ? `<button type="button" class="task-detail-more" data-open-step="${escapeHtml(task.id)}">All ${open} open steps ${glyph("arrow-right", "inline-glyph")}</button>` : ""}</section>`;
+  const counts = stepCountsHtml(task.id) || (stepsData ? "nothing open" : !stepsFailed ? "loading…" : `could not load <button type="button" class="step-empty-clear" data-retry-steps>Retry</button>`);
+  return `<section class="task-detail-section task-detail-steps"><h4>Steps <span class="task-detail-steps-head">${counts}<i class="task-detail-bar" style="--done:${done / leaves.length}" data-tip="${done} of ${leaves.length} steps done"></i>${done}/${leaves.length}</span></h4>${stepsData ? stack : ""}
+    ${open.some((step) => !stack.includes(`data-open-step="${escapeHtml(stepKey(step))}"`)) ? `<button type="button" class="task-detail-more" data-open-step="${escapeHtml(task.id)}">All ${plural(open.length, "open step")} ${glyph("arrow-right", "inline-glyph")}</button>` : ""}</section>`;
 }
 
 elements.chunks.addEventListener("change", (event) => {
@@ -1001,7 +1007,7 @@ function selectTaskRow(path: string, rows: Iterable<HTMLElement>, scrollTo?: HTM
 // F focuses the filter; in it, Esc clears it (then leaves it) and Enter or ↓ selects the first listed task.
 function taskFilterKey(event: KeyboardEvent, filter: HTMLElement) {
   if (!(filter instanceof HTMLInputElement) || !filter.matches("[data-task-filter]")) return;
-  if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); if (filter.value) { taskQuery = ""; updateTasksUrl("replace"); renderTasksPage(); } else filter.blur(); }
+  if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); if (filter.value) { filter.value = taskQuery = ""; updateTasksUrl("replace"); renderTasksPage(); } else filter.blur(); }
   else if (event.key === "Enter" || event.key === "ArrowDown") {
     event.preventDefault();
     const first = elements.chunks.querySelector<HTMLTableRowElement>("tr[data-select-task]");
@@ -1037,16 +1043,88 @@ function tasksKey(event: KeyboardEvent, key: string) {
   input.select();
 }
 
+// Text a person typed leaves the page only after a confirmed save or an explicit discard (Cancel, Esc where the editor
+// offers it, or clearing the box). Every way out asks here first: navigation, Back, a tab, an overview's ×, a redraw.
+// The note popover floats over every page and keeps its own text (note-popover.ts), and the image viewer keeps an ask
+// for each diagram, so neither holds the reader back.
+const unsent = (root: ParentNode = document) => [...root.querySelectorAll<HTMLTextAreaElement | HTMLInputElement>("textarea, .outbound-form input")]
+  .filter((field) => field.value.trim() && field.value !== field.defaultValue && (field.checkVisibility() || sending(field)) && !field.closest("#note-editor, .diagram-ask, [data-outbound-complete], [popover]:not(:popover-open), dialog:not([open])"));
+
+// Feedback being sent is hidden behind its progress button, and comes back if the save fails.
+const sending = (field: Element) => Boolean(field.closest('.outbound-form:not([hidden])')?.closest('.outbound-panel[aria-busy="true"]'));
+
+function keepDraft(root: ParentNode = document) {
+  const field = unsent(root)[0];
+  if (!field) return false;
+  field.focus();
+  showNotice("Draft kept", false, { kind: "info", description: sending(field) ? "It is still being sent." : "Save it or cancel it first." });
+  return true;
+}
+
 // A visible composer can refuse to close when it holds a draft.
 function composerVisible() {
   return state.openComposer && elements.handoffPopover.matches(":popover-open");
 }
 
 function leavePage() {
-  if (composerVisible()) return requestComposerClose();
+  if (composerVisible() && !requestComposerClose()) return false;
+  if (keepDraft()) return false;
   closeComposer();
   return true;
 }
+
+// Tabs and a second Stacks move redraw the page under an editor; × closes the overview that holds one.
+window.addEventListener("click", (event) => {
+  const close = closest(event, "[data-dialog-close]")?.closest("dialog");
+  const redraws = closest(event, "[data-code-tab], [data-issue-tab], [data-setup-tab], [data-setup-goto], [data-board-move]");
+  if (close ? !keepDraft(close) : !redraws || leavePage()) return;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+}, true);
+// Slack and the PR overview answer Esc for their own editors. Feedback on an outbound draft can sit in any dialog.
+document.addEventListener("cancel", (event) => {
+  if (event.target instanceof HTMLDialogElement && unsent(event.target).some((field) => field.closest(".outbound-form")) && keepDraft(event.target)) event.preventDefault();
+}, true);
+// An overview can close under the composer. A draft moves to whatever is on top now (note-popover.ts does the same).
+document.addEventListener("close", (event) => {
+  if (!(event.target instanceof HTMLDialogElement) || event.target.open || !event.target.contains(elements.handoffPopover)) return;
+  if (composerHasText()) floatEditor(elements.handoffPopover); else closeComposer();
+}, true);
+function floatEditor(editor: HTMLElement) {
+  (topDialog() ?? document.body).append(editor);
+  editor.showPopover();
+}
+window.addEventListener("beforeunload", (event) => {
+  if (document.querySelector<HTMLTextAreaElement>(".diagram-ask textarea")?.value.trim() || noteUnsaved() || composerHasText() || unsent().length) event.preventDefault();
+});
+
+// Back and Forward move the address before the page can refuse, so a refusal goes back to the entry whose page is drawn.
+type Entries = { currentEntry: { key: string } | null; traverseTo: (key: string) => { committed: Promise<unknown>; finished: Promise<unknown> } };
+const entries = (globalThis as { navigation?: Entries }).navigation;
+const entryKey = () => entries?.currentEntry?.key ?? "";
+let drawnEntry = entryKey();
+let returningTo = "";
+function returnToDrawnEntry() {
+  ++listRestores; // a document still loading for the address we leave must not draw
+  elements.chunks.removeAttribute("aria-busy");
+  if (!entries || entryKey() === drawnEntry) return;
+  returningTo = drawnEntry;
+  const { committed, finished } = entries.traverseTo(drawnEntry);
+  committed.catch(() => {}); // a newer Back or Forward replaced this one
+  finished.catch(() => {});
+}
+// Runs before the visit log and the page reader, so a refused destination is neither recorded nor drawn.
+addEventListener("popstate", (event) => {
+  const returned = returningTo && returningTo === entryKey();
+  returningTo = "";
+  if (!returned) {
+    // A one-line edit saves when it loses focus, which removing it from the page does not do.
+    if (document.activeElement instanceof HTMLInputElement) document.activeElement.blur();
+    if (leavePage()) return;
+    returnToDrawnEntry();
+  }
+  event.stopImmediatePropagation();
+}, true);
 
 // Use the same URL reader as boot. Back and Forward already set the address.
 function showPage(view: string, { historyMode = "push", tab = "", stream = "" } = {}) {
@@ -1112,11 +1190,15 @@ function renderLibraryPage(view: string) {
 }
 
 // Every `.draft` in the workspace; read on load and again when one is saved, created or deleted.
+let diagramsFailed = false;
 async function loadDiagrams() {
   try {
-    state.diagrams = (await fetch("/api/diagrams").then((response) => response.json())).diagrams || [];
+    const response = await fetch("/api/diagrams");
+    if (!response.ok) throw new Error();
+    state.diagrams = (await response.json()).diagrams;
+    diagramsFailed = false;
   } catch {
-    state.diagrams = state.diagrams || [];
+    diagramsFailed = true; // keep the last list
   }
   updateNavCounts();
   // The document dock's Diagrams panel counts the task's diagrams, so it is redrawn once the list arrives, unless a panel is open.
@@ -1129,7 +1211,15 @@ async function loadDiagrams() {
   if (state.view !== "diagrams" || elements.imageViewer.open) return;
   const y = scrollY;
   const restoreFilter = keepFilter(".diagram-filter");
+  // A new group takes a placeholder height until the browser draws it (content-visibility), which left the page too
+  // short to scroll back. Each group starts at the height it had.
+  const groups = () => elements.chunks.querySelectorAll<HTMLElement>(".diagram-group");
+  const heights = new Map([...groups()].map((group) => [group.dataset.group, group.offsetHeight]));
   renderDiagramsPage();
+  for (const group of groups()) {
+    const height = heights.get(group.dataset.group);
+    if (height) group.style.containIntrinsicHeight = `auto ${height}px`;
+  }
   window.scrollTo({ top: y, behavior: "instant" });
   restoreFilter?.();
   // Navigation can change the requested drawing while the cards load.
@@ -1149,7 +1239,7 @@ function renderDiagramsPage() {
   elements.chunkNav.replaceChildren();
   elements.chunks.classList.add("library-page", "diagrams-page");
   if (!state.diagrams) {
-    elements.chunks.innerHTML = `<section class="library-list"><p class="library-intro">Loading diagrams…</p></section>`;
+    elements.chunks.innerHTML = `<section class="library-list"><p class="library-intro"${diagramsFailed ? ' role="alert"' : ""}>${diagramsFailed ? 'Could not load diagrams. <button type="button" class="step-empty-clear" data-retry-diagrams>Retry</button>' : "Loading diagrams…"}</p></section>`;
     return;
   }
   elements.chunks.innerHTML = diagramsPageHtml(state.diagrams, state.documents, query, ago, { by: params.get("by") || "", as: params.get("as") || "", project: params.get("project") || "", fold: params.get("fold") || "" });
@@ -1355,6 +1445,16 @@ function syncComposerDraftState() {
   }
 }
 
+// The text cannot change while a request carries it, so closing on success never drops words typed after it was sent.
+function setComposerBusy(form: HTMLFormElement, busy: boolean) {
+  if (!form.isConnected) return;
+  const textarea = form.querySelector("textarea");
+  if (textarea) textarea.readOnly = busy;
+  if (busy) elements.handoffPopover.setAttribute("aria-busy", "true");
+  else elements.handoffPopover.removeAttribute("aria-busy");
+}
+const composerBusy = () => elements.handoffPopover.hasAttribute("aria-busy");
+
 function requestComposerClose(returnFocus = false) {
   if (composerHasText()) {
     const hint = elements.handoffPopover.querySelector(".composer-hint");
@@ -1375,6 +1475,7 @@ function closeComposer(returnFocus = false) {
   const workItem = returnFocus && state.openComposer?.startsWith("work:") ? state.openComposer.split(":").slice(2).join(":") : "";
   if (elements.handoffPopover.matches(":popover-open")) elements.handoffPopover.hidePopover();
   state.openComposer = null;
+  elements.handoffPopover.removeAttribute("aria-busy");
   elements.handoffPopover.replaceChildren();
   if (workItem) openWorkItem(workItem, dialogDoc || state.document);
   else if (returnFocus) (trigger ?? topDialog())?.focus({ preventScroll: true });
@@ -1609,6 +1710,8 @@ async function reloadStepDialog() {
 function openWorkItem(id: string | undefined, doc = state.document) {
   const nodes = doc?.work?.nodes || [];
   const node = nodes.find(n => n.id === id);
+  // A live update waits for feedback being typed in this item; another item asks for it to be sent or cancelled.
+  if (workItemDialog.open && unsent(workItemDialog).length && (workItemDialog.dataset.item === id || !leavePage())) return;
   if (!node || !doc || !id) return void (workItemDialog.open && workItemDialog.close());
   if (!openViewerDialog(workItemDialog)) return;
   quietClose = false;
@@ -1625,9 +1728,13 @@ function openWorkItem(id: string | undefined, doc = state.document) {
   // ← → step through the items with updates from the keyboard; the rail's footer names the keys.
   workItemDialog.dataset.prev = neighbors.prev?.id || "";
   workItemDialog.dataset.next = neighbors.next?.id || "";
+  const note = workItemDialog.querySelector<HTMLElement>("#note-editor:popover-open"); // a note on this item outlives a redraw
+  const noteFocus = note?.contains(document.activeElement) ? document.activeElement : null;
   workItemDialog.innerHTML = `${workItemHeader(tree, workItemView, TASK_STATUS_LABELS)}
     ${rail}
     ${workItemView === "graph" ? `<div class="work-item-main is-graph" tabindex="-1"><div class="work-item-graph" tabindex="0" aria-label="Work stream graph">${workItemGraph(doc, id, (key) => updates.get(key)?.length || 0)}</div>${workGraphTools}</div>` : workItemDetails(tree, step, own, formatDate)}`;
+  if (note) floatEditor(note);
+  if (noteFocus instanceof HTMLElement) noteFocus.focus({ preventScroll: true });
   const main = required(".work-item-main", workItemDialog);
   main.scrollTop = 0;
   // Keys (J/K, ← →, G, space to scroll) need focus inside; after the composer closes it would otherwise sit on the page.
@@ -1758,7 +1865,7 @@ function openWorkComposer(id: string | undefined, mode: string | undefined) {
   if (!id || (mode !== "run" && mode !== "update")) return;
   const doc = dialogDoc, nodes = doc?.work?.nodes || [];
   const node = nodes.find(n => n.id === id);
-  if (!node || !doc) return;
+  if (!node || !doc || !leavePage()) return;
   closeQuietly();
   const trigger = elements.chunks.querySelector<HTMLElement>(`[data-open-step="${CSS.escape(workItemKey(doc.task?.id ?? "", id))}"]`);
   openComposer({ key: `work:${mode}:${id}`, scope: "work", mode, node, nodes, path: doc.path, action: doc.nextActions.find(a => a.workItem === id), title: `${mode === "update" ? "Update" : "Advance"} ${id}: ${node.title}` }, trigger);
@@ -1847,8 +1954,8 @@ workItemDialog.addEventListener("click", async (event) => {
   const move = closest(event, "[data-step-list-move]");
   if (move?.dataset.stepListMove) { railMove = move.dataset.stepListMove; return openWorkItem(workItemDialog.dataset.item, dialogDoc); }
   if (dialogDoc && closest(event, "[data-step-open-task]")) {
+    if (!closeOverview()) return;
     closeQuietly();
-    closeOverview();
     // Already the page: closing the dialog is enough, without a duplicate history entry or a scroll reset.
     if (dialogDoc.path === state.selectedPath && state.view === "document") return;
     return selectDocument(dialogDoc.path, { historyMode: "push" });
@@ -1881,14 +1988,15 @@ function followWorkItemLink(event: MouseEvent) {
   // A link that opens a new tab leaves the dialog where it was; one that navigates here closes it.
   if (!jump && !documentLink && !closest(event, "a[href]:not([target=_blank])")) return;
   const doc = dialogDoc;
+  if (!leavePage()) return event.preventDefault();
   closeQuietly();
   if (jump?.dataset.workJump && doc) {
     if (doc.path === state.selectedPath && state.view === "document") document.getElementById(jump.dataset.workJump)?.scrollIntoView({ block: "start", behavior: "instant" });
-    else { closeOverview(); selectDocument(doc.path, { historyMode: "push", anchor: doc.chunks.find((chunk) => chunk.id === jump.dataset.workJump)?.anchor || "" }); }
+    else if (closeOverview()) selectDocument(doc.path, { historyMode: "push", anchor: doc.chunks.find((chunk) => chunk.id === jump.dataset.workJump)?.anchor || "" });
   }
   if (documentLink?.dataset.documentPath) {
     event.preventDefault();
-    closeOverview();
+    if (!closeOverview()) return;
     selectDocument(documentLink.dataset.documentPath, { historyMode: "push", anchor: documentLink.dataset.documentAnchor });
   }
 }
@@ -2185,6 +2293,13 @@ function patchDocumentParts(path: string, parts: Part[]) {
   const same = renderedParts?.path === path;
   if (!same) renderedDock = null;
   const old = same && renderedParts ? renderedParts.parts : new Map<string, DrawnPart>();
+  // A part someone is typing in stays as drawn, even when the file drops it, until the text is sent or cancelled.
+  for (const [key, { html, nodes }] of old) {
+    if (!nodes.some((node) => node instanceof Element && unsent(node).length)) continue;
+    const at = parts.findIndex((part) => part.key === key);
+    if (at < 0) parts.unshift({ key, html });
+    else parts[at] = { key, html };
+  }
   const { next, focus, held } = reconcileParts(elements.chunks, old, parts, renderedDock?.node);
   renderedParts = { path, parts: next };
   if (focus instanceof HTMLElement || focus instanceof SVGElement) focus.focus({ preventScroll: true });
@@ -2420,9 +2535,11 @@ let selectedStep = "";
 // After a write, `fresh` starts a new load, since one already running may have read the files before it.
 let stepsLoading: Promise<StepsData | null> | null = null;
 let stepsVersion = 0;
+let stepsFailed = false;
 function loadSteps(fresh = false) {
   if (stepsLoading && !fresh) return stepsLoading;
   const version = ++stepsVersion;
+  stepsFailed = false;
   stepsLoading = fetch("/api/steps")
     .then((response) => response.ok ? response.json() : null)
     .catch(() => null) // Keep the last list on failure.
@@ -2431,6 +2548,7 @@ function loadSteps(fresh = false) {
       if (version !== stepsVersion) return stepsLoading ?? stepsData;
       stepsLoading = null;
       if (data) stepsData = data;
+      else stepsFailed = true;
       updateNavCounts();
       return stepsData;
     });
@@ -2535,14 +2653,20 @@ function renderStepsPage() {
   // The table is the page: nothing is selected until a row is clicked, so the table has the full width; the inspector
   // opens beside it for the selected step and closes with × or Esc.
   // Wide enough for the whole table and the inspector: open the top step beside it. Narrower, the table gets the room.
-  if (!shown.some((step: Step) => stepKey(step) === selectedStep)) selectedStep = stepsRoomForBoth() && !stepsDetailClosed && shown[0] ? stepKey(shown[0]) : "";
+  // Feedback being typed in the inspector keeps its step open, whatever the filters or the file now say.
+  const detail = document.getElementById("task-detail");
+  const typing = detail && unsent(detail).length ? detail : null;
+  const focused = typing?.contains(document.activeElement) ? document.activeElement : null;
+  if (!typing && !shown.some((step: Step) => stepKey(step) === selectedStep)) selectedStep = stepsRoomForBoth() && !stepsDetailClosed && shown[0] ? stepKey(shown[0]) : "";
   const step = stepByKey(selectedStep);
   // Typing in the filter box redraws the page; keep the caret where it was.
   const restoreFilter = keepFilter("[data-step-query]");
-  elements.chunks.innerHTML = `<section class="task-browser${step ? " has-detail" : ""}" aria-label="Open steps">
+  elements.chunks.innerHTML = `<section class="task-browser${step || typing ? " has-detail" : ""}" aria-label="Open steps">
     <div class="task-index">${stepsToolbarHtml(steps, stepsFilters, stepsData.slots, stepsData.runs?.length || 0)}${stepsTableHtml(steps, stepsFilters, selectedStep)}</div>
     <aside class="task-detail step-detail" id="task-detail" aria-live="polite">${stepDetailHtml(step)}</aside>
   </section>`;
+  if (typing) required("#task-detail").replaceWith(typing);
+  if (focused instanceof HTMLElement) focused.focus({ preventScroll: true });
   restoreFilter?.();
   if (facetPop.matches(":popover-open")) renderFacetPop();
 }
@@ -2552,6 +2676,7 @@ let stepsDetailClosed = false; // × or Esc on a wide screen keeps the inspector
 
 const stepDetailHtml = (step: Step | undefined) => step ? `<button type="button" class="step-detail-close" data-step-close aria-label="Close the inspector" title="Close (Esc)">${glyph("x", "control-glyph")}</button>${stepInspectorHtml(step, "", stepContext())}` : "";
 function selectStepRow(key: string) {
+  if (!leavePage()) return;
   if (key && !taskPaneVisible()) return openStep(key);
   selectedStep = key;
   stepsDetailClosed = !key;
@@ -2570,7 +2695,11 @@ async function editStepInline(key: string, route: string, body: Record<string, s
     const data = await response.json().catch(() => ({}));
     if (!response.ok) throw new Error(data.error || "The viewer couldn't save that.");
     if (done) showNotice(done(step));
-  } catch (error) { showNotice(error.message, true); }
+  } catch (error) {
+    // The redraw below puts the old title back, so a new one that did not save stays within reach.
+    const { title } = body;
+    showNotice(error.message, true, typeof title === "string" ? { description: title, action: { label: "Copy title", run: () => void navigator.clipboard.writeText(title) } } : {});
+  }
   refreshSteps();
 }
 function editStepTitle(cell: HTMLElement) {
@@ -2743,6 +2872,8 @@ elements.chunks.addEventListener("click", (event) => {
 });
 elements.outboxButton.addEventListener("click", () => showSteps({ kind: "outbound" }));
 elements.chunks.addEventListener("click", (event) => {
+  if (closest(event, "[data-retry-diagrams]")) { diagramsFailed = false; renderDiagramsPage(); return void loadDiagrams(); }
+  if (state.view === "tasks" && closest(event, "[data-retry-steps]")) { loadSteps(); return renderTasksPage(); }
   if (state.view !== "steps") return;
   if (closest(event, "[data-retry-steps]")) return renderStepsPage();
   const move = closest(event, "[data-step-move]");
@@ -2805,6 +2936,35 @@ bindOutbound(elements.chunks, {
   refresh: () => state.view === "needs" ? refreshNeeds(updateNeedsCount) : state.view === "steps" ? refreshSteps() : state.selectedPath && refreshFromMarkdown(new Set([state.selectedPath || ""])),
   bodyOf: (path) => state.view === "needs" ? needsOutboundBody(path) : state.view === "steps" ? stepsOutboundBody(path) : state.document?.outbound?.path === path ? state.document.outbound.body : "",
 });
+// A panel waits for the text typed in it, so its draft can be older than the file. Feedback goes only to the version it
+// was written on, and Cancel lets go of the panel so the newer one shows. Cancel, or a later send, also ends a check.
+let feedbackCheck = 0;
+document.addEventListener("submit", async (event) => {
+  const form = event.target;
+  const panel = form instanceof HTMLFormElement && form.matches(".outbound-form") && form.closest<HTMLElement>(".outbound-panel");
+  if (!panel) return;
+  if (form.dataset.current) return void delete form.dataset.current;
+  event.preventDefault();
+  event.stopImmediatePropagation();
+  const check = ++feedbackCheck;
+  const now = await fetch(`/api/document?path=${encodeURIComponent(panel.dataset.outboundPath || "")}`).then((response) => response.json()).catch(() => null);
+  if (check !== feedbackCheck) return;
+  if (now?.outbound && (now.outbound.sha !== panel.dataset.outboundSha || (now.outbound.fields.status || "") !== panel.dataset.outboundStatus)) {
+    const text = form.querySelector<HTMLTextAreaElement | HTMLInputElement>("textarea, input")?.value || "";
+    return showNotice("The draft changed while you typed. Nothing was sent.", true, { description: "Cancel shows the new version.", action: { label: "Copy text", run: () => void navigator.clipboard.writeText(text) } });
+  }
+  form.dataset.current = "true"; // read just now; the panel's own handler takes it from here
+  form.requestSubmit();
+}, true);
+document.addEventListener("click", (event) => {
+  const cancel = closest(event, '[data-outbound-action="cancel"]');
+  if (!cancel) return;
+  feedbackCheck++;
+  if (peekDialog?.contains(cancel)) peekDocument(peekDialog.dataset.path || "", peekDialog.dataset.anchor, true);
+  else if (workItemDialog.contains(cancel)) reloadStepDialog();
+  else if (state.view === "steps") renderStepsPage();
+  else if (state.view === "document") renderDocument();
+});
 
 // Bumped each time a document starts opening. Work that awaits (an open, a live refresh) draws only if no newer open
 // started and the reader is still on the page it began on, so a slow answer never redraws a page they have left.
@@ -2813,7 +2973,7 @@ let listRestores = 0;
 const pageMoved = (opens: number, view: string, path: string) => opens !== documentOpens || state.view !== view || state.selectedPath !== path;
 
 async function selectDocument(path: string, { historyMode = "push", anchor = "", scrollY = null }: { historyMode?: string; anchor?: string; scrollY?: number | null } = {}) {
-  if (composerVisible() && !requestComposerClose()) return;
+  if (!leavePage()) return;
   const opens = ++documentOpens;
   const restores = listRestores;
   const view = state.view;
@@ -2826,10 +2986,10 @@ async function selectDocument(path: string, { historyMode = "push", anchor = "",
     if (restores !== listRestores) return;
     if (pageMoved(opens, view, from)) return;
     if (!response.ok) throw new Error(body.error || "Could not open that document.");
+    if (!leavePage()) return returnToDrawnEntry(); // typed while the document loaded
     if (state.selectedPath !== path) changeMarks.delete(state.selectedPath); // you've seen what changed there
     state.selectedPath = path;
     state.document = body;
-    closeComposer();
     // Opening a document closes an open image viewer; a live refresh of the same document (refreshFromMarkdown) leaves it open.
     if (elements.imageViewer.open) viewer.closeImageViewer(false);
     renderLibrary();
@@ -2837,6 +2997,7 @@ async function selectDocument(path: string, { historyMode = "push", anchor = "",
     renderedParts = null; // opening a document draws it whole
     renderDocument();
     updateViewerUrl(path, anchor, historyMode);
+    drawnEntry = entryKey();
     if (scrollY != null) restoreScroll(scrollY);
     else window.requestAnimationFrame(() => scrollToDocumentAnchor(anchor));
     const item = new URLSearchParams(location.search).get("item");
@@ -2964,6 +3125,7 @@ async function checkViewerVersion() {
   updateButton.dataset.action = version.behind || version.running !== version.head ? "update" : "reload";
 }
 updateButton.addEventListener("click", async () => {
+  if (!leavePage()) return;
   if (updateButton.dataset.action === "reload") return location.reload();
   updateButton.disabled = true;
   required("span", updateButton).textContent = "Updating…";
@@ -3104,35 +3266,42 @@ async function composerRequest(form: HTMLFormElement) {
 }
 // The composer closes once copied, as it does once a draft opens; the prompt carries anything typed into it.
 async function copyComposerPrompt(form: HTMLFormElement) {
+  if (composerBusy()) return;
+  setComposerBusy(form, true);
   try {
     if (!await copyPrompt(composerRequest(form).then(body => requestDispatch(body, true)))) return;
     if (form.isConnected) closeComposer();
     showNotice(`Copied the ${agentName()} prompt. Paste it into an open chat.`);
   } catch (error) {
     showNotice(error.message, true);
+  } finally {
+    setComposerBusy(form, false);
   }
 }
 
 // Save note: the same prompt, kept as a note an agent thread picks up from Up next instead of a draft opened now.
 async function saveComposerNote(form: HTMLFormElement) {
   const button = form.querySelector<HTMLButtonElement>(".note-button");
-  if (!button || button.disabled) return;
+  if (!button || composerBusy()) return;
   button.disabled = true;
+  setComposerBusy(form, true);
   try {
     const { note } = await requestDispatch({ ...await composerRequest(form), note: true });
     if (form.isConnected) closeComposer();
     showNotice(`Saved a note for ${agentName()}; it waits under Up next.`, false, { action: { label: "Open", run: () => selectDocument(note, { historyMode: "push" }) } });
   } catch (error) {
     button.disabled = false;
+    setComposerBusy(form, false);
     showNotice(error.message, true);
   }
 }
 
 async function dispatch(form: HTMLFormElement) {
   const button = form.querySelector<HTMLButtonElement>(".send-button");
-  if (!button || button.disabled) return;
+  if (!button || composerBusy()) return;
   button.disabled = true;
   button.textContent = "Opening draft…";
+  setComposerBusy(form, true);
   try {
     await requestDispatch(await composerRequest(form));
     const chunkId = form.dataset.chunkId;
@@ -3145,6 +3314,7 @@ async function dispatch(form: HTMLFormElement) {
     showNotice(`Draft loaded in ${agentName()}. Review or edit it there, then send it.`);
   } catch (error) {
     button.disabled = false;
+    setComposerBusy(form, false);
     button.textContent = ["action", "work"].includes(form.dataset.scope ?? "") ? `Open in ${agentName()}` : `Open draft in ${agentName()}`;
     showNotice(error.message, true);
   }
@@ -3251,7 +3421,7 @@ elements.libraryToggle.addEventListener("click", () => toggleExpanded(elements.l
 elements.plansButton.addEventListener("click", () => showPage("plans"));
 elements.issuesButton.addEventListener("click", () => showPage("issues"));
 elements.slackButton.addEventListener("click", () => showPage("slack"));
-connectPlanning({ documents: () => state.documents, open: (path, anchor = "") => { closeOverview(); selectDocument(path, { historyMode: "push", anchor }); }, peek: peekDocument });
+connectPlanning({ documents: () => state.documents, open: (path, anchor = "") => { if (closeOverview()) selectDocument(path, { historyMode: "push", anchor }); }, peek: peekDocument });
 
 // A document read in place over whatever opened it (the Slack page and thread overlay), so a click on a task or plan
 // doesn't leave that context. Links to other documents peek those; Enter or Open goes to the document itself.
@@ -3264,6 +3434,7 @@ function documentArticle(doc: ViewerDocument, path: string, prefix = "peek", { r
 }
 
 async function peekDocument(path: string, anchor = "", refresh = false) {
+  if (peekDialog?.open && unsent(peekDialog).length && (refresh || !leavePage())) return;
   if (!peekDialog) {
     const dialog: PeekDialog = createOverlay("issue-overview doc-peek");
     peekDialog = dialog;
@@ -3328,6 +3499,7 @@ function openPeeked() {
   const line = main.getBoundingClientRect().top + 40;
   const heading = main.scrollTop > 0 && [...main.querySelectorAll('[id^="peek-"]')].filter((node) => node.getBoundingClientRect().top <= line).pop();
   const anchor = heading ? heading.id.slice(5) : peekDialog.dataset.anchor || ""; // read before closing: a closed dialog scrolls to 0
+  if (!leavePage()) return;
   peekDialog.dataset.path = "";
   closeOverview();
   selectDocument(path, { historyMode: "push", anchor });
@@ -4314,18 +4486,18 @@ function openSearchResult(index: number, external = false) {
     if (doc.issue.url || site) return window.open(doc.issue.url || `https://${site}/browse/${doc.issue.key}`, "_blank", "noreferrer");
   }
   elements.searchDialog.close();
-  if ("page" in doc) { closeOverview(); doc.page.run(); }
+  if ("page" in doc) { if (closeOverview()) doc.page.run(); }
   else if ("pr" in doc) openPrOverlay(doc.pr.slug, doc.pr.number);
   else if ("issue" in doc) openIssue(doc.issue.key);
   else if ("plan" in doc) openPlan(doc.plan.id);
   else if ("work" in doc) {
-    closeOverview();
+    if (!closeOverview()) return;
     const current = pendingDialog();
     selectDocument(doc.doc.path).then(() => {
       if (current() && state.document?.path === doc.doc.path) openWorkItem(doc.work.id);
     });
   }
-  else { closeOverview(); selectDocument(doc.doc.path); }
+  else if (closeOverview()) selectDocument(doc.doc.path);
 }
 
 elements.searchInput.addEventListener("input", renderSearchResults);
@@ -4497,7 +4669,8 @@ async function copyChunk(button: HTMLElement) {
 document.addEventListener("click", (event) => {
   const chunkCopy = closest(event, "[data-chunk-copy]");
   if (chunkCopy) return void copyChunk(chunkCopy);
-  const codeCopy = closest(event, "[data-code-copy]");
+  // Code and Plans copy their own paths and SHAs; a code block's button carries no text of its own.
+  const codeCopy = closest(event, '[data-code-copy=""]');
   if (codeCopy) return void copyCode(codeCopy);
   const treeSource = closest(event, "[data-tree-source]");
   if (treeSource) return void treeSource.setAttribute("aria-pressed", String(treeSource.closest(".markdown-tree")?.classList.toggle("is-source")));
@@ -4554,7 +4727,7 @@ window.addEventListener("keydown", (event) => {
 }, true);
 
 document.addEventListener("keydown", (event) => {
-  const id = routeKey(event, state.view, VIEWS[state.view], Boolean(state.openComposer));
+  const id = routeKey(event, state.view, VIEWS[state.view], Boolean(state.openComposer) || unsent().length > 0);
   if (!id) return;
   event.preventDefault();
   SHORTCUT_RUNS[id]();
@@ -4637,6 +4810,7 @@ window.addEventListener("popstate", async () => {
     // Cancel that open without discarding a pending refresh of the list itself.
     ++listRestores;
     elements.chunks.removeAttribute("aria-busy");
+    drawnEntry = entryKey();
     page.back(params);
     restoreSavedScroll();
   } else {
@@ -4862,6 +5036,7 @@ for (const method of ["pushState", "replaceState"] as const) {
     if (method === "pushState") saveScrollPosition();
     else if (state == null && savedScrollPosition() != null) state = { scrollY: savedScrollPosition() };
     original(state, ...rest);
+    if (method === "pushState") drawnEntry = entryKey();
     recordVisit();
   };
 }
@@ -5023,12 +5198,15 @@ new MutationObserver(syncTabTitle).observe(document.body, { childList: true, sub
 
 // Goes back to a recorded URL through the same routes as Back/Forward, then reopens its overview if it had one.
 function resumeVisit(href: string) {
+  if (!leavePage()) return;
   const url = new URL(href, location.href);
   const samePage = pageKey(url) === pageKey(location);
   const open = samePage ? new URLSearchParams(location.search) : undefined;
   if (samePage) history.replaceState(null, "", url);
   else {
+    const drawn = drawnEntry;
     history.pushState(null, "", url);
+    drawnEntry = drawn; // until the document there has loaded
     dispatchEvent(new PopStateEvent("popstate"));
     if (url.searchParams.get("diagram")) return; // popstate opens it after the destination document renders
   }
@@ -5036,7 +5214,11 @@ function resumeVisit(href: string) {
   else closeOverview();
 }
 // Going to a plain page from over the PR/worktree overview closes it (its toast offers Reopen).
-const closeOverview = () => { for (const overlay of document.querySelectorAll<HTMLDialogElement>("dialog.code-diff[open]")) overlay.close(); };
+const closeOverview = () => {
+  if (!leavePage()) return false;
+  for (const overlay of document.querySelectorAll<HTMLDialogElement>("dialog.code-diff[open]")) overlay.close();
+  return true;
+};
 
 document.addEventListener("overview-closed", (event: CustomEvent<string>) => {
   const params = new URL(event.detail).searchParams;
@@ -5198,7 +5380,13 @@ async function boot() {
     if (!mockup) openOverlays(new URLSearchParams(location.search));
     const keys = new URLSearchParams(location.search).get("keys");
     if (keys) openShortcutGuide(keys); // the guide keeps its context in the URL, so a refresh reopens it there
-    loadPrIndex().then(() => { renderFavorites(); updateNavCounts(); }).catch(() => {}); // PR favorites get their titles
+    loadPrIndex().then(() => {
+      renderFavorites();
+      updateNavCounts();
+      // The login it brings names your PRs "you" in the list too. Drawn at once from the rows in hand: a redraw after another
+      // read could replace feedback typed meanwhile.
+      if (state.view === "needs" && !elements.chunks.contains(document.activeElement) && !unsent().length) renderNeedsPage();
+    }).catch(() => {}); // PR favorites get their titles
     // Issues (megabytes on a busy tracker) and Slack threads feed ⌘K and the nav counts, not the page in view: they wait
     // for the browser to go idle so parsing them never lands on a first click or scroll.
     whenIdle(() => {
@@ -5232,7 +5420,7 @@ installCommitCards({ showNotice });
 // Before boot, which records the visit: the brief leaves the URL for this tab's storage.
 // A brief's link closes any overlay; a section of the open document scrolls into view, any other document opens.
 installBrief({ follow: (path, anchor = "") => {
-  closeOverview();
+  if (!closeOverview()) return;
   if (elements.imageViewer.open) viewer.closeImageViewer(false);
   if (state.view !== "document" || path !== state.selectedPath) return selectDocument(path, { historyMode: "push", anchor });
   const url = new URL(location.href);

@@ -590,10 +590,12 @@ async function sendMove(kind: string, button: CodeControl) {
   const pop = host.querySelector<HTMLElement>("#code-move");
   if (!pop?.dataset.moveTitle || !pop.dataset.movePrompt) return;
   const title = pop.dataset.moveTitle;
-  const note = part<HTMLTextAreaElement>(pop, "[data-move-note]").value.trim();
+  const text = part<HTMLTextAreaElement>(pop, "[data-move-note]"), note = text.value.trim();
+  if (text.readOnly) return;
   const prompt = `${pop.dataset.movePrompt}${note ? `\n\nNote: ${note}` : ""}\n`;
   if (kind === "copy") return copyPrompt(post("group-move", { title, prompt, copy: true }), button);
-  const result = await post("group-move", { title, prompt, app: agentApp(), note: kind === "note", commentary: title });
+  text.readOnly = true; // the save closes the box, so nothing more can go in
+  const result = await post("group-move", { title, prompt, app: agentApp(), note: kind === "note", commentary: title }).finally(() => { text.readOnly = false; });
   pop.hidePopover();
   notify("note" in result ? `Saved a note for Up next: ${result.note}` : `Drafted "${title}" in ${appName()}. Review it and press Enter to send.`);
 }
@@ -2149,6 +2151,8 @@ function openComposer(target: NoteTarget | null, note: LocalNote | null = null) 
   const rect = target?.rect ?? (note && dialogElement().querySelector(`[data-note="${note.id}"]`)?.getBoundingClientRect());
   if (!rect) return;
   const composer = part<Composer>(dialogElement(), ".code-note-composer");
+  const text = part<HTMLTextAreaElement>(composer, "textarea");
+  if (!composer.hidden && text.value.trim() && text.value !== text.defaultValue) return text.focus(); // save or cancel this one first
   const file = diff.files?.find((candidate) => candidate.path === target?.file);
   const home = note ? noteHome(note) : viewScope(), stack = home === "stack";
   composer.note = note ? { id: note.id, stack: note.stack } : { ...target, rect: undefined, commit: stack || home === "all" ? "" : home, stack, sig: file ? fileSig(file) : "" };
@@ -2157,13 +2161,12 @@ function openComposer(target: NoteTarget | null, note: LocalNote | null = null) 
   part(composer, "[data-composer-where]").textContent = `${where.file.split("/").pop()} · ${noteRange(where)}${stack ? " · whole stack" : home !== "all" ? ` · commit ${home.slice(0, 7)}` : ""}`;
   const path = stack ? diff.stackNotes?.path : diff.notes?.path;
   part(composer, ".code-note-where .code-muted").textContent = path ? `saved to ${path.replace(/\/[^/]*$/, "")}` : "";
-  const text = part<HTMLTextAreaElement>(composer, "textarea");
   text.placeholder = stack ? "Note on the stack's final code" : "Note for this PR";
   const quote = part(composer, "blockquote");
   quote.textContent = where.quote || "";
   quote.hidden = !where.quote;
 
-  text.value = note?.body || "";
+  text.value = text.defaultValue = note?.body || "";
   composer.hidden = false;
   part<HTMLButtonElement>(dialogElement(), "[data-note-new]").hidden = true;
   placeFloating(composer, rect);
@@ -2232,9 +2235,10 @@ function startPick(event: MouseEvent) {
 
 async function saveComposer() {
   const composer = part<Composer>(dialogElement(), ".code-note-composer");
-  const body = part<HTMLTextAreaElement>(composer, "textarea").value;
-  if (!composer.note || !body.trim()) return;
-  const saved = await changeNote(composer.note.id ? { op: "update", id: composer.note.id, note: { body } } : { op: "add", note: { ...composer.note, body } }, composer.note.stack, composer.place);
+  const text = part<HTMLTextAreaElement>(composer, "textarea"), body = text.value;
+  if (!composer.note || !body.trim() || text.readOnly) return;
+  text.readOnly = true; // the save closes the box, so nothing more can go in
+  const saved = await changeNote(composer.note.id ? { op: "update", id: composer.note.id, note: { body } } : { op: "add", note: { ...composer.note, body } }, composer.note.stack, composer.place).finally(() => { text.readOnly = false; });
   if (saved) { closeComposer(); getSelection()?.removeAllRanges(); }
 }
 
