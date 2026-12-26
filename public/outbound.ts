@@ -64,8 +64,14 @@ function readyNote(f: OutboundDraft["fields"], manual: boolean) {
   return `<p class="outbound-note">You send this by hand: copy the text, send it, then mark it sent.</p>`;
 }
 
+// Sending a draft back starts a revision only when one is configured and the draft is not a dry run.
+const revises = (f: OutboundDraft["fields"]) => config().outbound.revise.length > 0 && f.dry_run !== "true";
+const revisionNext = (f: OutboundDraft["fields"]) => (revises(f) ? " An agent revises it and it comes back here." : "");
+// "Being revised" needs someone revising.
+const statusChip = (f: OutboundDraft["fields"]): [string, string] | undefined => (f.status === "revise" && !revises(f) ? ["Sent back", "deferred"] : STATUS[shownStatus(f)]);
+
 function statusNote(f: OutboundDraft["fields"]) {
-  if (f.status === "revise") return `<p class="outbound-note">Sent back with your feedback; an agent is revising it and it comes back here.</p>`;
+  if (f.status === "revise") return `<p class="outbound-note">Sent back with your feedback.${revisionNext(f)}</p>`;
   if (f.status === "approved") return `<p class="outbound-note">Approved ${escapeHtml((f.approved || "").split(" ")[0].replace("T", " "))}; sending.</p>`;
   const result = f.result || "";
   if (f.status === "sent") return `<p class="outbound-note">Sent ${escapeHtml((f.sent || "").replace("T", " ").slice(0, 16))}${/^https?:/.test(result) ? ` · <a href="${escapeHtml(result)}" target="_blank" rel="noreferrer">${escapeHtml(result.replace(/^https?:\/\//, "").slice(0, 60))}</a>` : result ? ` · ${escapeHtml(result)}` : ""}</p>`;
@@ -80,7 +86,7 @@ function controls(draft: OutboundDraft, verdict: ReturnType<typeof reviewVerdict
   const back = (label = "Send back") => `<button type="button" class="outbound-secondary" data-outbound-action="open-feedback">${label}</button>`;
   // A draft that waits on other work keeps Mark ready; any other draft is approved and sent in one click.
   if (f.status === "draft" && f.waits) {
-    const finish = outbound.revise.length && f.dry_run !== "true" ? "Finish with agent" : "Send back";
+    const finish = revises(f) ? "Finish with agent" : "Send back";
     const actions = `<button type="button" class="outbound-primary" data-outbound-action="ready">Mark ready</button>` + back(finish) + drop;
     return { actions, note: `<p class="outbound-note" data-ready-hint role="status">${escapeHtml("Waits on " + f.waits)}</p>` };
   }
@@ -107,7 +113,7 @@ function controls(draft: OutboundDraft, verdict: ReturnType<typeof reviewVerdict
 export function outboundPreview(draft: Pick<OutboundDraft, "fields" | "path" | "title" | "body">) {
   const { outbound, target } = draft.fields;
   const status = shownStatus(draft.fields);
-  const label = status === "draft" ? "draft · not sent" : STATUS[status]?.[0] || status || "No status";
+  const label = status === "draft" ? "draft · not sent" : statusChip(draft.fields)?.[0] || status || "No status";
   return `<section class="nv-draft"><div class="nv-draft-head">
     <span>${outboundIcon(outbound)}${escapeHtml(outboundKindLabel(outbound))}</span>
     <span>${targetHtml(target, draft.path)}</span><span>${escapeHtml(label)}</span></div>
@@ -125,7 +131,7 @@ const progress = {
 // `showBody` adds the exact text that will go (the Steps inspector); the draft page shows it in its own sections.
 export function outboundPanel(draft: OutboundDraft, { showBody = false, showStep = true } = {}) {
   const f = draft.fields;
-  const [label, tone] = STATUS[shownStatus(f)] || [f.status || "No status", "open"];
+  const [label, tone] = statusChip(f) || [f.status || "No status", "open"];
   const verdict = reviewVerdict(draft);
   const { actions, note } = controls(draft, verdict);
   const busy = pending.get(draft.path);
@@ -143,7 +149,7 @@ export function outboundPanel(draft: OutboundDraft, { showBody = false, showStep
     ${actions ? `<div class="outbound-actions">${actions}</div>` : ""}
     ${note}
     <form class="outbound-form" data-outbound-form="feedback" hidden>
-      <textarea rows="3" placeholder="What should change? An agent revises the draft and it comes back here."></textarea>
+      <textarea rows="3" placeholder="What should change?${revisionNext(f)}"></textarea>
       <div class="outbound-actions"><button type="submit" class="outbound-primary" aria-keyshortcuts="Meta+Enter Control+Enter">Send back <kbd>⌘Enter</kbd></button><button type="button" class="outbound-quiet" data-outbound-action="cancel">Cancel</button></div>
     </form>
     <form class="outbound-form" data-outbound-form="mark" hidden>
