@@ -1536,32 +1536,34 @@ async function replyToStream(request: IncomingMessage, response: ServerResponse,
 async function setupAgent(request: IncomingMessage, response: ServerResponse) {
   const body: Body = await readJson(request);
   const id = fieldText(body.id);
+  // One accepted copy for the whole prompt: a save that lands during a read below can't mix a newer name with older settings.
+  const settings = accepted, { cfg } = settings;
   let title = "", prompt = "";
   if (body.kind === "routine") {
     const entry = listPrompts(ROOT).find((row) => row.id === id && row.routine);
     if (!entry) throw new Error(`No routine named ${id}.`);
-    title = `${entry.title} · ${todayDate()}`; prompt = routinePrompt(ROOT, config(), id, todayDate(), `http://${request.headers.host || `localhost:${config().port}`}`);
+    title = `${entry.title} · ${todayDate()}`; prompt = routinePrompt(ROOT, cfg, id, todayDate(), `http://${request.headers.host || `localhost:${cfg.port}`}`);
   } else if (body.kind === "prompt") {
     const entry = listPrompts(ROOT).find((row) => row.id === id);
     if (!entry) throw new Error(`No prompt named ${id}.`);
     await customizePrompt(ROOT, id);
     title = `Edit the ${entry.title} prompt`; prompt = promptEditPrompt(ROOT, entry);
   } else if (body.kind === "file") {
-    const file = (await listConfigFiles(ROOT, config())).find((row) => row.path === id && !row.secret);
+    const file = (await listConfigFiles(ROOT, cfg)).find((row) => row.path === id && !row.secret);
     if (!file) throw new Error(`${id} is not a config file the page shows.`);
     title = `${file.exists ? "Update" : "Create"} ${id}`; prompt = filePrompt(ROOT, file);
   } else if (body.kind === "start" && id === "task") {
     title = "Write the first task"; prompt = firstTaskPrompt(ROOT);
   } else if (body.kind === "setting") {
-    const setting = (await readSettings(ROOT, accepted)).find((row) => row.key === id);
+    const setting = (await readSettings(ROOT, settings)).find((row) => row.key === id);
     if (!setting) throw new Error(`${id} is not a setting.`);
     title = `Configure ${id}`; prompt = settingPrompt(ROOT, setting);
   } else {
-    const integration = (await probeIntegrations(ROOT, config())).find((row) => row.id === id);
+    const integration = (await probeIntegrations(ROOT, cfg)).find((row) => row.id === id);
     if (!integration) throw new Error(`${id} is not an integration.`);
     title = `Set up ${integration.label}`; prompt = integrationPrompt(ROOT, integration);
   }
-  prompt = withNote(prompt, fieldText(body.note), config().user);
+  prompt = withNote(prompt, fieldText(body.note), cfg.user);
   if (body.copy === true) return json(response, 200, { title, prompt });
   if (process.env.PLAN_VIEWER_DRY_RUN === "1") return json(response, 200, { opened: true, dryRun: true, prompt });
   return json(response, 200, { opened: true, ...(await getCodexApp().openDraft(ROOT, title, prompt, String(body.app || "codex"), [])) });
