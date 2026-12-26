@@ -470,10 +470,11 @@ function render() {
 
 // A refresh replaces the panel's buttons; keep the keyboard on the one it was on.
 function redrawPanel(pane: Element, html: string) {
-  const controls = () => [...pane.querySelectorAll<HTMLElement>("button, a")];
-  const held = document.activeElement instanceof HTMLElement ? controls().indexOf(document.activeElement) : -1;
+  // A control is what it does (its data attributes or address), not where it sits: a new document can land above it.
+  const identity = (control: Element) => [...control.attributes].filter((attr) => attr.name === "href" || attr.name.startsWith("data-activity-")).map((attr) => `${attr.name}=${attr.value}`).join(" ");
+  const held = document.activeElement && pane.contains(document.activeElement) ? identity(document.activeElement) : "";
   pane.innerHTML = html;
-  controls()[held]?.focus({ preventScroll: true });
+  if (held) [...pane.querySelectorAll<HTMLElement>("button, a")].find((control) => identity(control) === held)?.focus({ preventScroll: true });
 }
 
 // A range change can drop the selected row; its panel stays, so Open and Copy must still mean that row.
@@ -738,8 +739,12 @@ async function read(url: string) {
   return response.json();
 }
 const unavailable = () => [activity.unavailable, ...ui.failed].filter(Boolean).join(", ");
+// Only a source's newest read may publish or report a failure: an older one can finish last.
+const newest = new Map<string, Promise<unknown>>();
 function source<T>(name: string, request: Promise<T>, keep: (value: T) => void, empty: () => void) {
-  request.then((value) => { ui.failed.delete(name); keep(value); redraw(); }, () => { ui.failed.add(name); empty(); redraw(); });
+  newest.set(name, request);
+  const settle = (publish: () => void) => { if (newest.get(name) !== request) return; publish(); redraw(); };
+  request.then((value) => settle(() => { ui.failed.delete(name); keep(value); }), () => settle(() => { ui.failed.add(name); empty(); }));
 }
 
 // A first read that fails counts as empty, so the page stops waiting for it.
