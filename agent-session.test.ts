@@ -4,7 +4,7 @@ import { rmSync } from "node:fs";
 import { syncBuiltinESMExports } from "node:module";
 import { dirname, join } from "node:path";
 import test from "node:test";
-import fs, { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import fs, { appendFile, chmod, mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { createSessionReader } from "./agent-session.ts";
 import { createSessionNotes } from "./session-notes.ts";
@@ -178,4 +178,11 @@ test("a session note round-trips through its Markdown file", async () => {
   const [, , reopened] = await Promise.all([notes.change({ key, op: "delete", id: note.id }), notes.change({ key, op: "delete", id: second.id }), notes.list(key)]);
   assert.deepEqual(reopened.notes.map((item) => item.body), ["Kept."]);
   await assert.rejects(notes.list("claude:../../etc"), /Not a session key/);
+  // A file that can't be read is an error, not an empty list that the next note would replace.
+  const file = join(root, "reference/session-notes/claude-5e55a0c1-0103-4a11-9c3e-ac0e00000101.md");
+  await chmod(file, 0o200);
+  await assert.rejects(notes.list(key), /EACCES/);
+  await assert.rejects(notes.change({ key, op: "add", note: { body: "Replaces all." } }), /EACCES/);
+  await chmod(file, 0o600);
+  assert.deepEqual((await notes.list(key)).notes.map((item) => item.body), ["Kept."]);
 });

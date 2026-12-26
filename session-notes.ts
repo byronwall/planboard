@@ -45,7 +45,10 @@ const stamp = (date = new Date()) => `${date.getFullYear()}-${String(date.getMon
 const oneLine = (text: unknown) => String(text || "").replace(/[\r\n`]/g, " ").trim();
 
 export function createSessionNotes(root: string) {
-  const load = async (key: string) => parseSessionNotes(await readFile(join(root, notesPath(key)), "utf8").catch(() => ""));
+  // Only a missing file means no notes. Any other failure is an error: an empty answer would hide the notes, and the
+  // next change would write over them.
+  const load = async (key: string) => parseSessionNotes(await readFile(join(root, notesPath(key)), "utf8")
+    .catch((error: NodeJS.ErrnoException) => { if (error.code === "ENOENT") return ""; throw error; }));
 
   const read = async (key: string) => ({ path: notesPath(key), notes: (await load(key)).entries.filter(isNote) });
   // A read takes its turn too, so it answers with every change that came before it.
