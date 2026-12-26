@@ -431,17 +431,21 @@ export function createIssueTracker(root: string, codeIndex: () => Promise<{ prs:
     await writeFile(cachePath, JSON.stringify(cache));
   }
 
-  // Which of these keys match `since`. One deleted key fails a whole `key in` search, so a failed search is split until
+  // Jira reads a relative window from when the search arrives, so it is worked out just before each search. Two minutes
+  // of overlap cover clock drift.
+  const updatedSince = (at: number) => `updated >= -${Math.ceil((Date.now() - at) / 60_000) + 2}m`;
+
+  // Which of these keys changed after `at`. One deleted key fails a whole `key in` search, so a failed search is split until
   // that key stands alone; it is then returned, and reading it fails or succeeds like any other.
-  async function changedAmong(since: string, keys: string[]): Promise<string[]> {
+  async function changedAmong(at: number, keys: string[]): Promise<string[]> {
     if (!keys.length) return [];
-    if (keys.length > KEYS_PER_SEARCH) return [...await changedAmong(since, keys.slice(0, KEYS_PER_SEARCH)), ...await changedAmong(since, keys.slice(KEYS_PER_SEARCH))];
-    try { return await search(`${since} AND key in (${keys.join(",")})`); }
+    if (keys.length > KEYS_PER_SEARCH) return [...await changedAmong(at, keys.slice(0, KEYS_PER_SEARCH)), ...await changedAmong(at, keys.slice(KEYS_PER_SEARCH))];
+    try { return await search(`${updatedSince(at)} AND key in (${keys.join(",")})`); }
     catch (failure) {
       if (failure instanceof AcliUnavailableError) throw failure;
       if (keys.length === 1) return keys;
       const middle = Math.ceil(keys.length / 2);
-      return [...await changedAmong(since, keys.slice(0, middle)), ...await changedAmong(since, keys.slice(middle))];
+      return [...await changedAmong(at, keys.slice(0, middle)), ...await changedAmong(at, keys.slice(middle))];
     }
   }
 
@@ -455,8 +459,6 @@ export function createIssueTracker(root: string, codeIndex: () => Promise<{ prs:
     }
     const started = Date.now();
     const full = force || !cache.fullAt || started - cache.fullAt > FULL_SCAN_MS;
-    // With two minutes of overlap for clock drift.
-    const updatedSince = (at: number) => `updated >= -${Math.ceil((started - at) / 60_000) + 2}m`;
     if (full) {
       progress = "Listing issues";
       cache.scope = await search(jql);
@@ -464,7 +466,7 @@ export function createIssueTracker(root: string, codeIndex: () => Promise<{ prs:
       // Issues kept only as context (parents, keys read on demand or gone from the scope) match no other search.
       const scope = new Set(cache.scope);
       const context = Object.values(cache.issues).filter((issue) => isJira(issue) && !scope.has(issue.key)).map((issue) => issue.key);
-      const changed = !force && cache.fullAt ? await changedAmong(updatedSince(cache.fullAt), context) : [];
+      const changed = !force && cache.fullAt ? await changedAmong(cache.fullAt, context) : [];
       store(await viewAll(force ? [...cache.scope, ...context] : [...missing, ...changed]));
       cache.fullAt = started;
     }
