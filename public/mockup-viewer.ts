@@ -15,6 +15,7 @@ import { imageUrl, latestRound, originOf, pageOrder, VERDICTS, type MockupOption
 import { announceClosed, createOverlay, onDialogClose, presentDialog, setOverlayParams } from "./overlay.ts";
 import { editableField } from "./shortcuts.ts";
 import { taskFile } from "./layout.ts";
+import { keepDraft, unsent } from "./drafts.ts";
 
 // `path` is the file an option lives in: one it came from can be another screen's.
 type Cell = { key: string; path: string; label: string; name: string; option?: MockupOption; shots: Shot[]; note?: string; earlier?: boolean };
@@ -192,13 +193,16 @@ function keepFocus() {
 function draw() {
   const at = screen();
   if (!dialog?.open || !at) return;
+  const { round: wasRound, big: before, flip } = view;
   view.round = Math.max(0, Math.min(view.round, at.rounds.length - 1));
   const list = cells(at);
   if (view.big && !list.some((cell) => cell.key === view.big)) view.big = "";
   const shown = view.big ? list.filter((cell) => cell.key === view.big) : list;
   if (!view.big || !originCell(shown[0])) view.flip = false;
-  const refocus = keepFocus();
   const key = JSON.stringify([view.path, view.round, view.big, view.flip, shown.map((cell) => [cell.key, shotFor(cell).shot])]);
+  // The file changed the picture under a note being typed: both stay as they are until the note is saved or cancelled.
+  if (drawn !== key && unsent(dialog).length) return void Object.assign(view, { round: wasRound, big: before, flip });
+  const refocus = keepFocus();
   patch(region("head"), headHtml(at));
   patch(region("said"), saidHtml(at));
   const stage = region("stage");
@@ -313,11 +317,11 @@ function noteForm() {
   form.addEventListener("keydown", (event) => {
     event.stopPropagation();
     if (event.isComposing) return;
-    if (event.key === "Escape") { event.preventDefault(); closeNote(); }
+    if (event.key === "Escape") { event.preventDefault(); cancelNote(); }
     else if (event.key === "Enter" && !event.shiftKey && event.target instanceof HTMLTextAreaElement) { event.preventDefault(); form.requestSubmit(); }
   });
   form.addEventListener("click", (event) => {
-    if (closest(event, "[data-mk-note-cancel]")) closeNote();
+    if (closest(event, "[data-mk-note-cancel]")) cancelNote();
     if (closest(event, "[data-mk-note-remove]")) removeNote();
   });
   return form;
@@ -326,6 +330,13 @@ function closeNote() {
   noteAt = null;
   region("stage")?.querySelector(".mk-pin.is-new")?.remove();
   if (note?.matches(":popover-open")) { note.hidePopover(); dialog?.focus({ preventScroll: true }); }
+}
+// A note being saved stays: it comes back to edit if the save fails.
+const saving = () => Boolean(note?.matches(":popover-open") && note.querySelector("textarea")?.readOnly);
+function cancelNote() {
+  if (saving()) return;
+  closeNote();
+  draw(); // what the file changed under the note
 }
 function placeNote(x: number, y: number) {
   if (!note) return;
@@ -353,7 +364,8 @@ async function saveNote() {
   text.readOnly = true;
   try {
     await editScreen({ path: at.path, action: "note", label: at.label, note: { ...at.pin, text: text.value } });
-    if (noteAt === at) closeNote();
+    closeNote();
+    draw();
   } catch (error) {
     mockupNotice(error.message, true);
     text.readOnly = false; // the words stay for another try
@@ -371,7 +383,7 @@ async function removeNote() {
 
 function placeClick(event: MouseEvent, pic: HTMLElement) {
   const at = screen(), cell = at && cells(at).find((entry) => entry.key === view.big);
-  if (!at || !cell?.option || cell.earlier || view.flip) return;
+  if (!at || !cell?.option || cell.earlier || view.flip || saving()) return;
   const { shot } = shotFor(cell);
   if (!shot || shot.missing) return;
   const box = pic.getBoundingClientRect();
@@ -383,36 +395,40 @@ function placeClick(event: MouseEvent, pic: HTMLElement) {
 
 // ---------- moves ----------
 
+// Every change of what the viewer shows. A note being typed keeps the picture it is on.
+function move(to: Partial<typeof view>) {
+  if (keepDraft(dialog!)) return false;
+  Object.assign(view, to);
+  draw();
+  return true;
+}
+
 function goTo(key: string) {
   const at = key.indexOf("|"), path = key.slice(0, at), label = key.slice(at + 1);
   hidePeek();
   if (path !== view.path) return show(path, label, label);
   const index = screen()?.rounds.findIndex((round) => round.options.some((option) => option.label === label)) ?? -1;
   if (index < 0) return;
-  view.round = index; view.big = label; view.flip = false;
-  draw();
+  move({ round: index, big: label, flip: false });
 }
 function setRound(index: number) {
   const at = screen();
   if (!at?.rounds[index]) return;
-  view.round = index; view.big = "";
-  draw();
+  move({ round: index, big: "" });
 }
-function setBig(key: string) { view.big = key; view.flip = false; draw(); }
+function setBig(key: string) { move({ big: key, flip: false }); }
 function stepCase(by: number) {
   const at = screen(), list = at ? cells(at).filter((cell) => !view.big || cell.key === view.big) : [];
   const names = [...new Set(list.flatMap(casesOf))], lead = list.find((cell) => cell.option && !cell.earlier) || list[0];
   const next = names[names.indexOf(view.state || (lead && shotFor(lead).shot?.state) || "") + by];
-  if (next) { view.state = next; draw(); }
+  if (next) move({ state: next });
 }
 // A note on another of the option's pictures shows that picture first.
 function showNote(index: number) {
   const cell = screen() && cells(screen()!).find((entry) => entry.key === view.big), pin = cell?.option?.notes[index];
   const shot = cell?.shots.find((entry) => entry.file === pin?.file);
   if (!pin || !cell) return;
-  if (shot) { view.state = shot.state; view.width = shot.width; }
-  view.flip = false;
-  draw();
+  if (!move({ ...(shot && { state: shot.state, width: shot.width }), flip: false })) return;
   const box = dialog!.querySelector(`[data-mk-pin="${index}"]`)?.getBoundingClientRect();
   if (box) openNote({ path: cell.path, label: cell.label, pin, saved: true }, box.right, box.top + 14);
 }
@@ -430,8 +446,7 @@ function show(path: string, at = "", big = "") {
   if (!entry || !entry.rounds.length) return mockupNotice("That mockup is no longer in the workspace.", true);
   const named = entry.rounds.findIndex((round) => round.options.some((option) => option.label === at));
   const built = at.match(/^built-(\d+)$/);
-  Object.assign(view, { path, round: named >= 0 ? named : built && entry.rounds[Number(built[1])] ? Number(built[1]) : entry.rounds.length - 1, big, state: "", width: 0, today: false, before: false, flip: false });
-  draw();
+  move({ path, round: named >= 0 ? named : built && entry.rounds[Number(built[1])] ? Number(built[1]) : entry.rounds.length - 1, big, state: "", width: 0, today: false, before: false, flip: false });
 }
 
 function verdict(button: HTMLElement) {
@@ -452,21 +467,21 @@ function click(event: MouseEvent) {
     const label = pinned.closest<HTMLElement>("[data-mk-cell]")!.dataset.mkCell!;
     const pin = cells(at).find((cell) => cell.key === label)?.option?.notes[Number(pinned.dataset.mkPin)];
     const box = pinned.getBoundingClientRect();
-    if (pin) openNote({ path: at.path, label, pin, saved: true }, box.right, box.top + 14);
+    if (pin && !keepDraft(dialog!)) openNote({ path: at.path, label, pin, saved: true }, box.right, box.top + 14);
     return;
   }
   const control = closest(event, "[data-mk-round], [data-mk-width], [data-mk-today], [data-mk-step], [data-mk-all], [data-mk-goto], [data-mk-case], [data-mk-before], [data-mk-flip], [data-mk-note], [data-mk-verdict], [data-mk-next], [data-mk-record], [data-mk-big], [data-mk-place]");
   if (!control || !isPlainClick(event)) return;
   const { mkRound, mkWidth, mkToday, mkStep, mkAll, mkGoto, mkVerdict, mkNext, mkRecord, mkBig, mkCase, mkBefore, mkFlip, mkNote } = control.dataset;
   if (mkRound !== undefined) setRound(Number(mkRound));
-  else if (mkWidth !== undefined) { view.width = Number(mkWidth); draw(); }
-  else if (mkToday !== undefined) { view.today = !view.today; draw(); }
+  else if (mkWidth !== undefined) move({ width: Number(mkWidth) });
+  else if (mkToday !== undefined) move({ today: !view.today });
   else if (mkStep !== undefined) stepScreen(Number(mkStep));
   else if (mkAll !== undefined) setBig("");
   else if (mkGoto !== undefined) goTo(mkGoto);
-  else if (mkCase !== undefined) { view.state = mkCase; draw(); }
-  else if (mkBefore !== undefined) { view.before = !view.before; draw(); }
-  else if (mkFlip !== undefined) { view.flip = !view.flip; draw(); }
+  else if (mkCase !== undefined) move({ state: mkCase });
+  else if (mkBefore !== undefined) move({ before: !view.before });
+  else if (mkFlip !== undefined) move({ flip: !view.flip });
   else if (mkNote !== undefined) showNote(Number(mkNote));
   else if (mkVerdict !== undefined) verdict(control);
   else if (mkNext !== undefined) askForRound(control, [at]);
@@ -485,9 +500,9 @@ function keydown(event: KeyboardEvent) {
   const run = (key === "enter" || key === " ") && pic ? () => setBig(pic.dataset.mkBig!)
     : key === "arrowleft" || key === "arrowright" ? () => { const by = key === "arrowright" ? 1 : -1; view.big ? stepOption(by) : setRound(view.round + by); }
     : (key === "arrowup" || key === "arrowdown") && (view.big || region("stage").scrollHeight <= region("stage").clientHeight + 1) ? () => stepCase(key === "arrowdown" ? 1 : -1)
-    : key === "b" && (view.big ? dialog!.querySelector("[data-mk-flip]") : origins(at).length) ? () => { if (view.big) view.flip = !view.flip; else view.before = !view.before; draw(); }
+    : key === "b" && (view.big ? dialog!.querySelector("[data-mk-flip]") : origins(at).length) ? () => move(view.big ? { flip: !view.flip } : { before: !view.before })
     : key === "j" || key === "k" ? () => stepScreen(key === "j" ? 1 : -1)
-    : key === "t" && at.today.length ? () => { view.today = !view.today; draw(); }
+    : key === "t" && at.today.length ? () => move({ today: !view.today })
     : key === "r" && dialog!.querySelector("[data-mk-record]") ? () => record(dialog!.querySelector<HTMLElement>("[data-mk-record]")!)
     : /^[1-9]$/.test(key) && list[Number(key) - 1] ? () => setBig(list[Number(key) - 1].key) : null;
   if (!run) return;
@@ -525,6 +540,7 @@ export async function openMockup(path: string, at = "", big = "") {
   if (!cachedScreens()) { try { await loadScreens(); } catch (error) { return mockupNotice(error.message, true); } }
   const entry = screenAt(path);
   if (!entry) return mockupNotice("That mockup is no longer in the workspace.", true);
+  if (dialog?.open && keepDraft(dialog)) return;
   // J and K walk the screens at the same stage, in the page's order and within the task it is filtered to. The order holds
   // while the viewer is open, so a verdict doesn't lose the place.
   const { task } = readMockupFilters(new URLSearchParams(location.search));

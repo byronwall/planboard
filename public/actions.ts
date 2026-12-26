@@ -60,6 +60,8 @@ const actionsUnder = (markdown: string, sourcePath: string, title: RegExp) => he
 // Lint and Steps both find a document's actions here. A task keeps them under `## Next actions`; `## Next steps` is a
 // daily plan's heading.
 export const documentActions = (markdown: string, path: string) => actionsUnder(markdown, path, isTaskFile(path) ? /^next actions$/i : /^next (actions|steps)$/i);
+// The stored action of a step. When two name it, the first counts, wherever the step is shown or sent.
+export const linkedAction = <T extends Pick<Action, 'workItem'>>(actions: T[], id: string) => actions.find(action => action.workItem === id);
 // Actions a task wrote under the daily plan's heading, which Steps does not read.
 export const misplacedActions = (markdown: string, path: string) => isTaskFile(path) ? actionsUnder(markdown, path, /^next steps$/i) : [];
 

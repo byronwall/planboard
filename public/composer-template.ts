@@ -14,6 +14,7 @@ type ContextDraft = Draft & {
   selection?: string;
   commentary?: string;
   section?: string;
+  place?: SelectionPlace;
   chunk?: Doc["chunks"][number];
   item?: Partial<ChatItem> & { diagram?: string; path?: string };
 } & (
@@ -22,6 +23,8 @@ type ContextDraft = Draft & {
   | { scope: "diagram"; item: { diagram: string } }
   | { scope: "item"; item: ChatItem }
 );
+// The section selected text is in. `twin`: another one had its name when it was selected, so only its ref can tell which.
+export type SelectionPlace = { ref: string; title: string; within: string; twin: boolean };
 export type PartChoice = { ref: string; title: string; text: string };
 type Shell = { heading: (meta: string) => string; actions: (open: string) => string; name: string };
 
@@ -79,7 +82,7 @@ function contextForm(target: ContextDraft, selectedPath: string, view: string, {
   const fieldLabel = target.scope === "chunk" ? `What should ${name} do with this chunk?` : target.selection ? `What should ${name} do with this selection?` : target.item ? `What should ${name} do with this ${target.item.kind}?` : `What should ${name} do?`;
   const subject = "path" in target ? `data-source-path="${escapeHtml(target.path)}"` : "";
   const item = target.scope === "item" ? `data-item="${escapeHtml(JSON.stringify(target.item))}"` : target.scope === "diagram" ? `data-diagram="${escapeHtml(target.item.diagram)}"` : "";
-  return `<form class="composer" data-composer-key="${escapeHtml(target.key)}" data-scope="${target.scope}" ${subject} ${item} ${target.chunk ? `data-ref="${escapeHtml(target.chunk.ref)}"` : ""} ${target.selection ? `data-selection="${escapeHtml(target.selection)}" data-section="${escapeHtml(target.section)}"` : ""}>
+  return `<form class="composer" data-composer-key="${escapeHtml(target.key)}" data-scope="${target.scope}" ${subject} ${item} ${target.chunk ? `data-ref="${escapeHtml(target.chunk.ref)}"` : ""} ${target.selection ? `data-selection="${escapeHtml(target.selection)}" ${target.place ? `data-place="${escapeHtml(JSON.stringify(target.place))}"` : ""}` : ""}>
     ${heading(meta)}
     <div class="composer-body">
       ${context}

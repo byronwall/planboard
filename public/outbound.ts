@@ -1,5 +1,6 @@
 // The approval panel for an outbound draft (a task asset with `outbound:` front matter): what it is, where it goes, and
 // Approve and send / Send back / Drop on the exact text shown. Used on the draft's own page and in the Steps inspector.
+import { keepDraft } from "./drafts.ts";
 import type { OutboundDraft } from "../outbound.ts";
 import { config } from "./config.ts";
 import { escapeHtml, inlineMarkdown, renderMarkdown, SERVICE_ICONS } from "./markdown.ts";
@@ -279,6 +280,9 @@ export function bindOutbound(root: HTMLElement, { notice, refresh, bodyOf }: {
     const action = button.dataset.outboundAction;
     const draft = availableDraft(panel);
     if (!draft) return;
+    // Another form, or a send, would hide or end text typed in this panel.
+    const opens = panel.querySelector<HTMLElement>(`[data-outbound-form="${action?.replace("open-", "")}"]`);
+    if (action !== "copy" && action !== "cancel" && opens?.hidden !== false && keepDraft(panel)) return;
     if (action === "open-feedback") return showForm(panel, "feedback");
     if (action === "open-mark") return showForm(panel, "mark");
     if (action === "cancel") return showForm(panel, "");

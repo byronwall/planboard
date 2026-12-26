@@ -7,7 +7,8 @@ import { execFile, spawn } from "node:child_process";
 import { constants, copyFile, mkdir, readFile, readdir, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, posix, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
-import { CHOICE_KINDS, EDITABLE_KINDS, EDITABLE_STATUSES, OUTBOUND_KINDS, documentActions, heldByChoice, isReadOnlyStatement, isSettled, parseStepSuffix, parseWorkBreakdown, STEP_PRS, STEP_SIZES, type WorkNode } from "./public/actions.ts";
+import { actionPart, withRefs } from "./section-ref.ts";
+import { CHOICE_KINDS, EDITABLE_KINDS, EDITABLE_STATUSES, OUTBOUND_KINDS, documentActions, heldByChoice, isReadOnlyStatement, isSettled, linkedAction, parseStepSuffix, parseWorkBreakdown, STEP_PRS, STEP_SIZES, type WorkNode } from "./public/actions.ts";
 import { config, withNote } from "./public/config.ts";
 import { plainInline } from "./public/markdown.ts";
 import { afterSending, draftFromText, outboundFields, type OutboundDraft } from "./outbound.ts";
@@ -25,7 +26,7 @@ export interface StepOption { id: string; title: string; tradeoff: string; recom
 export interface Step {
   key: string; task: string; taskTitle: string; path: string; id: string; title: string; status: string;
   kind: string; size: string; deps: string[]; next: boolean; move: Move; reason: string; fix?: string; running?: boolean;
-  prompt?: string; actionTitle?: string; draft?: OutboundDraft; machinery?: { path: string; fields: Record<string, string> };
+  prompt?: string; actionTitle?: string; ref?: string; draft?: OutboundDraft; machinery?: { path: string; fields: Record<string, string> };
   options?: StepOption[]; age: number; order: number;
   priority: Priority; unblocks: number; score: number; scoreParts?: ScorePart[]; planned?: "" | "task" | "step";
   noteFor?: string; notes?: { path: string; title: string }[];
@@ -166,7 +167,7 @@ export function deriveSteps(tasks: TaskInput[], machinery: Machinery[], planOrde
   for (const task of tasks) {
     if (isSettled(task.status)) continue;
     const { nodes } = parseWorkBreakdown(section(task.markdown, "Work breakdown"));
-    const prompts = new Map(documentActions(task.markdown, task.path).map(a => [a.workItem, a]));
+    const actions = withRefs(documentActions(task.markdown, task.path), actionPart);
     const { byId, downstream } = dependencyGraph(nodes);
     const taskOrder = planOrder.indexOf(task.id);
     const priority = taskPriority(task.markdown);
@@ -178,12 +179,12 @@ export function deriveSteps(tasks: TaskInput[], machinery: Machinery[], planOrde
       if (!choice && children.some(child => !isSettled(child.status))) continue; // scope, not a step
       const key = `${task.id} ${node.id}`;
       const m = byStep.get(key);
-      const action = prompts.get(node.id);
+      const action = linkedAction(actions, node.id);
       const blockedBy = node.deps.filter(dep => byId.get(dep)?.status !== "completed");
       const step: Step = {
         key, task: task.id, taskTitle: task.title, path: task.path, id: node.id, title: node.title, status: node.status,
         kind: stepKind(node, m, !!action || option),
-        size: node.size, deps: node.deps, next: node.flags.includes("next"), move: "unclassified", reason: "", prompt: action?.prompt, actionTitle: action?.title,
+        size: node.size, deps: node.deps, next: node.flags.includes("next"), move: "unclassified", reason: "", prompt: action?.prompt, actionTitle: action?.title, ref: action?.ref ?? "",
         age: daysSince(m?.modified ? Math.trunc(m.modified) : updated, now), order, priority, unblocks: 0, score: 0,
       };
       if (m?.draft) step.draft = m.draft; else if (m) step.machinery = { path: m.path, fields: m.fields };
