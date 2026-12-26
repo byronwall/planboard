@@ -503,7 +503,7 @@ export async function startStep(root: string, step: Step, today: string, next?: 
       runs.delete(step.key);
       if (!config().steps.refill || !next) return;
       // Picked and started in one turn: two runs that end together take two different steps.
-      const following = (await next().catch(() => [])).find((ready) => !runs.has(ready.key));
+      const following = (await next().catch((): Step[] => [])).find((ready) => !runs.has(ready.key));
       // Nobody waits on a refill's answer, so a start that fails is said in the server's output.
       if (following) await startStep(root, following, today, next).catch((error) => console.warn(`Refill didn't start ${following.key}: ${error.message}`));
     });
