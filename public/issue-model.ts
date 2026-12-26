@@ -11,13 +11,13 @@ export type IssueDetail = { value?: Issue; read?: Promise<void>; state?: "ready"
 type IssueState = {
   tab: string; data: IssueResponse | null; filter: string; scope: string; people: Set<string>;
   showBots: boolean; showDone: boolean; hideSeen: boolean; sel: string; detail: Map<string, IssueDetail>;
-  selected: Set<string>; expanded: Set<string>; since: string; activityScope: string; poll: number;
+  selected: Set<string>; expanded: Set<string>; since: string; activityScope: string; poll: number; reread: Set<string>;
   peopleQuery: string; source: string; migration: string; showClosedPrs: boolean; group: string;
   collapsed: Set<string>; byKey?: Map<string, IssueRow>; lastPick?: string;
 };
 export const ui: IssueState = {
   tab: "all", data: null, filter: "", scope: "all", people: new Set(), showBots: false, showDone: false, hideSeen: storage.get("issues-hide-seen", "on") === "on",
-  sel: "", detail: new Map(), selected: new Set(), expanded: new Set(), since: "", activityScope: "all", poll: 0, peopleQuery: "",
+  sel: "", detail: new Map(), selected: new Set(), expanded: new Set(), since: "", activityScope: "all", poll: 0, reread: new Set(), peopleQuery: "",
   source: storage.get("issues-source", "all"), migration: "linear", showClosedPrs: false,
   group: storage.get("issues-group", "repo"), collapsed: new Set(storage.get("issues-collapsed", "").split("\n").filter(Boolean)),
 };
@@ -194,7 +194,7 @@ export function draftKeys(issue?: IssueRow) {
 }
 
 
-export function installIssues(data: IssueResponse, refresh: boolean, reread: string) {
+export function installIssues(data: IssueResponse, refresh: boolean) {
   // A sync can finish on a later poll. Keep the last good text while the new details load.
   const previous = byKey();
   ui.data = data;
@@ -202,7 +202,9 @@ export function installIssues(data: IssueResponse, refresh: boolean, reread: str
   for (const [key, entry] of ui.detail) {
     const issue = byKey().get(key);
     if (!issue) ui.detail.delete(key);
-    else if (refresh || key === reread || issue.updated !== previous.get(key)?.updated) ui.detail.set(key, { value: entry.value });
+    else if (refresh || ui.reread.has(key) || issue.updated !== previous.get(key)?.updated) ui.detail.set(key, { value: entry.value });
   }
+  // A read that a newer one replaced installs nothing, so the keys wait here for the one that does.
+  ui.reread.clear();
   for (const key of ui.selected) if (!byKey().has(key)) ui.selected.delete(key);
 }

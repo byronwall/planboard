@@ -79,7 +79,7 @@ export const handleIssueClick = (event: MouseEvent) => handleClick(event);
 // The overview: the issue in full, walking the list it was opened from with J/K and X.
 let dialog: HTMLDialogElement | null = null;
 // `shown` is the key last drawn in full, so a key still being read is not taken for one a sync removed.
-const overview: { key: string; list: string[]; rereading?: string; shown?: string } = { key: "", list: [] };
+const overview: { key: string; list: string[]; shown?: string; rereading: Set<string>; error?: string } = { key: "", list: [], rereading: new Set() };
 function ensureDialog() {
   if (dialog) return dialog;
   const overlay = createOverlay("issue-overview");
@@ -88,7 +88,7 @@ function ensureDialog() {
   onDialogClose(dialog, () => {
     if (overview.key) announceClosed(); // not after a failed read
     syncIssueUrl("");
-    overview.key = overview.shown = "";
+    overview.key = overview.shown = overview.error = "";
   });
   dialog.addEventListener("click", (event) => {
     if (!(event.target instanceof Element) || event.target === dialog) return;
@@ -187,31 +187,27 @@ const syncIssueUrl = (key: string) => setOverlayParams({ issue: key });
 async function rereadIssue(issue?: IssueRow) {
   if (!issue) return;
   if (issue.source !== "jira") return notify(`${trackerName(issue)} issues re-read with the next sync; R on the Issues page starts one.`);
-  if (overview.rereading) return;
-  overview.rereading = issue.key;
+  if (overview.rereading.has(issue.key)) return;
+  overview.rereading.add(issue.key);
+  overview.error = "";
   renderOverview();
   const response = await fetch("/api/issues/fetch", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key: issue.key, refresh: true }) }).catch(() => null);
   try {
     if (!response?.ok) throw new Error(`Couldn't re-read ${issue.key} from Jira.`);
-    await load(false, issue.key);
+    ui.reread.add(issue.key);
+    await load();
   } catch (error) {
-    if (overview.key === issue.key && dialog?.open) {
-      const message = overviewPart("head").querySelector("p");
-      if (message) {
-        message.setAttribute("role", "alert");
-        message.textContent = error.message;
-      }
-    }
+    if (overview.key === issue.key && dialog?.open) overview.error = error.message;
   } finally {
-    overview.rereading = "";
-    dialog?.querySelector("[data-issue-reread]")?.classList.remove("is-spinning");
+    overview.rereading.delete(issue.key);
+    if (overview.key === issue.key && dialog?.open) renderOverview();
   }
 }
 
 function showReading(key: string) {
   ensureDialog();
   overview.key = key;
-  overview.shown = "";
+  overview.shown = overview.error = "";
   syncIssueUrl(key);
   overviewPart("head").innerHTML = `<span class="issue-reading">${icon("refresh")}</span><div class="issue-overview-title"><h3><a class="code-pr-link" data-external href="${escapeHtml(issueUrl(key))}" target="_blank" rel="noreferrer">${escapeHtml(key)}</a></h3><p class="code-muted">Reading from Jira…</p></div><span class="code-spacer"></span>${iconButton("fail", "Close (Esc)", "data-dialog-close")}`;
   overviewPart("side").innerHTML = "";
@@ -238,6 +234,7 @@ export async function openIssue(key: string, list?: string[]) {
 function showCachedIssue(key: string, list?: string[], raise = true) {
   if (!byKey().has(key)) return notify(`${key} isn't in the cached issues.`, true), false;
   ensureDialog();
+  if (overview.key !== key) overview.error = "";
   overview.key = key;
   if (list) overview.list = list;
   else if (!overview.list.includes(key)) overview.list = [key];
@@ -289,7 +286,7 @@ async function readIndex(refresh: boolean) {
 }
 
 let pendingIndex: Promise<IssueResponse> | undefined;
-async function load(refresh = false, reread = "") {
+async function load(refresh = false) {
   // Join the initial read from search, the page and the overview. Later refreshes supersede earlier reads.
   if (!ui.data && pendingIndex) return pendingIndex;
   window.clearTimeout(ui.poll);
@@ -309,13 +306,14 @@ async function load(refresh = false, reread = "") {
       host?.querySelector("[data-issue-refresh]")?.classList.remove("is-spinning");
     }
   }
-  installIssues(data, refresh, reread);
+  installIssues(data, refresh);
   if (host?.isConnected && host.querySelector(".issue-surface, .issue-loading")) {
     if (!data.enabled) host.innerHTML = `<section class="issue-loading"><p>No issue source configured. Set <code>issues.jql</code>, <code>issues.linear.teams</code> or <code>issues.github</code> in <code>config/viewer.json</code> to list issues here.</p></section>`;
     render();
     host.dataset.issuesState = data.syncing ? "syncing" : "ready"; // agents wait on [data-issues-state="ready"]
-    if (data.syncing) ui.poll = window.setTimeout(() => load().catch((error) => notify(error.message, true)), 2500);
   }
+  // The overview and other pages read this index too, so a running sync is followed with or without the Issues page.
+  if (data.syncing) ui.poll = window.setTimeout(() => load().catch((error) => notify(error.message, true)), 2500);
   if (dialog?.open) {
     renderOverview();
     if (byKey().has(overview.key)) loadDetail(overview.key);
