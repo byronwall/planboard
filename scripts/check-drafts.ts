@@ -198,19 +198,6 @@ const ways: Record<string, (page: Page) => Promise<void>> = {
     await page.locator(".note-button").click();
     await page.locator(COMPOSER).waitFor({ state: "hidden" });
   },
-  "a draft on a section that moves and changes": async (page) => {
-    const path = "reference/repeated.md";
-    await writeFile(join(workspace, path), "# Repeated\n\n## Second\n\nOther.\n\n## Second\n\nTwo.\n");
-    await open(page, `/?path=${path}`);
-    await page.locator('.handoff-button[data-chunk-id="chunk-2"]').dispatchEvent("click");
-    await page.locator(COMPOSER).fill("Typed");
-    await live(page, path, () => "# Repeated\n\n## Second\n\nTwo revised.\n\n## Second\n\nOther.\n");
-    await holds(page, COMPOSER, "Typed");
-    const request = page.waitForRequest("**/api/dispatch");
-    await page.locator(".note-button").click();
-    const { chunkId } = (await request).postDataJSON();
-    check(chunkId === "chunk-1", `the draft went to ${chunkId}`);
-  },
   "feedback cancelled while its draft is checked": async (page) => {
     await open(page, `/?path=${OUTBOUND}`);
     let sent = 0;

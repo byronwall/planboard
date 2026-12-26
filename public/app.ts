@@ -2207,20 +2207,18 @@ function renderDocumentHeader(doc: ViewerDocument) {
 // Sections are numbered by place, so a save that adds or removes one gives the draft's section another number, or none.
 // A draft whose section is gone keeps its text and goes with the whole document, quoting the section it was about.
 // Headings can repeat, so the section is also known by its text and its place among those that share its anchor.
-let composerSection: { chunk: Chunk; place: number; others: string[] } | null = null;
+let composerSection: { chunk: Chunk; place: number; count: number } | null = null;
 const sameHeading = (doc: ViewerDocument | null, chunk: Chunk) => doc?.chunks.filter(({ anchor }) => anchor === chunk.anchor) || [];
 function trackComposerSection(chunk: Chunk | null, doc: ViewerDocument | null) {
   const same = chunk ? sameHeading(doc, chunk) : [];
-  composerSection = chunk && { chunk, place: same.findIndex(({ id }) => id === chunk.id), others: same.filter(({ id }) => id !== chunk.id).map(({ markdown }) => markdown) };
+  composerSection = chunk && { chunk, place: same.findIndex(({ id }) => id === chunk.id), count: same.length };
 }
 function followComposerSection(doc: ViewerDocument) {
   const form = elements.handoffPopover.querySelector<HTMLFormElement>('form[data-scope="chunk"]');
   if (!form || !composerSection) return;
-  const { chunk: section, place, others } = composerSection;
+  const { chunk: section, place, count } = composerSection;
   const same = sameHeading(doc, section);
-  // A section whose text changed is the one that is left when the others are still there as they were.
-  const changed = same.filter(({ markdown }) => !others.includes(markdown));
-  const now = [same[place], ...same].find((chunk) => chunk?.markdown === section.markdown) || (same.length === others.length + 1 && changed.length === 1 ? changed[0] : undefined);
+  const now = [same[place], ...same].find((chunk) => chunk?.markdown === section.markdown) || (same.length === count ? same[place] : undefined);
   state.openComposer = form.dataset.composerKey = now ? `chunk:${now.id}` : "section-removed";
   if (now) { form.dataset.chunkId = now.id; return trackComposerSection(now, doc); }
   form.dataset.scope = "document";
