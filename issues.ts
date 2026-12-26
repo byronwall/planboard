@@ -20,6 +20,7 @@ const VIEW_CONCURRENCY = 8;
 const ACTIVITY_LIMIT = 3000;
 const FULL_SCAN_MS = 60 * 60_000; // keys that left the scope (component removed, moved project) drop out on the next full scan
 const READ_TRIES = 3;
+const KEYS_PER_SEARCH = 100;
 
 type Person = { name: string; email: string; login?: string };
 type Comment = { id: string; author: Person | null; created: string; body: string };
@@ -430,6 +431,20 @@ export function createIssueTracker(root: string, codeIndex: () => Promise<{ prs:
     await writeFile(cachePath, JSON.stringify(cache));
   }
 
+  // Which of these keys match `since`. One deleted key fails a whole `key in` search, so a failed search is split until
+  // that key stands alone; it is then returned, and reading it fails or succeeds like any other.
+  async function changedAmong(since: string, keys: string[]): Promise<string[]> {
+    if (!keys.length) return [];
+    if (keys.length > KEYS_PER_SEARCH) return [...await changedAmong(since, keys.slice(0, KEYS_PER_SEARCH)), ...await changedAmong(since, keys.slice(KEYS_PER_SEARCH))];
+    try { return await search(`${since} AND key in (${keys.join(",")})`); }
+    catch (failure) {
+      if (failure instanceof AcliUnavailableError) throw failure;
+      if (keys.length === 1) return keys;
+      const middle = Math.ceil(keys.length / 2);
+      return [...await changedAmong(since, keys.slice(0, middle)), ...await changedAmong(since, keys.slice(middle))];
+    }
+  }
+
   async function runJira(force: boolean) {
     unread.clear();
     const jql = settings().jql;
@@ -446,7 +461,11 @@ export function createIssueTracker(root: string, codeIndex: () => Promise<{ prs:
       progress = "Listing issues";
       cache.scope = await search(jql);
       const missing = cache.scope.filter((key) => !cache.issues[key]);
-      store(await viewAll(force ? cache.scope : missing));
+      // Issues kept only as context (parents, keys read on demand or gone from the scope) match no other search.
+      const scope = new Set(cache.scope);
+      const context = Object.values(cache.issues).filter((issue) => isJira(issue) && !scope.has(issue.key)).map((issue) => issue.key);
+      const changed = !force && cache.fullAt ? await changedAmong(updatedSince(cache.fullAt), context) : [];
+      store(await viewAll(force ? [...cache.scope, ...context] : [...missing, ...changed]));
       cache.fullAt = started;
     }
     // Everything touched since the last sync, in scope or under an in-scope epic. Context issues outside both refresh on

@@ -214,6 +214,21 @@ test("a failed read is tried again on the next sync, three times in all", async 
   assert.ok(!(await sync.log()).includes("view"), "given up after three tries");
 });
 
+test("a context issue outside the searches is read again when it changes", async (t) => {
+  const saved = config(); t.after(() => setConfig(saved));
+  const sync = await lab();
+  await sync({ all: { scope: ["OPS-1"] } });
+  for (const key of ["OPS-8", "OPS-9"]) await sync.tracker.fetchIssue(key);
+  const summaries = () => ["OPS-8", "OPS-9"].map((key) => sync.tracker.detail(key).summary);
+  const now = Date.now;
+  t.mock.method(Date, "now", () => now() + 2 * 3_600_000); // the next refresh is a full scan
+  // OPS-8 was deleted, which fails a `key in` search that names it.
+  await sync({ all: { scope: ["OPS-1"] }, gone: ["OPS-8"], changed: ["OPS-9"], summary: { "OPS-9": "Renamed" } });
+  assert.deepEqual(summaries(), ["", "Renamed"]);
+  await sync({ all: { scope: ["OPS-1"] }, summary: { "OPS-8": "Again", "OPS-9": "Again" } }, true);
+  assert.deepEqual(summaries(), ["Again", "Again"], "R reads every issue, context too");
+});
+
 const linearRaw = (identifier: string, title: string, state: [string, string], extra: Record<string, unknown> = {}) => ({
   identifier, title, url: `https://linear.app/acme/issue/${identifier}`, description: "", createdAt: "2026-10-01T00:00:00Z", updatedAt: "2026-10-10T00:00:00Z",
   priorityLabel: "High", state: { name: state[0], type: state[1] }, team: { key: "ATL" }, labels: { nodes: [] }, relations: { nodes: [] },
