@@ -3,12 +3,12 @@
 // (commits in the workspace's git history, plus an uncommitted save), and each task's dated Updates entries in range.
 import { execFile } from "node:child_process";
 import type { Dirent } from "node:fs";
-import { readFile, readdir, stat } from "node:fs/promises";
+import { readFile, readdir } from "node:fs/promises";
 import { join } from "node:path";
 import { promisify } from "node:util";
 import { parseUpdates, plainInline } from "./public/markdown.ts";
-import { taskFile } from "./public/layout.ts";
-import { taskFolderFiles } from "./task-files.ts";
+import { taskDir, taskFile, taskOfPath } from "./public/layout.ts";
+import { fileTimes, taskFolderFiles, type TaskFile } from "./task-files.ts";
 
 const run = promisify(execFile);
 
@@ -36,17 +36,17 @@ async function commitTimes(root: string, since: number): Promise<Record<string, 
   return out;
 }
 
-export async function activityExtras(root: string, since: number): Promise<ActivityExtras> {
+// `listed` is every file under tasks/ with its time, which the server keeps for other pages too.
+export async function activityExtras(root: string, since: number, listed: TaskFile[]): Promise<ActivityExtras> {
   const ids = (await readdir(join(root, "tasks"), { withFileTypes: true }).catch<Dirent[]>(() => [])).filter((entry) => entry.isDirectory() && /^TASK-\d{4}$/.test(entry.name)).map((entry) => entry.name);
-  const files: ActivityExtras["files"] = [];
+  // The listing leaves out a task folder that is its own checkout; its files still show here.
+  const inListing = new Set(listed.map(({ path }) => taskOfPath(path)));
+  const apart = await Promise.all(ids.filter((id) => !inListing.has(id)).map(async (id) => fileTimes(root, (await taskFolderFiles(join(root, taskDir(id)))).map((file) => `${taskDir(id)}/${file}`))));
+  const known = new Set(ids);
+  const files = [...listed, ...apart.flat()].filter(({ path, modified }) => modified >= since && known.has(taskOfPath(path)));
   const updates: ActivityExtras["updates"] = {};
   const sinceDate = localDate(since);
   await Promise.all(ids.map(async (id) => {
-    const folder = join(root, "tasks", id);
-    for (const rel of await taskFolderFiles(folder)) {
-      const info = await stat(join(folder, rel)).catch(() => null);
-      if (info && info.mtimeMs >= since) files.push({ path: `tasks/${id}/${rel}`, modified: info.mtimeMs });
-    }
     const contents = await readFile(join(root, taskFile(id)), "utf8").catch(() => "");
     const section = contents.match(/^## Updates[ \t]*\n([\s\S]*?)(?=^## |(?![\s\S]))/m)?.[1] || "";
     const entries = parseUpdates(section).entries.filter((entry) => entry.date >= sinceDate);

@@ -1,8 +1,11 @@
 import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
+import { fileURLToPath } from "node:url";
 import { taskFolderFiles } from "./task-files.ts";
 
 test("a task folder walk skips symlinks, node_modules, dot folders and checkouts", async (t) => {
@@ -24,4 +27,33 @@ test("a task folder walk skips symlinks, node_modules, dot folders and checkouts
   await mkdir(join(task, "break-it", "probes", "app", ".git"), { recursive: true });
   await writeFile(join(task, "break-it", "probes", "app", "README.md"), "# App\n");
   assert.deepEqual((await taskFolderFiles(task)).sort(), ["TASK-0001.md", "break-it/report.md"]);
+});
+
+test("documents, task files and Activity read one listing, each with its own rules, and see a change made outside", async (t) => {
+  const root = await mkdtemp(join(tmpdir(), "task-listing-"));
+  const save = async (path: string, text = "# Acme\n") => { await mkdir(dirname(join(root, path)), { recursive: true }); await writeFile(join(root, path), text); };
+  await save("config/viewer.json", JSON.stringify({ exclude: ["tasks/TASK-0002/imported"] }));
+  await save("daily/2026-11-18.md");
+  await save("reference/acme.md");
+  await save("tasks/TASK-0002/plan.md");
+  await save("tasks/TASK-0002/imported/copy.md");
+  // A task folder that is its own checkout: only Activity lists it.
+  await mkdir(join(root, "tasks/TASK-0003/.git"), { recursive: true });
+  await save("tasks/TASK-0003/app.md");
+  const server = spawn(process.execPath, ["--experimental-strip-types", "--no-warnings", fileURLToPath(new URL("server.ts", import.meta.url))], { env: { ...process.env, PLANNING_ROOT: root, PLAN_VIEWER_PORT: "0", PLAN_VIEWER_DRY_RUN: "1" }, stdio: ["ignore", "pipe", "ignore"] });
+  t.after(async () => { server.kill(); await rm(root, { recursive: true, force: true }); });
+  let base = "";
+  for await (const line of server.stdout) { base = /http:\/\/127\.0\.0\.1:\d+/.exec(String(line))?.[0] || ""; if (base) break; }
+  const get = (path: string) => fetch(base + path).then((response) => response.json());
+  const seen = async () => {
+    const [{ documents }, { tasks }, { files }]: [{ documents: { path: string }[] }, { tasks: Record<string, { files: { path: string }[] }> }, { files: { path: string }[] }] = await Promise.all([get("/api/documents"), get("/api/task-files"), get("/api/activity?since=60000")]);
+    return [documents, Object.values(tasks).flatMap((task) => task.files), files].map((list) => list.map(({ path }) => path).filter((path) => path.startsWith("tasks/")).sort());
+  };
+  const [plan, copy, app, later] = ["TASK-0002/plan.md", "TASK-0002/imported/copy.md", "TASK-0003/app.md", "TASK-0002/notes/later.md"].map((path) => `tasks/${path}`);
+  assert.deepEqual(await seen(), [[plan], [plan], [copy, plan, app]]);
+  await save(later);
+  const after = [[later, plan], [later, plan], [copy, later, plan, app]];
+  let now = await seen();
+  for (let i = 0; i < 100 && JSON.stringify(now) !== JSON.stringify(after); i++) { await sleep(50); now = await seen(); }
+  assert.deepEqual(now, after);
 });

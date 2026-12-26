@@ -4,7 +4,7 @@
 // the Steps page, and two copied repos put 1,675 of their documents and 334 of their diagrams on the Activity and
 // Diagrams pages. Working trees belong in the workspace's tmp/tasks/ (see the workspace AGENTS.md).
 import type { Dirent } from "node:fs";
-import { readdir } from "node:fs/promises";
+import { readdir, stat } from "node:fs/promises";
 import { join } from "node:path";
 
 export async function walkFiles(root: string, folder = "", skip: (path: string) => boolean = () => false): Promise<string[]> {
@@ -17,6 +17,17 @@ export async function walkFiles(root: string, folder = "", skip: (path: string) 
     return entry.isFile() ? [path] : [];
   }));
   return found.flat();
+}
+
+export type TaskFile = { path: string; modified: number };
+
+// Each path with when it last changed; one deleted since the walk is left out.
+export async function fileTimes(root: string, paths: string[]): Promise<TaskFile[]> {
+  const files = await Promise.all(paths.map(async (path) => {
+    const info = await stat(join(root, path)).catch(() => null);
+    return info && { path, modified: info.mtimeMs };
+  }));
+  return files.filter((file) => file !== null);
 }
 
 export const taskFolderFiles = (folder: string) => walkFiles(folder);

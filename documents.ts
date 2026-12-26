@@ -2,9 +2,10 @@
 // this, so they do not load the viewer's server.
 import { readFileSync } from "node:fs";
 import { dirname, extname, join, resolve, sep } from "node:path";
+import { memo } from "./memo.ts";
 import { config } from "./public/config.ts";
 import { CONFIG_FILE, DOC_ROOTS, isDocumentPath } from "./public/layout.ts";
-import { walkFiles } from "./task-files.ts";
+import { fileTimes, walkFiles } from "./task-files.ts";
 
 // The planning workspace is the current directory (npm scripts run from the content repository); PLANNING_ROOT
 // overrides it, and points tests at fixtures/planning so they never read live planning files.
@@ -22,18 +23,25 @@ export function loadConfig(root: string) {
 
 export const isExcluded = (path: string) => config().exclude.some((folder: string) => path === folder || path.startsWith(`${folder}/`));
 
-// `extensions: null` takes every file (a task's folder, for the Tasks page's counts).
-export async function walkDocuments(directory: string, extensions: string[] | null = [".md", ".txt"]): Promise<string[]> {
-  const paths = await walkFiles(ROOT, directory, isExcluded);
-  return paths.filter((path) => !extensions || extensions.includes(extname(path))).sort();
-}
+const withExtension = (paths: string[], extensions: string[]) => paths.filter((path) => extensions.includes(extname(path))).sort();
+const DOCUMENTS = [".md", ".txt"];
+
+export const walkDocuments = async (directory: string, extensions = DOCUMENTS) => withExtension(await walkFiles(ROOT, directory, isExcluded), extensions);
+
+// `tasks/` holds most of a workspace's files, so documents, the Tasks page's counts and Activity share one walk of it
+// and one stat of each file, kept while `serve` runs until the workspace changes (memo.ts). Excluded folders are in it:
+// Activity shows them, and the other two leave them out. The check commands ask only for paths, so they stat nothing.
+const taskPaths = memo(() => walkFiles(ROOT, "tasks"));
+export const taskFiles = memo(async () => fileTimes(ROOT, await taskPaths()));
 
 export function isViewableDocumentPath(path: string) {
   return isDocumentPath(path, config().exclude);
 }
 
 // Every document in the working tree, unread.
-export const documentPaths = async () => (await Promise.all(DOC_ROOTS.map((folder) => walkDocuments(folder)))).flat().filter(isViewableDocumentPath);
+export const documentPaths = async () => (await Promise.all(DOC_ROOTS.map(async (folder) => folder === "tasks"
+  ? withExtension((await taskPaths()).filter((path) => !isExcluded(path)), DOCUMENTS)
+  : walkDocuments(folder)))).flat().filter(isViewableDocumentPath);
 
 export function repositoryLinkPath(from: string, target: string) {
   if (/^[a-z][\w+.-]*:/i.test(target)) return "";
