@@ -110,6 +110,8 @@ export function stepErrors(task: { created: string } | undefined, nodes: Pick<Wo
       if (children.length < 2 || children.some((child) => !child.flags.includes("option"))) errors.push(`${node.id}: a choice needs two or more children marked {option}.`);
       if (node.status !== "completed" && children.filter((child) => child.flags.includes("recommended")).length !== 1) errors.push(`${node.id}: mark exactly one option {option, recommended}.`);
     }
+    // The same rule that lets Steps work an option (heldByChoice): a decided pick-one leaves one option not deferred.
+    if (node.kind === "pick-one" && node.status === "completed" && children.filter((child) => child.status !== "deferred").length > 1) errors.push(`${node.id}: the choice is completed but its options are undecided; mark the ones you did not pick [deferred] {option, not picked}.`);
     if (requireSize && standalone && !option && !node.size && !children.length) errors.push(`${node.id}: open steps in tasks created since ${requireSizeFrom} need a size: {kind, S|M|L}.`);
   }
   for (const word of forbiddenInPrompts) for (const action of prompts) if (action.prompt.includes(word)) errors.push(`Action “${action.title}” names ${word}; use the workspace's helper instead.`);
