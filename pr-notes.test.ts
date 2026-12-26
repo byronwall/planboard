@@ -75,6 +75,17 @@ test("stack notes live in one file per stack that follows the stack as PRs merge
   const { text: prompt } = await notes.stackDrafts("Org/repo", [siblings[1].id]);
   assert.match(prompt, /second sibling/);
   assert.doesNotMatch(prompt, /first sibling/);
+  // The two stacks joined: both files' notes show and can be edited, each in the file it was in, and neither file goes.
+  const joined = [12, 13, 21, 22, 23], bodies = (found: { notes: { body: string }[] }) => found.notes.map((note) => note.body).sort();
+  assert.deepEqual(bodies(await notes.stackList("Org/repo", joined)), ["Final code reads oddly.", "On the first sibling.", "On the second sibling.", "Whole file."]);
+  await notes.stackChange("Org/repo", joined, { op: "update", id: list[1].id, note: { body: "Whole file, edited." } });
+  await notes.stackChange("Org/repo", joined, { op: "update", id: siblings[0].id, note: { body: "First sibling, edited." } });
+  assert.deepEqual(bodies(await notes.stackList("Org/repo", [12, 13])), ["Final code reads oddly.", "Whole file, edited."]);
+  const both = await notes.stackDrafts("Org/repo", [list[0].id, siblings[0].id]);
+  assert.match(both.path, /stack-11\.md and .*stack-21\.md$/);
+  assert.match(both.text, /reads oddly\.\n\n### [\s\S]*First sibling, edited\./);
+  assert.deepEqual(bodies(await notes.stackChange("Org/repo", joined, { op: "delete", ids: [list[1].id, siblings[1].id] })), ["Final code reads oddly.", "First sibling, edited."]);
+  await notes.stackChange("Org/repo", [12, 13], { op: "add", note: { file: "d.ts", line: 0, body: "Last." } });
   await notes.stackChange("Org/repo", [12, 13], { op: "delete", id: list[0].id });
   assert.equal((await notes.stackList("Org/repo", [12, 13])).notes.length, 1);
   assert.equal((await notes.list("Org/repo", 12)).notes.length, 1);
