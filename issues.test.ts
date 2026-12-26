@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { adfToMarkdown, aliasesOf, createIssueTracker, diffIssue, keysIn, slimIssue } from "./issues.ts";
 import { config, setConfig } from "./public/config.ts";
+import { acli } from "./acli.ts";
 
 const raw: { key: string; inScope: boolean }[] = JSON.parse(await readFile(new URL("./fixtures/jira/issues.json", import.meta.url), "utf8"));
 const fixture = (key: string) => raw.find((issue) => issue.key === key);
@@ -227,6 +228,32 @@ test("a context issue outside the searches is read again when it changes", async
   assert.deepEqual(summaries(), ["", "Renamed"]);
   await sync({ all: { scope: ["OPS-1"] }, summary: { "OPS-8": "Again", "OPS-9": "Again" } }, true);
   assert.deepEqual(summaries(), ["Again", "Again"], "R reads every issue, context too");
+});
+
+test("slow context searches do not eat the incremental search's overlap", async (t) => {
+  const saved = config(); t.after(() => setConfig(saved));
+  setConfig({ ...saved, issues: { ...saved.issues, jql: "component = Atlas" } });
+  let clock = 1_800_000_000_000, editedAt = Infinity, title = "Before";
+  t.mock.method(Date, "now", () => clock);
+  // The stand-in reads a relative window from the moment the search arrives, as Jira does. Each context search is slow.
+  t.mock.method(acli, "run", async (_command: string[], args: string[]) => {
+    if (args[1] === "auth") return "";
+    if (args[2] === "view") return JSON.stringify({ key: args[3], fields: { summary: args[3] === "OPS-1" ? title : "" } });
+    const jql = args[args.indexOf("--jql") + 1];
+    if (jql.includes("key in")) { clock += 5 * 60_000; return "[]"; }
+    const minutes = Number(jql.match(/updated >= -(\d+)m/)?.[1]);
+    const hit = minutes ? editedAt >= clock - minutes * 60_000 : true;
+    return JSON.stringify(hit && !jql.startsWith("parent") ? [{ key: "OPS-1" }] : []);
+  });
+  const tracker = createIssueTracker(await mkdtemp(join(tmpdir(), "issues-")), async () => ({ prs: [], worktrees: [] }));
+  await tracker.refresh();
+  await tracker.fetchIssue("OPS-9");
+  clock += 58 * 60_000;
+  await tracker.refresh();
+  editedAt = clock + 30_000; title = "Edited";
+  clock += 5 * 60_000;
+  await tracker.refresh();
+  assert.equal(tracker.detail("OPS-1").summary, "Edited");
 });
 
 const linearRaw = (identifier: string, title: string, state: [string, string], extra: Record<string, unknown> = {}) => ({
