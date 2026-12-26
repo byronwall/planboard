@@ -78,7 +78,8 @@ export const handleIssueClick = (event: MouseEvent) => handleClick(event);
 
 // The overview: the issue in full, walking the list it was opened from with J/K and X.
 let dialog: HTMLDialogElement | null = null;
-const overview: { key: string; list: string[]; rereading?: string } = { key: "", list: [] };
+// `shown` is the key last drawn in full, so a key still being read is not taken for one a sync removed.
+const overview: { key: string; list: string[]; rereading?: string; shown?: string } = { key: "", list: [] };
 function ensureDialog() {
   if (dialog) return dialog;
   const overlay = createOverlay("issue-overview");
@@ -87,7 +88,7 @@ function ensureDialog() {
   onDialogClose(dialog, () => {
     if (overview.key) announceClosed(); // not after a failed read
     syncIssueUrl("");
-    overview.key = "";
+    overview.key = overview.shown = "";
   });
   dialog.addEventListener("click", (event) => {
     if (!(event.target instanceof Element) || event.target === dialog) return;
@@ -165,14 +166,21 @@ function overviewPart(name: "head" | "side" | "main") {
 
 function renderOverview() {
   const issue = byKey().get(overview.key);
-  if (!issue) return;
+  if (!issue && overview.shown !== overview.key) return;
+  overview.shown = overview.key;
   const hadFocus = dialog?.contains(document.activeElement);
-  const { head, side, main } = overviewHtml(issue, overview);
+  const { head, side, main } = issue ? overviewHtml(issue, overview) : removedHtml(overview.key);
   overviewPart("head").innerHTML = head;
   overviewPart("side").innerHTML = side;
   overviewPart("main").innerHTML = main;
   if (hadFocus && document.activeElement === document.body) dialog?.focus({ preventScroll: true });
 }
+// A sync can take the open issue out of the index. Its old text and buttons would act on nothing.
+const removedHtml = (key: string) => ({
+  head: `<div class="issue-overview-title"><h3>${escapeHtml(keyLabel(key))}</h3></div><span class="code-spacer"></span>${iconButton("fail", "Close (Esc)", "data-dialog-close")}`,
+  side: "",
+  main: `<p class="code-muted issue-overview-text" role="status">This issue is no longer in the index.</p>`,
+});
 const syncIssueUrl = (key: string) => setOverlayParams({ issue: key });
 
 // R in the overview: re-read just this issue from Jira now, instead of waiting for the next sync of every issue.
@@ -203,6 +211,7 @@ async function rereadIssue(issue?: IssueRow) {
 function showReading(key: string) {
   ensureDialog();
   overview.key = key;
+  overview.shown = "";
   syncIssueUrl(key);
   overviewPart("head").innerHTML = `<span class="issue-reading">${icon("refresh")}</span><div class="issue-overview-title"><h3><a class="code-pr-link" data-external href="${escapeHtml(issueUrl(key))}" target="_blank" rel="noreferrer">${escapeHtml(key)}</a></h3><p class="code-muted">Reading from Jira…</p></div><span class="code-spacer"></span>${iconButton("fail", "Close (Esc)", "data-dialog-close")}`;
   overviewPart("side").innerHTML = "";
@@ -307,9 +316,9 @@ async function load(refresh = false, reread = "") {
     host.dataset.issuesState = data.syncing ? "syncing" : "ready"; // agents wait on [data-issues-state="ready"]
     if (data.syncing) ui.poll = window.setTimeout(() => load().catch((error) => notify(error.message, true)), 2500);
   }
-  if (dialog?.open && byKey().has(overview.key)) {
+  if (dialog?.open) {
     renderOverview();
-    loadDetail(overview.key);
+    if (byKey().has(overview.key)) loadDetail(overview.key);
   }
   return data;
 }
