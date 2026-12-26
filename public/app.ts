@@ -29,7 +29,7 @@ import { copyPrompt, hideTip, onTipPointerOver, showTip } from "./feedback.ts";
 import { connectPlanning } from "./planning.ts";
 import { codeKey, codeFieldKey, TABS as CODE_TABS, cachedPrIndex, commitLinkMatch, diffSize, installCommitCards, codeChatItem, prChatItem, loadPrIndex, openCommit, openPrOverlay, openWorktreeOverlay, openServers, prefetchPr, reloadCode, renderCodePage } from "./code.ts";
 import { issuesKey, issuesFieldKey, TABS as ISSUE_TABS, cachedIssues, isMyIssue, issueChatItem, loadIssues, openIssue, renderIssuesPage } from "./issues.ts";
-import { needsKey, needsScore, needsAttention, needsChatItem, needsOutboundBody, refreshNeeds, renderNeeds, watchNeeds } from "./needs-you.ts";
+import { needsKey, needsScore, needsAttention, needsChatItem, needsOutboundBody, refreshList as refreshNeedsList, refreshNeeds, renderNeeds, watchNeeds } from "./needs-you.ts";
 import { renderChatThreads } from "./chat-threads.ts";
 import { openSession, setSessionNotice } from "./session.ts";
 import { activityKey, activityFieldKey, activityChatItem, renderActivityPage } from "./activity.ts";
@@ -5420,7 +5420,7 @@ async function boot() {
       updateNavCounts();
       // The login it brings names your PRs "you" in the list too. Drawn at once from the rows in hand: a redraw after another
       // read could replace feedback typed meanwhile.
-      if (state.view === "needs" && !elements.chunks.contains(document.activeElement) && !unsent().length) renderNeedsPage();
+      if (state.view === "needs" && !elements.chunks.querySelector(".nv-pane")?.contains(document.activeElement) && !unsent().length) refreshNeedsList(updateNeedsCount);
     }).catch(() => {}); // PR favorites get their titles
     // Issues (megabytes on a busy tracker) and Slack threads feed ⌘K and the nav counts, not the page in view: they wait
     // for the browser to go idle so parsing them never lands on a first click or scroll.

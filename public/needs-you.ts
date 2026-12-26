@@ -465,7 +465,8 @@ export function withSent<T extends ReplySource>(s: T, replies: Record<string, Re
   return { ...s, state, sent, replyPending: inFlight.has(s.id) };
 }
 
-function refreshList(updateCounts: () => void) {
+// Draws the list and the detail again from the rows in hand. The cursor and the scroll position stay.
+export function refreshList(updateCounts: () => void) {
   if (page?.root.isConnected) page.draw(true);
   else updateCounts();
 }

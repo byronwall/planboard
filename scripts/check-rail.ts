@@ -331,6 +331,20 @@ try {
     await page.waitForURL(url => url.searchParams.get("diagram")?.endsWith("webhook-queue.draft") === true);
     await checkSource("tasks/TASK-0102/webhook-queue.draft", "");
   }
+
+  // A login that loads after a row was selected names the reader the same way in the list and in the detail.
+  const review = { ...pr, id: "pr:acme/core#3", state: "others", stoppedAt: Date.now(), changedFiles: 1, keys: [], steps: [], artifacts: [], paths: {}, links: [], plans: [] };
+  await page.route("**/api/streams", async route => route.fulfill({ json: { ...await (await route.fetch()).json(), streams: [], merges: [], reviews: [review] } }));
+  const login = await hold("**/api/code/pr-index", { me: pr.author, prs: [] });
+  await page.goto(new URL("/?view=needs", base).href);
+  const mine = page.locator("tr[data-stream]", { hasText: pr.title });
+  await mine.click();
+  const names = async () => [await mine.innerText(), await page.locator(".nv-pane").innerText()].map((text) => /\b(kim|you)\s+core\b/.exec(text)?.[1]);
+  if ((await names()).join() !== "kim,kim") failures.push(`Needs you before the login loads: ${await names()}`);
+  login.release();
+  await settle();
+  if ((await names()).join() !== "you,you") failures.push(`Needs you after the login loads: ${await names()}`);
+  if (!await mine.evaluate((element) => element.contains(document.activeElement))) failures.push("The login took the cursor from the row.");
 } finally {
   await browser.close();
   server.kill();
