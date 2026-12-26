@@ -1,9 +1,12 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import { join } from "node:path";
+import { setTimeout as wait } from "node:timers/promises";
+import { withFile } from "./file-queue.ts";
 import { sectionChanges } from "./fixtures/section-changes.ts";
 import { requestJson } from "./fixtures/http.ts";
 import { findPart, partRefs } from "./section-ref.ts";
-import { handleRequest, loadDocument, parseChunks, sectionPart } from "./server.ts";
+import { handleRequest, loadDocument, parseChunks, ROOT, sectionPart } from "./server.ts";
 
 const parts = (markdown: string) => parseChunks(markdown).map(sectionPart);
 const target = (before: string, after: string, draft: number) => findPart(parts(after), partRefs(parts(before))[draft]);
@@ -41,5 +44,17 @@ test("a draft on a section that changed is refused with the sections to choose f
     const { status, body } = await send(ref);
     assert.equal(status, 409);
     assert.deepEqual(body.choices, chunks.map(({ ref, title, markdown }) => ({ ref, title, text: markdown })));
+  }
+});
+
+test("a draft on a section or an action waits for a write to its file", async () => {
+  const path = "tasks/TASK-0015/TASK-0015.md", { chunks, nextActions } = await loadDocument(path);
+  for (const [scope, ref] of [["chunk", chunks[1].ref], ["action", nextActions[0].ref]]) {
+    let sent: ReturnType<typeof requestJson> | undefined;
+    await withFile(join(ROOT, path), async () => {
+      sent = requestJson(handleRequest, "/api/dispatch", { host: "localhost" }, { scope, path, ref, copy: true, commentary: "Ship it" });
+      assert.equal(await Promise.race([sent.then(() => "sent"), wait(100, "waits")]), "waits", scope);
+    });
+    assert.equal((await sent!).status, 202);
   }
 });
