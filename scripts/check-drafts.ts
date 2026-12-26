@@ -198,6 +198,38 @@ const ways: Record<string, (page: Page) => Promise<void>> = {
     await page.locator(".note-button").click();
     await page.locator(COMPOSER).waitFor({ state: "hidden" });
   },
+  "a draft on a section that moves and changes": async (page) => {
+    const path = "reference/repeated.md";
+    await writeFile(join(workspace, path), "# Repeated\n\n## Second\n\nOther.\n\n## Second\n\nTwo.\n");
+    await open(page, `/?path=${path}`);
+    await page.locator('.handoff-button[data-chunk-id="chunk-2"]').dispatchEvent("click");
+    await page.locator(COMPOSER).fill("Typed");
+    await live(page, path, () => "# Repeated\n\n## Second\n\nTwo revised.\n\n## Second\n\nOther.\n");
+    await holds(page, COMPOSER, "Typed");
+    const request = page.waitForRequest("**/api/dispatch");
+    await page.locator(".note-button").click();
+    const { chunkId } = (await request).postDataJSON();
+    check(chunkId === "chunk-1", `the draft went to ${chunkId}`);
+  },
+  "feedback cancelled while its draft is checked": async (page) => {
+    await open(page, `/?path=${OUTBOUND}`);
+    let sent = 0;
+    await page.route("**/api/outbound/send-back", (route) => { sent++; return route.fulfill({ status: 500, json: { error: "Not saved" } }); });
+    await openFeedback(page);
+    const read = await hold(page, "**/api/document?*");
+    await page.locator(FEEDBACK).first().press("ControlOrMeta+Enter");
+    await read.seen;
+    await page.locator('form:not([hidden]) > .outbound-actions [data-outbound-action="cancel"]').click();
+    await page.locator('[data-outbound-action="open-feedback"]').first().click();
+    await page.locator(FEEDBACK).first().fill("Another");
+    read.release();
+    await settle(page);
+    check(!sent, "feedback went out after Cancel");
+    await holds(page, FEEDBACK, "Another");
+    await page.locator(FEEDBACK).first().press("ControlOrMeta+Enter");
+    await settle(page);
+    check(sent === 1, `the second feedback was sent ${sent} times`);
+  },
   "feedback on an outbound draft": async (page) => {
     await open(page, `/?path=${OUTBOUND}`);
     await openFeedback(page);
