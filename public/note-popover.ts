@@ -14,9 +14,11 @@ type Options = {
   onSaved?: (path: string) => void; prompt?: (comment: string) => Promise<string>; save?: (comment: string) => Promise<unknown>;
   send?: { label: string; run: (comment: string) => Promise<unknown> }; notify: Notify;
 };
-type Editor = Options & { anchor: Element; form: HTMLFormElement; textarea: HTMLTextAreaElement; submit: HTMLButtonElement };
+type Editor = Options & { anchor: Element; box: DOMRect; form: HTMLFormElement; nodes: ChildNode[]; textarea: HTMLTextAreaElement; submit: HTMLButtonElement };
 let pop: HTMLFormElement | null = null;
 let current: Editor | null = null;
+// Notes whose save failed after another took their place. Each comes back, as it was typed, when the open one closes.
+const unsaved: { editor: Editor; message: string }[] = [];
 let readImages: ReturnType<typeof bindComposerImages>;
 
 const hintText = () => `<kbd>Enter</kbd> ${current?.reply ? "send" : "save"} · <kbd>Esc</kbd> cancel`;
@@ -28,9 +30,9 @@ const hintText = () => `<kbd>Enter</kbd> ${current?.reply ? "send" : "save"} · 
  */
 export function openNotePopover(anchor: Element, options: Options) {
   pop ||= install();
-  if (current?.newWork && pop.matches(":popover-open") && (current.textarea.value.trim() || pop.querySelector("img"))) {
-    current.textarea.focus();
-    return;
+  if (current && !current.textarea.readOnly && hasDraft(pop)) {
+    show(current);
+    return hint("Save or cancel this note first.");
   }
   pop.classList.toggle("is-new-item", !!options.newWork);
   const { heading, detail = "", placeholder = "Add a comment for the agent (optional)", required = false, send } = options;
@@ -45,16 +47,24 @@ export function openNotePopover(anchor: Element, options: Options) {
   const textarea = pop.querySelector("textarea");
   const submit = pop.querySelector<HTMLButtonElement>(".note-pop-save");
   if (!textarea || !submit) throw new Error("Missing note editor controls");
-  current = { ...options, anchor, form: pop, textarea, submit };
+  current = { ...options, anchor, box: anchor.getBoundingClientRect(), form: pop, nodes: [...pop.childNodes], textarea, submit };
   hint();
   if (options.reply) submit.textContent = "Send";
   if (options.newWork) {
     textarea.maxLength = 60000;
     submit.textContent = "Save item";
   }
-  (topDialog() ?? document.body).append(pop);
+  show(current);
+}
+
+const hasDraft = (form: HTMLFormElement) => Boolean(form.querySelector("textarea")?.value.trim() || form.querySelector("img"));
+
+function show({ anchor, box, form: pop, textarea }: Editor) {
+  const host = topDialog() ?? document.body;
+  if (pop.parentElement !== host) host.append(pop);
   if (!pop.matches(":popover-open")) pop.showPopover();
-  const box = anchor.getBoundingClientRect(), width = pop.offsetWidth;
+  if (anchor.checkVisibility()) box = anchor.getBoundingClientRect(); // a redraw can take the button away
+  const width = pop.offsetWidth;
   pop.style.left = `${Math.max(16, Math.min(box.left, innerWidth - width - 16))}px`;
   const below = box.bottom + 6, height = pop.offsetHeight;
   pop.style.top = `${below + height > innerHeight - 16 ? Math.max(16, box.top - height - 6) : below}px`;
@@ -67,8 +77,20 @@ function closeNotePopover() {
   if (!pop?.matches(":popover-open")) return;
   const hadFocus = pop.contains(document.activeElement);
   pop.hidePopover();
-  pop.querySelector(".composer-images")?.replaceChildren();
   if (hadFocus && anchor instanceof HTMLElement && anchor.isConnected) anchor.focus({ preventScroll: true });
+  reopenUnsaved();
+}
+
+function reopenUnsaved() {
+  const next = !current && unsaved.shift();
+  if (!next) return;
+  const { editor, message } = next;
+  current = editor;
+  editor.form.classList.toggle("is-new-item", !!editor.newWork);
+  editor.form.replaceChildren(...editor.nodes);
+  show(editor);
+  restoreEditor(editor);
+  hint(message);
 }
 
 // Saves a prompt as an Up next note (`/api/notes`); the server puts the comment on top.
@@ -144,15 +166,23 @@ async function act(kind: "save" | "send" | "copy", button?: HTMLButtonElement) {
     } else await save(options, comment);
     if (current === options) closeNotePopover(); // a save that finishes after the popover was reopened leaves it be
   } catch (error) {
-    if (current !== options) return;
-    restoreEditor(options);
-    hint(error.message);
+    if (current === options) {
+      restoreEditor(options);
+      return hint(error.message);
+    }
+    if (!comment.trim() && !options.nodes.some((node) => node instanceof Element && node.querySelector("img"))) return options.notify(error.message, true);
+    options.notify(error.message, true, {
+      description: current ? "Your text comes back when the open note closes." : "Your text is back in its note.",
+      action: { label: "Copy text", run: () => void navigator.clipboard.writeText(comment) },
+    });
+    unsaved.push({ editor: options, message: error.message });
+    reopenUnsaved();
   }
 }
 
 // Built on first use, so modules that import this still load under Node's test runner.
 function install() {
-  const form = Object.assign(document.createElement("form"), { className: "note-pop", popover: "manual" });
+  const form = Object.assign(document.createElement("form"), { id: "note-editor", className: "note-pop", popover: "manual" });
   readImages = bindComposerImages(form, () => hint(), hint);
   form.addEventListener("submit", (event) => { event.preventDefault(); act("save"); });
   form.addEventListener("click", (event) => {
@@ -171,7 +201,12 @@ function install() {
   form.addEventListener("input", (event) => { if (!(event.target instanceof HTMLTextAreaElement)) return; event.target.style.height = "auto"; event.target.style.height = `${event.target.scrollHeight}px`; });
   // An outside click closes it while it is empty; typed text survives.
   document.addEventListener("pointerdown", (event) => {
-    if (form.matches(":popover-open") && event.target instanceof Node && !form.contains(event.target) && !form.querySelector("textarea")?.value.trim() && !form.querySelector("img")) closeNotePopover();
+    if (form.matches(":popover-open") && event.target instanceof Node && !form.contains(event.target) && !hasDraft(form)) closeNotePopover();
+  }, true);
+  // An overview can close under it. A note with text moves to whatever is on top now.
+  document.addEventListener("close", (event) => {
+    if (!current || !(event.target instanceof HTMLDialogElement) || event.target.open || !event.target.contains(form)) return;
+    if (hasDraft(form)) show(current); else closeNotePopover();
   }, true);
   return form;
 }
