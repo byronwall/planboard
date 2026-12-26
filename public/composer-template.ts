@@ -1,5 +1,5 @@
 import { glyph } from "./icons.js";
-import { escapeHtml, renderMarkdown as renderMarkdownSource } from "./markdown.ts";
+import { escapeHtml, nthOfName, renderMarkdown as renderMarkdownSource } from "./markdown.ts";
 import { workStatusLabel } from "./actions.ts";
 import type { ChatItem } from "./chat-item.ts";
 import type { loadDocument } from "../server.ts";
@@ -33,11 +33,12 @@ function workForm(target: WorkDraft, selectedPath: string, { heading, actions, n
   const waiting = node.deps.filter((id: string) => nodes.find((n) => n.id === id)?.status !== "completed");
   const path = target.path || selectedPath;
   const meta = `<span title="${escapeHtml(path)}">${escapeHtml(path.split("/").pop())}</span> · ${escapeHtml(node.id)} · ${node.ready ? escapeHtml(label) : `<span class="action-waiting">${escapeHtml(label)}${waiting.length ? ` · after ${escapeHtml(waiting.join(", "))}` : ""}</span>`}`;
-  const preview = mode === "run" && action ? `<div class="action-prompt-preview" aria-label="Stored action prompt"><div class="markdown">${renderMarkdownSource(action.prompt, path)}</div></div>` : "";
+  // The ref of the stored action shown here ("" for none) goes with the draft, so the server never sends another one.
+  const preview = mode === "run" ? `<div class="action-prompt-preview" aria-label="Stored action prompt"${action ? "" : " hidden"}><div class="markdown">${action ? renderMarkdownSource(action.prompt, path) : ""}</div></div>` : "";
   const field = mode === "update"
     ? `<label for="work-context">What should change? <span class="optional-label">optional</span></label><textarea id="work-context" name="commentary" placeholder="Split it, reword it, mark it done, add or drop a prerequisite… Leave empty to bring it in line with the latest updates."></textarea>`
     : `<label for="work-context">Add context <span class="optional-label">optional</span></label><textarea id="work-context" name="commentary" placeholder="${node.ready ? "A constraint, recent finding, or where to start…" : "Say whether the prerequisites are done, or what can safely start now…"}"></textarea>`;
-  return `<form class="composer" data-composer-key="${escapeHtml(target.key)}" data-scope="work" data-source-path="${escapeHtml(path)}" data-work-item="${escapeHtml(node.id)}" data-work-mode="${mode}">
+  return `<form class="composer" data-composer-key="${escapeHtml(target.key)}" data-scope="work" data-source-path="${escapeHtml(path)}" data-work-item="${escapeHtml(node.id)}" data-work-mode="${mode}"${mode === "run" ? ` data-ref="${escapeHtml(action?.ref)}"` : ""}>
     ${heading(meta)}
     <div class="composer-body">${preview}<div class="composer-field">${field}<div class="composer-images" hidden></div></div></div>
     ${actions(`Open in ${name}`)}
@@ -96,8 +97,8 @@ function contextForm(target: ContextDraft, selectedPath: string, view: string, {
 // says where it goes. Two with the same title show their count and first words.
 export function movedTemplate(message: string, noun: string, choices: PartChoice[]) {
   const label = ({ title, text }: PartChoice, index: number) => {
-    const same = choices.filter((choice) => choice.title === title);
-    return same.length < 2 ? title : `${title} (${choices.slice(0, index + 1).filter((choice) => choice.title === title).length} of ${same.length}) — ${text.replace(/\s+/g, " ").slice(0, 60) || "empty"}`;
+    const nth = nthOfName(choices.map((choice) => choice.title), index);
+    return !nth ? title : `${title}${nth} — ${text.replace(/\s+/g, " ").slice(0, 60) || "empty"}`;
   };
   return `<div class="composer-moved"><p role="alert">${escapeHtml(message)} Your text is still here.</p><div>
     ${choices.length ? `<select aria-label="Send it to another ${noun}"><option value="" selected disabled>Choose the ${noun}…</option>${choices.map((choice, index) => `<option value="${index}">${escapeHtml(label(choice, index))}</option>`).join("")}</select>` : ""}

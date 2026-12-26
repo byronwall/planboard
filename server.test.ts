@@ -36,6 +36,21 @@ test("HTTP routes distinguish methods, exact paths and action families", async (
   const keys = Array.from({ length: 51 }, (_, index) => `OPS-${index + 1}`);
   assert.deepEqual(await requestJson(handleRequest, "/api/issues/agent", headers, { skill: "discuss", keys, copy: true }), { status: 400, body: { error: "Select 50 issues or fewer (51 selected)." } });
   assert.deepEqual(await requestJson(handleRequest, "/api/code/group-move", headers, { copy: true, prompt: "Move" }), { status: 200, body: { prompt: "Move" } });
+  // Text over a limit is refused, never cut and then reported as saved or copied.
+  const send = (url: string, body: object) => requestJson(handleRequest, url, headers, { app: "codex", copy: true, ...body });
+  assert.equal((await send("/api/code/group-move", { prompt: "x".repeat(40_000) })).status, 200);
+  for (const [url, body] of [
+    ["/api/code/group-move", { prompt: "x".repeat(40_001) }],
+    ["/api/code/group-move", { prompt: "x".repeat(70_000) }],
+    ["/api/notes", { title: "Shakedown", prompt: "Run it", comment: "x".repeat(12_001) }],
+    ["/api/notes", { title: "New", prompt: "x".repeat(60_001), newWork: true }],
+    ["/api/slack/agent", { url: "https://acme.slack.com/archives/C0123456789/p1700000000000100", request: "x".repeat(12_001) }],
+    ["/api/dispatch", { scope: "global", commentary: "x".repeat(12_001) }],
+  ] as const) {
+    const refused = await send(url, body);
+    assert.equal(refused.status, 400, url);
+    assert.match(String(refused.body.error), /nothing was saved or sent\. Shorten it/, url);
+  }
 });
 
 test("Slack refresh updates renamed channels, adds linked channels, and preserves other Markdown", async (t) => {
@@ -731,6 +746,15 @@ test("dispatch prompt identifies the source and preserves commentary", async () 
   assert.match(buildCodexPrompt(document, chunk, ""), /AGENTS\.md[\s\S]*commentary:\n\n$/, "a copied prompt ends at the commentary heading");
   assert.match(buildDocumentCodexPrompt(document, ""), /AGENTS\.md[\s\S]*commentary:\n\n$/);
   assert.match(buildGlobalCodexPrompt(""), /AGENTS\.md[\s\S]*request:\n\n$/);
+});
+
+test("a section prompt says which one it is only when another reads the same", async () => {
+  const chunks = parseChunks("## Status\n\nDone.\n\n## Status\n\nPending.\n\n## Status\n\nPending.\n\n## Next\n\nPending.\n\n## Risk\n\nNone.\n\n## Risk\n\nNone.\n").map((chunk) => ({ ...chunk, ref: "" }));
+  const document = { ...await loadDocument("daily/2026-07-31.md"), chunks };
+  const named = chunks.map((chunk) => /^Selected section: (.*)$/m.exec(buildCodexPrompt(document, chunk, "Go"))?.[1]);
+  assert.deepEqual(named, ["Status", "Status (2 of 3)", "Status (3 of 3)", "Next", "Risk (1 of 2)", "Risk (2 of 2)"]);
+  const long = { ...chunks[0], title: `Review the budget ${"and the plan ".repeat(8)}in Berlin` };
+  assert.ok(buildCodexPrompt({ ...document, chunks: [long] }, long, "Go").includes(`Selected section: ${long.title}\n`), "a long heading is whole");
 });
 
 test("file handoff attaches the path without copying the file contents", async () => {

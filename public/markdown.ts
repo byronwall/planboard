@@ -12,6 +12,12 @@ export function renderMarkdownInRepo(slug: string, markdown: string) {
   return withCommitRepo(slug, () => renderMarkdown(markdown));
 }
 
+// Which one of several with the same name, in file order: " (2 of 3)", or "" for a name of its own.
+export function nthOfName(names: string[], index: number) {
+  const same = names.filter((name) => name === names[index]).length;
+  return same < 2 ? "" : ` (${names.slice(0, index + 1).filter((name) => name === names[index]).length} of ${same})`;
+}
+
 export function markdownHeadingId(value = "") {
   return value
     .toLowerCase()

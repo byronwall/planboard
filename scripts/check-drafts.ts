@@ -7,7 +7,7 @@
 // a second editor, an overview that closes, and a save that fails. Exits 1 with the ways that lost text. The Check
 // workflow runs it.
 import { spawn } from "node:child_process";
-import { cp, mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { cp, mkdir, mkdtemp, readFile, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -143,6 +143,12 @@ const ways: Record<string, (page: Page) => Promise<void>> = {
     saving.release();
     await settle(page);
     await holds(page, "[data-move-note]", "Typed");
+    // A pasted log over the limit is refused whole: the box keeps all of it.
+    const log = `${"x".repeat(40_000)} the end`;
+    await page.locator("[data-move-note]").fill(log);
+    await page.locator("[data-move-note]").press("Enter");
+    await page.locator(".toast", { hasText: "over the limit" }).waitFor();
+    check(await page.locator("[data-move-note]").inputValue() === log, "a comment over the limit left the box");
     await page.locator("[data-move-note]").press("Escape");
     await page.locator('.view-navigation-link[data-view="tasks"]').click();
     await page.waitForURL("**/?view=tasks*").catch(() => check(false, "Esc did not release the page"));
@@ -295,6 +301,35 @@ const ways: Record<string, (page: Page) => Promise<void>> = {
     await holds(page, COMPOSER, "Typed");
     await page.locator(".note-button").click();
     await page.locator(COMPOSER).waitFor({ state: "hidden" });
+  },
+  "a draft on a step whose action changed": async (page) => {
+    const path = "tasks/TASK-0199/TASK-0199.md";
+    const task = (first: string, second: string) => `---\nid: TASK-0199\ntitle: Ship invites\nsummary: Invites go out.\nstatus: active\nproject: Acme\ntags: []\ncreated: 2026-10-01\nupdated: 2026-10-01\n---\n# Ship invites\n\n## Work breakdown\n\n- W1: Send the invites [open] {agent, S}\n- W2: Check the list [open] {agent, S}\n\n## Next actions\n\n### Send\n\nWork item: ${first}\n\n\`\`\`prompt\nSend them.\n\`\`\`\n\n### Check\n\nWork item: ${second}\n\n\`\`\`prompt\nCheck it.\n\`\`\`\n`;
+    await mkdir(join(workspace, "tasks/TASK-0199"), { recursive: true });
+    const save = async () => {
+      const answer = page.waitForResponse("**/api/dispatch");
+      await page.locator(".note-button").click();
+      const { note } = await (await answer).json();
+      await settle(page);
+      return note ? readFile(join(workspace, note), "utf8") : "";
+    };
+    // The save links another action to the step, or none.
+    for (const [change, choice, sent] of [[task("W2", "W1"), "Check", "Check it."], [task("W2", "W3"), "No stored action", ""]]) {
+      await writeFile(join(workspace, path), task("W1", "W2"));
+      await open(page, `/?path=${path}&step=TASK-0199:W1`);
+      await page.locator('dialog[open] [data-work-agent="run"]').click();
+      const preview = page.locator(".action-prompt-preview");
+      check((await preview.innerText()).includes("Send them."), "the composer does not show the stored action");
+      await page.locator(COMPOSER).fill("Typed");
+      await live(page, path, () => change);
+      check(!await save(), "a draft carried an action the composer did not show");
+      await holds(page, COMPOSER, "Typed");
+      await page.locator(".composer-moved select").selectOption({ label: choice });
+      check(await preview.isVisible() === Boolean(sent) && (!sent || (await preview.innerText()).includes(sent)), `the composer does not show ${choice}`);
+      check((await page.locator(".composer-heading h3").innerText()).includes("W1"), "the composer lost the step");
+      const note = await save();
+      check(note.includes("Typed") && !note.includes("Send them.") && (sent ? note.includes(sent) : !note.includes("Stored action prompt")), `the draft did not go with ${choice}`);
+    }
   },
   "feedback cancelled while its draft is checked": async (page) => {
     await open(page, `/?path=${OUTBOUND}`);
