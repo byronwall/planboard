@@ -298,6 +298,34 @@ test("Start marks the step active, holds a slot until the run ends, and refuses 
   await assert.rejects(startStep(root, w91, "2026-11-12"), /All 1 agent slots are in use/);
   await new Promise((done) => setTimeout(done, 700));
   assert.deepEqual(activeRuns(), []);
+  // Two at once for the one slot: only one starts.
+  const both = await Promise.allSettled([startStep(root, w11, "2026-11-12"), startStep(root, w91, "2026-11-12")]);
+  assert.deepEqual(both.map((result) => result.status), ["fulfilled", "rejected"]);
+  await new Promise((done) => setTimeout(done, 700));
+  // A command that can't start says so and holds no slot.
+  setConfig({ steps: { start: [join(root, "no-such-agent")], slots: 1 } });
+  await assert.rejects(startStep(root, w11, "2026-11-12"), /ENOENT/);
+  assert.deepEqual(activeRuns(), []);
+  // A refill passes over a step another run holds, and takes the next.
+  setConfig({ steps: { start: [process.execPath, "-e", "setTimeout(() => {}, 20000)"], slots: 2, refill: true } });
+  await startStep(root, w11, "2026-11-12");
+  const ended = await startStep(root, w91, "2026-11-12", async () => [w11, w91]);
+  process.kill(ended.pid!);
+  await new Promise((done) => setTimeout(done, 700));
+  assert.deepEqual(activeRuns().map((run) => run.key), ["TASK-0001 W11", "TASK-0001 W9.1"]);
+  assert.notEqual(activeRuns()[1].pid, ended.pid);
+  setConfig({ steps: { slots: 2 } });
+  for (const run of activeRuns()) process.kill(run.pid);
+  await new Promise((done) => setTimeout(done, 300));
+  // A refill that can't start says so and holds no slot.
+  const warn = t.mock.method(console, "warn", () => {});
+  setConfig({ steps: { start: [process.execPath, "-e", "setTimeout(() => {}, 20000)"], slots: 1, refill: true } });
+  const last = await startStep(root, w11, "2026-11-12", async () => [w91]);
+  setConfig({ steps: { start: [join(root, "no-such-agent")], slots: 1, refill: true } });
+  process.kill(last.pid!);
+  await new Promise((done) => setTimeout(done, 700));
+  assert.match(String(warn.mock.calls[0]?.arguments[0]), /^Refill didn't start TASK-0001 W9\.1: .*ENOENT/);
+  assert.deepEqual(activeRuns(), []);
 });
 
 test("a saved note re-points the copied chunk's relative links and images from its source to the note", async (t) => {

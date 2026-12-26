@@ -1993,7 +1993,7 @@ const routes: Record<string, Handler> = {
     const step = (await find()).find((candidate) => candidate.key === fieldText(body.key));
     if (!step) throw new Error("That step isn't open any more.");
     viewerWrites.add(step.path);
-    const next = async () => (await find()).find((candidate) => candidate.move === "agent" && !candidate.running && candidate.prompt);
+    const next = async () => (await find()).filter((candidate) => candidate.move === "agent" && !candidate.running && candidate.prompt);
     // The prompt is read from the file, since the Steps list can be older than it.
     const action = shownAction(await loadDocument(step.path), step.id, fieldText(body.ref));
     return startStep(ROOT, { ...step, prompt: action?.prompt }, todayDate(), next, fieldText(body.note));

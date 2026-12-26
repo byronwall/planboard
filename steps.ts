@@ -2,6 +2,7 @@
 // status, prerequisites and an optional `{kind, size}`; everything else here is derived. Outbound drafts and other
 // machinery files (task assets whose front matter names a `step:`) supply the kind when the line doesn't.
 import { createOnce } from "./routine-files.ts";
+import { once } from "node:events";
 import { randomUUID } from "node:crypto";
 import { execFile, spawn } from "node:child_process";
 import { constants, copyFile, mkdir, readFile, readdir, unlink, writeFile } from "node:fs/promises";
@@ -479,30 +480,42 @@ export async function applyRule(root: string, path: string, user: string, today:
 }
 
 // Start: one local agent run per step, at most `steps.slots` at once. A run's end frees its slot and, with
-// `steps.refill`, starts the next ready agent step that has a prompt.
+// `steps.refill`, starts the next ready agent step that has a prompt. A run holds its step and slot from before the
+// first await, so two requests at once can't both pass the checks; its `pid` is 0 until the process has started.
 const runs = new Map<string, { started: number; pid: number }>();
 export const activeRuns = () => [...runs].map(([key, run]) => ({ key, ...run }));
 
-export async function startStep(root: string, step: Step, today: string, next?: () => Promise<Step | undefined>, note = ""): Promise<{ started: boolean; key: string; pid?: number }> {
+export async function startStep(root: string, step: Step, today: string, next?: () => Promise<Step[]>, note = ""): Promise<{ started: boolean; key: string; pid?: number }> {
   const command = config().steps.start;
   if (!command.length) throw new Error("No agent command is configured: set steps.start in config/viewer.json.");
   if (step.move !== "agent" || step.running) throw new Error(`${step.task} ${step.id} isn't ready for an agent.`);
   if (runs.has(step.key)) throw new Error(`${step.key} is already running.`);
   if (runs.size >= config().steps.slots) throw new Error(`All ${config().steps.slots} agent slots are in use.`);
-  const prompt = withNote(step.prompt || `In ${root}, work on ${step.task} ${step.id}: ${step.title}. Read the task first, do only this step, record a dated update, and commit only the files you changed with git commit --only. Send, post or file nothing.`, note);
-  const values: Record<string, string> = { prompt, task: step.task, step: step.id, title: step.title };
-  const [file, ...args] = command.map((part: string) => part.replace(/\{(\w+)\}/g, (all, key) => values[key] ?? all));
-  await editFile(taskFile(root, step.path), (text) => withStepStatus(text, step.id, "active", "", today));
-  const child = spawn(file, args, { cwd: root, detached: true, stdio: "ignore" });
-  runs.set(step.key, { started: Date.now(), pid: child.pid ?? 0 });
-  child.on("exit", async () => {
+  const run = { started: Date.now(), pid: 0 };
+  runs.set(step.key, run);
+  try {
+    const prompt = withNote(step.prompt || `In ${root}, work on ${step.task} ${step.id}: ${step.title}. Read the task first, do only this step, record a dated update, and commit only the files you changed with git commit --only. Send, post or file nothing.`, note);
+    const values: Record<string, string> = { prompt, task: step.task, step: step.id, title: step.title };
+    const [file, ...args] = command.map((part: string) => part.replace(/\{(\w+)\}/g, (all, key) => values[key] ?? all));
+    await editFile(taskFile(root, step.path), (text) => withStepStatus(text, step.id, "active", "", today));
+    const child = spawn(file, args, { cwd: root, detached: true, stdio: "ignore" });
+    child.on("exit", async () => {
+      runs.delete(step.key);
+      if (!config().steps.refill || !next) return;
+      // Picked and started in one turn: two runs that end together take two different steps.
+      const following = (await next().catch((): Step[] => [])).find((ready) => !runs.has(ready.key));
+      // Nobody waits on a refill's answer, so a start that fails is said in the server's output.
+      if (following) await startStep(root, following, today, next).catch((error) => console.warn(`Refill didn't start ${following.key}: ${error.message}`));
+    });
+    // A command that can't start says so in an "error" event, with no exit: it rejects here and frees the slot.
+    await once(child, "spawn");
+    run.pid = child.pid!;
+    child.unref();
+    return { started: true, key: step.key, pid: child.pid };
+  } catch (error) {
     runs.delete(step.key);
-    if (!config().steps.refill || !next) return;
-    const following = await next().catch(() => undefined);
-    if (following) await startStep(root, following, today, next).catch(() => {});
-  });
-  child.unref();
-  return { started: true, key: step.key, pid: child.pid };
+    throw error;
+  }
 }
 
 // --- Notes: a composer request saved for later instead of opened in an agent. The note holds the whole prompt the agent
