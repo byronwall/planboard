@@ -648,7 +648,8 @@ function keepFilter(selector: string) {
   const { value, selectionStart, selectionEnd, selectionDirection } = field;
   return () => {
     const input = document.querySelector<HTMLInputElement>(selector);
-    if (input) input.value = value; // the page keeps the filter trimmed, so a space just typed is only in the field
+    // The page keeps the filter trimmed, so a space just typed is only in the field. A cleared filter stays clear.
+    if (input?.value === value.trim()) input.value = value;
     input?.focus();
     input?.setSelectionRange(selectionStart, selectionEnd, selectionDirection ?? undefined);
   };
@@ -961,7 +962,7 @@ function taskDetailSteps(task: TaskSummary) {
   const { stack } = stepListHtml(steps, { only: true, cap: 5 });
   // One header line: who holds the open steps, then progress as a short bar and a fraction.
   const counts = stepCountsHtml(task.id) || (stepsData ? "nothing open" : !stepsFailed ? "loading…" : `could not load <button type="button" class="step-empty-clear" data-retry-steps>Retry</button>`);
-  return `<section class="task-detail-section task-detail-steps"><h4>Steps <span class="task-detail-steps-head">${counts}<i class="task-detail-bar" style="--done:${done / leaves.length}" data-tip="${done} of ${leaves.length} steps done"></i>${done}/${leaves.length}</span></h4>${stack}
+  return `<section class="task-detail-section task-detail-steps"><h4>Steps <span class="task-detail-steps-head">${counts}<i class="task-detail-bar" style="--done:${done / leaves.length}" data-tip="${done} of ${leaves.length} steps done"></i>${done}/${leaves.length}</span></h4>${stepsData ? stack : ""}
     ${open.some((step) => !stack.includes(`data-open-step="${escapeHtml(stepKey(step))}"`)) ? `<button type="button" class="task-detail-more" data-open-step="${escapeHtml(task.id)}">All ${plural(open.length, "open step")} ${glyph("arrow-right", "inline-glyph")}</button>` : ""}</section>`;
 }
 
