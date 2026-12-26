@@ -135,7 +135,7 @@ export function draftErrors(path: string, text: string, taskMarkdown: string | n
   const [, task, id] = stepReference(step);
   if (!task) { errors.push("outbound drafts name their step: `step: TASK-0000 W1.2`."); return errors; }
   if (!path.startsWith(`${taskDir(task)}/`) || isTaskFile(path)) errors.push(`its step ${task} ${id} belongs to another task's folder.`);
-  if (taskMarkdown === null) return errors;
+  if (taskMarkdown === null) { errors.push(`its step names ${task}, which has no task file.`); return errors; }
   const node = parseWorkBreakdown(taskMarkdown.match(/^## Work breakdown\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m)?.[1] || "").nodes.find(n => n.id === id);
   if (!node) errors.push(`its step ${task} ${id} isn't in that task's work breakdown.`);
   else if (status === "sent" && node.status !== "completed") errors.push(`the draft is sent but ${task} ${id} is ${node.status}; mark the step completed.`);

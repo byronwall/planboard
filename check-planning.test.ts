@@ -158,6 +158,7 @@ test("step lint: known kinds, waiting only on others, choices with one default, 
   const draft = (status: string) => `---\noutbound: slack\ntarget: x\nstatus: ${status}\nstep: TASK-0001 W1\n---\n\n# D\n`;
   const task = (status: string) => `## Work breakdown\n\n- W1: Reply [${status}] {slack, S}\n`;
   assert.deepEqual(draftErrors("tasks/TASK-0001/d.md", draft("ready"), task("open")), []);
+  assert.match(draftErrors("tasks/TASK-0001/d.md", draft("ready"), null)[0], /TASK-0001, which has no task file/);
   const decided = (kind: string, status: string, second: string) => parseWorkBreakdown(`- W1: Pick [${status}] {${kind}, S}\n  - W1.1: X — x [completed] {option, recommended}\n  - W1.2: Y — y [${second}] {option}`).nodes;
   for (const nodes of [decided("pick-one", "completed", "deferred"), decided("pick-one", "open", "open"), decided("pick-any", "completed", "open")]) assert.deepEqual(stepErrors({ created: "2026-11-12" }, nodes, []), []);
   assert.match(draftErrors("tasks/TASK-0001/d.md", draft("ready"), task("completed"))[0], /completed but its draft is ready/);
