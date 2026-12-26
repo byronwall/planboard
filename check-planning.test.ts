@@ -118,6 +118,15 @@ test("planning lint and the commit hook check the index rather than the correcte
   assert.ok((await checkPlanning([taskPath], root)).errors.length > 0);
   assert.match(await readFile(join(root, taskPath), "utf8"), /\[done\]/);
 
+  // Settings come from the index too: an unstaged broken file must not stop the commit, and a staged one must.
+  await mkdir(join(root, "config"));
+  await writeFile(join(root, "config", "viewer.json"), '{ "outbound": { "send": "nope" } }\n');
+  await run(hook, [], { cwd: root, env });
+  await git(["add", "config/viewer.json"]);
+  await assert.rejects(run(hook, [], { cwd: root, env }), { code: 1, stderr: /staged config\/viewer\.json: / });
+  await git(["rm", "--cached", "--quiet", "config/viewer.json"]);
+  await rm(join(root, "config"), { recursive: true });
+
   await git(["add", taskPath]);
   await rm(join(root, taskPath));
   assert.deepEqual((await checkPlanning([], root)).errors, [], "an unstaged move must not fail the full lint");
@@ -158,6 +167,10 @@ test("step lint: known kinds, waiting only on others, choices with one default, 
   const draft = (status: string) => `---\noutbound: slack\ntarget: x\nstatus: ${status}\nstep: TASK-0001 W1\n---\n\n# D\n`;
   const task = (status: string) => `## Work breakdown\n\n- W1: Reply [${status}] {slack, S}\n`;
   assert.deepEqual(draftErrors("tasks/TASK-0001/d.md", draft("ready"), task("open")), []);
+  assert.match(draftErrors("tasks/TASK-0001/d.md", draft("ready"), null)[0], /TASK-0001, which has no task file/);
+  const decided = (kind: string, status: string, second: string) => parseWorkBreakdown(`- W1: Pick [${status}] {${kind}, S}\n  - W1.1: X — x [completed] {option, recommended}\n  - W1.2: Y — y [${second}] {option}`).nodes;
+  assert.match(stepErrors({ created: "2026-11-12" }, decided("pick-one", "completed", "open"), [])[0], /^W1: the choice is completed/);
+  for (const nodes of [decided("pick-one", "completed", "deferred"), decided("pick-one", "open", "open"), decided("pick-any", "completed", "open")]) assert.deepEqual(stepErrors({ created: "2026-11-12" }, nodes, []), []);
   assert.match(draftErrors("tasks/TASK-0001/d.md", draft("ready"), task("completed"))[0], /completed but its draft is ready/);
   assert.match(draftErrors("tasks/TASK-0001/d.md", draft("sent"), task("open"))[0], /sent but TASK-0001 W1 is open/);
   assert.match(draftErrors("tasks/TASK-0002/d.md", draft("ready"), task("open"))[0], /another task's folder/);

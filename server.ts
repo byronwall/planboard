@@ -51,7 +51,8 @@ function applySettings() {
   const raw = loadConfig(ROOT);
   return { raw, cfg: setConfig(raw) };
 }
-let accepted = applySettings();
+// `lint --staged` imports this file and then reads the settings from the git index, so the working file is left alone.
+let accepted = process.argv.includes("--staged") ? { raw: {}, cfg: config() } : applySettings();
 const WORKSPACE = basename(ROOT);
 
 const PUBLIC = fileURLToPath(new URL("public", import.meta.url));

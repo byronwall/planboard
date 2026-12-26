@@ -8,8 +8,8 @@ import { promisify } from "node:util";
 import { CHOICE_KINDS, EDITABLE_KINDS, OUTBOUND_KINDS, documentActions, isSettled, misplacedActions, parseWorkBreakdown, stalledTaskReason, type WorkNode } from "./public/actions.ts";
 import { markdownFenceWarnings, parseUpdates } from "./public/markdown.ts";
 import { isViewableDocumentPath, parseChunks, parseTaskDocument, ROOT } from "./server.ts";
-import { config } from "./public/config.ts";
-import { isTaskFile, taskDir, taskFile, taskOfPath } from "./public/layout.ts";
+import { config, setConfig } from "./public/config.ts";
+import { CONFIG_FILE, isTaskFile, taskDir, taskFile, taskOfPath } from "./public/layout.ts";
 import { screenErrors } from "./public/mockups.ts";
 import { outboundBody, outboundFields } from "./outbound.ts";
 import { taskTrees } from "./space.ts";
@@ -110,6 +110,8 @@ export function stepErrors(task: { created: string } | undefined, nodes: Pick<Wo
       if (children.length < 2 || children.some((child) => !child.flags.includes("option"))) errors.push(`${node.id}: a choice needs two or more children marked {option}.`);
       if (node.status !== "completed" && children.filter((child) => child.flags.includes("recommended")).length !== 1) errors.push(`${node.id}: mark exactly one option {option, recommended}.`);
     }
+    // The same rule that lets Steps work an option (heldByChoice): a decided pick-one leaves one option not deferred.
+    if (node.kind === "pick-one" && node.status === "completed" && children.filter((child) => child.status !== "deferred").length > 1) errors.push(`${node.id}: the choice is completed but its options are undecided; mark the ones you did not pick [deferred] {option, not picked}.`);
     if (requireSize && standalone && !option && !node.size && !children.length) errors.push(`${node.id}: open steps in tasks created since ${requireSizeFrom} need a size: {kind, S|M|L}.`);
   }
   for (const word of forbiddenInPrompts) for (const action of prompts) if (action.prompt.includes(word)) errors.push(`Action “${action.title}” names ${word}; use the workspace's helper instead.`);
@@ -133,7 +135,7 @@ export function draftErrors(path: string, text: string, taskMarkdown: string | n
   const [, task, id] = stepReference(step);
   if (!task) { errors.push("outbound drafts name their step: `step: TASK-0000 W1.2`."); return errors; }
   if (!path.startsWith(`${taskDir(task)}/`) || isTaskFile(path)) errors.push(`its step ${task} ${id} belongs to another task's folder.`);
-  if (taskMarkdown === null) return errors;
+  if (taskMarkdown === null) { errors.push(`its step names ${task}, which has no task file.`); return errors; }
   const node = parseWorkBreakdown(taskMarkdown.match(/^## Work breakdown\s*$([\s\S]*?)(?=^## |(?![\s\S]))/m)?.[1] || "").nodes.find(n => n.id === id);
   if (!node) errors.push(`its step ${task} ${id} isn't in that task's work breakdown.`);
   else if (status === "sent" && node.status !== "completed") errors.push(`the draft is sent but ${task} ${id} is ${node.status}; mark the step completed.`);
@@ -278,6 +280,13 @@ async function checkFile(path: string, { read, head, renamedFrom }: PlanningInpu
 export async function checkPlanning(args: string[], root = ROOT) {
   const input = await planningInput(args, root);
   const { staged, named, listed } = input;
+  // The commit's own settings: an unstaged edit to the settings file must neither fail nor pass it.
+  // With none in the index, the defaults the command started with stand.
+  const settings = staged ? await input.read(CONFIG_FILE).catch(() => "") : "";
+  if (settings) {
+    try { setConfig(JSON.parse(settings)); }
+    catch (error) { throw new Error(`staged ${CONFIG_FILE}: ${messageOf(error)}`); }
+  }
   // The older layout (tasks/TASK-NNNN.md, -assets folders, daily/YYYY/MM/DD/, plans/, viewer.config.json) is not read at all.
   const old = listed.find((path) => /^tasks\/TASK-\d{4}(\.md|-assets\/)|^daily\/\d{4}\/|^plans\/|^viewer\.config\.json$/.test(path))
     || (await access(resolve(root, "viewer.config.json")).then(() => "viewer.config.json", () => ""));
