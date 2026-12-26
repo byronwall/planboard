@@ -860,6 +860,8 @@ const WORK_TITLES = { run: "Advance", update: "Update", note: "Note on" };
 type WorkMode = keyof typeof WORK_TITLES;
 const isWorkMode = (value: string): value is WorkMode => Object.hasOwn(WORK_TITLES, value);
 
+const linkedAction = (document: Awaited<ReturnType<typeof loadDocument>>, node: WorkNode) => document.nextActions.find((action) => action.workItem === node.id);
+
 // One work breakdown item, either carried out ("run") or rewritten in the task file ("update"). Items that are not ready
 // can be sent too; the prompt says what they still wait on so the agent confirms before acting.
 export function buildWorkItemPrompt(document: Awaited<ReturnType<typeof loadDocument>>, node: WorkNode, mode: WorkMode, commentary: string) {
@@ -872,7 +874,7 @@ export function buildWorkItemPrompt(document: Awaited<ReturnType<typeof loadDocu
   };
   const parent = byId.get(node.parent);
   const waiting = node.deps.filter((id) => byId.get(id)?.status !== "completed");
-  const action = document.nextActions.find((a) => a.workItem === node.id);
+  const action = linkedAction(document, node);
   const facts = `Planning workspace: ${ROOT}\nSource file: ${document.absolutePath}\nTask: ${document.task?.id || document.title} · ${document.task?.title || document.title}\nWork item: ${line(node)}${parent ? `\nPart of: ${line(parent)}` : ""}${node.deps.length ? `\nAfter: ${node.deps.map(dependency).join("; ")}` : ""}${action ? `\nLinked next action: ${action.title}` : ""}`;
   const base = { id: node.id, item: node.title, facts };
   // A note on a step: a decision, an approval, or direction, in the user's own words, for an agent to act on later.
@@ -905,6 +907,13 @@ function taskDraft(document: Awaited<ReturnType<typeof loadDocument>>, scope: "w
   if (!node) throw new Error(`Work item ${workItem} is no longer in this task. Reload it and try again.`);
   if (!isWorkMode(mode)) throw new Error("Choose to run, update or note the work item.");
   if (mode === "note" && !commentary.trim()) throw new Error("Write the note before saving it.");
+  // The composer sends the ref of the stored action it showed with the step, "" when it showed none.
+  if (mode === "run" && body.ref !== undefined) {
+    const linked = linkedAction(document, node), shown = findPart(document.nextActions.map(actionPart), fieldText(body.ref));
+    if (body.ref ? !linked || document.nextActions[shown] !== linked : linked) {
+      throw new PartChanged("action", [linked ? { ref: linked.ref, title: linked.title, text: linked.prompt } : { ref: "", title: "No stored action", text: "" }]);
+    }
+  }
   const title = `${WORK_TITLES[mode]} ${node.id}: ${node.title}`;
   return { title, prompt: buildWorkItemPrompt(document, node, mode, commentary), step: `${document.task?.id} ${node.id}`, details: { workItem, mode } };
 }
@@ -912,8 +921,8 @@ function taskDraft(document: Awaited<ReturnType<typeof loadDocument>>, scope: "w
 // Copy, save and open use the same prompt. Only a saved note needs the item's task or work step.
 function dispatchToCodex(body: Body, requestId: string) {
   const scope = fieldText(body.scope), run = () => dispatchInTurn(body, requestId);
-  // Finding the section and writing the note are one turn, so no other save of the viewer comes between them.
-  return scope === "chunk" || scope === "action" ? withFile(safeDocumentPath(fieldText(body.path)).absolute, run) : run();
+  // Finding the section or action and writing the note are one turn, so no other save of the viewer comes between them.
+  return ["chunk", "action", "work"].includes(scope) ? withFile(safeDocumentPath(fieldText(body.path)).absolute, run) : run();
 }
 
 async function dispatchInTurn(body: Body, requestId: string) {

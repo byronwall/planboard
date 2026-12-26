@@ -47,12 +47,27 @@ test("a draft on a section that changed is refused with the sections to choose f
   }
 });
 
+test("a draft on a step carries only the stored action the composer showed", async () => {
+  const send = async (path: string, workItem: string, ref: string) => {
+    const { status, body } = await requestJson(handleRequest, "/api/dispatch", { host: "localhost" }, { scope: "work", mode: "run", path, workItem, ref, copy: true });
+    return { status, choices: body.choices };
+  };
+  const [stale] = partRefs([{ heading: "Gone", text: "Earlier text" }]);
+  const linked = "tasks/TASK-0015/TASK-0015.md", [action] = (await loadDocument(linked)).nextActions;
+  assert.equal((await send(linked, "W1", action.ref)).status, 202);
+  for (const ref of [stale, ""]) assert.deepEqual(await send(linked, "W1", ref), { status: 409, choices: [{ ref: action.ref, title: action.title, text: action.prompt }] });
+  // A step with no action: its draft goes out as it was shown, and one written over an action that left does not.
+  const bare = "tasks/TASK-0001/TASK-0001.md", { work, nextActions } = await loadDocument(bare), step = work.nodes.find((node) => !nextActions.some((entry) => entry.workItem === node.id))!;
+  assert.equal((await send(bare, step.id, "")).status, 202);
+  assert.deepEqual(await send(bare, step.id, stale), { status: 409, choices: [{ ref: "", title: "No stored action", text: "" }] });
+});
+
 test("a draft on a section or an action waits for a write to its file", async () => {
   const path = "tasks/TASK-0015/TASK-0015.md", { chunks, nextActions } = await loadDocument(path);
-  for (const [scope, ref] of [["chunk", chunks[1].ref], ["action", nextActions[0].ref]]) {
+  for (const [scope, ref] of [["chunk", chunks[1].ref], ["action", nextActions[0].ref], ["work", nextActions[0].ref]]) {
     let sent: ReturnType<typeof requestJson> | undefined;
     await withFile(join(ROOT, path), async () => {
-      sent = requestJson(handleRequest, "/api/dispatch", { host: "localhost" }, { scope, path, ref, copy: true, commentary: "Ship it" });
+      sent = requestJson(handleRequest, "/api/dispatch", { host: "localhost" }, { scope, path, ref, copy: true, commentary: "Ship it", workItem: "W1", mode: "run" });
       assert.equal(await Promise.race([sent.then(() => "sent"), wait(100, "waits")]), "waits", scope);
     });
     assert.equal((await sent!).status, 202);

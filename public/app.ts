@@ -3283,18 +3283,21 @@ async function composerRequest(form: HTMLFormElement) {
 function dispatchFailed(form: HTMLFormElement, { message, choices }: Error & { choices?: PartChoice[] }) {
   if (!choices || !form.isConnected) return showNotice(message, true);
   form.querySelector(".composer-moved")?.remove();
-  form.querySelector(".composer-field")?.insertAdjacentHTML("beforeend", movedTemplate(message, form.dataset.scope === "action" ? "action" : "section", choices));
+  form.querySelector(".composer-field")?.insertAdjacentHTML("beforeend", movedTemplate(message, form.dataset.scope === "chunk" ? "section" : "action", choices));
   const box = required(".composer-moved", form), text = required<HTMLTextAreaElement>("textarea", form);
   box.scrollIntoView({ block: "nearest" });
   box.querySelector("select")?.addEventListener("change", (event) => {
     const choice = event.target instanceof HTMLSelectElement && choices[Number(event.target.value)];
     if (!choice) return;
     form.dataset.ref = choice.ref;
-    required("h3", form).textContent = choice.title;
+    // A step keeps its own title; the action is the prompt that goes with it.
+    const step = form.dataset.scope === "work";
+    if (step) required<HTMLElement>(".action-prompt-preview", form).hidden = !choice.ref;
+    else required("h3", form).textContent = choice.title;
     if (form.dataset.scope === "action") required(".composer-meta", form).textContent = form.dataset.sourcePath?.split("/").pop() ?? "";
     required(":is(.composer-context, .action-prompt-preview) .markdown", form).innerHTML = renderMarkdownSource(choice.text, form.dataset.sourcePath);
     clampComposerContext();
-    required("p", box).textContent = `Your text goes to “${choice.title}” when you save it.`;
+    required("p", box).textContent = step ? `Your text goes ${choice.ref ? `with “${choice.title}”` : "without a stored action"} when you save it.` : `Your text goes to “${choice.title}” when you save it.`;
     text.focus();
   });
   required(".copy-text-button", box).addEventListener("click", () => navigator.clipboard.writeText(text.value).then(() => showNotice("Copied your text."), () => showNotice("Could not copy your text.", true)));

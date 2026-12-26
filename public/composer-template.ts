@@ -33,11 +33,12 @@ function workForm(target: WorkDraft, selectedPath: string, { heading, actions, n
   const waiting = node.deps.filter((id: string) => nodes.find((n) => n.id === id)?.status !== "completed");
   const path = target.path || selectedPath;
   const meta = `<span title="${escapeHtml(path)}">${escapeHtml(path.split("/").pop())}</span> · ${escapeHtml(node.id)} · ${node.ready ? escapeHtml(label) : `<span class="action-waiting">${escapeHtml(label)}${waiting.length ? ` · after ${escapeHtml(waiting.join(", "))}` : ""}</span>`}`;
-  const preview = mode === "run" && action ? `<div class="action-prompt-preview" aria-label="Stored action prompt"><div class="markdown">${renderMarkdownSource(action.prompt, path)}</div></div>` : "";
+  // The ref of the stored action shown here ("" for none) goes with the draft, so the server never sends another one.
+  const preview = mode === "run" ? `<div class="action-prompt-preview" aria-label="Stored action prompt"${action ? "" : " hidden"}><div class="markdown">${action ? renderMarkdownSource(action.prompt, path) : ""}</div></div>` : "";
   const field = mode === "update"
     ? `<label for="work-context">What should change? <span class="optional-label">optional</span></label><textarea id="work-context" name="commentary" placeholder="Split it, reword it, mark it done, add or drop a prerequisite… Leave empty to bring it in line with the latest updates."></textarea>`
     : `<label for="work-context">Add context <span class="optional-label">optional</span></label><textarea id="work-context" name="commentary" placeholder="${node.ready ? "A constraint, recent finding, or where to start…" : "Say whether the prerequisites are done, or what can safely start now…"}"></textarea>`;
-  return `<form class="composer" data-composer-key="${escapeHtml(target.key)}" data-scope="work" data-source-path="${escapeHtml(path)}" data-work-item="${escapeHtml(node.id)}" data-work-mode="${mode}">
+  return `<form class="composer" data-composer-key="${escapeHtml(target.key)}" data-scope="work" data-source-path="${escapeHtml(path)}" data-work-item="${escapeHtml(node.id)}" data-work-mode="${mode}"${mode === "run" ? ` data-ref="${escapeHtml(action?.ref)}"` : ""}>
     ${heading(meta)}
     <div class="composer-body">${preview}<div class="composer-field">${field}<div class="composer-images" hidden></div></div></div>
     ${actions(`Open in ${name}`)}
