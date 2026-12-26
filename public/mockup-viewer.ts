@@ -391,7 +391,7 @@ function placeClick(event: MouseEvent, pic: HTMLElement) {
   pic.querySelector(".mk-pin.is-new")?.remove();
   pic.insertAdjacentHTML("beforeend", `<span class="mk-pin is-new" style="left:${x}%;top:${y}%">${glyph("plus", "mk-glyph")}</span>`);
   // A note being moved stays on the picture it was opened on, which the file can have replaced since.
-  const file = unsent(dialog!).length && noteAt ? noteAt.pin.file : shot.file;
+  const file = noteAt && !noteAt.saved ? noteAt.pin.file : shot.file;
   openNote({ path: at.path, label: cell.option.label, pin: { file, x, y, text: "" }, saved: false }, event.clientX, event.clientY);
 }
 

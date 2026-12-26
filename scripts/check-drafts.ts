@@ -438,6 +438,9 @@ const ways: Record<string, (page: Page) => Promise<void>> = {
     await edit(path, (now) => now.replace("![six people, 1600](r2-a-invites.svg)", "![six people, 1600](r2-b-invites.svg)"));
     await settle(page);
     await picture.click({ position: { x: 20, y: 20 } });
+    await page.locator(MOCKUP).fill("");
+    await picture.click({ position: { x: 30, y: 30 } });
+    await page.locator(MOCKUP).fill("Typed");
     const moved = page.waitForRequest("**/api/mockups/edit");
     await page.locator(MOCKUP).press("Enter");
     check((await moved).postDataJSON().note.file.endsWith("r2-a-invites.svg"), "a moved note went to a picture the page did not show");
@@ -562,7 +565,11 @@ const ways: Record<string, (page: Page) => Promise<void>> = {
     await listed;
     await settle(page);
     await page.locator(box).press("Enter");
-    await page.locator(".toast", { hasText: "Typed again" }).waitFor();
+    const notice = page.locator(".toast", { hasText: "Typed again" });
+    await notice.waitFor();
+    await page.waitForTimeout(9500);
+    check(await notice.isVisible(), "the notice with the only copy of the title went away");
+    await notice.locator(".toast-close").click();
   },
   "a setting the server refuses": async (page) => {
     await open(page, "/?view=setup&tab=settings");

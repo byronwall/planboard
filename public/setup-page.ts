@@ -32,7 +32,7 @@ function setup() {
 }
 // renderSetupPage sets the host before installing the page handlers.
 let host: HTMLElement;
-let notify: (message: string, error?: boolean, options?: { description?: string; action?: { label: string; run: () => void } }) => void = () => {};
+let notify: (message: string, error?: boolean, options?: { description?: string; action?: { label: string; run: () => void }; keep?: boolean }) => void = () => {};
 let installed = false;
 let loading = false;
 const ui: { tab: Tab; item: string; query: string; only: "all" | "set" } = { tab: "integrations", item: "", query: "", only: "all" };
@@ -493,7 +493,7 @@ async function save(key: string, value: string | boolean | null, reset = false) 
     notify(reset ? `Reset ${key} to its default.` : `Saved ${key}.`);
   } catch (error) {
     // The next redraw shows the stored value, so the refused one can be copied.
-    return notify("Not saved", true, { description: error.message, ...(typeof value === "string" && value && { action: { label: "Copy text", run: () => void navigator.clipboard.writeText(value) } }) });
+    return notify("Not saved", true, { description: error.message, ...(typeof value === "string" && value && { keep: true, action: { label: "Copy text", run: () => void navigator.clipboard.writeText(value) } }) });
   }
   await load();
 }

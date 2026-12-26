@@ -143,12 +143,12 @@ const actionGroups = new Map<string, ViewerDocument["nextActions"]>();
 type Point = { x: number; y: number };
 
 // Sonner-style toasts: stacked bottom-right above the history button, newest in front. Hovering fans the stack out
-// and pauses every timer; a fourth toast pushes the oldest out.
+// and pauses every timer; a fourth toast pushes the oldest out. One with the only copy of typed text (`keep`) stays until it is closed.
 const TOAST_GLYPHS = { success: "circle-check", error: "circle-alert", info: "info" };
 type Toast = { element: HTMLLIElement; remaining: number; timer: number; started: number; height: number };
-type NoticeOptions = { description?: string; action?: { label: string; run: () => void } | null; kind?: string };
+type NoticeOptions = { description?: string; action?: { label: string; run: () => void } | null; kind?: string; keep?: boolean };
 const toasts: Toast[] = [];
-function showNotice(message: string, error = false, { description = "", action = null, kind: requested }: NoticeOptions = {}) {
+function showNotice(message: string, error = false, { description = "", action = null, kind: requested, keep = false }: NoticeOptions = {}) {
   const kind = optionKey(TOAST_GLYPHS, requested, error ? "error" : "success");
   const element = document.createElement("li");
   element.className = `toast toast-${kind}`;
@@ -156,14 +156,14 @@ function showNotice(message: string, error = false, { description = "", action =
   element.innerHTML = `${glyph(TOAST_GLYPHS[kind], "toast-icon")}<div class="toast-text"><p class="toast-title"></p>${description ? '<p class="toast-description"></p>' : ""}</div>${action ? '<button type="button" class="toast-action"></button>' : ""}<button type="button" class="toast-close" aria-label="Dismiss">${glyph("x")}</button>`;
   required(".toast-title", element).textContent = message;
   if (description) required(".toast-description", element).textContent = description;
-  const entry = { element, remaining: error ? 9000 : 6000, timer: 0, started: 0, height: 0 };
+  const entry = { element, remaining: keep ? Infinity : error ? 9000 : 6000, timer: 0, started: 0, height: 0 };
   required(".toast-close", element).addEventListener("click", () => dismissToast(entry));
   if (action) Object.assign(required(".toast-action", element), { textContent: action.label, onclick: () => { dismissToast(entry); action.run(); } });
   placeToaster();
   elements.toaster.prepend(element);
   entry.height = element.offsetHeight;
   toasts.unshift(entry);
-  toasts.slice(3).forEach(dismissToast);
+  toasts.slice(3).filter((toast) => toast.remaining !== Infinity).forEach(dismissToast);
   layoutToasts();
   if (!elements.toaster.matches(":hover, :focus-within")) startToast(entry);
   return entry;
@@ -183,6 +183,7 @@ setMockupNotice(showNotice);
 setDraftNotice(showNotice);
 setSlackFavorites({ toggle: (href) => toggleFavorite(href), has: (href) => isFavorite(href) });
 function startToast(entry: Toast) {
+  if (entry.remaining === Infinity) return;
   entry.started = Date.now();
   entry.timer = window.setTimeout(() => dismissToast(entry), entry.remaining);
 }
@@ -2714,7 +2715,7 @@ async function editStepInline(key: string, route: string, body: Record<string, s
   } catch (error) {
     // The redraw below puts the old title back, so a new one that did not save stays within reach.
     const { title } = body;
-    showNotice(error.message, true, typeof title === "string" ? { description: title, action: { label: "Copy title", run: () => void navigator.clipboard.writeText(title) } } : {});
+    showNotice(error.message, true, typeof title === "string" ? { keep: true, description: title, action: { label: "Copy title", run: () => void navigator.clipboard.writeText(title) } } : {});
   }
   refreshSteps();
 }
