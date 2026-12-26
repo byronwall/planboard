@@ -6,7 +6,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { activityExtras } from "./activity.ts";
 import { ActivityData } from "./public/activity-data.ts";
-import { workBursts } from "./public/activity-model.ts";
+import { taskLinks, workBursts } from "./public/activity-model.ts";
 import { activityWindow, axisOf, rangeWindow } from "./public/task-activity.ts";
 import { groupThreads } from "./public/thread-groups.ts";
 import type { Thread } from "./chat-threads.ts";
@@ -124,4 +124,12 @@ test("a late week read and a failed refresh cannot replace the selected month", 
   old.resolve(Response.json({ error: "offline" }, { status: 400 }));
   await late;
   assert.equal(activity.unavailable, "");
+});
+
+test("a PR links to the task that names it in its own repository", () => {
+  const doc = { path: "tasks/TASK-0001/TASK-0001.md", title: "Web #123", modified: 1, task: { id: "TASK-0001", title: "Web #123" }, pullRequests: ["acme/web#123"] } as unknown as Parameters<typeof taskLinks>[0][number];
+  const { taskOfText } = taskLinks([doc]);
+  assert.equal(taskOfText("Retry the invite", { slug: "Acme/Web", number: 123 }), "TASK-0001");
+  assert.equal(taskOfText("Retry the invite", { slug: "acme/api", number: 123 }), "", "the same number in another repository");
+  assert.equal(taskOfText("Review PR #123"), "TASK-0001", "a bare mention names no repository");
 });
