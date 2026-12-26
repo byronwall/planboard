@@ -391,7 +391,7 @@
 .code-row:hover .code-review-start, .code-row[aria-selected="true"] .code-review-start, .code-review-start:focus-visible { color: var(--action-ink); }
 .code-review-moved { color: var(--status-waiting-ink); }
 
-.code-review-changes { color: var(--danger); }
+.code-review-changes, .code-review-failed { color: var(--danger); }
 .code-review-commented, .code-review-quiet, .code-review-dropped { color: var(--muted); }
 .code-chain-step { display: flex; align-items: flex-start; gap: var(--space-3); min-width: 0; }
 .code-chain-step .code-next { min-width: 0; }

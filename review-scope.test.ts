@@ -61,6 +61,7 @@ test('a standing review shows its verdict; someone else\'s review is not mine', 
   assert.equal(myReview({ head: HEAD, reviews: [{ login: 'other', state: 'APPROVED', commit: HEAD }] }, 'me'), null);
   assert.equal(hasMyReview({ reviews: [] }, 'me'), false);
   assert.equal(expectedReview({ myDrafts: [draft('dropped')] }, 'me').kind, 'dropped');
+  assert.equal(expectedReview({ head: HEAD, myDrafts: [draft('failed')] }, 'me').kind, 'failed', 'a failed send is not a review');
   assert.equal(hasMyReview({ myDrafts: [draft('dropped')] }, 'me'), true);
 });
 

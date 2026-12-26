@@ -86,16 +86,25 @@ test("a sync reads the scope, its parents and epic children, and joins issues to
   const { inspectorHtml, overviewHtml } = await import("./public/issue-content.ts");
   const row = data.issues.find((issue) => issue.key === detail.key);
   assert.ok(row);
-  installIssues(data, false, "");
+  installIssues(data, false);
   const value = { ...detail, description: "", comments: [], resources: [{ name: "Prior instructions", url: "https://acme.test/setup" }] };
   ui.detail.set(row.key, { value, state: "ready" });
   assert.doesNotMatch(inspectorHtml(row), /Showing the previous copy/);
   const updated = { ...row, updated: "2030-01-01T00:00:00Z", status: "In review" };
-  installIssues({ ...data, issues: [updated] }, false, "");
+  installIssues({ ...data, issues: [updated] }, false);
   for (const html of [inspectorHtml(updated), overviewHtml(updated, { list: [] }).main]) {
     assert.match(html, /Showing the previous copy/);
     assert.match(html, /Prior instructions/);
   }
+
+  // Two rereads wait for one index: both issues read their details again, even with the same update time.
+  const other = { ...updated, key: "OPS-999" };
+  installIssues({ ...data, issues: [updated, other] }, false);
+  for (const key of [updated.key, other.key]) ui.detail.set(key, { value, state: "ready" });
+  ui.reread.add(updated.key).add(other.key);
+  installIssues({ ...data, issues: [updated, other] }, false);
+  assert.deepEqual([updated.key, other.key].map((key) => ui.detail.get(key)?.state), [undefined, undefined]);
+  assert.equal(ui.reread.size, 0);
 });
 
 test("a Jira key outside the scope is read on demand as context", async (t) => {

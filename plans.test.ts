@@ -155,3 +155,23 @@ test("the repo root and worktrees add the initiatives they changed since main", 
   await assert.rejects(plans.doc(repo, "/elsewhere", "docs/intent/new-thing/notes.md"), /Unknown checkout/);
   assert.match((await plans.prompt("claude", found.id, "update", "")).draft, /uncommitted changes in a worktree at .*wt \(branch feature\); work there/);
 });
+
+test("a checkout that meets main at two commits still shows its changes, and one that never meets it shows none", async () => {
+  const repo = await fixtureRepo();
+  const plans = createPlans(await mkdtemp(join(tmpdir(), "plans-root-")), { repos: async () => [repo], slug: async () => "" });
+  const local = async () => (await plans.load()).initiatives.filter((item) => item.source === "root").map((item) => [item.slug, item.checkout!.files]);
+  const note = (name: string) => writeFile(join(repo, "docs/intent/offline-mode", name), `# ${name}\n`);
+  const commit = async (name: string) => { await note(name); await git(repo, "add", "."); await git(repo, "commit", "-qm", name); };
+  for (const branch of ["ours", "theirs"]) { await git(repo, "checkout", "-q", "-b", branch, "origin/main"); await commit(`${branch}.md`); }
+  await git(repo, "branch", "start", "theirs");
+  await git(repo, "merge", "-qm", "Merge ours", "ours");
+  await git(repo, "update-ref", "refs/remotes/origin/main", "theirs");
+  await git(repo, "checkout", "-q", "ours");
+  await git(repo, "merge", "-qm", "Merge theirs", "start");
+  await commit("mine.md");
+  await note("untracked.md");
+  assert.deepEqual(await local(), [["offline-mode", ["docs/intent/offline-mode/mine.md", "docs/intent/offline-mode/untracked.md"]]]);
+  await git(repo, "checkout", "-q", "--orphan", "island");
+  await git(repo, "commit", "-qm", "Island");
+  assert.deepEqual(await local(), []);
+});

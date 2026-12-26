@@ -154,7 +154,7 @@ export function renderChatThreads(root: HTMLElement) {
     const time = thread.updatedAt ? new Date(thread.updatedAt) : null;
     const age = ago(thread.updatedAt);
     // Under its parent, or in a workspace group, the folder is already said once above the row.
-    const sameFolder = (parent && parent.cwd === thread.cwd) || group === "workspace";
+    const sameFolder = parent ? parent.cwd === thread.cwd : group === "workspace";
     const branch = thread.branch && !(parent && parent.cwd === thread.cwd && parent.branch === thread.branch) ? `<small class="chat-branch" data-tip="${escapeHtml(thread.branch)}">${icon("branch")}${escapeHtml(thread.branch)}</small>` : "";
     return `<tr class="code-row chat-thread${depth ? " is-child" : ""}${last ? " is-last" : ""}" data-thread="${escapeHtml(String(thread.id))}" data-state="${thread.state}">
       ${stateCell(thread, kids)}

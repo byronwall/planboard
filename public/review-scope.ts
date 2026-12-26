@@ -40,6 +40,8 @@ export function myReview(pr: ReviewPR, me: Login): ReviewSummary | null {
   if (!live.length && !posted) return drafts.length ? { kind: "dropped", label: "Dropped", detail: plural(drafts.length, "draft"), tip: "Your review draft was dropped", path: drafts[0].path, drafts } : null;
   const unsent = live.find((draft) => UNSENT.has(draft.status));
   if (unsent) return draftReview(unsent, posted, sent, drafts);
+  // Nothing posted and nothing sent leaves only failed drafts, so no review was made.
+  if (!posted && !sent) return { kind: "failed", label: "Failed", detail: "", tip: "Sending your review failed; open the draft", path: live[0].path, drafts };
   return postedReview(pr, posted, sent, live, drafts);
 }
 

@@ -9,7 +9,7 @@ import test from "node:test";
 import { createSessionReader } from "./agent-session.ts";
 import { buildStreams, reports } from "./streams.ts";
 import { streamDetail, withSent } from "./public/needs-you.ts";
-import { codexProcesses, createStreamThreads, codexTasks, commandLabel, createChatThreads, openAgentFiles, processTable } from "./chat-threads.ts";
+import { codexProcesses, createStreamThreads, codexTasks, commandLabel, createChatLogs, createChatThreads, openAgentFiles, processTable } from "./chat-threads.ts";
 
 const id = (num: number) => `00000000-0000-4000-8000-${String(num).padStart(12, "0")}`;
 const stamp = "2026-01-01T13:00:00.000Z";
@@ -159,6 +159,41 @@ test("a cold Streams scan keeps a background task from before the last prompt, a
   const shorter = "–".repeat(100_000);
   await write(path, prompt(0, "Start") + say(1, shorter) + launch(6, "b2", "Serve the app"));
   assert.ok(await latest() === shorter);
+
+  if (process.platform !== "darwin") return; // Chat Threads is available on macOS only.
+  // Needs you and Chat Threads read one log at once, then again after it grew: each line still counts once for both.
+  const options = { home, codexHome: home, claudeConfig, logs: createChatLogs(), readLiveFiles: async () => openAgentFiles("p300\ncclaude") };
+  const needs = createStreamThreads(options);
+  const last = (text: string, output_tokens: number) => record("assistant", 24, { requestId: text, message: { id: text, usage: { output_tokens }, content: [{ type: "text", text }] } });
+  await write(path, prompt(0, "Start") + last("One.", 5));
+  for (const [text, tokens] of [["One.", 5], ["One.\n\nTwo.", 12]] as const) {
+    const [stream, chat] = await Promise.all([needs(), createChatThreads(options)()]);
+    assert.equal(reports.get(stream.completed[0])?.closing, text);
+    assert.equal(chat.completed[0].usage?.output, tokens);
+    await fs.appendFile(path, last("Two.", 7));
+  }
+  // The page that opens second reads nothing again, and a longer log costs only what was added.
+  await fs.appendFile(path, record("system", 25, { content: "a".repeat(100_000) }));
+  await needs();
+  let bytes = 0;
+  const open = fs.open;
+  const mock = t.mock.method(fs, "open", async (...args: Parameters<typeof open>) => {
+    const file = await open(...args);
+    const read = file.read.bind(file) as (...args: unknown[]) => Promise<{ bytesRead: number }>;
+    return Object.assign(file, { read: async (...args: unknown[]) => { const result = await read(...args); bytes += result.bytesRead; return result; } });
+  });
+  syncBuiltinESMExports();
+  t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+  await createChatThreads(options)();
+  assert.equal(bytes, 0);
+  const added = last("Three.", 1);
+  await fs.appendFile(path, added);
+  await Promise.all([needs(), createChatThreads(options)()]);
+  assert.equal(bytes, added.length + 1);
+  // A longer log put in its place starts over, for the page that has not read it yet too.
+  await write(path, prompt(0, "Start") + last("Restored. ".repeat(100), 9));
+  assert.equal((await createChatThreads(options)()).completed[0].usage?.output, 9);
+  assert.match(reports.get((await needs()).completed[0])?.closing || "", /^Restored/);
 });
 
 test("Codex terminal sessions count as background tasks until a poll gets no session back", async t => {
@@ -173,13 +208,12 @@ test("Codex terminal sessions count as background tasks until a poll gets no ses
     call("b", 'text(await tools.exec_command({cmd:"pnpm test"}))', 2), output("b", '{"chunk_id":"2","session_id":202,"output":""}', 2),
     call("c", "text(await tools.write_stdin({session_id:202,chars:\"\"}))", 3), output("c", '{"chunk_id":"3","exit_code":0,"output":"ok"}', 3),
   ].join(""));
-  const size = (await import("node:fs/promises")).stat(path).then(info => info.size);
-  assert.deepEqual(await codexTasks(path, await size, new Map(), 0), [{ kind: "command", label: "pnpm dev", detail: "pnpm dev" }]);
+  assert.deepEqual(await codexTasks(path, new Map(), 0), [{ kind: "command", label: "pnpm dev", detail: "pnpm dev" }]);
   // Started before this Codex process did: it died with the earlier one.
-  assert.deepEqual(await codexTasks(path, await size, new Map(), Date.parse(at(5))), []);
+  assert.deepEqual(await codexTasks(path, new Map(), Date.parse(at(5))), []);
   // Exited without a later poll: no process below Codex started while the call that opened it ran.
-  assert.deepEqual(await codexTasks(path, await size, new Map(), 0, [Date.parse(at(4))]), []);
-  assert.deepEqual(await codexTasks(path, await size, new Map(), 0, [Date.parse(at(1)) + 500]), [{ kind: "command", label: "pnpm dev", detail: "pnpm dev" }]);
+  assert.deepEqual(await codexTasks(path, new Map(), 0, [Date.parse(at(4))]), []);
+  assert.deepEqual(await codexTasks(path, new Map(), 0, [Date.parse(at(1)) + 500]), [{ kind: "command", label: "pnpm dev", detail: "pnpm dev" }]);
 });
 
 test("the process table finds what runs below each Codex process", () => {
@@ -278,4 +312,38 @@ test("Needs you keeps final Codex decisions actionable with a background termina
   limited = false;
   const refresh = fresh();
   for (let i = 0; i < 2; i++) assert.deepEqual((await refresh()).completed.map(t => t.id), [id(5), id(12)]);
+});
+
+test("a Codex log that can't be read this time hides only its own row, until it can be", { skip: process.platform !== "darwin" }, async t => {
+  const home = await mkdtemp(join(tmpdir(), "acme-unreadable-"));
+  t.after(() => rm(home, { recursive: true, force: true }));
+  const log = (num: number) => write(rollout(home, num), line("session_meta", { id: id(num), cwd: "/repo/acme", source: "vscode" }) + edge("task_started"));
+  for (const num of [1, 2, 3]) await log(num);
+  const options = { home, codexHome: home, claudeConfig: join(home, ".claude"),
+    readLiveFiles: async () => openAgentFiles(["p200", "ccodex", ...[1, 2, 3].flatMap(num => ["f4", "aw", `n${rollout(home, num)}`])].join("\n")) };
+  await fs.chmod(rollout(home, 1), 0);
+  const names = ({ active }: Awaited<ReturnType<ReturnType<typeof createStreamThreads>>>) => active.map(thread => thread.id).sort();
+  // The index rows stand in for the first line, which can't be read either.
+  execFileSync("/usr/bin/sqlite3", [join(home, "state_5.sqlite"), `CREATE TABLE threads (id TEXT, rollout_path TEXT, cwd TEXT, title TEXT, updated_at INTEGER, source TEXT, archived INTEGER);
+    ${[1, 2].map(num => `INSERT INTO threads VALUES ('${id(num)}', '${rollout(home, num)}', '/repo/acme', 'Invites', 1767272400, 'vscode', 0);`).join("\n")}`]);
+  const streams = createStreamThreads(options);
+  assert.deepEqual(names(await streams()), [id(2), id(3)]);
+  const chats = await createChatThreads(options)();
+  assert.deepEqual([names(chats), chats.issues], [[id(2), id(3)], ["1 Codex log could not be read."]]);
+  await fs.chmod(rollout(home, 1), 0o600);
+  assert.deepEqual(names(await streams()), [id(1), id(2), id(3)]);
+
+  // Log 2 is moved away between the stat and the open, then comes back with the same size and time.
+  const open = fs.open;
+  let gone = true;
+  const mock = t.mock.method(fs, "open", async (...args: Parameters<typeof open>) => {
+    if (gone && args[0] === rollout(home, 2)) throw Object.assign(new Error("Moved"), { code: "ENOENT" });
+    return open(...args);
+  });
+  syncBuiltinESMExports();
+  t.after(() => { mock.mock.restore(); syncBuiltinESMExports(); });
+  const moved = createStreamThreads(options);
+  assert.deepEqual(names(await moved()), [id(1), id(3)]);
+  gone = false;
+  assert.deepEqual(names(await moved()), [id(1), id(2), id(3)]);
 });

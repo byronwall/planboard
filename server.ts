@@ -1,3 +1,4 @@
+import { gitBin } from "./git-bin.ts";
 import { isRecord, recordOrEmpty } from "./json-guards.ts";
 import { browserModule } from "./browser-module.ts";
 import { createHash } from "node:crypto";
@@ -20,7 +21,7 @@ import { buildStreams, lastStop, mergeRequest, selectedMergeLayers, resolveArtif
 import { focusRows } from "./public/focus.ts";
 import { attachFocusSentences, createSummaries } from "./summaries.ts";
 import { runMergeCommand } from "./merge-command.ts";
-import { createChatThreads, createStreamThreads, sampleThreads } from "./chat-threads.ts";
+import { createChatLogs, createChatThreads, createStreamThreads, sampleThreads } from "./chat-threads.ts";
 import { createSessionReader, streamScreenshot } from "./agent-session.ts";
 import { createSessionNotes } from "./session-notes.ts";
 import { createPeople } from "./people.ts";
@@ -35,7 +36,7 @@ import { filePrompt, firstTaskPrompt, integrationPrompt, promptEditPrompt, routi
 import { CONFIG_FILE, DOC_ROOTS, dailyFile, isTaskAsset, isTaskFile, taskDir, taskFile, taskOfPath } from "./public/layout.ts";
 import { applyRule, closeNote, followUpNote, stageHandoffImages, saveLaunchNote, saveReply, loadSteps, markStepDone, pickChoice, planMentions, runStatement, saveNote, setStepNext, setTaskPriority, startStep } from "./steps.ts";
 import { editStep } from "./steps.ts"; // the Steps table's inline edits
-import { documentPaths, isExcluded, isViewableDocumentPath, loadConfig, repositoryLinkPath, ROOT, walkDocuments } from "./documents.ts";
+import { documentPaths, isExcluded, isViewableDocumentPath, loadConfig, repositoryLinkPath, ROOT, taskFiles, walkDocuments } from "./documents.ts";
 export { documentPaths, isExcluded, isViewableDocumentPath, loadConfig, repositoryLinkPath, ROOT };
 import { approveOutbound, draftFromText, dropOutbound, listOutbound, markOutboundSent, outboundFields, readyOutbound, sendBackOutbound, stripFrontMatter } from "./outbound.ts";
 import { enableMemo, invalidateMemo, memo } from "./memo.ts";
@@ -75,7 +76,7 @@ const viewerWrites = new Set<string>();
 
 // The viewer's own checkout: what it runs, what is on disk, and how far origin is ahead (fetched at most every five minutes).
 const VIEWER = fileURLToPath(new URL(".", import.meta.url));
-const viewerGit = async (...args: string[]) => (await promisify(execFile)("git", args, { cwd: VIEWER, timeout: 60_000 })).stdout.trim();
+const viewerGit = async (...args: string[]) => (await promisify(execFile)(gitBin(), args, { cwd: VIEWER, timeout: 60_000 })).stdout.trim();
 // An npm install is no checkout, and git would find the workspace's repository above node_modules instead: no version.
 const checkout = await viewerGit("rev-parse", "--show-toplevel").then(async (top) => await realpath(top) === await realpath(VIEWER), () => false);
 const runningHead = checkout ? await viewerGit("rev-parse", "HEAD").catch(() => "") : "";
@@ -569,13 +570,11 @@ const FILE_KINDS: Record<string, string> = { ".md": "document", ".txt": "documen
 // Contents counts and last touch.
 export async function listTaskFiles() {
   const tasks: Record<string, { files: { path: string; kind: string; modified: number }[] }> = {};
-  const paths = await walkDocuments("tasks", null);
-  await Promise.all(paths.map(async (path) => {
+  for (const { path, modified } of await taskFiles()) {
     const id = taskOfPath(path);
-    if (!id || isTaskFile(path)) return;
-    const { mtimeMs } = await stat(join(ROOT, path));
-    (tasks[id] ||= { files: [] }).files.push({ path, kind: FILE_KINDS[extname(path).toLowerCase()] || "file", modified: mtimeMs });
-  }));
+    if (!id || isTaskFile(path) || isExcluded(path)) continue;
+    (tasks[id] ||= { files: [] }).files.push({ path, kind: FILE_KINDS[extname(path).toLowerCase()] || "file", modified });
+  }
   return { tasks };
 }
 
@@ -584,7 +583,7 @@ const mockupScreens = memo(() => listScreens(ROOT));
 export const listDocuments = async () => (await documentIndex()).documents;
 // The Activity page's working files, save counts and updates for its range, reused until the workspace changes.
 let activitySince = 0;
-const activityMemo = memo(() => activityExtras(ROOT, activitySince), () => String(activitySince));
+const activityMemo = memo(async () => activityExtras(ROOT, activitySince, await taskFiles()), () => String(activitySince));
 
 type IndexedDocument = DocumentSummary & { modified: number; created: number };
 // Everything the index takes from one file on its own, reused while the file is unchanged (file-cache.ts).
@@ -1292,8 +1291,9 @@ async function readSteps() {
   return { ...await loadSteps(ROOT, tasks, order), today: order.filter((entry) => !entry.includes(" ")), startConfigured: Boolean(config().steps.start.length) };
 }
 
-const chatThreads = createChatThreads();
-const streamThreads = createStreamThreads();
+const chatLogs = createChatLogs();
+const chatThreads = createChatThreads({ logs: chatLogs });
+const streamThreads = createStreamThreads({ logs: chatLogs });
 const merging = new Set<string>();
 const updatedBranches = new Map<string, string>();
 const directMergeConfigured = () => !Array.isArray(config().streams.mergeCommand) || config().streams.mergeCommand.length > 0;

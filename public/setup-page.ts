@@ -68,7 +68,9 @@ export async function renderSetupPage(element: HTMLElement, options: { showNotic
   await load();
 }
 
+let reads = 0;
 async function load() {
+  const read = ++reads; // Only the newest read may answer: an older one can finish last with what was true before.
   // A save or recheck starts a new snapshot. Earlier reads keep their own cache.
   fileText = new Map();
   loading = true;
@@ -77,11 +79,22 @@ async function load() {
     const response = await fetch("/api/setup");
     const body: Setup & { error?: string } = await response.json();
     if (!response.ok) throw new Error(body.error || "Could not load setup.");
+    if (read !== reads) return;
     snapshot = body;
   }
-  catch (error) { notify(error.message, true); return; }
-  finally { loading = false; }
-  if (onPage()) updateToolbar(host, draw);
+  catch (error) { if (read === reads) notify(error.message, true); return; }
+  finally { if (read === reads) loading = false; }
+  if (!onPage()) return;
+  // A redraw would replace a half-typed setting with the stored one, and no `change` would save it. Its own save redraws.
+  if (typing()) { host.querySelector(".setup-recheck")?.classList.remove("is-spinning"); return; }
+  updateToolbar(host, draw);
+}
+
+// The focused setting field holds text the reader typed, not yet committed, that is not what is stored.
+function typing() {
+  const input = document.activeElement;
+  if (!(input instanceof HTMLInputElement) || input.dataset.typed !== "true" || !input.dataset.setting) return false;
+  return input.value !== String(setup().settings.find((row) => row.key === input.dataset.setting)?.value ?? "");
 }
 
 const onPage = () => host?.isConnected && host.classList.contains("setup-page");
@@ -547,10 +560,12 @@ function install() {
     if (!(event.target instanceof Element)) return;
     const input = event.target.closest<HTMLInputElement>(".setup-page [data-setting], dialog.setup-viewer [data-setting]");
     if (!input?.dataset.setting) return;
+    delete input.dataset.typed;
     save(input.dataset.setting, input.type === "checkbox" ? input.checked : input.value);
   });
   document.addEventListener("input", (event) => {
     if (!(event.target instanceof HTMLInputElement)) return;
+    if (event.target.matches?.(".setup-page [data-setting]:not([type=checkbox]), dialog.setup-viewer [data-setting]:not([type=checkbox])")) event.target.dataset.typed = "true";
     if (!event.target.matches?.(".setup-page [data-setup-filter]")) return;
     ui.query = event.target.value;
     // A filter that empties this tab moves to the first tab that still has matches.
