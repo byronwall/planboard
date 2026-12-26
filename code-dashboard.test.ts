@@ -188,15 +188,15 @@ test("a commit trail runs base, then commits oldest first, then head, with sizes
 
 test("Linked mentions find a PR by URL, repo#N or bare #N, and snippets mark it in the plain line", async () => {
   const { mentionPatterns, mentionSnippet, mentionSections } = await import("./public/code.ts");
-  const { find, mark } = mentionPatterns({ slug: "acme/atlas", number: 2433, keys: ["MOD-12"] });
+  const { find, mark } = mentionPatterns({ slug: "acme/atlas", number: 2433, keys: ["ATL-12"] });
   assert.ok(find);
   assert.ok(find.test("See [the fix](https://github.com/acme/atlas/pull/2433)."));
   assert.ok(find.test("atlas#2433 landed"));
   assert.ok(find.test("- #2433 is green"));
-  assert.ok(find.test("Tracked as MOD-12."));
-  assert.ok(!find.test("#24330 and other#2433x and MOD-123"));
+  assert.ok(find.test("Tracked as ATL-12."));
+  assert.ok(!find.test("#24330 and other#2433x and ATL-123"));
   assert.equal(mentionSnippet("- **Proof:** [atlas#2433](https://github.com/acme/atlas/pull/2433) stops the ask", mark), "Proof: <mark>atlas#2433</mark> stops the ask");
-  assert.equal(mentionSnippet("- #2433 (MOD-12) is ready", mark), "<mark>#2433</mark> (<mark>MOD-12</mark>) is ready");
+  assert.equal(mentionSnippet("- #2433 (ATL-12) is ready", mark), "<mark>#2433</mark> (<mark>ATL-12</mark>) is ready");
   assert.equal(mentionSnippet("## Proof for #2433", mark), "Proof for <mark>#2433</mark>");
   const long = `${"word ".repeat(60)}#2433 ${"tail ".repeat(60)}`;
   assert.match(mentionSnippet(long, mark), /^….*<mark>#2433<\/mark>.*…$/);

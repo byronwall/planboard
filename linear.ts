@@ -8,7 +8,7 @@ import type { Issue } from "./issues.ts";
 
 // Linear issues and projects for the Issues page (config/viewer.json `issues.linear.teams`), in the same shape as Jira
 // issues so every tab, the overview and the code join treat them alike. Keys are `linear:<identifier>` because Jira
-// projects can reuse a Linear team's prefix (Jira MOD-12 and Linear MOD-12 are different issues); `label` is what shows.
+// projects can reuse a Linear team's prefix (Jira ATL-12 and Linear ATL-12 are different issues); `label` is what shows.
 
 const API = "https://api.linear.app/graphql";
 

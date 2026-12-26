@@ -46,7 +46,7 @@ export function unlinkedContent(title: string) {
   return plain.replace(new RegExp(`\u0000\\s*,?\\s*(?:${POINTED.source})`, "gi"), " ").match(POINTED)?.[0] || "";
 }
 
-const GROUNDING_HINT = "give each reference two or three words saying what it is (“#2282 lost Settings save reply”, “RAI-55557 · role can't read data”)";
+const GROUNDING_HINT = "give each reference two or three words saying what it is (“#2282 lost Settings save reply”, “OPS-557 · role can't read data”)";
 
 function groundingProblem(label: string) {
   const bare = ungroundedReferences(label);
@@ -129,7 +129,7 @@ export function draftErrors(path: string, text: string, taskMarkdown: string | n
   const closed = move?.[0] === null;
   const local = closed ? [] : localReferences(outboundBody(text));
   if (local.length) errors.push(`the text that goes out names workspace-only things a reader can't follow (${local.map((r) => `“${r}”`).join(", ")}); say what each one is in words, or drop it.`);
-  if (["pr-comment", "review-request"].includes(outbound) && !PR_TARGET.test(target.trim())) errors.push(`target “${target}” isn't a PR the sender can parse: #2233, PyRel#3929 or https://github.com/RelationalAI/modeler/pull/2233.`);
+  if (["pr-comment", "review-request"].includes(outbound) && !PR_TARGET.test(target.trim())) errors.push(`target “${target}” isn't a PR the sender can parse: #2233, orbit#392 or https://github.com/acme/atlas/pull/2233.`);
   const [, task, id] = stepReference(step);
   if (!task) { errors.push("outbound drafts name their step: `step: TASK-0000 W1.2`."); return errors; }
   if (!path.startsWith(`${taskDir(task)}/`) || isTaskFile(path)) errors.push(`its step ${task} ${id} belongs to another task's folder.`);

@@ -109,7 +109,7 @@ This milestone answers the main question with no agent changes and no writes.
 
 ### Desired end state
 
-- The 13a/13b push and its icon-size split show as the cards in [the streams diagram](diagrams/5-streams.png).
+- The bundle split push and its chart-loading split show as the cards in [the streams diagram](diagrams/5-streams.png).
 
 ## Milestone 6: One page to open, fewer pages to check
 

@@ -31,7 +31,7 @@ const CASES: [string, string][] = [
   ["a **b *c* d** e", "a <strong>b <em>c</em> d</strong> e"],
   ["*a **b** c*", "<em>a <strong>b</strong> c</em>"],
   ["***both***", "<strong><em>both</em></strong>"],
-  ["**Form = PyRel's *safe*** `x`**:** y", "<strong>Form = PyRel's <em>safe</em></strong> <code>x</code><strong>:</strong> y"],
+  ["**Form = Orbit's *safe*** `x`**:** y", "<strong>Form = Orbit's <em>safe</em></strong> <code>x</code><strong>:</strong> y"],
   ["**a**b**c**", "<strong>a</strong>b<strong>c</strong>"],
   ["~~gone~~ kept", "<del>gone</del> kept"],
   // Literal asterisks and underscores stay as written.

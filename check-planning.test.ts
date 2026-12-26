@@ -162,7 +162,7 @@ test("step lint: known kinds, waiting only on others, choices with one default, 
   assert.match(draftErrors("tasks/TASK-0001/d.md", draft("sent"), task("open"))[0], /sent but TASK-0001 W1 is open/);
   assert.match(draftErrors("tasks/TASK-0002/d.md", draft("ready"), task("open"))[0], /another task's folder/);
   const pr = (target: string) => `---\noutbound: pr-comment\ntarget: ${target}\nstatus: ready\nstep: TASK-0001 W1\n---\n\n# D\n`;
-  for (const ok of ["#2233", "PyRel#3929", "https://github.com/acme/app/pull/2104", "https://github.com/acme/app/pull/7/files#diff-1"]) assert.deepEqual(draftErrors("tasks/TASK-0001/d.md", pr(ok), task("open")), [], ok);
+  for (const ok of ["#2233", "orbit#392", "https://github.com/acme/app/pull/2104", "https://github.com/acme/app/pull/7/files#diff-1"]) assert.deepEqual(draftErrors("tasks/TASK-0001/d.md", pr(ok), task("open")), [], ok);
   for (const bad of ["2233", "https://github.com/acme/app/issues/1"]) assert.match(draftErrors("tasks/TASK-0001/d.md", pr(bad), task("open"))[0], /isn't a PR the sender can parse/, bad);
   const said = (status: string, text: string) => `---\noutbound: slack\ntarget: x\nstatus: ${status}\nstep: TASK-0001 W1\n---\n\n# D\n\nNotes may name TASK-0001 and tasks/TASK-0001/x.md.\n\n<!-- send:start -->\n${text}\n<!-- send:end -->\n`;
   assert.deepEqual(draftErrors("tasks/TASK-0001/d.md", said("ready", "The fix in #12 and acme/app#3 lands Friday; see https://acme.dev/tasks/1."), task("open")), []);
@@ -183,14 +183,14 @@ test("reference lint: step titles on new tasks and diagram labels say what each 
   assert.deepEqual(ungroundedReferences("Merge #1954"), ["#1954"]);
   assert.deepEqual(ungroundedReferences("Merge #1954, the stacked review PR"), []);
   assert.deepEqual(ungroundedReferences("Decide whether W7.1 is done now that #2285 closed for #2288"), ["W7.1", "#2285", "#2288"]);
-  assert.deepEqual(ungroundedReferences("Name the role on the PyRel path ([Jira draft](a.md#x))"), []);
-  assert.deepEqual(ungroundedReferences("Retry acme@0123abc and PyRel#12"), ["acme@0123abc", "PyRel#12"]);
+  assert.deepEqual(ungroundedReferences("Name the role on the Orbit path ([Jira draft](a.md#x))"), []);
+  assert.deepEqual(ungroundedReferences("Retry acme@0123abc and orbit#12"), ["acme@0123abc", "orbit#12"]);
   const nodes = parseWorkBreakdown("- W1: Merge #1954 [open] {agent, S}\n- W2: Merge #1954, the stacked review PR [open] {agent, S}").nodes;
   assert.deepEqual(stepErrors({ created: "2026-11-16" }, nodes, []).map((e) => e.split(":")[0]), ["W1"]);
   assert.deepEqual(stepErrors({ created: "2026-11-15" }, nodes, []), [], "older tasks are not checked");
-  const bad = 'diagram "What\'s left on TASK-0123" version=1\nnode a "RAI-55557\\n#2278, #2291"\nedge e1 a -> b "#2291 and #2281 on STAGING"\n';
+  const bad = 'diagram "What\'s left on TASK-0123" version=1\nnode a "OPS-557\\n#2278, #2291"\nedge e1 a -> b "#2291 and #2281 on STAGING"\n';
   assert.deepEqual(diagramErrors(bad).map((e) => e.split(":")[0]), ["line 2", "line 3"]);
-  const good = 'node a "RAI-55557 · role can\'t read data\\n#2278 names the role, #2291 error codes"\nedge e1 a -> b "error codes reach STAGING"\nlayout root flow\n';
+  const good = 'node a "OPS-557 · role can\'t read data\\n#2278 names the role, #2291 error codes"\nedge e1 a -> b "error codes reach STAGING"\nlayout root flow\n';
   assert.deepEqual(diagramErrors(good), []);
 });
 
@@ -205,7 +205,7 @@ test("content lint: an open step that points at a numbered question or a counted
   assert.equal(unlinkedContent('Decide whether the four "Not settled yet" questions stay'), 'the four "Not settled yet" questions');
   assert.equal(unlinkedContent("Answer the open [scope questions](#questions) and [question 8](#questions)"), "");
   assert.equal(unlinkedContent("Replace tokens ([cleanup checklist](checklist.md) item 1)"), "", "a number right after a link is that link's");
-  assert.equal(unlinkedContent("Zack's #2504 question 2 on hover warming"), "", "a number right after a reference is that reference's");
+  assert.equal(unlinkedContent("Sam's #2504 question 2 on hover warming"), "", "a number right after a reference is that reference's");
   assert.equal(unlinkedContent("Add two options to the menu"), "");
   const nodes = parseWorkBreakdown("- W1: Answer the nine questions [open] {decision, S}\n- W2: Answer the [nine questions](#questions) [open] {decision, S}\n- W3: Answer the nine questions [completed]").nodes;
   assert.deepEqual(stepErrors({ created: "2026-11-16" }, nodes, []).map((e) => e.split(":")[0]), ["W1"], "settled steps are left alone");
@@ -310,14 +310,14 @@ test("a staged rename is judged only on errors its old version didn't have", asy
   const git = (args: string[]) => promisify(execFile)("git", args, { cwd: root });
   await git(["init", "--quiet"]);
   await mkdir(join(root, "tasks", "TASK-0001"), { recursive: true });
-  const old = 'diagram "Stacks" version=1\nnode a "MOD-2898 stack"\nlayout root flow\n';
+  const old = 'diagram "Stacks" version=1\nnode a "ATL-898 stack"\nlayout root flow\n';
   await writeFile(join(root, "tasks", "TASK-0001", "stacks.draft"), old);
   await git(["add", "-A"]);
   await git(["-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "before the rule"]);
   await mkdir(join(root, "tasks", "TASK-0001", "diagrams"));
   await git(["mv", "tasks/TASK-0001/stacks.draft", "tasks/TASK-0001/diagrams/stacks.draft"]);
   assert.deepEqual((await checkPlanning(["--staged"], root)).errors, [], "a move carries old errors along without failing");
-  await writeFile(join(root, "tasks", "TASK-0001", "diagrams", "stacks.draft"), old.replace("layout", 'node b "RAI-55530 startup"\nlayout'));
+  await writeFile(join(root, "tasks", "TASK-0001", "diagrams", "stacks.draft"), old.replace("layout", 'node b "OPS-530 startup"\nlayout'));
   await git(["add", "-A"]);
   assert.deepEqual((await checkPlanning(["--staged"], root)).errors.map((e) => e.split(": ").slice(0, 2).join(": ")), ["tasks/TASK-0001/diagrams/stacks.draft: line 3"]);
 });

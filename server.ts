@@ -267,7 +267,7 @@ export function parseTaskDocument(path: string, markdown: string) {
   return { task, body };
 }
 
-// The link a written reference (`RAI-1`, `#12`, `repo#12`, a URL) renders to, found by the same detectors the reader uses.
+// The link a written reference (`OPS-1`, `#12`, `repo#12`, a URL) renders to, found by the same detectors the reader uses.
 export function referenceHref(ref: string, path: string) {
   if (/^https:\/\/\S+$/.test(ref)) return ref;
   const html = inlineMarkdown(ref, path);
@@ -288,7 +288,7 @@ function taskReferences(path: string, fields: Map<string, string>, body: string)
   for (const { key } of REFERENCE_ROLES) {
     const raw = fields.get(key);
     if (raw === undefined) continue;
-    for (const ref of inlineList(raw, `${path} must express ${key} as an inline list: ${key}: [RAI-1234, #567].`)) add(key, ref);
+    for (const ref of inlineList(raw, `${path} must express ${key} as an inline list: ${key}: [OPS-1234, #567].`)) add(key, ref);
   }
   const work = body.match(/^## Work breakdown[ \t]*\n([\s\S]*?)(?=^## |(?![\s\S]))/im)?.[1] || "";
   for (const node of parseWorkBreakdown(work).nodes) for (const ref of node.prs) add("resolves", ref, node.id);

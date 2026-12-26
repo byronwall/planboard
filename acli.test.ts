@@ -50,7 +50,7 @@ test("an outage pauses with a doubling delay, logs once, and resumes on success"
 });
 
 test("an ordinary failure, such as an unknown key, passes through without pausing", async () => {
-  const exec = async () => { throw new Error("✗ Error: The value 'RAI-0' does not exist for the field 'key'."); };
+  const exec = async () => { throw new Error("✗ Error: The value 'OPS-0' does not exist for the field 'key'."); };
   const runner = createAcliRunner({ exec, log: quiet });
   await assert.rejects(runner.run(["acli"], ["x"]), (error) => !(error instanceof AcliUnavailableError));
   assert.equal(runner.state().pauseMs, 0);

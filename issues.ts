@@ -265,7 +265,7 @@ export function pairIssues(issues: Issue[], prefixes: string[]): Pair[] {
   return pairs;
 }
 
-// Connected pairs as groups: MOD-1 imported as RAI-2 and synced back as MOD-3 is one group of three.
+// Connected pairs as groups: ATL-1 imported as OPS-2 and synced back as ATL-3 is one group of three.
 export function clustersOf(pairs: Pair[]) {
   const parent = new Map<string, string>();
   const find = (key: string): string => { const up = parent.get(key) || key; if (up === key) return key; const root = find(up); parent.set(key, root); return root; };

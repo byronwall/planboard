@@ -182,7 +182,7 @@ export function changeSelection(data: DOMStringMap, checked: boolean, shift: boo
   return true;
 }
 
-// Linear keys are namespaced (`linear:MOD-12`) since a Jira project can share the prefix; the label is what shows.
+// Linear keys are namespaced (`linear:ATL-12`) since a Jira project can share the prefix; the label is what shows.
 export const label = (issue: Pick<IssueRow, "label" | "key">) => issue.label || issue.key;
 export const keyLabel = (key: string) => { const issue = byKey().get(key); return issue ? label(issue) : key.replace(/^(linear|github):/, ""); };
 export const issueUrl = (key: string) => byKey().get(key)?.url || `https://${issueIndex().site}/browse/${key}`;

@@ -67,7 +67,7 @@ export function planningSection(title: string, docs: DocumentSummary[], { id = t
   return `<section>${sideHead(title, `${entries.length}${hint}`)}<ul class="planning-links">${rows.join("")}${more}</ul></section>`;
 }
 
-// Planning documents that link this PR or name a tracker key from its title or branch (MOD-123, `alex/mod-123-fix`).
+// Planning documents that link this PR or name a tracker key from its title or branch (ATL-123, `alex/atl-123-fix`).
 export function prPlanning(slug: string, number: number, pr: Partial<PullRequest>) {
   const ref = `${slug.toLowerCase()}#${number}`;
   const keys = [...new Set((`${pr.title || ""} ${pr.branch || ""}`.toUpperCase().match(/(?<![A-Z0-9])[A-Z][A-Z0-9]*-\d+(?!\d)/g) || []))];
