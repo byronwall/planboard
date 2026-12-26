@@ -650,7 +650,7 @@ function keepFilter(selector: string) {
     const input = document.querySelector<HTMLInputElement>(selector);
     // The page keeps the filter trimmed, so a space just typed is only in the field. A cleared filter stays clear.
     if (input?.value === value.trim()) input.value = value;
-    input?.focus();
+    input?.focus({ preventScroll: true }); // the reader can be far below the filter
     input?.setSelectionRange(selectionStart, selectionEnd, selectionDirection ?? undefined);
   };
 }
@@ -958,7 +958,7 @@ function taskDetailSteps(task: TaskSummary) {
   const done = leaves.filter((node) => node.status === "completed").length;
   const steps = stepsData?.steps.filter((step) => step.task === task.id) || [];
   // The step dialog lists the task's work items, so a saved note about the task is not in its count.
-  const open = visibleSteps(steps, { move: "all" }).filter((step) => nodes.some((node) => node.id === step.id));
+  const open = visibleSteps(steps, { move: "all" }).filter((step) => !noteLike(step) && nodes.some((node) => node.id === step.id));
   const { stack } = stepListHtml(steps, { only: true, cap: 5 });
   // One header line: who holds the open steps, then progress as a short bar and a fraction.
   const counts = stepCountsHtml(task.id) || (stepsData ? "nothing open" : !stepsFailed ? "loading…" : `could not load <button type="button" class="step-empty-clear" data-retry-steps>Retry</button>`);
@@ -1007,7 +1007,7 @@ function selectTaskRow(path: string, rows: Iterable<HTMLElement>, scrollTo?: HTM
 // F focuses the filter; in it, Esc clears it (then leaves it) and Enter or ↓ selects the first listed task.
 function taskFilterKey(event: KeyboardEvent, filter: HTMLElement) {
   if (!(filter instanceof HTMLInputElement) || !filter.matches("[data-task-filter]")) return;
-  if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); if (filter.value) { taskQuery = ""; updateTasksUrl("replace"); renderTasksPage(); } else filter.blur(); }
+  if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); if (filter.value) { filter.value = taskQuery = ""; updateTasksUrl("replace"); renderTasksPage(); } else filter.blur(); }
   else if (event.key === "Enter" || event.key === "ArrowDown") {
     event.preventDefault();
     const first = elements.chunks.querySelector<HTMLTableRowElement>("tr[data-select-task]");
@@ -5383,7 +5383,9 @@ async function boot() {
     loadPrIndex().then(() => {
       renderFavorites();
       updateNavCounts();
-      if (state.view === "needs" && !unsent().length) refreshNeeds(updateNeedsCount); // the login it brings names your PRs "you" in the list too
+      // The login it brings names your PRs "you" in the list too. Drawn at once from the rows in hand: a redraw after another
+      // read could replace feedback typed meanwhile.
+      if (state.view === "needs" && !elements.chunks.contains(document.activeElement) && !unsent().length) renderNeedsPage();
     }).catch(() => {}); // PR favorites get their titles
     // Issues (megabytes on a busy tracker) and Slack threads feed ⌘K and the nav counts, not the page in view: they wait
     // for the browser to go idle so parsing them never lands on a first click or scroll.
