@@ -54,6 +54,7 @@ function part(selector: string) {
 }
 let notes: SessionNote[] = [];
 let notesPath = "";
+let notesFailed = false;
 let found: Finding[] = [];
 let notify: (message: string, error?: boolean) => void = () => {};
 type Tab = keyof typeof TABS;
@@ -85,11 +86,10 @@ export function openSession(key: string | null | undefined, { tab = "", agent = 
     const body: Session & { error?: string } = await response.json();
     if (!response.ok) throw new Error(body.error || "Could not read this session.");
     return body;
-  }), loadNotes(key)]).then(([body, saved]) => {
+  }), requestNotes(key).catch(() => null)]).then(([body, saved]) => {
     if (!dialog.open || ui !== opened) return;
     loaded = body;
-    notes = saved.notes || [];
-    notesPath = saved.path || "";
+    setNotes(saved);
     found = findings(body);
     if (ui.agent >= body.agents.length) ui.agent = 0;
     ui.tab ||= found.length ? "findings" : "timeline";
@@ -106,35 +106,46 @@ export function openSession(key: string | null | undefined, { tab = "", agent = 
   });
 }
 
-// A reopen needs a fresh read after its own pending write has reached disk.
-const noteWrites = new Map<string, Promise<Response>>();
+type SavedNotes = { path: string; notes: SessionNote[] };
+type NoteChange = { op: "delete"; id: string } | { op: "add"; note: Pick<SessionNote, "body"> & Partial<SessionNote> };
 
-async function loadNotes(key: string): Promise<{ path?: string; notes?: SessionNote[] }> {
-  const pending = noteWrites.get(key);
-  if (pending) await pending.catch(() => {});
-  return fetch(`/api/session-notes?key=${encodeURIComponent(key)}`).then((response) => response.json()).catch(() => ({}));
+// Requests for one session's notes run one at a time, in the order they were asked for. A read then holds every change
+// made before it, and the last answer is the newest.
+const noteTurns = new Map<string, Promise<unknown>>();
+
+function requestNotes(key: string, change?: NoteChange & { title: string; log: string }): Promise<SavedNotes> {
+  const send = async () => {
+    const response = await (change
+      ? fetch("/api/session-notes", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ key, ...change }) })
+      : fetch(`/api/session-notes?key=${encodeURIComponent(key)}`));
+    const body: SavedNotes & { error?: string } = await response.json();
+    if (!response.ok) throw new Error(body.error || (change ? "Couldn't save the note." : "Couldn't load the notes."));
+    return body;
+  };
+  const result = (noteTurns.get(key) ?? Promise.resolve()).then(send);
+  const turn = result.catch(() => {}).finally(() => { if (noteTurns.get(key) === turn) noteTurns.delete(key); });
+  noteTurns.set(key, turn);
+  return result;
 }
 
-type NoteChange = { op: "delete"; id: string } | { op: "add"; note: Pick<SessionNote, "body"> & Partial<SessionNote> };
-async function changeNote(change: NoteChange): Promise<string> {
+// Null means the read failed: the Notes tab then says so and offers Retry.
+function setNotes(saved: SavedNotes | null) {
+  notes = saved?.notes ?? [];
+  notesPath = saved?.path ?? "";
+  notesFailed = !saved;
+}
+
+async function updateNotes(change?: NoteChange): Promise<string> {
   const opened = ui;
   const data = sessionData();
   const key = overlay?.dataset.key;
   if (!key) throw new Error("Session closed");
-  const write = fetch("/api/session-notes", { method: "POST", headers: { "content-type": "application/json" },
-    body: JSON.stringify({ key, title: data.title, log: home(data.path), ...change }) });
-  noteWrites.set(key, write);
-  const response = await write.finally(() => {
-    if (noteWrites.get(key) === write) noteWrites.delete(key);
-  });
-  const body: { notes: SessionNote[]; path: string; error?: string } = await response.json();
-  if (!response.ok) throw new Error(body.error || "Couldn't save the note.");
+  const saved = await requestNotes(key, change && { ...change, title: data.title, log: home(data.path) });
   if (overlay?.open && ui === opened) {
-    notes = body.notes;
-    notesPath = body.path;
+    setNotes(saved);
     renderBody();
   }
-  return body.path;
+  return saved.path;
 }
 
 const closeButton = () => `<button type="button" class="code-icon-button" data-dialog-close aria-label="Close (Esc)">${glyph("x")}</button>`;
@@ -260,7 +271,7 @@ function renderToolbar(view: View) {
   const only = part("[data-s-only]");
   only.hidden = ui.tab !== "timeline";
   only.setAttribute("aria-pressed", String(ui.only));
-  const counts = { findings: view.findings.length, timeline: view.requests.length, tools: new Set(view.tools.map((tool) => tool.name)).size, files: fileRows(view.tools).length, agents: data.agents.length, notes: notes.length };
+  const counts = { findings: view.findings.length, timeline: view.requests.length, tools: new Set(view.tools.map((tool) => tool.name)).size, files: fileRows(view.tools).length, agents: data.agents.length, notes: notesFailed ? "—" : notes.length };
   for (const count of dialog.querySelectorAll<HTMLElement>("[data-s-count]")) {
     if (isTab(count.dataset.sCount)) count.textContent = String(counts[count.dataset.sCount]);
     count.classList.toggle("is-alert", count.dataset.sCount === "findings" && view.findings.some((finding) => finding.severity === "problem"));
@@ -510,7 +521,7 @@ function agentsTable() {
 
 function notesTable() {
   const data = sessionData();
-  const add = `<div class="session-list-bar"><span>${notes.length ? `Saved in <code>${escapeHtml(notesPath)}</code>` : "Add a note on any tool call from its Note button, or on the whole session."}</span><span class="code-spacer"></span><button type="button" class="code-bar-button" data-s-note-session>${glyph("pen-line")}Note on the session</button></div>`;
+  const add = `<div class="session-list-bar"><span>${notesFailed ? `<span role="alert">Could not load notes.</span> <button type="button" class="step-empty-clear" data-s-notes-retry>Retry</button>` : notes.length ? `Saved in <code>${escapeHtml(notesPath)}</code>` : "Add a note on any tool call from its Note button, or on the whole session."}</span><span class="code-spacer"></span><button type="button" class="code-bar-button" data-s-note-session>${glyph("pen-line")}Note on the session</button></div>`;
   const rows = notes.filter((note) => matches(note.name, note.quote, note.body));
   return `${add}<table class="code-table session-table"><tbody>${rows.map((note) => {
     const tool = data.tools.findIndex((item) => item.id === note.call);
@@ -590,7 +601,8 @@ function onContentClick(target: Element) {
   const sessionNote = target.closest("[data-s-note-session]");
   if (sessionNote) return addNote(sessionNote, null);
   const remove = target.closest<HTMLElement>("[data-s-note-delete]");
-  if (remove?.dataset.sNoteDelete) return changeNote({ op: "delete", id: remove.dataset.sNoteDelete }).catch((error) => notify(error.message, true));
+  if (remove?.dataset.sNoteDelete) return updateNotes({ op: "delete", id: remove.dataset.sNoteDelete }).catch((error) => notify(error.message, true));
+  if (target.closest("[data-s-notes-retry]")) return updateNotes().catch((error) => notify(error.message, true));
   if (target.closest("[data-s-unfocus]")) { ui.focus = null; return renderBody(); }
   const tab = target.closest<HTMLElement>("[data-s-tab]");
   if (tab && isTab(tab.dataset.sTab)) { ui.tab = tab.dataset.sTab; ui.pick = null; return renderBody(); }
@@ -670,7 +682,7 @@ function addNote(anchor: Element, tool: Tool | null) {
     required: true,
     notify,
     save: async (body) => {
-      const path = await changeNote({ op: "add", note: tool ? { call: tool.id, name: tool.name, time: clock(tool.t), quote: argSummary(tool).slice(0, 300), body } : { body } });
+      const path = await updateNotes({ op: "add", note: tool ? { call: tool.id, name: tool.name, time: clock(tool.t), quote: argSummary(tool).slice(0, 300), body } : { body } });
       notify(`Saved the note in ${path}`);
     },
   });
@@ -681,7 +693,7 @@ function review(anchor: Element) {
   const text = findingsMarkdown(found, data);
   openNotePopover(anchor, {
     heading: "Review with an agent",
-    detail: `${plural(found.length, "finding")}, ${plural(notes.length, "note")}`,
+    detail: `${plural(found.length, "finding")}, ${notesFailed ? "notes not loaded" : plural(notes.length, "note")}`,
     placeholder: "What do you want out of the review? (optional)",
     notify,
     prompt: async (comment) => {
