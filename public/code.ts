@@ -1506,6 +1506,19 @@ function scopeParams(scope: string): Record<string, string> {
   return scope === "all" || scope === "description" ? prDiffParams(slug, number) : { source: "commit", name: slug.split("/")[1], slug, sha: scope };
 }
 
+// The Stack diff on screen always covers the stack as the page knows it, so a note goes on the code it was written on.
+// A scan that adds a PR to the stack, or takes one out, reads the diff again. A PR that left the open list keeps its diff.
+function followStack() {
+  if (diff.scope !== "stack" || !prStack().current) return false;
+  const params = scopeParams("stack");
+  if (JSON.stringify(params) === JSON.stringify(diff.params)) return false;
+  const file = diff.files?.[diff.index]?.path || diff.wanted;
+  Object.assign(diff, { params, files: null, index: 0, texts: new Map(), zoom: "", move: null });
+  notify("The stack changed. Reading its new diff.");
+  loadPatch(file);
+  return true;
+}
+
 function selectScope(scope: string) {
   if (!subject() || scope === diff.scope) return;
   const params = scopeParams(scope);
@@ -2010,6 +2023,7 @@ async function changeStackNote(change: NoteChange, { slug, stack: numbers, top }
   try {
     const body = await post("stack-notes", { slug, numbers, ...change, ...(change.op === "add" ? { note: { ...change.note, top } } : {}) });
     if (diff.stackNotes?.slug === slug && String(diff.stackNotes.numbers) === String(numbers)) Object.assign(diff.stackNotes, { path: body.path, list: body.notes.map((note) => ({ ...note, stack: true })) });
+    else if (diff.stackNotes) diff.stackNotes.key = ""; // the stack changed under the composer: read its notes again
     refreshAllFiles();
     renderDiff();
     return true;
@@ -2701,7 +2715,7 @@ function diffSelection() {
 }
 
 function renderDiff() {
-  if (!diffDialog) return;
+  if (!diffDialog || followStack()) return;
   const { files, pr, wt } = diff;
   const { description, local, all, file, markdown, rendered } = diffSelection();
   if (rendered && file) loadFileText(file);
