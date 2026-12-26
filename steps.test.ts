@@ -298,6 +298,14 @@ test("Start marks the step active, holds a slot until the run ends, and refuses 
   await assert.rejects(startStep(root, w91, "2026-11-12"), /All 1 agent slots are in use/);
   await new Promise((done) => setTimeout(done, 700));
   assert.deepEqual(activeRuns(), []);
+  // Two at once for the one slot: only one starts.
+  const both = await Promise.allSettled([startStep(root, w11, "2026-11-12"), startStep(root, w91, "2026-11-12")]);
+  assert.deepEqual(both.map((result) => result.status), ["fulfilled", "rejected"]);
+  await new Promise((done) => setTimeout(done, 700));
+  // A command that can't start says so and holds no slot.
+  setConfig({ steps: { start: [join(root, "no-such-agent")], slots: 1 } });
+  await assert.rejects(startStep(root, w11, "2026-11-12"), /ENOENT/);
+  assert.deepEqual(activeRuns(), []);
 });
 
 test("a saved note re-points the copied chunk's relative links and images from its source to the note", async (t) => {
