@@ -471,18 +471,25 @@ export function createIssueTracker(root: string, codeIndex: () => Promise<{ prs:
     const entry = (key: string): IssueCode => code[key] ||= { prs: [], worktrees: [] };
     const addPr = (key: string, pr: IssuePr) => {
       const { prs } = entry(key);
-      if (!prs.some((existing) => prKey(existing) === prKey(pr))) prs.push(pr);
+      if (!prs.some((existing) => sameAs(existing) === sameAs(pr))) prs.push(pr);
     };
     const { prs, worktrees } = await codeIndex().catch(() => ({ prs: [], worktrees: [] }));
+    const summaries = prs.map(prSummary);
+    // A renamed repository's checkout keeps the old slug while `gh` gives its open PRs the new address, so a link
+    // with either name is the same PR.
+    const renamed = new Map(summaries.flatMap(({ slug, url }): [string, string][] => {
+      const now = linkedPr(url).slug;
+      return now && now.toLowerCase() !== slug.toLowerCase() ? [[slug.toLowerCase(), now.toLowerCase()]] : [];
+    }));
+    const sameAs = (pr: { url: string }) => prKey(pr).replace(/(?<=github\.com\/)[^/]+\/[^/]+(?=\/pull\/)/, (slug) => renamed.get(slug) ?? slug);
     const indexedPrs = new Map<string, IssuePr>();
-    for (const indexed of prs) {
-      const pr = prSummary(indexed);
-      indexedPrs.set(prKey(pr), pr);
+    for (const pr of summaries) {
+      indexedPrs.set(sameAs(pr), pr);
       for (const key of keys(`${pr.title} ${pr.branch}`)) addPr(key, pr);
     }
     for (const issue of issues.values()) for (const url of issue.prUrls) {
       const linked = linkedPr(url);
-      addPr(issue.key, indexedPrs.get(prKey(linked)) ?? linked);
+      addPr(issue.key, indexedPrs.get(sameAs(linked)) ?? linked);
     }
     for (const { path, branch, repo } of worktrees) for (const key of keys(branch)) {
       const trees = entry(key).worktrees;

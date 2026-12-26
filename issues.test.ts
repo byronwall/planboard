@@ -176,6 +176,8 @@ test("a PR that an issue only links to is the indexed row, and an untracked one 
   const renamed = await lab([{ slug: "acme/atlas-old", number: 7, title: "Keep every row", url: "https://github.com/acme/atlas/pull/7" }]);
   const { data: after } = await renamed({ all: { scope: ["OPS-1"] }, text: "https://github.com/acme/atlas/pull/7" });
   assert.deepEqual(after.code!["OPS-1"].prs.map((pr) => pr.slug), ["acme/atlas-old"]);
+  const { data: old } = await renamed({ all: { scope: ["OPS-2"] }, new: { scope: ["OPS-2"] }, text: "https://github.com/acme/atlas-old/pull/7" });
+  assert.deepEqual(old.code!["OPS-2"].prs.map((pr) => pr.title), ["Keep every row"], "a link with the old name is the same PR");
 });
 
 test("an epic's older children are searched once, again on a full scan, and again after it leaves and returns", async (t) => {
