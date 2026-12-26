@@ -306,6 +306,17 @@ test("Start marks the step active, holds a slot until the run ends, and refuses 
   setConfig({ steps: { start: [join(root, "no-such-agent")], slots: 1 } });
   await assert.rejects(startStep(root, w11, "2026-11-12"), /ENOENT/);
   assert.deepEqual(activeRuns(), []);
+  // A refill passes over a step another run holds, and takes the next.
+  setConfig({ steps: { start: [process.execPath, "-e", "setTimeout(() => {}, 20000)"], slots: 2, refill: true } });
+  await startStep(root, w11, "2026-11-12");
+  const ended = await startStep(root, w91, "2026-11-12", async () => [w11, w91]);
+  process.kill(ended.pid!);
+  await new Promise((done) => setTimeout(done, 700));
+  assert.deepEqual(activeRuns().map((run) => run.key), ["TASK-0001 W11", "TASK-0001 W9.1"]);
+  assert.notEqual(activeRuns()[1].pid, ended.pid);
+  setConfig({ steps: { slots: 2 } });
+  for (const run of activeRuns()) process.kill(run.pid);
+  await new Promise((done) => setTimeout(done, 300));
 });
 
 test("a saved note re-points the copied chunk's relative links and images from its source to the note", async (t) => {
