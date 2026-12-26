@@ -4,6 +4,7 @@ import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import { promisify } from "node:util";
 import { githubAuthor } from "./github.ts";
+import { config } from "./public/config.ts";
 import { arrayOf, bool, cacheEntries, checked, fields, isRecord, maybe, num, optional, str, type Checked, type Guard } from "./json-guards.ts";
 
 // Titles and states for GitHub, Linear and Jira references, cached in the ignored tmp/ folder. Uncached keys are
@@ -52,7 +53,7 @@ export function createLinkMetadataStore(root: string) {
       const results = await Promise.allSettled([
         fetchGithub(pending.filter((key) => key.startsWith("github:"))),
         fetchLinear(pending.filter((key) => key.startsWith("linear:")), root),
-        fetchJira(pending.filter((key) => key.startsWith("jira:"))),
+        fetchJira(pending.filter((key) => key.startsWith("jira:")), root),
         fetchSlack(pending.filter((key) => key.startsWith("slack:")), root),
       ]);
       for (const result of results) {
@@ -207,12 +208,12 @@ const jiraItem = fields({
   })),
 });
 // One unknown key fails a whole `key in (...)` query, so failing batches split until the bad key stands alone.
-async function fetchJira(keys: string[]): Promise<Cache> {
+async function fetchJira(keys: string[], root: string): Promise<Cache> {
   if (!keys.length) return {};
-  if (keys.length > BATCH) return Object.assign({}, ...await Promise.all(chunks(keys).map(fetchJira)));
+  if (keys.length > BATCH) return Object.assign({}, ...await Promise.all(chunks(keys).map((batch) => fetchJira(batch, root))));
   const ids = keys.map((key) => key.slice("jira:".length));
   try {
-    const stdout = await acli.run(["acli"], ["jira", "workitem", "search", "--jql", `key in (${ids.join(",")})`, "--fields", "summary,status,assignee,priority,updated", "--paginate", "--json"], { maxBuffer: 16 << 20 });
+    const stdout = await acli.run(config().issues.command, ["jira", "workitem", "search", "--jql", `key in (${ids.join(",")})`, "--fields", "summary,status,assignee,priority,updated", "--paginate", "--json"], { cwd: root, maxBuffer: 16 << 20 });
     const items: unknown = JSON.parse(stdout);
     const out: Cache = {};
     if (!Array.isArray(items)) return out;
@@ -229,7 +230,7 @@ async function fetchJira(keys: string[]): Promise<Cache> {
     if (error instanceof AcliUnavailableError) throw error;
     if (keys.length === 1) return {};
     const middle = Math.ceil(keys.length / 2);
-    return Object.assign({}, await fetchJira(keys.slice(0, middle)), await fetchJira(keys.slice(middle)));
+    return Object.assign({}, await fetchJira(keys.slice(0, middle), root), await fetchJira(keys.slice(middle), root));
   }
 }
 
