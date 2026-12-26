@@ -22,6 +22,7 @@ type ContextDraft = Draft & {
   | { scope: "diagram"; item: { diagram: string } }
   | { scope: "item"; item: ChatItem }
 );
+export type PartChoice = { ref: string; title: string; text: string };
 type Shell = { heading: (meta: string) => string; actions: (open: string) => string; name: string };
 
 export const COMPOSER_HINT = "<kbd>Enter</kbd> save note · <kbd>⌘</kbd><kbd>Enter</kbd> open";
@@ -46,7 +47,7 @@ function workForm(target: WorkDraft, selectedPath: string, { heading, actions, n
 function actionForm(target: ActionDraft, { heading, actions, name }: Shell) {
   const { action } = target;
   const meta = `<span title="${escapeHtml(action.sourcePath)}">${escapeHtml(action.sourcePath.split("/").pop())}</span>${action.workItem ? ` · ${escapeHtml(action.workItem)}` : ""}${action.blocked ? ` · <span class="action-waiting">${escapeHtml(action.blockedReason || "Waiting on prerequisites")}</span>` : ""}`;
-  return `<form class="composer" data-composer-key="${escapeHtml(target.key)}" data-scope="action" data-source-path="${escapeHtml(action.sourcePath)}" data-action-id="${escapeHtml(action.id)}" data-expected-prompt="${escapeHtml(action.prompt)}">
+  return `<form class="composer" data-composer-key="${escapeHtml(target.key)}" data-scope="action" data-source-path="${escapeHtml(action.sourcePath)}" data-ref="${escapeHtml(action.ref)}">
     ${heading(meta)}
     <div class="composer-body">
       <div class="action-prompt-preview" aria-label="Prompt"><div class="markdown">${renderMarkdownSource(action.prompt, action.sourcePath)}</div></div>
@@ -77,7 +78,7 @@ function contextForm(target: ContextDraft, selectedPath: string, view: string, {
   const fieldLabel = target.scope === "chunk" ? `What should ${name} do with this chunk?` : target.selection ? `What should ${name} do with this selection?` : target.item ? `What should ${name} do with this ${target.item.kind}?` : `What should ${name} do?`;
   const subject = "path" in target ? `data-source-path="${escapeHtml(target.path)}"` : "";
   const item = target.scope === "item" ? `data-item="${escapeHtml(JSON.stringify(target.item))}"` : target.scope === "diagram" ? `data-diagram="${escapeHtml(target.item.diagram)}"` : "";
-  return `<form class="composer" data-composer-key="${escapeHtml(target.key)}" data-scope="${target.scope}" ${subject} ${item} ${target.chunk ? `data-chunk-id="${target.chunk.id}"` : ""} ${target.selection ? `data-selection="${escapeHtml(target.selection)}" data-section="${escapeHtml(target.section)}"` : ""}>
+  return `<form class="composer" data-composer-key="${escapeHtml(target.key)}" data-scope="${target.scope}" ${subject} ${item} ${target.chunk ? `data-ref="${escapeHtml(target.chunk.ref)}"` : ""} ${target.selection ? `data-selection="${escapeHtml(target.selection)}" data-section="${escapeHtml(target.section)}"` : ""}>
     ${heading(meta)}
     <div class="composer-body">
       ${context}
@@ -89,6 +90,18 @@ function contextForm(target: ContextDraft, selectedPath: string, view: string, {
     </div>
     ${actions(`Open draft in ${name}`)}
   </form>`;
+}
+
+// The section or action a draft was written on is not certainly in the file any more: the reader copies the text, or
+// says where it goes. Two with the same title show their count and first words.
+export function movedTemplate(message: string, noun: string, choices: PartChoice[]) {
+  const label = ({ title, text }: PartChoice, index: number) => {
+    const same = choices.filter((choice) => choice.title === title);
+    return same.length < 2 ? title : `${title} (${choices.slice(0, index + 1).filter((choice) => choice.title === title).length} of ${same.length}) — ${text.replace(/\s+/g, " ").slice(0, 60) || "empty"}`;
+  };
+  return `<div class="composer-moved"><p role="alert">${escapeHtml(message)} Your text is still here.</p><div>
+    ${choices.length ? `<select aria-label="Send it to another ${noun}"><option value="" selected disabled>Choose the ${noun}…</option>${choices.map((choice, index) => `<option value="${index}">${escapeHtml(label(choice, index))}</option>`).join("")}</select>` : ""}
+    <button class="copy-text-button" type="button">Copy my text</button></div></div>`;
 }
 
 export function composerTemplate(target: WorkDraft | ActionDraft | ContextDraft, selectedPath: string, view: string, name: string) {

@@ -229,19 +229,72 @@ const ways: Record<string, (page: Page) => Promise<void>> = {
     await page.locator("dialog.code-diff[open] [data-dialog-close]").first().click();
     await page.locator("dialog.code-diff[open]").waitFor({ state: "hidden" });
   },
-  "a draft on a section while saves move and remove it": async (page) => {
-    const path = "reference/sections.md";
-    await writeFile(join(workspace, path), "# Sections\n\n## First\n\nOne.\n\n## Second\n\nTwo.\n\n## Third\n\nThree.\n");
-    await open(page, `/?path=${path}`);
-    await page.locator('.handoff-button[data-chunk-id="chunk-3"]').dispatchEvent("click");
-    await page.locator(COMPOSER).fill("Typed");
+  "a draft on a section while saves change the file": async (page) => {
+    const path = "reference/sections.md", start = "# Sections\n\n## First\n\nOne.\n\n## Second\n\nTwo.\n\n## Third\n\nThree.\n";
+    const reset = async (text = start) => { await writeFile(join(workspace, path), text); await open(page, `/?path=${path}`); };
+    const draftOn = async (id: string) => { await page.locator(`.handoff-button[data-chunk-id="${id}"]`).dispatchEvent("click"); await page.locator(COMPOSER).fill("Typed"); };
+    const save = async () => {
+      const answer = page.waitForResponse("**/api/dispatch");
+      await page.locator(".note-button").click();
+      const { note } = await (await answer).json();
+      await settle(page);
+      return note ? readFile(join(workspace, note), "utf8") : "";
+    };
+    const moved = page.locator(".composer-moved");
+    // The section moves up: the draft follows it.
+    await reset();
+    await draftOn("chunk-3");
     await live(page, path, (text) => text.replace("## First\n\nOne.\n\n", ""));
     await holds(page, COMPOSER, "Typed");
-    await live(page, path, (text) => text.replace("## Third\n\nThree.\n", ""));
+    check((await save()).includes("Three."), "the draft did not follow its section");
+    // The section is edited: nothing is written until the reader picks one.
+    await reset();
+    await draftOn("chunk-3");
+    await live(page, path, (text) => text.replace("Three.", "Three, revised."));
+    check(!await save(), "a draft was written for a section that changed");
     await holds(page, COMPOSER, "Typed");
-    await page.locator(".note-button").click(); // no section is at that place now, so the save is refused
-    await settle(page);
+    await page.context().grantPermissions(["clipboard-read", "clipboard-write"], { origin: base });
+    await moved.locator(".copy-text-button").click();
+    check(await page.evaluate(() => navigator.clipboard.readText()) === "Typed", "the text was not copied");
+    await moved.locator("select").selectOption({ label: "Third" });
+    check((await page.locator(".composer-context").innerText()).includes("Three, revised."), "the composer does not show the picked section");
+    check((await save()).includes("Three, revised."), "the draft did not go to the picked section");
+    // Two sections with one name: the text of one moves into the other.
+    const twins = (one: string, two: string) => `# Sections\n\n## Status\n\n${one}\n\n## Status\n\n${two}\n`;
+    await reset(twins("Pending.", "Done."));
+    await draftOn("chunk-2");
+    await live(page, path, () => twins("Done.", "Archived."));
+    check(!await save(), "a draft went to the other section with the same name");
+    await moved.locator("select").selectOption({ label: "Status (2 of 2) — Archived." });
+    const saving = await hold(page, "**/api/dispatch");
+    const saved = save();
+    await saving.seen;
+    check(await moved.locator("select").isDisabled(), "the section could change during the save");
+    saving.release();
+    check((await saved).includes("Archived."), "the draft did not go to the picked twin");
+    // A card kept for its selected text keeps its buttons on the section it shows.
+    await reset();
+    await page.locator("#chunk-2 .markdown p").selectText();
+    await live(page, path, () => start.replace("## First\n\nOne.\n\n## Second\n\nTwo.", "## Second\n\nTwo.\n\n## First\n\nOne."));
+    check((await page.locator("#chunk-2").innerText()).includes("Two."), "the selected card was redrawn");
+    const copied = page.waitForResponse("**/api/dispatch");
+    await page.locator('#chunk-2 [data-copy-as="prompt"]').dispatchEvent("click");
+    const { prompt } = await (await copied).json();
+    check(prompt?.includes("Two."), "Copy prompt took the section that moved in");
+    check(!await page.locator(COMPOSER).isVisible(), "Copy prompt opened a draft");
+  },
+  "a draft on an action that changed": async (page) => {
+    const path = "reference/actions.md";
+    await writeFile(join(workspace, path), "# Actions\n\n## Next actions\n\n### Ship\n\n```prompt\nShip it.\n```\n\n### Report\n\n```prompt\nReport it.\n```\n");
+    await open(page, `/?path=${path}`);
+    await page.locator("[data-action-key]").first().dispatchEvent("click");
+    await page.locator(COMPOSER).fill("Typed");
+    await live(page, path, (text) => text.replace("Ship it.", "Ship it, then rest."));
+    await page.locator(".note-button").click();
+    await page.locator(".composer-moved select").selectOption({ index: 1 });
     await holds(page, COMPOSER, "Typed");
+    await page.locator(".note-button").click();
+    await page.locator(COMPOSER).waitFor({ state: "hidden" });
   },
   "feedback cancelled while its draft is checked": async (page) => {
     await open(page, `/?path=${OUTBOUND}`);
