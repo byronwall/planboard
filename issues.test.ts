@@ -152,9 +152,13 @@ const s = JSON.parse(readFileSync(${JSON.stringify(file)}, "utf8")), a = process
 if (a[2] === "search") {
   const jql = a[a.indexOf("--jql") + 1]; appendFileSync(${JSON.stringify(log)}, jql + "\\n");
   const kind = jql.includes("parent in") ? "children" : "scope";
-  console.log(JSON.stringify((s[jql.startsWith("updated") ? "new" : "all"][kind] || []).map((key) => ({ key }))));
+  const asked = jql.match(/key in \\((.*)\\)/)?.[1].split(",");
+  if (asked?.some((key) => (s.gone || []).includes(key))) { console.error("An issue with that key does not exist"); process.exit(1); }
+  const found = asked ? (s.changed || []).filter((key) => asked.includes(key)) : s[jql.startsWith("updated") ? "new" : "all"][kind] || [];
+  console.log(JSON.stringify(found.map((key) => ({ key }))));
 } else if (a[2] === "view" && (s.fail || []).includes(a[3])) { console.error("Internal server error"); process.exit(1); }
-else if (a[2] === "view") console.log(JSON.stringify({ key: a[3], fields: { issuetype: { hierarchyLevel: a[3] === "OPS-2" ? 1 : 0 }, description: s.text ? { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: s.text }] }] } : null } }));`);
+else if ((s.gone || []).includes(a[3])) { console.error("Work item not found"); process.exit(1); }
+else if (a[2] === "view") console.log(JSON.stringify({ key: a[3], fields: { summary: (s.summary || {})[a[3]], issuetype: { hierarchyLevel: a[3] === "OPS-2" ? 1 : 0 }, description: s.text ? { type: "doc", content: [{ type: "paragraph", content: [{ type: "text", text: s.text }] }] } : null } }));`);
   setConfig({ ...config(), issues: { ...config().issues, jql: "component = Atlas", command: [process.execPath, acli] } });
   const tracker = createIssueTracker(root, async () => ({ prs, worktrees: [] }));
   const sync = async (state: object, force = false) => {
@@ -164,7 +168,7 @@ else if (a[2] === "view") console.log(JSON.stringify({ key: a[3], fields: { issu
     assert.ok(data.issues, data.error);
     return { data, keys: data.issues.map((issue) => issue.key).sort(), searches: (await readFile(log, "utf8")).split("\n").filter((line) => line.startsWith("parent in")) };
   };
-  return sync;
+  return Object.assign(sync, { tracker, log: () => readFile(log, "utf8") });
 }
 
 test("a PR that an issue only links to is the indexed row, and an untracked one is still listed", async (t) => {
@@ -193,6 +197,21 @@ test("an epic's older children are searched once, again on a full scan, and agai
   await sync({ all: { scope: ["OPS-1"] } }, true);
   assert.ok(!(await sync({ all: { children: ["OPS-6"] }, new: { scope: ["OPS-2", "OPS-6"] }, fail: ["OPS-6"] })).keys.includes("OPS-6"));
   assert.ok((await sync({ all: { children: ["OPS-6"] } })).keys.includes("OPS-6"), "read on the next sync");
+});
+
+test("a failed read is tried again on the next sync, three times in all", async (t) => {
+  const saved = config(); t.after(() => setConfig(saved));
+  const sync = await lab();
+  const title = (data: Awaited<ReturnType<typeof sync>>["data"]) => data.issues!.find((issue) => issue.key === "OPS-1")?.summary;
+  await sync({ all: { scope: ["OPS-1"] }, summary: { "OPS-1": "Before" } });
+  await sync({ new: { scope: ["OPS-1"] }, fail: ["OPS-1"] });
+  // The search no longer lists it: only the failed read remembers the update.
+  assert.equal(title((await sync({ summary: { "OPS-1": "After" } })).data), "After");
+  await sync({ new: { scope: ["OPS-1"] }, fail: ["OPS-1"] });
+  await sync({ fail: ["OPS-1"] });
+  await sync({ fail: ["OPS-1"] });
+  await sync({});
+  assert.ok(!(await sync.log()).includes("view"), "given up after three tries");
 });
 
 const linearRaw = (identifier: string, title: string, state: [string, string], extra: Record<string, unknown> = {}) => ({

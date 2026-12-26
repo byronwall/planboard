@@ -1,6 +1,6 @@
 import { isRecord, recordOrEmpty } from "./json-guards.ts";
 import { execFile } from "node:child_process";
-import { acli as sharedAcli } from "./acli.ts";
+import { acli as sharedAcli, AcliUnavailableError } from "./acli.ts";
 import { readFileSync } from "node:fs";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -19,6 +19,7 @@ const exec = promisify(execFile);
 const VIEW_CONCURRENCY = 8;
 const ACTIVITY_LIMIT = 3000;
 const FULL_SCAN_MS = 60 * 60_000; // keys that left the scope (component removed, moved project) drop out on the next full scan
+const READ_TRIES = 3;
 
 type Person = { name: string; email: string; login?: string };
 type Comment = { id: string; author: Person | null; created: string; body: string };
@@ -34,8 +35,9 @@ export type Issue = {
   milestones?: { name: string; description: string; target: string; progress: number; status: string }[];
 };
 type Activity = { at: string; key: string; kind: string; from?: string; to?: string; by?: string; text?: string };
-// `expanded` holds the in-scope containers whose children a sync has read.
-type Cache = { at: number; fullAt: number; scope: string[]; expanded: string[]; issues: Record<string, Issue>; activity: Activity[]; me: string; site: string; linearAt: number; linearFullAt: number; githubAt: number; githubMe: string; githubRepos: string[] };
+// `expanded` holds the in-scope containers whose children a sync has read, `retry` the Jira keys a sync could not read
+// and the syncs that have failed to.
+type Cache = { at: number; fullAt: number; scope: string[]; expanded: string[]; issues: Record<string, Issue>; activity: Activity[]; me: string; site: string; linearAt: number; linearFullAt: number; githubAt: number; githubMe: string; githubRepos: string[]; retry: Record<string, number> };
 
 // Jira has site-specific fields and an open set of document nodes. Read only the
 // values we use, narrowing them as we go so each body needs just one traversal.
@@ -310,7 +312,7 @@ type Runner = (args: string[]) => Promise<string>;
 
 export function createIssueTracker(root: string, codeIndex: () => Promise<{ prs: IndexedPr[]; worktrees: Worktree[] }>, repos: () => Promise<{ path: string; slug: string }[]> = async () => []) {
   const cachePath = join(root, "tmp", "issues-cache.json");
-  let cache: Cache = { at: 0, fullAt: 0, scope: [], expanded: [], issues: {}, activity: [], me: "", site: "", linearAt: 0, linearFullAt: 0, githubAt: 0, githubMe: "", githubRepos: [] };
+  let cache: Cache = { at: 0, fullAt: 0, scope: [], expanded: [], issues: {}, activity: [], me: "", site: "", linearAt: 0, linearFullAt: 0, githubAt: 0, githubMe: "", githubRepos: [], retry: {} };
   try { cache = { ...cache, ...JSON.parse(readFileSync(cachePath, "utf8")) }; } catch {}
   let sync: Promise<void> | null = null;
   let error = "";
@@ -331,13 +333,25 @@ export function createIssueTracker(root: string, codeIndex: () => Promise<{ prs:
   };
   const view = async (key: string) => slimIssue(JSON.parse(await acli(["jira", "workitem", "view", key, "--fields", "*all", "--json"])));
 
+  // Keys that failed in this sync. `cache.at` moves past an update only when the update is stored or its key is in
+  // `cache.retry`, which the next sync reads; a key leaves after a good read or READ_TRIES failed syncs.
+  const unread = new Set<string>();
+
   async function viewAll(keys: string[]) {
     const queue = [...keys];
     const out: Issue[] = [];
     let done = 0;
     await Promise.all(Array.from({ length: VIEW_CONCURRENCY }, async () => {
       for (let key = queue.shift(); key; key = queue.shift()) {
-        try { out.push(await view(key)); } catch {} // a key deleted since the search just drops out
+        try {
+          out.push(await view(key));
+          delete cache.retry[key];
+          unread.delete(key);
+        } catch (failure) {
+          cache.retry[key] ||= 0;
+          // An outage says nothing about the key, so it costs no try.
+          if (!(failure instanceof AcliUnavailableError)) unread.add(key);
+        }
         progress = `Reading issues ${++done} of ${keys.length}`;
       }
     }));
@@ -417,6 +431,7 @@ export function createIssueTracker(root: string, codeIndex: () => Promise<{ prs:
   }
 
   async function runJira(force: boolean) {
+    unread.clear();
     const jql = settings().jql;
     if (!cache.me || !cache.site) {
       const status = await acli(["jira", "auth", "status"]).catch(() => "");
@@ -425,6 +440,8 @@ export function createIssueTracker(root: string, codeIndex: () => Promise<{ prs:
     }
     const started = Date.now();
     const full = force || !cache.fullAt || started - cache.fullAt > FULL_SCAN_MS;
+    // With two minutes of overlap for clock drift.
+    const updatedSince = (at: number) => `updated >= -${Math.ceil((started - at) / 60_000) + 2}m`;
     if (full) {
       progress = "Listing issues";
       cache.scope = await search(jql);
@@ -432,13 +449,13 @@ export function createIssueTracker(root: string, codeIndex: () => Promise<{ prs:
       store(await viewAll(force ? cache.scope : missing));
       cache.fullAt = started;
     }
-    // Everything touched since the last sync, in scope or under an in-scope epic, with two minutes of overlap for clock drift.
-    // Context parents outside both refresh on the hourly full scan.
+    // Everything touched since the last sync, in scope or under an in-scope epic. Context issues outside both refresh on
+    // the hourly full scan.
     if (cache.at) {
-      const since = `updated >= -${Math.ceil((started - cache.at) / 60_000) + 2}m`;
+      const since = updatedSince(cache.at);
       const [inScope, children] = await Promise.all([search(`${since} AND (${jql})`), childrenOf(scopeContainers(), `${since} AND `)]);
       cache.scope = [...new Set([...cache.scope, ...inScope])];
-      store(await viewAll([...new Set([...inScope, ...children])]));
+      store(await viewAll([...new Set([...inScope, ...children, ...Object.keys(cache.retry)])]));
     }
     // A full sync reads under every container. An incremental one reads under those new to the scope, whose older
     // children the `updated` filter cannot find. A container counts as expanded only after all its children arrived.
@@ -446,6 +463,7 @@ export function createIssueTracker(root: string, codeIndex: () => Promise<{ prs:
     cache.expanded = cache.expanded.filter((key) => containers.includes(key));
     const added = containers.filter((key) => full || !cache.expanded.includes(key));
     if ((full || added.length) && await loadContext(added)) cache.expanded = containers;
+    for (const key of unread) if (++cache.retry[key] >= READ_TRIES) delete cache.retry[key];
     cache.at = started;
   }
 
