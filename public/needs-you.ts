@@ -447,7 +447,7 @@ function saveSends() {
 type ReplySource = Pick<SessionRow, "id" | "state" | "stoppedAt" | "replyNote">;
 function pendingReply(s: ReplySource, replies: Record<string, Reply>, inFlight = sending) {
   const sent = inFlight.get(s.id) || replies[s.id];
-  if (!sent || (s.stoppedAt != null && s.stoppedAt > sent.at)) return;
+  if (!sent || (s.stoppedAt != null && s.stoppedAt > (sent.stop ?? sent.at))) return;
   const note = s.replyNote;
   if (!sent.pending && note && (sent.path ? sent.path === note.path : Math.abs(sent.at - note.at) < 2000)) {
     return { ...sent, path: note.path, closed: note.status === "done" };
@@ -737,7 +737,7 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
 
   async function reply(s: SelectionRow, kind: string, label: string, text: string) {
     if (sending.has(s.id) || sends[s.id]) throw new Error("A reply is already queued.");
-    const entry = { at: Date.now(), kind, label };
+    const entry = { at: Date.now(), stop: s.stoppedAt, kind, label };
     // Never persist a provisional reply, even when another request finishes first.
     sending.set(s.id, { ...entry, pending: true });
     const restore = selected === s.id;
@@ -748,9 +748,10 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
     const stillAtFallback = () => selected === fallback && section === originalSection && filter.value === query;
     try {
       const response = await fetch(`/api/streams/${encodeURIComponent(s.id)}/reply`, {
-        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind, text }),
+        method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ kind, text, stop: s.stoppedAt }),
       });
       const result = await response.json();
+      if (response.status === 409) await refreshNeeds(updateCounts); // show the newer stop, or the reply already there
       if (!response.ok) throw new Error(result.error || "Could not send reply.");
       if (result.dryRun) { notify("Dry run. No reply saved."); return { dryRun: true }; }
       sends[s.id] = { ...entry, path: result.note };
@@ -965,9 +966,14 @@ export function renderNeeds(container: HTMLElement, { updateCounts, notify, open
     const attrs = el.dataset;
     const kind = attrs.needsReply;
     if (!kind || ownedMerges(s.id).some(pr => mergePairs.get(pr.id)?.running)) return;
+    // A comment refused for a newer stop keeps its text. The next Send answers the stop the refreshed page shows.
+    let shown = s;
     if (kind === "comment") return openNotePopover(el, {
       heading: `Comment on ${s.name}`, detail: "Queued in Up next for verbatim delivery", required: true, reply: true,
-      placeholder: "Write a reply", notify, save: text => reply(s, kind, text, text),
+      placeholder: "Write a reply", notify, save: text => reply(shown, kind, text, text).catch(error => {
+        shown = data?.streams.find(row => row.id === s.id) ?? shown;
+        throw error;
+      }),
     });
     const label = attrs.replyText ?? el.querySelector("span")?.textContent;
     if (label == null) return;

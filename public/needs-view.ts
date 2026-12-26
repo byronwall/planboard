@@ -71,7 +71,8 @@ const ciDot = (ci?: string) => ci && ciStates[ci] ? `<i class="nv-ci is-${ciStat
 export const plural = (n: number | undefined, noun: string) => n === 1 ? noun : noun + "s";
 
 export const replyTip = "Replies will be available with delivery. Open the thread to reply now.";
-export type Reply = { at: number; kind: string; label: string; pending?: boolean; path?: string; closed?: boolean };
+// `stop` is the stop the reply answers; a reply to a running session has none.
+export type Reply = { at: number; stop?: number | null; kind: string; label: string; pending?: boolean; path?: string; closed?: boolean };
 const replyLabel = (sent: Reply) => (sent.pending ? "Queuing: " : "Sent: ") + sent.label;
 
 function replyContent(label: string, key: string, icon: string, selected: boolean, busy: boolean) {

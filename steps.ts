@@ -517,7 +517,7 @@ export const relinkFrom = (text: string, source: string, note: string) => !sourc
     : open + posix.relative(posix.dirname(note), posix.join(posix.dirname(source), link)));
 
 // Only the stream reply route supplies delivery metadata. Ordinary /api/notes bodies cannot opt in.
-type Delivery = { to: string; kind: "button" | "comment" | "explain" | "refresh"; dryRun: boolean };
+type Delivery = { to: string; kind: "button" | "comment" | "explain" | "refresh"; dryRun: boolean; stop?: number };
 
 const MAX_IMAGES = 6;
 
@@ -550,6 +550,28 @@ export async function saveLaunchNote(root: string, body: Record<string, unknown>
   return saveNote(root, { commentary: title || comment || "Note", prompt, delivery, newWork, images }, now);
 }
 
+// A reply answers one stop of one session, so that pair has at most one reply note, whatever its status. The same reply
+// sent again (a second tab) gets the first note back while it is open; a different one is refused as `taken`.
+export async function saveReply(root: string, prompt: string, user: string, delivery: Delivery): Promise<Awaited<ReturnType<typeof saveNote>> & { taken?: boolean }> {
+  const { to, stop, dryRun } = delivery;
+  const save = (preview = dryRun) => saveLaunchNote(root, { title: `Reply to ${to}`, prompt }, user, new Date(), { ...delivery, dryRun: preview });
+  if (dryRun || stop === undefined) return save();
+  const folder = notesFolder("");
+  return withFile(join(root, folder), async () => {
+    for (const name of await readdir(join(root, folder)).catch(() => [] as string[])) {
+      if (!name.endsWith(".md")) continue;
+      const path = `${folder}/${name}`;
+      const text = await readFile(join(root, path), "utf8");
+      const fields = outboundFields(text);
+      if (fields.to !== to || fields.deliver !== "verbatim" || fields.stop !== String(stop)) continue;
+      const { content = "", title } = await save(true);
+      const undated = (note: string) => note.replace(/^created: .*\n/m, "");
+      return { path, title, taken: undated(text) !== undated(content) };
+    }
+    return save();
+  });
+}
+
 // A note's text, as one string copied from `source`, or as pieces each copied from its own document (`from`; "" for
 // text the writer composed, which is left alone). Every piece's relative links are re-pointed from its own document, so
 // a follow-through note's step title (from the task file) and the draft's own list (from the draft) both resolve.
@@ -576,7 +598,7 @@ export async function saveNote(root: string, { commentary, prompt: text, source 
   const path = `${folder}/${stem}.md`;
   const ref = item.replace(/[\r\n\u2028\u2029]/g, "").trim();
   const front = [`note: open`, `created: ${now.toLocaleString("sv-SE").slice(0, 16)}`, source && `source: ${source}`, task && `task: ${task}`, step && `step: ${step}`, ref && `item: ${ref}`,
-    routine && `origin: ${routine.key}`, newWork && "new-work: true", mergeRefs && `merge_prs: ${mergeRefs.join(" ")}`, delivery && `to: ${delivery.to}\ndeliver: verbatim\nkind: ${delivery.kind}`].filter(Boolean).join("\n");
+    routine && `origin: ${routine.key}`, newWork && "new-work: true", mergeRefs && `merge_prs: ${mergeRefs.join(" ")}`, delivery && `to: ${delivery.to}\ndeliver: verbatim\nkind: ${delivery.kind}`, delivery?.stop !== undefined && `stop: ${delivery.stop}`].filter(Boolean).join("\n");
   const prompt = (typeof text === "string" ? [{ text, from: source }] : text).map((piece) => relinkFrom(piece.text, piece.from, path)).join("\n");
   const body = kept.length ? `${prompt}\n\nAttached images (pasted with the note; open each file to view it):\n${kept.map((file) => `- ${file}`).join("\n")}` : prompt;
   const content = `---\n${front}\n---\n\n# ${title}\n\n${body}\n`;

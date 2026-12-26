@@ -16,7 +16,7 @@ import { metadataKey } from "./public/dock.ts";
 import { CodexDesktopClient, taskTitle, withImages } from "./codex-desktop.ts";
 import { createLinkMetadataStore, slackChannelNames } from "./link-metadata.ts";
 import { createCodeDashboard, githubImage } from "./code-dashboard.ts";
-import { buildStreams, mergeRequest, selectedMergeLayers, resolveArtifacts, draftRows, routineLines, streamFiles, streamNames, type StreamPlan, type MergeRow } from "./streams.ts";
+import { buildStreams, lastStop, mergeRequest, selectedMergeLayers, resolveArtifacts, draftRows, routineLines, streamFiles, streamNames, type StreamPlan, type MergeRow } from "./streams.ts";
 import { focusRows } from "./public/focus.ts";
 import { attachFocusSentences, createSummaries } from "./summaries.ts";
 import { runMergeCommand } from "./merge-command.ts";
@@ -33,7 +33,7 @@ import { config, setConfig, withNote } from "./public/config.ts";
 import { customizePrompt, fillPrompt, listPrompts, resetPrompt } from "./prompts.ts";
 import { filePrompt, firstTaskPrompt, integrationPrompt, promptEditPrompt, routinePrompt, listConfigFiles, probeIntegrations, readConfigFile, readSettings, setupData, settingPrompt, writeSetting } from "./setup.ts";
 import { CONFIG_FILE, DOC_ROOTS, dailyFile, isTaskAsset, isTaskFile, taskDir, taskFile, taskOfPath } from "./public/layout.ts";
-import { applyRule, closeNote, followUpNote, stageHandoffImages, saveLaunchNote, loadSteps, markStepDone, pickChoice, planMentions, runStatement, saveNote, setStepNext, setTaskPriority, startStep } from "./steps.ts";
+import { applyRule, closeNote, followUpNote, stageHandoffImages, saveLaunchNote, saveReply, loadSteps, markStepDone, pickChoice, planMentions, runStatement, saveNote, setStepNext, setTaskPriority, startStep } from "./steps.ts";
 import { editStep } from "./steps.ts"; // the Steps table's inline edits
 import { documentPaths, isExcluded, isViewableDocumentPath, loadConfig, repositoryLinkPath, ROOT, walkDocuments } from "./documents.ts";
 export { documentPaths, isExcluded, isViewableDocumentPath, loadConfig, repositoryLinkPath, ROOT };
@@ -1515,10 +1515,18 @@ async function updateStreamBranch(request: IncomingMessage, response: ServerResp
   }
 }
 
+// The session's stop as its log has it now: null while it runs, undefined when the scan can't see it.
+async function currentStop(id: string) {
+  if (process.env.PLAN_VIEWER_SAMPLE_STREAMS) return (await streamsIndex()).streams.find(s => s.id === id)?.stoppedAt;
+  const { active, completed } = await streamThreads().catch(() => ({ active: [], completed: [] }));
+  const thread = [...active, ...completed].find(t => t.id === id);
+  return thread && lastStop(thread);
+}
+
 async function replyToStream(request: IncomingMessage, response: ServerResponse, id: string) {
   if (config().streams.deliver !== "note") return json(response, 403, { error: "Stream replies are disabled." });
   if (request.headers.origin && request.headers.origin !== "http://" + request.headers.host) return json(response, 403, { error: "Replies require the local viewer." });
-  const { kind: requested, text }: Body = await readJson(request);
+  const { kind: requested, text, stop }: Body = await readJson(request);
   const kind = (["button", "comment", "explain", "refresh"] as const).find(kind => kind === requested);
   if (!kind || typeof text !== "string" || !text.trim()) {
     return json(response, 400, { error: "Choose a reply or enter a comment." });
@@ -1527,7 +1535,12 @@ async function replyToStream(request: IncomingMessage, response: ServerResponse,
     ? fill(kind === "explain" ? "explain-more" : "refresh-question", { question: text }) : text;
   if (!prompt.trim() || prompt.length > 60_000) return json(response, 400, { error: "Reply must be between 1 and 60,000 characters." });
   const dryRun = process.env.PLAN_VIEWER_DRY_RUN === "1";
-  const saved = await saveLaunchNote(ROOT, { title: `Reply to ${id}`, prompt }, config().user, new Date(), { to: id, kind, dryRun });
+  // `stop` is the stop the reader was looking at (null: the session was running). A reply never answers a later one.
+  if (stop !== undefined && (await currentStop(id) ?? 0) > (Number(stop) || 0)) {
+    return json(response, 409, { error: "This session stopped again after you opened it. Read the new report, then send your reply." });
+  }
+  const saved = await saveReply(ROOT, prompt, config().user, { to: id, kind, dryRun, stop: Number(stop) || undefined });
+  if (saved.taken) return json(response, 409, { error: "This question already has a reply.", note: saved.path });
   if (dryRun) return json(response, 200, { dryRun, note: saved.content });
   viewerWrites.add(saved.path);
   return json(response, 200, { note: saved.path });
