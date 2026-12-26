@@ -5,6 +5,7 @@ import { downstreamSteps } from "./steps.ts";
 import type { WorkNode } from "./public/actions.ts";
 import type { Thread, Inventory } from "./chat-threads.ts";
 import type { LinkMetadata } from "./link-metadata.ts";
+import { withFile } from "./file-queue.ts";
 import { fillPrompt } from "./prompts.ts";
 import { config, referenceConfig, STREAM_HEADER_KEYS } from "./public/config.ts";
 import { mkdir, readFile, realpath, rename, stat, writeFile } from "node:fs/promises";
@@ -152,26 +153,28 @@ export function readReportLine(report: Report, event: Fields, message = claudeMe
 // A rotated transcript may start with a later prompt. The original names win for that session ID.
 export async function streamNames(root: string, inventory: Inventory) {
   const dir = resolve(root, "tmp"), path = resolve(dir, "streams.json");
-  const names = new Map<string, string[]>();
-  try {
-    for (const [id, value] of Object.entries(JSON.parse(await readFile(path, "utf8")))) {
-      if (Array.isArray(value) && value.length && value.length <= 2 && value.every(v => text(v))) names.set(id, value);
-    }
-  } catch { /* first scan or invalid cache */ }
-  const before = names.size;
-  for (const t of [...inventory.active, ...inventory.completed]) {
-    const report = reports.get(t);
-    if (report?.names.length && !report.sdk && !names.has(t.id)) names.set(t.id, report.names);
-  }
-  if (before !== names.size) {
+  return withFile(path, async () => {
+    const names = new Map<string, string[]>();
     try {
-      await mkdir(dir, { recursive: true });
-      const temp = path + "." + randomUUID();
-      await writeFile(temp, JSON.stringify(Object.fromEntries(names)) + "\n");
-      await rename(temp, path);
-    } catch (error) { console.warn("Could not cache stream names", error); }
-  }
-  return names;
+      for (const [id, value] of Object.entries(JSON.parse(await readFile(path, "utf8")))) {
+        if (Array.isArray(value) && value.length && value.length <= 2 && value.every(v => text(v))) names.set(id, value);
+      }
+    } catch { /* first scan or invalid cache */ }
+    const before = names.size;
+    for (const t of [...inventory.active, ...inventory.completed]) {
+      const report = reports.get(t);
+      if (report?.names.length && !report.sdk && !names.has(t.id)) names.set(t.id, report.names);
+    }
+    if (before !== names.size) {
+      try {
+        await mkdir(dir, { recursive: true });
+        const temp = path + "." + randomUUID();
+        await writeFile(temp, JSON.stringify(Object.fromEntries(names)) + "\n");
+        await rename(temp, path);
+      } catch (error) { console.warn("Could not cache stream names", error); }
+    }
+    return names;
+  });
 }
 
 // Use the same snapshot as the document index, without exposing notes or drafts in /api/documents.

@@ -126,7 +126,10 @@ test("Approve and send runs the configured sender only on the text that was read
   assert.equal(stale.draft.fields.status, "ready");
   assert.match(stale.draft.fields.error, /Changed since you read it/);
 
-  const sent = await approveOutbound(root, path, sha);
+  // Two clicks at once: one sends, the other is refused.
+  const clicks = await Promise.allSettled([approveOutbound(root, path, sha), approveOutbound(root, path, sha)]);
+  assert.equal(clicks.filter((click) => click.status === "rejected").length, 1);
+  const sent = clicks.find((click) => click.status === "fulfilled")!.value;
   assert.equal(sent.changed, false);
   assert.ok("output" in sent);
   assert.equal(sent.output, sha);

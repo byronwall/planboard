@@ -3,7 +3,7 @@ import { browserModule } from "./browser-module.ts";
 import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { execFile, spawn } from "node:child_process";
-import { unwatchFile, watch, watchFile, type FSWatcher } from "node:fs";
+import { existsSync, unwatchFile, watch, watchFile, type FSWatcher } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, normalize, posix, relative, resolve, sep } from "node:path";
 import { homedir, tmpdir } from "node:os";
@@ -40,6 +40,7 @@ export { documentPaths, isExcluded, isViewableDocumentPath, loadConfig, reposito
 import { approveOutbound, draftFromText, dropOutbound, listOutbound, markOutboundSent, outboundFields, readyOutbound, sendBackOutbound, stripFrontMatter } from "./outbound.ts";
 import { enableMemo, invalidateMemo, memo } from "./memo.ts";
 import { fileCache } from "./file-cache.ts";
+import { withFile } from "./file-queue.ts";
 import { routineCatalog, decideRoutine } from "./routines.ts";
 import { activityExtras } from "./activity.ts";
 import { editScreen, feedbackText, imageType, listRecordings, listScreens, liveUp, openRecording, smallCopy } from "./mockups.ts";
@@ -313,14 +314,16 @@ export async function setTaskStatus(path: string, status: string, root = ROOT, t
   if (!isTaskStatus(status)) throw new Error(`Unsupported task status “${status}”.`);
   if (!Number.isInteger(days) || days < 1 || days > 365) throw new Error("A check-in must be 1 to 365 days out.");
   const file = join(root, path);
-  const contents = await readFile(file, "utf8");
-  parseTaskDocument(path, contents);
-  const end = contents.indexOf("\n---", 3);
-  const front = contents.slice(0, end).replace(/^status:.*$/m, `status: ${status}`).replace(/^updated:.*$/m, `updated: ${today}`).replace(/\ncheck_in:[^\n]*/, "")
-    + (status === "waiting" ? `\ncheck_in: ${addDays(today, days)}` : "");
-  const next = front + contents.slice(end);
-  await writeFile(file, next);
-  return parseTaskDocument(path, next).task;
+  return withFile(file, async () => {
+    const contents = await readFile(file, "utf8");
+    parseTaskDocument(path, contents);
+    const end = contents.indexOf("\n---", 3);
+    const front = contents.slice(0, end).replace(/^status:.*$/m, `status: ${status}`).replace(/^updated:.*$/m, `updated: ${today}`).replace(/\ncheck_in:[^\n]*/, "")
+      + (status === "waiting" ? `\ncheck_in: ${addDays(today, days)}` : "");
+    const next = front + contents.slice(end);
+    await writeFile(file, next);
+    return parseTaskDocument(path, next).task;
+  });
 }
 
 export function addDays(date: string, days: number) {
@@ -1533,32 +1536,34 @@ async function replyToStream(request: IncomingMessage, response: ServerResponse,
 async function setupAgent(request: IncomingMessage, response: ServerResponse) {
   const body: Body = await readJson(request);
   const id = fieldText(body.id);
+  // One accepted copy for the whole prompt: a save that lands during a read below can't mix a newer name with older settings.
+  const settings = accepted, { cfg } = settings;
   let title = "", prompt = "";
   if (body.kind === "routine") {
     const entry = listPrompts(ROOT).find((row) => row.id === id && row.routine);
     if (!entry) throw new Error(`No routine named ${id}.`);
-    title = `${entry.title} · ${todayDate()}`; prompt = routinePrompt(ROOT, config(), id, todayDate(), `http://${request.headers.host || `localhost:${config().port}`}`);
+    title = `${entry.title} · ${todayDate()}`; prompt = routinePrompt(ROOT, cfg, id, todayDate(), `http://${request.headers.host || `localhost:${cfg.port}`}`);
   } else if (body.kind === "prompt") {
     const entry = listPrompts(ROOT).find((row) => row.id === id);
     if (!entry) throw new Error(`No prompt named ${id}.`);
     await customizePrompt(ROOT, id);
     title = `Edit the ${entry.title} prompt`; prompt = promptEditPrompt(ROOT, entry);
   } else if (body.kind === "file") {
-    const file = (await listConfigFiles(ROOT, config())).find((row) => row.path === id && !row.secret);
+    const file = (await listConfigFiles(ROOT, cfg)).find((row) => row.path === id && !row.secret);
     if (!file) throw new Error(`${id} is not a config file the page shows.`);
     title = `${file.exists ? "Update" : "Create"} ${id}`; prompt = filePrompt(ROOT, file);
   } else if (body.kind === "start" && id === "task") {
     title = "Write the first task"; prompt = firstTaskPrompt(ROOT);
   } else if (body.kind === "setting") {
-    const setting = (await readSettings(ROOT, accepted)).find((row) => row.key === id);
+    const setting = (await readSettings(ROOT, settings)).find((row) => row.key === id);
     if (!setting) throw new Error(`${id} is not a setting.`);
     title = `Configure ${id}`; prompt = settingPrompt(ROOT, setting);
   } else {
-    const integration = (await probeIntegrations(ROOT, config())).find((row) => row.id === id);
+    const integration = (await probeIntegrations(ROOT, cfg)).find((row) => row.id === id);
     if (!integration) throw new Error(`${id} is not an integration.`);
     title = `Set up ${integration.label}`; prompt = integrationPrompt(ROOT, integration);
   }
-  prompt = withNote(prompt, fieldText(body.note), config().user);
+  prompt = withNote(prompt, fieldText(body.note), cfg.user);
   if (body.copy === true) return json(response, 200, { title, prompt });
   if (process.env.PLAN_VIEWER_DRY_RUN === "1") return json(response, 200, { opened: true, dryRun: true, prompt });
   return json(response, 200, { opened: true, ...(await getCodexApp().openDraft(ROOT, title, prompt, String(body.app || "codex"), [])) });
@@ -1894,7 +1899,9 @@ const routes: Record<string, Handler> = {
   "GET /api/issues/issue": query(q => issueTracker.detail(q.get("key") || "")),
   "POST /api/issues/fetch": post(body => issueTracker.fetchIssue(fieldText(body.key), Boolean(body.refresh))),
   "POST /api/issues/agent": post(async body => {
-    const copied = await issueTracker.launchAgent(fieldText(body.app), fieldText(body.skill), Array.isArray(body.keys) ? body.keys.map(String).slice(0, 50) : [], body.copy === true, fieldText(body.note));
+    const keys = Array.isArray(body.keys) ? body.keys.map(String) : [];
+    if (keys.length > 50) throw new Error(`Select 50 issues or fewer (${keys.length} selected).`);
+    const copied = await issueTracker.launchAgent(fieldText(body.app), fieldText(body.skill), keys, body.copy === true, fieldText(body.note));
     return copied || { opened: true };
   }),
   "POST /api/link-metadata": post(async body => {
@@ -2040,9 +2047,11 @@ export function startServer(port = PORT) {
   codeDashboard.startBackgroundRefresh();
   issueTracker.startBackgroundRefresh();
   // Edits to config/viewer.json apply without a restart; pages pick them up on their next load. A broken edit keeps the
-  // previous settings. `port`, `code.reposFile` and `code.prNotesDir` are read once, at startup.
+  // previous settings, and so does a missing file, which an editor or git can move aside; a start reads it as defaults.
+  // `port`, `code.reposFile` and `code.prNotesDir` are read once, at startup.
   const configPath = join(ROOT, CONFIG_FILE);
   watchFile(configPath, { interval: 1000 }, () => {
+    if (!existsSync(configPath)) return console.error(`${CONFIG_FILE} is missing; keeping the previous settings`);
     try {
       accepted = applySettings();
       invalidateMemo();

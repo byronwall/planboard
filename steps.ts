@@ -14,6 +14,7 @@ import { afterSending, draftFromText, outboundFields, type OutboundDraft } from 
 import { isTaskAsset, isTaskFile, notesFolder, taskDir, taskFile as taskPathOf } from "./public/layout.ts";
 import { taskFolderFiles } from "./task-files.ts";
 import { fileCache } from "./file-cache.ts";
+import { withFile } from "./file-queue.ts";
 
 export { EDITABLE_KINDS, OUTBOUND_KINDS, isReadOnlyStatement };
 export type Priority = "p1" | "p2" | "p3";
@@ -295,8 +296,11 @@ export async function loadSteps(root: string, tasks: TaskInput[], planOrder: str
 // Pick on a choice: the choice completes, picked options stay open as ordinary steps, the rest are deferred as
 // not picked, and the task gets a dated update. Only lines of that choice change.
 export async function pickChoice(root: string, path: string, choiceId: string, picked: string[], user: string, today: string) {
-  const absolute = taskFile(root, path, "Only task files hold choices.");
-  let markdown = await readFile(absolute, "utf8");
+  await editFile(taskFile(root, path, "Only task files hold choices."), (markdown) => withPick(markdown, choiceId, picked, user, today));
+  return { picked, choice: choiceId };
+}
+
+function withPick(markdown: string, choiceId: string, picked: string[], user: string, today: string) {
   const { nodes } = parseWorkBreakdown(section(markdown, "Work breakdown"));
   const choice = nodes.find((n: { id: string }) => n.id === choiceId);
   if (!choice || !CHOICE_KINDS.has(choice.kind)) throw new Error(`${choiceId} isn't a choice.`);
@@ -308,20 +312,20 @@ export async function pickChoice(root: string, path: string, choiceId: string, p
     return option;
   });
   if (choice.kind === "pick-one" && picked.length !== 1) throw new Error("Pick exactly one option.");
+  const trailingPrs = new RegExp(`${STEP_PRS.source}\\s*$`);
   const rewrite = (id: string, status: string, addFlag = "") => {
     markdown = markdown.replace(new RegExp(`^(\\s*-\\s+${id.replace(/\./g, "\\.")}:\\s.*?)\\[(open|active|waiting|deferred|completed)\\](.*)$`, "m"), (_line, head, _status, tail) => {
-      let rest = tail;
-      if (addFlag) rest = /\{[^}]*\}\s*$/.test(rest) ? rest.replace(/\}\s*$/, `, ${addFlag}}`) : `${rest} {${addFlag}}`;
-      return `${head}[${status}]${rest}`;
+      if (!addFlag) return `${head}[${status}]${tail}`;
+      const prs = tail.match(trailingPrs)?.[0] || ""; // a (pr: …) tag stays behind the braces
+      const rest = tail.slice(0, tail.length - prs.length);
+      return `${head}[${status}]${/\{[^}]*\}\s*$/.test(rest) ? rest.replace(/\}\s*$/, `, ${addFlag}}`) : `${rest} {${addFlag}}`}${prs}`;
     });
   };
   rewrite(choiceId, "completed");
   for (const option of options) if (!picked.includes(option.id)) rewrite(option.id, "deferred", "not picked");
   const names = selected.map(({ id, title }) => `${id} (${splitOption(title).title})`).join(", ") || "none of the options";
   const line = `- **${today} — Picked ${names} for ${choiceId} (${user}, in the viewer):** ${splitOption(choice.title).title}.\n`;
-  markdown = withUpdate(markdown, line).replace(/^updated: .*$/m, `updated: ${today}`);
-  await writeFile(absolute, markdown);
-  return { picked, choice: choiceId };
+  return withUpdate(markdown, line).replace(/^updated: .*$/m, `updated: ${today}`);
 }
 
 // --- Removing friction: completing a step, Approve and run, Apply, and Start with agent slots. ---
@@ -332,6 +336,10 @@ function taskFile(root: string, path: string, invalid = "Not a task file.") {
   if (!absolute.startsWith(resolve(root) + sep)) throw new Error("Invalid task path.");
   return absolute;
 }
+
+// Every change to a task or asset file: read, edited and written in one turn, so two clicks at once both land.
+const editFile = (absolute: string, edit: (text: string) => string) =>
+  withFile(absolute, async () => writeFile(absolute, edit(await readFile(absolute, "utf8"))));
 
 function assetFile(root: string, path: string) {
   if (!isTaskAsset(path) || !path.endsWith(".md") || path.includes("..")) throw new Error("Not a task asset.");
@@ -364,13 +372,11 @@ export function withUpdate(markdown: string, line: string) {
 async function completeStep(root: string, step: string, update: string, today: string) {
   const [, task, id] = stepReference(step.trim());
   if (!task) return;
-  const absolute = taskFile(root, taskPathOf(task));
-  await writeFile(absolute, withStepStatus(await readFile(absolute, "utf8"), id, "completed", update, today));
+  await editFile(taskFile(root, taskPathOf(task)), (text) => withStepStatus(text, id, "completed", update, today));
 }
 
 export async function markStepDone(root: string, path: string, id: string, user: string, today: string) {
-  const absolute = taskFile(root, path);
-  await writeFile(absolute, withStepStatus(await readFile(absolute, "utf8"), id, "completed", `${id} done (${user}, in the viewer).`, today));
+  await editFile(taskFile(root, path), (text) => withStepStatus(text, id, "completed", `${id} done (${user}, in the viewer).`, today));
 }
 
 // A task's `priority:` in its front matter: p1 and p3 are written after `status:`, p2 (the default) removes the line.
@@ -383,8 +389,7 @@ export function withTaskPriority(markdown: string, priority: Priority) {
   return markdown.replace(front, next);
 }
 export async function setTaskPriority(root: string, path: string, priority: Priority) {
-  const absolute = taskFile(root, path);
-  await writeFile(absolute, withTaskPriority(await readFile(absolute, "utf8"), priority));
+  await editFile(taskFile(root, path), (text) => withTaskPriority(text, priority));
 }
 
 const stepSuffix = (parts: string[]) => parts.length ? ` {${parts.join(", ")}}` : "";
@@ -420,21 +425,18 @@ export function withStepEdit(markdown: string, id: string, edit: { title?: strin
   });
 }
 export async function editStep(root: string, path: string, id: string, edit: { title?: string; status?: string; kind?: string; size?: string }) {
-  const absolute = taskFile(root, path);
-  await writeFile(absolute, withStepEdit(await readFile(absolute, "utf8"), id, edit));
+  await editFile(taskFile(root, path), (text) => withStepEdit(text, id, edit));
 }
 
 export async function setStepNext(root: string, path: string, id: string, on: boolean) {
-  const absolute = taskFile(root, path);
-  await writeFile(absolute, withStepFlag(await readFile(absolute, "utf8"), id, "next", on));
+  await editFile(taskFile(root, path), (text) => withStepFlag(text, id, "next", on));
 }
 
 // Approve and run: a `kind: byron` step's read-only statement, run by the workspace's configured runner on the user's
 // click. Writes are refused here; their page shows the statement to copy instead.
 export async function runStatement(root: string, path: string, user: string, today: string) {
   const absolute = assetFile(root, path);
-  const text = await readFile(absolute, "utf8");
-  const fields = outboundFields(text);
+  const fields = outboundFields(await readFile(absolute, "utf8"));
   if (!fields.run) throw new Error("This step has no statement to run.");
   if (!isReadOnlyStatement(fields.run)) throw new Error("Only a single read-only statement runs from the viewer; copy this one and run it yourself.");
   const command = config().steps.run;
@@ -444,7 +446,8 @@ export async function runStatement(root: string, path: string, user: string, tod
   try { output = (await promisify(execFile)(file, args, { cwd: root, timeout: 120_000, maxBuffer: 4_000_000 })).stdout; }
   catch (error) { ok = false; output = String((error as { stdout?: string }).stdout || "") + String((error as { stderr?: string }).stderr || (error as Error).message); }
   const shown = output.trim().slice(0, 4000);
-  await writeFile(absolute, `${text.trimEnd()}\n\n## Run, ${new Date().toLocaleString("sv-SE").slice(0, 16)} (${user}, in the viewer)\n\n\`\`\`text\n${shown}\n\`\`\`\n`);
+  // The statement can take two minutes, so the output goes on the file as it is now.
+  await editFile(absolute, (text) => `${text.trimEnd()}\n\n## Run, ${new Date().toLocaleString("sv-SE").slice(0, 16)} (${user}, in the viewer)\n\n\`\`\`text\n${shown}\n\`\`\`\n`);
   if (ok && fields.step) await completeStep(root, fields.step, `Ran \`${fields.run}\` as ${fields.target || "the configured runner"} (${user}, in the viewer); output in [${path.split("/").pop()}](${path.replace(/^tasks\//, "")}).`, today);
   return { ok, output: shown };
 }
@@ -459,13 +462,16 @@ export async function applyRule(root: string, path: string, user: string, today:
   if (!target) throw new Error("No settings file is configured: set steps.settingsFile in config/viewer.json.");
   const settingsPath = resolve(root, target);
   if (!settingsPath.startsWith(resolve(root) + sep)) throw new Error("steps.settingsFile must be inside the workspace.");
-  const settings = JSON.parse(await readFile(settingsPath, "utf8").catch(() => "{}"));
-  settings.permissions ??= {};
-  settings.permissions.allow ??= [];
-  const added = !settings.permissions.allow.includes(rule);
-  if (added) settings.permissions.allow.push(rule);
-  await mkdir(dirname(settingsPath), { recursive: true });
-  await writeFile(settingsPath, `${JSON.stringify(settings, null, 2)}\n`);
+  const added = await withFile(settingsPath, async () => {
+    const settings = JSON.parse(await readFile(settingsPath, "utf8").catch(() => "{}"));
+    settings.permissions ??= {};
+    settings.permissions.allow ??= [];
+    if (settings.permissions.allow.includes(rule)) return false;
+    settings.permissions.allow.push(rule);
+    await mkdir(dirname(settingsPath), { recursive: true });
+    await writeFile(settingsPath, `${JSON.stringify(settings, null, 2)}\n`);
+    return true;
+  });
   if (fields.step) await completeStep(root, fields.step, `Applied the allow rule \`${rule}\` to ${target} (${user}, in the viewer).`, today);
   return { added, rule, file: target };
 }
@@ -484,8 +490,7 @@ export async function startStep(root: string, step: Step, today: string, next?: 
   const prompt = withNote(step.prompt || `In ${root}, work on ${step.task} ${step.id}: ${step.title}. Read the task first, do only this step, record a dated update, and commit only the files you changed with git commit --only. Send, post or file nothing.`, note);
   const values: Record<string, string> = { prompt, task: step.task, step: step.id, title: step.title };
   const [file, ...args] = command.map((part: string) => part.replace(/\{(\w+)\}/g, (all, key) => values[key] ?? all));
-  const absolute = taskFile(root, step.path);
-  await writeFile(absolute, withStepStatus(await readFile(absolute, "utf8"), step.id, "active", "", today));
+  await editFile(taskFile(root, step.path), (text) => withStepStatus(text, step.id, "active", "", today));
   const child = spawn(file, args, { cwd: root, detached: true, stdio: "ignore" });
   runs.set(step.key, { started: Date.now(), pid: child.pid ?? 0 });
   child.on("exit", async () => {
@@ -621,13 +626,13 @@ export async function listNotes(root: string): Promise<Step[]> {
 
 export async function closeNote(root: string, path: string, user: string, today: string) {
   if (!/^(tasks\/TASK-\d{4}|reference)\/notes\/[^/]+\.md$/.test(path)) throw new Error("Not a note.");
-  const absolute = resolve(root, path);
-  const text = await readFile(absolute, "utf8");
-  const fields = outboundFields(text);
-  // A flag (scripts/flag) closes as `flag: done`, the way `scripts/flag --close` does.
-  const field = noteField(fields);
-  if (fields[field] !== "open") throw new Error("That note is already closed.");
-  await writeFile(absolute, `${text.replace(new RegExp(`^${field}: open$`, "m"), `${field}: done`).trimEnd()}\n\n- **${today} — Marked done (${user}, in the viewer).**\n`);
+  await editFile(resolve(root, path), (text) => {
+    const fields = outboundFields(text);
+    // A flag (scripts/flag) closes as `flag: done`, the way `scripts/flag --close` does.
+    const field = noteField(fields);
+    if (fields[field] !== "open") throw new Error("That note is already closed.");
+    return `${text.replace(new RegExp(`^${field}: open$`, "m"), `${field}: done`).trimEnd()}\n\n- **${today} — Marked done (${user}, in the viewer).**\n`;
+  });
 }
 
 // --- Follow-through: a click that finishes a step (Approve and send, Mark sent, Mark done, Pick, Approve and run, Apply)

@@ -5,6 +5,7 @@ import { dirname, join } from "node:path";
 import { createInterface } from "node:readline";
 import { promisify } from "node:util";
 import { claudeNewSessionUrl, codexNewTaskUrl } from "./codex-desktop.ts";
+import { withFile } from "./file-queue.ts";
 import { fillPrompt } from "./prompts.ts";
 import { arrayOf, bool, checked, fields, isRecord, maybe, num, str, type Checked } from "./json-guards.ts";
 
@@ -111,9 +112,8 @@ export function createSlackThreads(root: string, command: () => string[]) {
     return { channelName: await name, messages, fetchedAt: new Date().toISOString() };
   }
 
-  // Cache writes queue behind each other so a sync's parallel reads can't drop one another's threads.
-  let writing = Promise.resolve();
-  const save = (key: string, thread: SlackThread) => writing = writing.then(async () => {
+  // A sync's parallel reads take turns on the cache, so they can't drop one another's threads.
+  const save = (key: string, thread: SlackThread) => withFile(cachePath, async () => {
     const cache = await readCache();
     cache[key] = thread;
     await mkdir(dirname(cachePath), { recursive: true });

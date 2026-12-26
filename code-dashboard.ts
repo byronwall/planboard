@@ -9,6 +9,7 @@ import { reviewActions, type NoteAction } from "./public/review-actions.ts";
 import { fillPrompt } from "./prompts.ts";
 import { createLocalRuns } from "./local-runs.ts";
 import { createPrNotes } from "./pr-notes.ts";
+import { withFile } from "./file-queue.ts";
 import { config, githubSlug as referenceSlug, referenceConfig, withNote } from "./public/config.ts";
 import { githubAuthor, graphqlPages, pullRequests } from "./github.ts";
 import { arrayOf, bool, cacheEntries, checked, fields, isRecord, maybe, nullable, num, optional, str, type Checked, type Guard } from "./json-guards.ts";
@@ -327,9 +328,10 @@ export function createCodeDashboard(root: string) {
     try { return checked(JSON.parse(await readFile(configPath, "utf8")), fields({ repos: arrayOf(str) }), "tracked repositories").repos; } catch { return []; }
   }
 
-  async function saveRepos(repos: string[]) {
-    await writeFile(configPath, `${JSON.stringify({ repos }, null, 2)}\n`);
-  }
+  const editRepos = (edit: (repos: string[]) => string[]) => withFile(configPath, async () => {
+    const before = await readRepos(), repos = edit(before);
+    if (repos !== before) await writeFile(configPath, `${JSON.stringify({ repos }, null, 2)}\n`);
+  });
 
   // A repo's origin rarely changes, and ⌘K, issues and the PR index ask for it on every request: keep each for 5 minutes.
   const slugs = new Map<string, { at: number; slug: Promise<string> }>();
@@ -620,13 +622,12 @@ export function createCodeDashboard(root: string) {
     const path = resolve(input.replace(/^~(?=\/|$)/, process.env.HOME || "~"));
     const top = (await git(path, ["rev-parse", "--path-format=absolute", "--git-common-dir"]).catch(() => { throw new Error(`${path} is not a git repository.`); })).trim();
     const repo = top.endsWith("/.git") ? top.slice(0, -5) : path;
-    const repos = await readRepos();
-    if (!repos.includes(repo)) await saveRepos([...repos, repo]);
+    await editRepos((repos) => repos.includes(repo) ? repos : [...repos, repo]);
     return repo;
   }
 
   async function removeRepo(repo: string) {
-    await saveRepos((await readRepos()).filter((candidate) => candidate !== repo));
+    await editRepos((repos) => repos.filter((candidate) => candidate !== repo));
   }
 
   // `code.prPreview` runs a repo's own preview command (e.g. `bun all pr <n>`).

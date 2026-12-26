@@ -10,6 +10,7 @@ import { promisify } from "node:util";
 import { config } from "./public/config.ts";
 import { taskFolderFiles } from "./task-files.ts";
 import { fileCache } from "./file-cache.ts";
+import { withFile } from "./file-queue.ts";
 
 export type OutboundFields = Record<string, string>;
 export interface OutboundDraft {
@@ -108,7 +109,23 @@ async function refreshed(root: string, path: string) {
   return draftFromText(path, text)!;
 }
 
-async function checkOutbound(root: string, path: string, sha: string, absolute: string, text: string) {
+// Records one decision on a draft in the file's turn. `edit` gets the text as it is now and throws to refuse.
+async function editDraft(root: string, path: string, edit: (text: string) => string) {
+  return withFile(draftFile(root, path), async () => {
+    const { absolute, text } = await readDraft(root, path);
+    const next = edit(text);
+    await writeFile(absolute, next);
+    return draftFromText(path, next)!;
+  });
+}
+
+// The commands run outside the file's turn, so a decision made on `read` holds only while the draft still says that.
+const unlessChanged = (read: string, fields: Parameters<typeof setOutboundFields>[1]) => (text: string) => {
+  if (text !== read) throw new Error("The draft changed during the readiness check. Read it again.");
+  return setOutboundFields(text, fields);
+};
+
+async function checkOutbound(root: string, path: string, sha: string) {
   const check = config().outbound.check;
   if (check.length) {
     const [file, ...args] = fill(check, { file: path, sha });
@@ -118,19 +135,17 @@ async function checkOutbound(root: string, path: string, sha: string, absolute: 
       const message = (error as { stderr?: string }).stderr?.trim().split("\n").pop();
       throw new Error(message || "The workspace readiness check failed.");
     }
-    if (await readFile(absolute, "utf8") !== text) throw new Error("The draft changed during the readiness check. Read it again.");
   }
 }
 
 // Readiness never grants approval. The separate send action checks the text again.
 export async function readyOutbound(root: string, path: string, sha: string) {
-  const { absolute, text } = await readDraft(root, path);
+  const { text } = await readDraft(root, path);
   if (outboundFields(text).status !== "draft") throw new Error("This draft is no longer in Drafting. Reopen it to see its status.");
   if (sha !== outboundHash(text)) throw new Error("The draft changed. Reopen it and read the new text.");
   if (!outboundBody(text)) throw new Error("The draft has no outgoing text.");
-  await checkOutbound(root, path, sha, absolute, text);
-  await writeFile(absolute, setOutboundFields(text, { status: "ready", approved: null, error: null }));
-  return { draft: await refreshed(root, path) };
+  await checkOutbound(root, path, sha);
+  return { draft: await editDraft(root, path, unlessChanged(text, { status: "ready", approved: null, error: null })) };
 }
 
 // Approve and send: records the click on the exact text, then runs the configured sender, which checks the hash again.
@@ -143,7 +158,7 @@ export async function approveOutbound(root: string, path: string, sha: string) {
   const first = await readDraft(root, path);
   const before = outboundFields(first.text);
   if (before.status === "draft" && !before.waits && before.send !== "manual") await readyOutbound(root, path, sha);
-  const { absolute, text } = await readDraft(root, path);
+  const { text } = await readDraft(root, path);
   const fields = outboundFields(text);
   if (!["ready", "failed"].includes(fields.status)) throw new Error(`This draft is ${fields.status || "not ready"}, so it can't be approved.`);
   if (fields.send === "manual") throw new Error("This draft is sent by hand: copy it, send it, then mark it sent.");
@@ -153,19 +168,17 @@ export async function approveOutbound(root: string, path: string, sha: string) {
   if (!command.length) throw new Error("No sender is configured: set outbound.send in config/viewer.json.");
   const current = outboundHash(text);
   if (current !== sha) {
-    await writeFile(absolute, setOutboundFields(text, { status: "ready", approved: null, error: "Changed since you read it; read it again" }));
-    return { changed: true, draft: await refreshed(root, path) };
+    return { changed: true, draft: await editDraft(root, path, unlessChanged(text, { status: "ready", approved: null, error: "Changed since you read it; read it again" })) };
   }
-  await checkOutbound(root, path, sha, absolute, text);
-  await writeFile(absolute, setOutboundFields(text, { status: "approved", approved: `${stamp()} sha=${sha} by=viewer`, error: null }));
+  await checkOutbound(root, path, sha);
+  await editDraft(root, path, unlessChanged(text, { status: "approved", approved: `${stamp()} sha=${sha} by=viewer`, error: null }));
   let output = "";
   try {
     const [file, ...args] = fill(command, { file: path, sha });
     output = (await promisify(execFile)(file, args, { cwd: root, timeout: 180_000 })).stdout;
   } catch (error) {
-    const after = outboundFields(await readFile(absolute, "utf8"));
     const message = String((error as { stderr?: string }).stderr || (error as Error).message).trim().split("\n").pop() || "The sender failed.";
-    if (after.status === "approved") await writeFile(absolute, setOutboundFields(await readFile(absolute, "utf8"), { status: "failed", error: message.slice(0, 300) }));
+    await editDraft(root, path, (now) => outboundFields(now).status === "approved" ? setOutboundFields(now, { status: "failed", error: message.slice(0, 300) }) : now);
   }
   return { changed: false, output: output.trim(), draft: await refreshed(root, path), followedThrough: false };
 }
@@ -190,27 +203,26 @@ async function approveWithCommand(root: string, path: string, sha: string, appro
 export async function sendBackOutbound(root: string, path: string, feedback: string) {
   const text = feedback.trim();
   if (!text) throw new Error("Write what should change.");
-  const draft = await readDraft(root, path);
   const when = stamp().replace("T", " ").slice(0, 16);
-  const next = setOutboundFields(draft.text, { status: "revise", approved: null, error: null }).replace(/\n*$/, "\n") + `\n## ${config().user}'s feedback, ${when}\n\n${text}\n`;
-  await writeFile(draft.absolute, next);
+  const draft = await editDraft(root, path, (now) =>
+    setOutboundFields(now, { status: "revise", approved: null, error: null }).replace(/\n*$/, "\n") + `\n## ${config().user}'s feedback, ${when}\n\n${text}\n`);
   const command = config().outbound.revise;
-  const dryRun = outboundFields(next).dry_run === "true";
+  const dryRun = draft.fields.dry_run === "true";
   let started = false;
   if (command.length && !dryRun) {
     const [file, ...args] = fill(command, { file: path, feedback: text });
     spawn(file, args, { cwd: root, detached: true, stdio: "ignore" }).unref();
     started = true;
   }
-  return { started, draft: await refreshed(root, path) };
+  return { started, draft };
 }
 
 export async function dropOutbound(root: string, path: string, sha: string) {
-  const draft = await readDraft(root, path);
-  if (!["draft", "ready", "failed", "revise"].includes(outboundFields(draft.text).status)) throw new Error("This draft can no longer be dropped.");
-  if (sha !== outboundHash(draft.text)) throw new Error("The draft changed. Reopen it and read the new text.");
-  await writeFile(draft.absolute, setOutboundFields(draft.text, { status: "dropped", approved: null }));
-  return { draft: await refreshed(root, path) };
+  return { draft: await editDraft(root, path, (text) => {
+    if (!["draft", "ready", "failed", "revise"].includes(outboundFields(text).status)) throw new Error("This draft can no longer be dropped.");
+    if (sha !== outboundHash(text)) throw new Error("The draft changed. Reopen it and read the new text.");
+    return setOutboundFields(text, { status: "dropped", approved: null });
+  }) };
 }
 
 // For drafts sent by hand (`send: manual`): the user says it went, optionally with its link.
@@ -219,9 +231,7 @@ export async function markOutboundSent(root: string, path: string, result: strin
   if (command.length) {
     const [file, ...args] = fill(command, { file: path, result: result || "sent by hand" });
     await promisify(execFile)(file, args, { cwd: root, timeout: 60_000 });
-  } else {
-    const draft = await readDraft(root, path);
-    await writeFile(draft.absolute, setOutboundFields(draft.text, { status: "sent", sent: stamp(), result: result || "sent by hand" }));
+    return { draft: await refreshed(root, path) };
   }
-  return { draft: await refreshed(root, path) };
+  return { draft: await editDraft(root, path, (text) => setOutboundFields(text, { status: "sent", sent: stamp(), result: result || "sent by hand" })) };
 }

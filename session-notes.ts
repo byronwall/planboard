@@ -1,5 +1,6 @@
 import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join } from "node:path";
+import { withFile } from "./file-queue.ts";
 
 // The user's notes on an agent chat session, from the session overlay: one Markdown file per session under
 // reference/session-notes/, readable and hand-editable. A note sits on one tool call (by the call's ID in the log) or on
@@ -46,13 +47,13 @@ const oneLine = (text: unknown) => String(text || "").replace(/[\r\n`]/g, " ").t
 export function createSessionNotes(root: string) {
   const load = async (key: string) => parseSessionNotes(await readFile(join(root, notesPath(key)), "utf8").catch(() => ""));
 
-  async function list(key: string) {
-    const { entries } = await load(key);
-    return { path: notesPath(key), notes: entries.filter(isNote) };
-  }
+  const read = async (key: string) => ({ path: notesPath(key), notes: (await load(key)).entries.filter(isNote) });
+  // A read takes its turn too, so it answers with every change that came before it.
+  const list = async (key: string) => withFile(join(root, notesPath(key)), () => read(key));
 
   type Change = { key: string; op: "add" | "update" | "delete"; id?: string; title?: string; log?: string; note?: Partial<SessionNote> };
-  async function change({ key, op, id, title, log, note = {} }: Change) {
+  const change = async (change: Change) => withFile(join(root, notesPath(change.key)), () => apply(change));
+  async function apply({ key, op, id, title, log, note = {} }: Change) {
     let { preamble, entries } = await load(key);
     const body = String(note.body || "").replace(/\r/g, "").trim();
     if (op === "add") {
@@ -71,7 +72,7 @@ export function createSessionNotes(root: string) {
     const path = join(root, notesPath(key));
     await mkdir(dirname(path), { recursive: true });
     await writeFile(path, `${preamble.replace(/\s+$/, "")}\n\n${entries.map((entry) => isNote(entry) ? formatNote(entry) : `${entry.raw.replace(/\s+$/, "")}\n\n`).join("")}`.replace(/\n+$/, "\n"));
-    return list(key);
+    return read(key);
   }
 
   return { list, change };

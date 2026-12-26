@@ -32,6 +32,9 @@ test("HTTP routes distinguish methods, exact paths and action families", async (
   assert.equal((await get("/api/config/")).status, 404);
   assert.deepEqual(await post("/api/outbound/unknown"), { status: 404, body: { error: "Unknown outbound action." } });
   assert.match(String((await post("/api/code/unknown")).body.error), /ENOENT/);
+  // A prompt never leaves out part of what the page counted.
+  const keys = Array.from({ length: 51 }, (_, index) => `OPS-${index + 1}`);
+  assert.deepEqual(await requestJson(handleRequest, "/api/issues/agent", headers, { skill: "discuss", keys, copy: true }), { status: 400, body: { error: "Select 50 issues or fewer (51 selected)." } });
   assert.deepEqual(await requestJson(handleRequest, "/api/code/group-move", headers, { copy: true, prompt: "Move" }), { status: 200, body: { prompt: "Move" } });
 });
 

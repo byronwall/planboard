@@ -172,6 +172,10 @@ test("a session note round-trips through its Markdown file", async () => {
   const { notes: [note] } = await notes.change({ key, op: "add", title: "Invites", note: { call: "toolu_1", name: "Bash", time: "10:25", quote: "gh pr checks", body: "Use --watch." } });
   assert.match(await readFile(join(root, "reference/session-notes/claude-5e55a0c1-0103-4a11-9c3e-ac0e00000101.md"), "utf8"), /### `Bash` · 10:25 · call toolu_1/);
   assert.deepEqual((await notes.list(key)).notes.map((item) => [item.call, item.quote, item.body]), [["toolu_1", "gh pr checks", "Use --watch."]]);
-  assert.equal((await notes.change({ key, op: "delete", id: note.id })).notes.length, 0);
+  // Two deletes and a reopen at once: the read shows neither deleted note.
+  const { notes: [, second] } = await notes.change({ key, op: "add", note: { body: "Second." } });
+  await notes.change({ key, op: "add", note: { body: "Kept." } });
+  const [, , reopened] = await Promise.all([notes.change({ key, op: "delete", id: note.id }), notes.change({ key, op: "delete", id: second.id }), notes.list(key)]);
+  assert.deepEqual(reopened.notes.map((item) => item.body), ["Kept."]);
   await assert.rejects(notes.list("claude:../../etc"), /Not a session key/);
 });

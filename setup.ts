@@ -11,6 +11,7 @@ import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { configValue } from "./link-metadata.ts";
 import { checked, fields, isRecord, str } from "./json-guards.ts";
+import { withFile } from "./file-queue.ts";
 import { linearClient } from "./linear.ts";
 import { fillPrompt, listPrompts } from "./prompts.ts";
 import { outboundFields } from "./outbound.ts";
@@ -186,20 +187,23 @@ export async function writeSetting(root: string, key: string, value: unknown, re
   if (!settingKeys().includes(key)) throw new Error(`${key} is not a setting.`);
   const kind = kindOf(setting(DEFAULT_CONFIG, key).value);
   if (!SCALAR.has(kind)) throw new Error(`${key} is a ${kind}; edit it in ${CONFIG_FILE} or with its helper.`);
-  const raw = await readRawConfig(root);
-  const { parent, group, name } = setting(raw, key);
-  if (reset) {
-    if (isRecord(parent)) {
-      delete parent[name];
-      if (group && !Object.keys(parent).length) delete raw[group];
+  const file = join(root, CONFIG_FILE);
+  return withFile(file, async () => {
+    const raw = await readRawConfig(root);
+    const { parent, group, name } = setting(raw, key);
+    if (reset) {
+      if (isRecord(parent)) {
+        delete parent[name];
+        if (group && !Object.keys(parent).length) delete raw[group];
+      }
+    } else {
+      const values = checked(parent ?? (raw[group] = {}), isRecord, group);
+      values[name] = scalar(key, kind, value);
     }
-  } else {
-    const values = checked(parent ?? (raw[group] = {}), isRecord, group);
-    values[name] = scalar(key, kind, value);
-  }
-  await mkdir(dirname(join(root, CONFIG_FILE)), { recursive: true });
-  await writeFile(join(root, CONFIG_FILE), `${JSON.stringify(raw, null, 2)}\n`);
-  return raw;
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, `${JSON.stringify(raw, null, 2)}\n`);
+    return raw;
+  });
 }
 
 const docLine = `The viewer's settings are documented in ${CONFIG_DOC}.`;
