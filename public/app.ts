@@ -404,11 +404,15 @@ function updateNeedsCount() {
   updateNavCount(required("#open-needs"));
 }
 
+// Only the newest read counts: a slow older one can hold a watch that the settings have since removed.
+let waitingRead = 0;
 async function loadWaiting(attempt = 0) {
+  const read = ++waitingRead;
   try {
     const response = await fetch("/api/waiting");
     if (!response.ok) return;
     const { waiting, pending } = await response.json();
+    if (read !== waitingRead) return;
     const changed = JSON.stringify(waiting) !== JSON.stringify(waitingSignals);
     waitingSignals = waiting;
     updateNavCounts();
@@ -641,9 +645,10 @@ function updatedCell(doc: TaskDoc) {
 function keepFilter(selector: string) {
   const field = document.activeElement;
   if (!(field instanceof HTMLInputElement) || !field.matches(selector)) return;
-  const { selectionStart, selectionEnd, selectionDirection } = field;
+  const { value, selectionStart, selectionEnd, selectionDirection } = field;
   return () => {
     const input = document.querySelector<HTMLInputElement>(selector);
+    if (input) input.value = value; // the page keeps the filter trimmed, so a space just typed is only in the field
     input?.focus();
     input?.setSelectionRange(selectionStart, selectionEnd, selectionDirection ?? undefined);
   };
@@ -713,7 +718,7 @@ function renderTasksPage() {
   renderTaskDetail();
   if (!contentCountsAsked) loadContentCounts();
   if (taskActivity.history.state === "idle") loadTaskActivity();
-  if (!stepsData) loadSteps().then((data) => data && state.view === "tasks" && renderTasksPage());
+  if (!stepsData) loadSteps().then((data) => { if (state.view === "tasks") data ? renderTasksPage() : renderTaskDetail(); }); // a failed read redraws only the pane, or it would ask again
 }
 
 // What a waiting task is waiting for: its check-in date and the items its Next actions name, moved ones first.
@@ -951,13 +956,13 @@ function taskDetailSteps(task: TaskSummary) {
   if (!leaves.length) return "";
   const done = leaves.filter((node) => node.status === "completed").length;
   const steps = stepsData?.steps.filter((step) => step.task === task.id) || [];
-  const open = visibleSteps(steps, { move: "all" }).length;
+  // The step dialog lists the task's work items, so a saved note about the task is not in its count.
+  const open = visibleSteps(steps, { move: "all" }).filter((step) => nodes.some((node) => node.id === step.id));
   const { stack } = stepListHtml(steps, { only: true, cap: 5 });
-  const shown = (stack.match(/class="step-row[ "]/g) || []).length;
   // One header line: who holds the open steps, then progress as a short bar and a fraction.
-  const counts = stepCountsHtml(task.id) || "nothing open";
+  const counts = stepCountsHtml(task.id) || (stepsData ? "nothing open" : !stepsFailed ? "loading…" : `could not load <button type="button" class="step-empty-clear" data-retry-steps>Retry</button>`);
   return `<section class="task-detail-section task-detail-steps"><h4>Steps <span class="task-detail-steps-head">${counts}<i class="task-detail-bar" style="--done:${done / leaves.length}" data-tip="${done} of ${leaves.length} steps done"></i>${done}/${leaves.length}</span></h4>${stack}
-    ${open > shown ? `<button type="button" class="task-detail-more" data-open-step="${escapeHtml(task.id)}">All ${open} open steps ${glyph("arrow-right", "inline-glyph")}</button>` : ""}</section>`;
+    ${open.some((step) => !stack.includes(`data-open-step="${escapeHtml(stepKey(step))}"`)) ? `<button type="button" class="task-detail-more" data-open-step="${escapeHtml(task.id)}">All ${plural(open.length, "open step")} ${glyph("arrow-right", "inline-glyph")}</button>` : ""}</section>`;
 }
 
 elements.chunks.addEventListener("change", (event) => {
@@ -1184,11 +1189,15 @@ function renderLibraryPage(view: string) {
 }
 
 // Every `.draft` in the workspace; read on load and again when one is saved, created or deleted.
+let diagramsFailed = false;
 async function loadDiagrams() {
   try {
-    state.diagrams = (await fetch("/api/diagrams").then((response) => response.json())).diagrams || [];
+    const response = await fetch("/api/diagrams");
+    if (!response.ok) throw new Error();
+    state.diagrams = (await response.json()).diagrams;
+    diagramsFailed = false;
   } catch {
-    state.diagrams = state.diagrams || [];
+    diagramsFailed = true; // keep the last list
   }
   updateNavCounts();
   // The document dock's Diagrams panel counts the task's diagrams, so it is redrawn once the list arrives, unless a panel is open.
@@ -1201,7 +1210,15 @@ async function loadDiagrams() {
   if (state.view !== "diagrams" || elements.imageViewer.open) return;
   const y = scrollY;
   const restoreFilter = keepFilter(".diagram-filter");
+  // A new group takes a placeholder height until the browser draws it (content-visibility), which left the page too
+  // short to scroll back. Each group starts at the height it had.
+  const groups = () => elements.chunks.querySelectorAll<HTMLElement>(".diagram-group");
+  const heights = new Map([...groups()].map((group) => [group.dataset.group, group.offsetHeight]));
   renderDiagramsPage();
+  for (const group of groups()) {
+    const height = heights.get(group.dataset.group);
+    if (height) group.style.containIntrinsicHeight = `auto ${height}px`;
+  }
   window.scrollTo({ top: y, behavior: "instant" });
   restoreFilter?.();
   // Navigation can change the requested drawing while the cards load.
@@ -1221,7 +1238,7 @@ function renderDiagramsPage() {
   elements.chunkNav.replaceChildren();
   elements.chunks.classList.add("library-page", "diagrams-page");
   if (!state.diagrams) {
-    elements.chunks.innerHTML = `<section class="library-list"><p class="library-intro">Loading diagrams…</p></section>`;
+    elements.chunks.innerHTML = `<section class="library-list"><p class="library-intro"${diagramsFailed ? ' role="alert"' : ""}>${diagramsFailed ? 'Could not load diagrams. <button type="button" class="step-empty-clear" data-retry-diagrams>Retry</button>' : "Loading diagrams…"}</p></section>`;
     return;
   }
   elements.chunks.innerHTML = diagramsPageHtml(state.diagrams, state.documents, query, ago, { by: params.get("by") || "", as: params.get("as") || "", project: params.get("project") || "", fold: params.get("fold") || "" });
@@ -2517,9 +2534,11 @@ let selectedStep = "";
 // After a write, `fresh` starts a new load, since one already running may have read the files before it.
 let stepsLoading: Promise<StepsData | null> | null = null;
 let stepsVersion = 0;
+let stepsFailed = false;
 function loadSteps(fresh = false) {
   if (stepsLoading && !fresh) return stepsLoading;
   const version = ++stepsVersion;
+  stepsFailed = false;
   stepsLoading = fetch("/api/steps")
     .then((response) => response.ok ? response.json() : null)
     .catch(() => null) // Keep the last list on failure.
@@ -2528,6 +2547,7 @@ function loadSteps(fresh = false) {
       if (version !== stepsVersion) return stepsLoading ?? stepsData;
       stepsLoading = null;
       if (data) stepsData = data;
+      else stepsFailed = true;
       updateNavCounts();
       return stepsData;
     });
@@ -2851,6 +2871,8 @@ elements.chunks.addEventListener("click", (event) => {
 });
 elements.outboxButton.addEventListener("click", () => showSteps({ kind: "outbound" }));
 elements.chunks.addEventListener("click", (event) => {
+  if (closest(event, "[data-retry-diagrams]")) { diagramsFailed = false; renderDiagramsPage(); return void loadDiagrams(); }
+  if (state.view === "tasks" && closest(event, "[data-retry-steps]")) { loadSteps(); return renderTasksPage(); }
   if (state.view !== "steps") return;
   if (closest(event, "[data-retry-steps]")) return renderStepsPage();
   const move = closest(event, "[data-step-move]");
@@ -4646,7 +4668,8 @@ async function copyChunk(button: HTMLElement) {
 document.addEventListener("click", (event) => {
   const chunkCopy = closest(event, "[data-chunk-copy]");
   if (chunkCopy) return void copyChunk(chunkCopy);
-  const codeCopy = closest(event, "[data-code-copy]");
+  // Code and Plans copy their own paths and SHAs; a code block's button carries no text of its own.
+  const codeCopy = closest(event, '[data-code-copy=""]');
   if (codeCopy) return void copyCode(codeCopy);
   const treeSource = closest(event, "[data-tree-source]");
   if (treeSource) return void treeSource.setAttribute("aria-pressed", String(treeSource.closest(".markdown-tree")?.classList.toggle("is-source")));
@@ -5356,7 +5379,11 @@ async function boot() {
     if (!mockup) openOverlays(new URLSearchParams(location.search));
     const keys = new URLSearchParams(location.search).get("keys");
     if (keys) openShortcutGuide(keys); // the guide keeps its context in the URL, so a refresh reopens it there
-    loadPrIndex().then(() => { renderFavorites(); updateNavCounts(); }).catch(() => {}); // PR favorites get their titles
+    loadPrIndex().then(() => {
+      renderFavorites();
+      updateNavCounts();
+      if (state.view === "needs" && !unsent().length) refreshNeeds(updateNeedsCount); // the login it brings names your PRs "you" in the list too
+    }).catch(() => {}); // PR favorites get their titles
     // Issues (megabytes on a busy tracker) and Slack threads feed ⌘K and the nav counts, not the page in view: they wait
     // for the browser to go idle so parsing them never lands on a first click or scroll.
     whenIdle(() => {
