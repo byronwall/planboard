@@ -208,6 +208,9 @@ const merge = (overrides: Overrides = {}): Config => ({
 let current = merge();
 let references: ReturnType<typeof buildReferences> | null = null;
 
+// Whether Send back starts an agent on a draft. The server, the draft panel and the Code page all ask this.
+export const revises = (dryRun: boolean) => current.outbound.revise.length > 0 && !dryRun;
+
 // Check the raw sections before object spread can turn a broken command group into defaults.
 // The server, browser and Setup edits must all reject the same invalid settings.
 export function validateConfig(value: unknown) {

@@ -7,7 +7,7 @@ import { createHash } from "node:crypto";
 import { readFile, readdir, writeFile } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
-import { config } from "./public/config.ts";
+import { config, revises } from "./public/config.ts";
 import { taskFolderFiles } from "./task-files.ts";
 import { fileCache } from "./file-cache.ts";
 import { withFile } from "./file-queue.ts";
@@ -207,9 +207,8 @@ export async function sendBackOutbound(root: string, path: string, feedback: str
   const draft = await editDraft(root, path, (now) =>
     setOutboundFields(now, { status: "revise", approved: null, error: null }).replace(/\n*$/, "\n") + `\n## ${config().user}'s feedback, ${when}\n\n${text}\n`);
   const command = config().outbound.revise;
-  const dryRun = draft.fields.dry_run === "true";
   let started = false;
-  if (command.length && !dryRun) {
+  if (revises(draft.fields.dry_run === "true")) {
     const [file, ...args] = fill(command, { file: path, feedback: text });
     spawn(file, args, { cwd: root, detached: true, stdio: "ignore" }).unref();
     started = true;
