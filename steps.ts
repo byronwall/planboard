@@ -12,6 +12,7 @@ import { actionPart, withRefs } from "./section-ref.ts";
 import { CHOICE_KINDS, EDITABLE_KINDS, EDITABLE_STATUSES, OUTBOUND_KINDS, documentActions, heldByChoice, isReadOnlyStatement, isSettled, linkedAction, parseStepSuffix, parseWorkBreakdown, STEP_PRS, STEP_SIZES, type WorkNode } from "./public/actions.ts";
 import { config, withNote } from "./public/config.ts";
 import { plainInline } from "./public/markdown.ts";
+import { invalidateMemo } from "./memo.ts";
 import { afterSending, draftFromText, outboundFields, type OutboundDraft } from "./outbound.ts";
 import { isTaskAsset, isTaskFile, notesFolder, taskDir, taskFile as taskPathOf } from "./public/layout.ts";
 import { taskFolderFiles } from "./task-files.ts";
@@ -501,6 +502,7 @@ export async function startStep(root: string, step: Step, today: string, next?: 
     const child = spawn(file, args, { cwd: root, detached: true, stdio: "ignore" });
     child.on("exit", async () => {
       runs.delete(step.key);
+      invalidateMemo(); // the cached Steps index still lists this run
       if (!config().steps.refill || !next) return;
       // Picked and started in one turn: two runs that end together take two different steps.
       const following = (await next().catch((): Step[] => [])).find((ready) => !runs.has(ready.key));
@@ -513,6 +515,8 @@ export async function startStep(root: string, step: Step, today: string, next?: 
     child.unref();
     return { started: true, key: step.key, pid: child.pid };
   } catch (error) {
+    // No run started, so the step goes back to the status it had.
+    await editFile(taskFile(root, step.path), (text) => withStepStatus(text, step.id, step.status, "", today)).catch(() => {});
     runs.delete(step.key);
     throw error;
   }

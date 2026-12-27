@@ -302,9 +302,11 @@ test("Start marks the step active, holds a slot until the run ends, and refuses 
   const both = await Promise.allSettled([startStep(root, w11, "2026-11-12"), startStep(root, w91, "2026-11-12")]);
   assert.deepEqual(both.map((result) => result.status), ["fulfilled", "rejected"]);
   await new Promise((done) => setTimeout(done, 700));
-  // A command that can't start says so and holds no slot.
+  // A command that can't start says so, holds no slot and leaves the step as it was.
+  await writeFile(join(root, "tasks/TASK-0001/TASK-0001.md"), TASK);
   setConfig({ steps: { start: [join(root, "no-such-agent")], slots: 1 } });
   await assert.rejects(startStep(root, w11, "2026-11-12"), /ENOENT/);
+  assert.equal(await readFile(join(root, "tasks/TASK-0001/TASK-0001.md"), "utf8"), TASK);
   assert.deepEqual(activeRuns(), []);
   // A refill passes over a step another run holds, and takes the next.
   setConfig({ steps: { start: [process.execPath, "-e", "setTimeout(() => {}, 20000)"], slots: 2, refill: true } });
