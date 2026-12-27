@@ -1,6 +1,7 @@
 // `planboard refs [TASK-NNNN …] [--all]`: what each task's canonical references (`tracks:`, `resolves:`, step `(pr:)`
 // tags) are missing, for an agent to fix. It reads only local files: the task, the PR lists the Code view cached in
 // tmp/code-cache.json, and the titles in tmp/link-metadata.json, so it runs offline and never calls gh or acli.
+import { readFileSync } from "node:fs";
 import { readFile, readdir } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -169,7 +170,8 @@ async function checkReferences(args: string[], root = ROOT) {
   const findings: Finding[] = [];
   for (const id of folders) {
     const path = taskFile(id);
-    const markdown = await readFile(join(root, path), "utf8").catch(() => null);
+    let markdown: string | null = null;
+    try { markdown = readFileSync(join(root, path), "utf8"); } catch {}
     if (markdown === null) { if (ids.length) findings.push({ task: id, problem: `${path} does not exist`, fix: "" }); continue; }
     try {
       const parsed = parseTaskDocument(path, markdown);
