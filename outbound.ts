@@ -2,7 +2,7 @@
 // The viewer reads them, records the user's Approve / Send back / Drop on the exact text shown, and runs the
 // workspace's configured send command. It never sends anything itself; `outbound.approve` or `outbound.send` in
 // config/viewer.json does.
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFile, readdir, writeFile } from "node:fs/promises";
 import { join, relative, resolve, sep } from "node:path";
@@ -11,6 +11,7 @@ import { config, revises } from "./public/config.ts";
 import { taskFolderFiles } from "./task-files.ts";
 import { fileCache } from "./file-cache.ts";
 import { withFile } from "./file-queue.ts";
+import { spawnDetached } from "./spawn-detached.ts";
 
 export type OutboundFields = Record<string, string>;
 export interface OutboundDraft {
@@ -199,21 +200,30 @@ async function approveWithCommand(root: string, path: string, sha: string, appro
   }
 }
 
-// Send back: keeps the user's words with the draft, outside the markers, and starts the configured revision run.
+// Send back: keeps the user's words with the draft, outside the markers, and starts the configured revision run. The
+// start is in the file's turn, so a command that can't start is recorded before any other decision on the draft: with
+// `revise_error` no page says an agent is revising it.
 export async function sendBackOutbound(root: string, path: string, feedback: string) {
   const text = feedback.trim();
   if (!text) throw new Error("Write what should change.");
   const when = stamp().replace("T", " ").slice(0, 16);
-  const draft = await editDraft(root, path, (now) =>
-    setOutboundFields(now, { status: "revise", approved: null, error: null }).replace(/\n*$/, "\n") + `\n## ${config().user}'s feedback, ${when}\n\n${text}\n`);
-  const command = config().outbound.revise;
-  let started = false;
-  if (revises(draft.fields.dry_run === "true")) {
-    const [file, ...args] = fill(command, { file: path, feedback: text });
-    spawn(file, args, { cwd: root, detached: true, stdio: "ignore" }).unref();
-    started = true;
-  }
-  return { started, draft };
+  return withFile(draftFile(root, path), async () => {
+    const { absolute, text: before } = await readDraft(root, path);
+    let next = setOutboundFields(before, { status: "revise", approved: null, error: null, revise_error: null }).replace(/\n*$/, "\n") + `\n## ${config().user}'s feedback, ${when}\n\n${text}\n`;
+    await writeFile(absolute, next);
+    let started = false;
+    if (revises(outboundFields(next).dry_run === "true")) {
+      const [file, ...args] = fill(config().outbound.revise, { file: path, feedback: text });
+      try {
+        await spawnDetached(file, args, root);
+        started = true;
+      } catch (error) {
+        next = setOutboundFields(await readFile(absolute, "utf8"), { revise_error: (error as Error).message.slice(0, 300) });
+        await writeFile(absolute, next);
+      }
+    }
+    return { started, draft: draftFromText(path, next)! };
+  });
 }
 
 export async function dropOutbound(root: string, path: string, sha: string) {

@@ -37,7 +37,7 @@ function expectedReview(...args: Parameters<typeof myReview>) {
 }
 
 const HEAD = 'b6eece730a1111111111111111111111111111aa';
-const draft = (status: string, verdict = 'approve', extra: { head?: string; path?: string; modified?: number; dryRun?: boolean } = {}) => ({ path: `tasks/TASK-0001/review-${status}.md`, title: 'Review', status, verdict, head: '', modified: 1, sent: '', ...extra });
+const draft = (status: string, verdict = 'approve', extra: { head?: string; path?: string; modified?: number; unrevised?: boolean } = {}) => ({ path: `tasks/TASK-0001/review-${status}.md`, title: 'Review', status, verdict, head: '', modified: 1, sent: '', ...extra });
 
 test('a draft waiting to be sent leads, even after an earlier posted review', () => {
   const pr = { head: HEAD, myDrafts: [draft('ready')], reviews: [{ login: 'me', state: 'APPROVED', commit: 'old' }] };
@@ -73,7 +73,7 @@ test('a draft says what its status means: ready leaves only approval, draft may 
   assert.equal(expectedReview({ myDrafts: [draft('revise')] }, 'me').label, 'Sent back', 'no agent is configured to revise it');
   const saved = config(); t.after(() => setConfig(saved));
   setConfig({ ...saved, outbound: { ...saved.outbound, revise: ['revise-agent'] } });
-  assert.equal(expectedReview({ myDrafts: [draft('revise', 'approve', { dryRun: true })] }, 'me').label, 'Sent back');
+  assert.equal(expectedReview({ myDrafts: [draft('revise', 'approve', { unrevised: true })] }, 'me').label, 'Sent back');
   const revising = expectedReview({ myDrafts: [draft('revise')] }, 'me');
   assert.equal(revising.kind, 'revising');
   assert.match(revising.tip, /agent is revising/);

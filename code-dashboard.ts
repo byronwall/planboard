@@ -11,7 +11,7 @@ import { fillPrompt } from "./prompts.ts";
 import { createLocalRuns } from "./local-runs.ts";
 import { createPrNotes } from "./pr-notes.ts";
 import { withFile } from "./file-queue.ts";
-import { config, githubSlug as referenceSlug, referenceConfig, withNote } from "./public/config.ts";
+import { config, githubSlug as referenceSlug, referenceConfig, skipsRevision, withNote } from "./public/config.ts";
 import { githubAuthor, graphqlPages, pullRequests } from "./github.ts";
 import { arrayOf, bool, cacheEntries, checked, fields, isRecord, maybe, nullable, num, optional, str, type Checked, type Guard } from "./json-guards.ts";
 import { memo } from "./memo.ts";
@@ -87,7 +87,7 @@ const postSkill = () => config().code.postNotesSkill ? ` Read and follow ${confi
 // names the PR (`owner/repo#123`), newest first. `send:` gives the verdict (`--review approve`, `--review request-changes`,
 // `--review comment` or `comment`); a blank one means the user hasn't picked yet. `review_head` (optional) is the commit
 // the review read. Keys are lower-case, as GitHub owners and repositories are case-insensitive.
-export type ReviewDraft = { path: string; title: string; status: string; verdict: string; head: string; modified: number; sent: string; dryRun?: boolean };
+export type ReviewDraft = { path: string; title: string; status: string; verdict: string; head: string; modified: number; sent: string; unrevised?: boolean };
 export const reviewVerdict = (send = "") => {
   const review = send.match(/--review\s+(approve|request-changes|comment)/)?.[1];
   if (review) return review === "request-changes" ? "changes" : review;
@@ -101,7 +101,7 @@ export function reviewDrafts(drafts: OutboundDraft[]) {
     const target = value?.match(/^([\w.-]+\/[\w.-]+)#(\d+)$/) || value?.match(/^https:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)\/?$/i);
     if (!target) continue;
     const key = `${target[1].toLowerCase()}#${target[2]}`;
-    const entry = { path: draft.path, title: draft.title, status: draft.fields.status || "draft", verdict: reviewVerdict(draft.fields.send), head: draft.fields.review_head || "", modified: draft.modified, sent: draft.fields.sent || "", dryRun: draft.fields.dry_run === "true" };
+    const entry = { path: draft.path, title: draft.title, status: draft.fields.status || "draft", verdict: reviewVerdict(draft.fields.send), head: draft.fields.review_head || "", modified: draft.modified, sent: draft.fields.sent || "", unrevised: skipsRevision(draft.fields) };
     byPr.set(key, [...(byPr.get(key) || []), entry]);
   }
   for (const list of byPr.values()) list.sort((a, b) => b.modified - a.modified);
