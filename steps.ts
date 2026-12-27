@@ -12,6 +12,7 @@ import { actionPart, withRefs } from "./section-ref.ts";
 import { CHOICE_KINDS, EDITABLE_KINDS, EDITABLE_STATUSES, OUTBOUND_KINDS, documentActions, heldByChoice, isReadOnlyStatement, isSettled, linkedAction, parseStepSuffix, parseWorkBreakdown, STEP_PRS, STEP_SIZES, type WorkNode } from "./public/actions.ts";
 import { config, withNote } from "./public/config.ts";
 import { plainInline } from "./public/markdown.ts";
+import { invalidateMemo } from "./memo.ts";
 import { afterSending, draftFromText, outboundFields, type OutboundDraft } from "./outbound.ts";
 import { isTaskAsset, isTaskFile, notesFolder, taskDir, taskFile as taskPathOf } from "./public/layout.ts";
 import { taskFolderFiles } from "./task-files.ts";
@@ -479,7 +480,7 @@ export async function applyRule(root: string, path: string, user: string, today:
 }
 
 // Start: one local agent run per step, at most `steps.slots` at once. A run's end frees its slot and, with
-// `steps.refill`, starts the next ready agent step that has a prompt. A run holds its step and slot from before the
+// `steps.refill`, starts the next agent step that has a prompt and is not active. A run holds its step and slot from before the
 // first await, so two requests at once can't both pass the checks; its `pid` is 0 until the process has started.
 const runs = new Map<string, { started: number; pid: number }>();
 export const activeRuns = () => [...runs].map(([key, run]) => ({ key, ...run }));
@@ -500,9 +501,11 @@ export async function startStep(root: string, step: Step, today: string, next?: 
     const child = spawn(file, args, { cwd: root, detached: true, stdio: "ignore" });
     child.on("exit", async () => {
       runs.delete(step.key);
+      invalidateMemo(); // the cached Steps index still lists this run
       if (!config().steps.refill || !next) return;
       // Picked and started in one turn: two runs that end together take two different steps.
-      const following = (await next().catch((): Step[] => [])).find((ready) => !runs.has(ready.key));
+      // An active step was already started, so a refill leaves it: a run that ends without finishing would loop.
+      const following = (await next().catch((): Step[] => [])).find((ready) => ready.status !== "active" && !runs.has(ready.key));
       // Nobody waits on a refill's answer, so a start that fails is said in the server's output.
       if (following) await startStep(root, following, today, next).catch((error) => console.warn(`Refill didn't start ${following.key}: ${error.message}`));
     });
@@ -512,6 +515,9 @@ export async function startStep(root: string, step: Step, today: string, next?: 
     child.unref();
     return { started: true, key: step.key, pid: child.pid };
   } catch (error) {
+    // No run started, so the step goes back to the status it had, unless someone changed it meanwhile.
+    const marked = (text: string) => withStepStatus(text, step.id, "active", "", today) === text;
+    await editFile(taskFile(root, step.path), (text) => marked(text) ? withStepStatus(text, step.id, step.status, "", today) : text).catch(() => {});
     runs.delete(step.key);
     throw error;
   }

@@ -116,6 +116,9 @@ function savesText(path: string, modified: number, created: number, [start, end]
   return created >= start && Math.abs(modified - created) < 5 * 60_000 ? "created" : "saved";
 }
 
+// The inspector's save count follows the range, also for a row the range no longer lists.
+const savedIn = (doc: DocumentSummary) => savesText(doc.path, doc.modified || 0, doc.created || 0, activityWindow(ui.range, ui.day)).split(" · ")[0];
+
 function taskUpdate(id: string) {
   const entry = activity.extras?.updates?.[id]?.[0];
   if (!entry) return "";
@@ -464,6 +467,10 @@ function render() {
     else if (ui.taskRow) redrawPanel(pane, panelHtml(selectedRow() || ui.taskRow));
     pane.scrollTop = scroll;
   }
+  for (const count of pane.querySelectorAll<HTMLElement>("[data-activity-saves]")) {
+    const doc = ui.documents.find((doc) => doc.path === count.dataset.activitySaves);
+    if (doc) count.textContent = savedIn(doc);
+  }
 }
 
 // ---------- inspector ----------
@@ -592,7 +599,7 @@ function docPanel(row: DocRow) {
   const owner = row.taskDoc?.task;
   const facts = sideFacts([
     ["Task", row.taskDoc && owner && !task ? `<a class="markdown-document-link" data-activity-document-peek href="${escapeHtml(documentHref(row.taskDoc.path, ""))}" data-document-path="${escapeHtml(row.taskDoc.path)}" data-document-anchor=""><code>${escapeHtml(owner.id)}</code> ${escapeHtml(owner.title)}</a>` : ""],
-    ["Saved", `${when(row.at)} ago<span class="code-muted">${escapeHtml(row.sub.replace(/<[^>]+>/g, "").split(" · ")[0])}</span>`],
+    ["Saved", `${when(row.at)} ago<span class="code-muted" data-activity-saves="${escapeHtml(doc.path)}">${savedIn(doc)}</span>`],
     ["Path", `<code>${escapeHtml(doc.path)}</code>`],
   ]);
   const changed = change ? `<section>${sideHead(change.source === "agent" ? "Agent edit" : "Last edit", `${when(change.at)} ago · +${change.added} −${change.removed}`)}${change.sections.length ? `<p class="activity-sections">${change.sections.map((section) => `<a class="markdown-document-link" data-activity-document-peek href="${escapeHtml(documentHref(doc.path, section.anchor))}" data-document-path="${escapeHtml(doc.path)}" data-document-anchor="${escapeHtml(section.anchor)}">${escapeHtml(section.title)}</a>`).join(" · ")}</p>` : ""}${change.lines.length ? `<ul class="activity-lines">${change.lines.slice(0, 12).map((line) => `<li>${escapeHtml(line)}</li>`).join("")}${change.lines.length > 12 ? `<li class="code-muted">+${change.lines.length - 12} more lines</li>` : ""}</ul>` : ""}</section>` : "";

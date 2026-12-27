@@ -1,4 +1,5 @@
 // Feed data only. The picker and the table must agree on task identity, visibility and rank.
+import { config } from "./config.ts";
 import { isTaskFile, taskDir, taskOfPath } from "./layout.ts";
 
 import type { ActivityExtras } from "../activity.ts";
@@ -53,7 +54,10 @@ export function taskLinks(documents: DocumentSummary[]) {
     const title = text.match(/#\d+/)?.[0];
     const id = text.match(/TASK-\d{4}/)?.[0] || (pr && pick(`${repo}#${pr.number}`)) || (title ? pick(`${repo}${title}`) : "");
     if (id) return id;
-    for (const [key] of text.matchAll(/\b[A-Z][A-Z0-9]+-\d+\b/g)) {
+    // A bare key counts only for a configured tracker, as in Markdown links: `UTF-16` is not an issue.
+    const trackers = new Set(config().trackers.map((tracker) => tracker.prefix));
+    for (const [key, prefix] of text.matchAll(/\b([A-Z][A-Z0-9]+)-\d+\b/g)) {
+      if (!trackers.has(prefix!)) continue;
       const task = pick(key);
       if (task) return task;
     }

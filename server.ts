@@ -586,7 +586,7 @@ const mockupScreens = memo(() => listScreens(ROOT));
 export const listDocuments = async () => (await documentIndex()).documents;
 // The Activity page's working files, save counts and updates for its range, reused until the workspace changes.
 let activitySince = 0;
-const activityMemo = memo(async () => activityExtras(ROOT, activitySince, await taskFiles()), () => String(activitySince));
+const activityMemo = memo(async (since) => activityExtras(ROOT, Number(since), await taskFiles()), () => String(activitySince));
 
 type IndexedDocument = DocumentSummary & { modified: number; created: number };
 // Everything the index takes from one file on its own, reused while the file is unchanged (file-cache.ts).

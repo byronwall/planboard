@@ -57,6 +57,20 @@ test("changes during a run queue one run behind it, which sees all of them", asy
   assert.equal(await queued, "ok", "a failed run still lets the queued one start");
 });
 
+test("callers that ask for different keys during a run each get their own, one run at a time", async () => {
+  enableMemo();
+  let key = "7d", active = 0, most = 0;
+  const cached = memo(async (asked) => {
+    most = Math.max(most, ++active);
+    await new Promise(resolve => setImmediate(resolve));
+    active--;
+    return asked;
+  }, () => key);
+  const answers = ["7d", "30d", "7d", "1d", "30d"].map((asked) => { key = asked; return cached(); });
+  assert.deepEqual(await Promise.all(answers), ["7d", "30d", "7d", "1d", "30d"]);
+  assert.equal(most, 1);
+});
+
 test("slow refreshes serve the warm snapshot and cannot overwrite a workspace invalidation", async () => {
   enableMemo();
   let calls = 0;

@@ -302,10 +302,25 @@ test("Start marks the step active, holds a slot until the run ends, and refuses 
   const both = await Promise.allSettled([startStep(root, w11, "2026-11-12"), startStep(root, w91, "2026-11-12")]);
   assert.deepEqual(both.map((result) => result.status), ["fulfilled", "rejected"]);
   await new Promise((done) => setTimeout(done, 700));
-  // A command that can't start says so and holds no slot.
+  // A command that can't start says so, holds no slot and leaves the step as it was.
+  await writeFile(join(root, "tasks/TASK-0001/TASK-0001.md"), TASK);
   setConfig({ steps: { start: [join(root, "no-such-agent")], slots: 1 } });
   await assert.rejects(startStep(root, w11, "2026-11-12"), /ENOENT/);
+  assert.equal(await readFile(join(root, "tasks/TASK-0001/TASK-0001.md"), "utf8"), TASK);
   assert.deepEqual(activeRuns(), []);
+  // A failed start keeps a change made while it was starting.
+  const file = join(root, "tasks/TASK-0001/TASK-0001.md");
+  const failing = startStep(root, w11, "2026-11-12");
+  const finished = editStep(root, "tasks/TASK-0001/TASK-0001.md", "W11", { status: "deferred" });
+  await Promise.all([assert.rejects(failing, /ENOENT/), finished]);
+  assert.match(await readFile(file, "utf8"), /^- W11: Post the review \[deferred\]$/m);
+  await writeFile(file, TASK);
+  // A refill leaves the step its run ended without finishing: the index now reads it as active.
+  const log = join(root, "launches");
+  setConfig({ steps: { start: [process.execPath, "-e", `require("fs").appendFileSync(${JSON.stringify(log)}, "x")`], slots: 1, refill: true } });
+  await startStep(root, w11, "2026-11-12", async () => [deriveSteps([{ ...task, markdown: await readFile(file, "utf8") }], []).find((s) => s.id === "W11")!]);
+  await new Promise((done) => setTimeout(done, 700));
+  assert.equal(await readFile(log, "utf8"), "x");
   // A refill passes over a step another run holds, and takes the next.
   setConfig({ steps: { start: [process.execPath, "-e", "setTimeout(() => {}, 20000)"], slots: 2, refill: true } });
   await startStep(root, w11, "2026-11-12");

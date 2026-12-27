@@ -443,7 +443,7 @@ const defaultDir = (key: string) => DESCENDING.has(key) ? -1 : 1;
 const taskSort = { key: "updated", dir: -1 };
 const stepTally = (id: string) => { const steps = stepsData?.steps.filter((step) => step.task === id && step.move !== "blocked" && step.move !== "flags") || []; return { you: steps.filter((step) => MOVE_FILTERS.you.includes(step.move)).length, open: steps.length }; };
 // What each task's folder holds (documents, diagrams, images) and when each file last changed, from /api/task-files;
-// filled after the first Tasks render so the table never waits on it, and refreshed on each visit.
+// filled after the first Tasks render so the table never waits on it, and refreshed on each visit and each file change.
 let taskFiles: Awaited<ReturnType<typeof listTaskFiles>> | null = null;
 type Counts = ReturnType<typeof taskFileCounts>;
 let contentCounts: Counts = {};
@@ -467,6 +467,14 @@ async function loadContentCounts() {
     taskTouches = null; // file times move Updated too, even when no count changed
     scheduleTasksRender();
   } catch {}
+}
+
+// An open Tasks page reads the listing again when a document, diagram or image under tasks/ changes.
+let taskFilesTimer = 0;
+function taskFilesChanged(path = "") {
+  if (state.view !== "tasks" || !path.startsWith("tasks/")) return;
+  clearTimeout(taskFilesTimer);
+  taskFilesTimer = window.setTimeout(loadContentCounts, 300);
 }
 
 // The Activity column and Updated: every touch of each task in the range (saves, working files and chats, from
@@ -3256,7 +3264,11 @@ const LIVE_HANDLERS: Record<string, (update: LiveUpdate) => void> = {
 function connectLiveUpdates() {
   const handle = (type: string, data: string) => {
     if (!Object.hasOwn(LIVE_HANDLERS, type)) return;
-    try { LIVE_HANDLERS[type](JSON.parse(data)); } catch { /* malformed event; the stream stays open */ }
+    try {
+      const update = JSON.parse(data);
+      taskFilesChanged(update.path);
+      LIVE_HANDLERS[type](update);
+    } catch { /* malformed event; the stream stays open */ }
   };
   const open = (relay?: BroadcastChannel) => {
     const events = new EventSource("/api/events");

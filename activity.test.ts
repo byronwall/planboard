@@ -8,6 +8,7 @@ import { activityExtras } from "./activity.ts";
 import { fileTimes, walkFiles } from "./task-files.ts";
 import { ActivityData, LatestRead } from "./public/activity-data.ts";
 import { taskLinks, workBursts } from "./public/activity-model.ts";
+import { config, setConfig } from "./public/config.ts";
 import { activityWindow, axisOf, rangeWindow } from "./public/task-activity.ts";
 import { groupThreads } from "./public/thread-groups.ts";
 import type { Thread } from "./chat-threads.ts";
@@ -162,4 +163,13 @@ test("a PR links to the task that names it in its own repository", () => {
   assert.equal(taskOfText("Retry the invite", { slug: "Acme/Web", number: 123 }), "TASK-0001");
   assert.equal(taskOfText("Retry the invite", { slug: "acme/api", number: 123 }), "", "the same number in another repository");
   assert.equal(taskOfText("Review PR #123"), "TASK-0001", "a bare mention names no repository");
+});
+
+test("a bare key in a title links a task only for a configured tracker", (t) => {
+  const saved = config(); t.after(() => setConfig(saved));
+  setConfig({ ...saved, trackers: [{ prefix: "OPS", service: "jira", url: "https://acme.atlassian.net/browse/{id}" }] });
+  const doc = { path: "tasks/TASK-0002/TASK-0002.md", title: "Exports", modified: 1, task: { id: "TASK-0002", title: "Exports" }, issueKeys: ["UTF-16", "OPS-7"] } as unknown as Parameters<typeof taskLinks>[0][number];
+  const { taskOfText } = taskLinks([doc]);
+  assert.equal(taskOfText("Read UTF-16 exports"), "");
+  assert.equal(taskOfText("OPS-7 Read the exports"), "TASK-0002");
 });
