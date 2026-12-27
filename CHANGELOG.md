@@ -1,5 +1,41 @@
 # planboard
 
+## 0.4.0
+
+### Minor Changes
+
+- fb82551: `planboard space` shows what each task's working trees under `tmp/tasks/` take on disk, which hold work that exists only there, and the commands that remove what finished tasks left. It deletes nothing. `planboard lint` now says when completed tasks still have working trees.
+
+### Patch Changes
+
+- 4bf01cf: A draft from a step's Send to agent goes only with the stored action you saw. If a save linked another action to the step, or none, nothing is sent: your text stays, and you choose.
+- 585ab63: A draft on a section or an action goes only to the one you opened it on. If a save changed it, nothing is sent: your text stays, and you pick the section or copy the text.
+- 10a92fb: A draft on one of two identical sections says which one you chose, such as Status (2 of 2).
+- 011b15b: A failed review reads Failed, a child chat in another folder shows it, a sent-back draft claims a revision only when one runs, Setup keeps what you are typing, and a pending Copy PNG no longer replaces text copied in another tab.
+- e6b0517: A long comment, note or request is never cut and then reported as saved. Nothing is saved, the message says how far over the limit it is, and your text stays. A prompt also names a long heading in full.
+- 1638f2e: A Needs you reply answers the question you were looking at: a newer question stays open, and two tabs can't queue two replies to one stop.
+- 39cb012: A note popover keeps your text when you open another one, and a note whose save fails comes back with its text.
+- c00e87a: A session's notes no longer show a note you just deleted, and a failed read says so with Retry instead of showing an empty list.
+- 77a00bb: Activity: working-file counts follow the selected range, a PR links only to tasks that name it in its own repository, a failed poll keeps the rows, and files and chats still show when a read takes longer than a minute.
+- cb61d62: Code opens the untracked file you clicked past the first 200, reads an open Stack diff again when the stack changes, and opens a note's file however long its diff takes.
+- a821a80: Every git call starts sooner on a Mac: Planboard finds git once instead of on each call.
+- 859f17d: In Stacks, an earlier comment that finishes saving no longer closes the comment you are typing, and a comment whose save fails keeps its text. PR line notes do the same.
+- c1f3776: Issues: the overview says when a sync removed the open issue, and a running sync, a failed reread and a second reread are no longer lost.
+- a2c7ee3: Lint messages, the IT ticket note and code comments use made-up example names.
+- 7dd888b: Lint now reports a finished pick-one choice whose options are still undecided, and an outbound draft whose task file is missing. An unstaged broken config/viewer.json no longer blocks a commit.
+- f842850: Needs you and Chat Threads read each chat log once between them after a start, and one Codex log that can't be read no longer hides the others.
+- ba8e188: Needs you shows your PRs as “you” in the list and in the detail, also when your GitHub login loads after you select a row.
+- dea09e8: The first load of Needs you and Chat Threads after a start reads your chat logs with about a sixth of the memory allocations and half the CPU.
+- 1802ba2: `planboard links` runs about 1.7 times as fast on a large workspace, with half the CPU.
+- 891eaa4: Plans opens much sooner when a repository holds many notes outside its initiatives, and it starts about half as many git processes.
+- 403bce1: Start no longer runs two agents for one step, or more agents than `steps.slots`, when two requests arrive at once. A `steps.start` command that can't start now shows an error and frees its slot, where it used to stop the server.
+- 2ac7f04: Tasks, Activity and the library read your task folders once between them, so those pages answer sooner in a large workspace.
+- d9a1569: Tasks and Diagrams say when a list could not load and offer Retry, All open steps counts only the steps it opens, and a save no longer moves the Diagrams page or drops a space from its filter.
+- e07f31d: Text you typed stays in more places: a note on a mockup, a question on a Slack thread, feedback in Needs you, a step title you are editing and a handoff draft whose save fails. Start on a step goes only with the stored action the page showed, and a draft on selected text says which of two identical sections it is from.
+- 4b58fdb: Text you typed stays on the page until you save or cancel it: page changes, Back, tabs, live updates, a second note and a failed save no longer drop it, and a reload asks first.
+- 5bc3e70: The Issues page no longer loses a Jira update when a read fails, re-reads parents and other context issues when they change, lists a pull request once when a Jira link uses a renamed repository's old name, and link titles now use your configured acli command.
+- 3ced722: Two saves at once to the same task, settings file, draft or notes file now both land. Joined stacks show the notes of both, Pick keeps an option's PR tag readable, a prompt about more than 50 issues is refused instead of cut, and a settings file moved aside no longer resets your settings.
+
 ## 0.3.0
 
 ### Minor Changes
