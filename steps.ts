@@ -10,7 +10,7 @@ import { basename, dirname, extname, join, posix, relative, resolve, sep } from 
 import { promisify } from "node:util";
 import { actionPart, withRefs } from "./section-ref.ts";
 import { CHOICE_KINDS, EDITABLE_KINDS, EDITABLE_STATUSES, OUTBOUND_KINDS, documentActions, heldByChoice, isReadOnlyStatement, isSettled, linkedAction, parseStepSuffix, parseWorkBreakdown, STEP_PRS, STEP_SIZES, type WorkNode } from "./public/actions.ts";
-import { config, withNote } from "./public/config.ts";
+import { config, revises, withNote } from "./public/config.ts";
 import { plainInline } from "./public/markdown.ts";
 import { afterSending, draftFromText, outboundFields, type OutboundDraft } from "./outbound.ts";
 import { isTaskAsset, isTaskFile, notesFolder, taskDir, taskFile as taskPathOf } from "./public/layout.ts";
@@ -223,6 +223,8 @@ function draftMove(kind: string, draft?: OutboundDraft): NextMove {
     if (kind === "it-ticket") return ["agent", "file via create-it-ticket", "File it with the create-it-ticket skill in a Codex desktop app task (terminal codex has no browser host)"];
     if (send === "manual") return ["you-act", "send by hand", kind === "slack" ? "Add a Slack user token with chat:write so it sends on approval" : undefined];
   }
+  // With no agent to revise it, a sent-back draft is the reader's to fix.
+  if (status === "revise" && !revises(draft.fields.dry_run === "true")) return ["you-decide", "sent back"];
   return DRAFT_MOVES.get(status) || ["agent", "drafting"];
 }
 
