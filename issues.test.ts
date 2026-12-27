@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { adfToMarkdown, aliasesOf, createIssueTracker, diffIssue, keysIn, slimIssue } from "./issues.ts";
 import { config, setConfig } from "./public/config.ts";
-import { acli } from "./acli.ts";
+import { acli, AcliUnavailableError } from "./acli.ts";
 
 const raw: { key: string; inScope: boolean }[] = JSON.parse(await readFile(new URL("./fixtures/jira/issues.json", import.meta.url), "utf8"));
 const fixture = (key: string) => raw.find((issue) => issue.key === key);
@@ -263,6 +263,33 @@ test("slow context searches do not eat the incremental search's overlap", async 
   clock += 5 * 60_000;
   await tracker.refresh();
   assert.equal(tracker.detail("OPS-1").summary, "Edited");
+});
+
+test("R during a timed sync runs a full read after it, and an outage during issue reads fails the sync", async (t) => {
+  const saved = config(); t.after(() => setConfig(saved));
+  setConfig({ ...saved, issues: { ...saved.issues, jql: "component = Atlas" } });
+  let views = 0, down = false;
+  t.mock.method(acli, "run", async (_command: string[], args: string[]) => {
+    if (args[1] === "auth") return "";
+    if (args[2] === "view") {
+      if (down) throw new AcliUnavailableError("503 Service Unavailable");
+      views++;
+      return JSON.stringify({ key: args[3], fields: {} });
+    }
+    const jql = args[args.indexOf("--jql") + 1];
+    return JSON.stringify(jql.startsWith("component") ? [{ key: "OPS-1" }] : []);
+  });
+  const tracker = createIssueTracker(await mkdtemp(join(tmpdir(), "issues-")), async () => ({ prs: [], worktrees: [] }));
+  await tracker.refresh();
+  views = 0;
+  const timed = tracker.refresh();
+  await tracker.refresh(true);
+  await timed;
+  assert.equal(views, 1, "R read the issue that the timed sync had no reason to read");
+  down = true;
+  await tracker.refresh(true);
+  const data = await tracker.load();
+  assert.match(data.error!, /503/);
 });
 
 const linearRaw = (identifier: string, title: string, state: [string, string], extra: Record<string, unknown> = {}) => ({

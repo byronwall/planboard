@@ -337,6 +337,8 @@ export function createIssueTracker(root: string, codeIndex: () => Promise<{ prs:
   // Keys that failed in this sync. `cache.at` moves past an update only when the update is stored or its key is in
   // `cache.retry`, which the next sync reads; a key leaves after a good read or READ_TRIES failed syncs.
   const unread = new Set<string>();
+  // An outage met while reading issues. The sync still saves what it read, then fails with it.
+  let outage: AcliUnavailableError | null = null;
 
   async function viewAll(keys: string[]) {
     const queue = [...keys];
@@ -351,7 +353,8 @@ export function createIssueTracker(root: string, codeIndex: () => Promise<{ prs:
         } catch (failure) {
           cache.retry[key] ||= 0;
           // An outage says nothing about the key, so it costs no try.
-          if (!(failure instanceof AcliUnavailableError)) unread.add(key);
+          if (failure instanceof AcliUnavailableError) outage = failure;
+          else unread.add(key);
         }
         progress = `Reading issues ${++done} of ${keys.length}`;
       }
@@ -423,12 +426,14 @@ export function createIssueTracker(root: string, codeIndex: () => Promise<{ prs:
   }
 
   async function run(force: boolean) {
+    outage = null;
     if (settings().github) await runGithub();
     if (linearTeams().length) await runLinear(force);
     if (settings().jql) await runJira(force);
     progress = "";
     await mkdir(join(root, "tmp"), { recursive: true });
     await writeFile(cachePath, JSON.stringify(cache));
+    if (outage) throw outage;
   }
 
   // Jira reads a relative window from when the search arrives, so it is worked out just before each search. Two minutes
@@ -488,10 +493,16 @@ export function createIssueTracker(root: string, codeIndex: () => Promise<{ prs:
     cache.at = started;
   }
 
+  // A sync answers a call only when it reads at least as much: R (`force`) during a timed sync queues a full read behind it.
+  let forced = false;
   function refresh(force = false) {
     if (!issuesOn()) return Promise.resolve();
-    sync ||= run(force).then(() => { error = ""; }, (failure: unknown) => { error = String(recordOrEmpty(failure).message || failure).split("\n")[0]; progress = ""; }).finally(() => { sync = null; });
-    return sync;
+    if (sync && (forced || !force)) return sync;
+    const next: Promise<void> = (sync ?? Promise.resolve()).then(() => run(force))
+      .then(() => { error = ""; }, (failure: unknown) => { error = String(recordOrEmpty(failure).message || failure).split("\n")[0]; progress = ""; })
+      .finally(() => { if (sync === next) { sync = null; forced = false; } });
+    forced = force;
+    return sync = next;
   }
 
   function startBackgroundRefresh() {
