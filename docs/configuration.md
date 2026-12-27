@@ -101,7 +101,7 @@ The viewer's **Setup** page lists every key below with its value and edits the t
 | `outbound.mark` | Command that records a draft you sent by hand (**Mark sent**), with `{file}` and `{result}` filled. Empty only rewrites its front matter. |
 | `steps.start` | Command that starts a local agent run for a step from the Steps page (**Start**), with `{prompt}`, `{task}`, `{step}` and `{title}` filled. Empty hides Start. |
 | `steps.slots` | Agent runs started from the viewer at once (default 4). |
-| `steps.refill` | `true` starts the next ready agent step that has a prompt when a viewer-started run ends (default `false`). |
+| `steps.refill` | `true` starts the next ready agent step that has a prompt and is not already `active` when a viewer-started run ends (default `false`). |
 | `steps.run` | Command that runs a `byron` step's single read-only statement on **Approve and run**, with `{statement}` and `{target}` filled. Empty hides it; statements that change data are never run. |
 | `steps.settingsFile` | Workspace-relative Claude settings file that **Apply** adds a drafted allow rule to (`permissions.allow`). Empty hides Apply. |
 | `steps.followUp` | `true` makes every click that finishes a step (Approve and send, Mark sent, Mark done, Pick, Approve and run, Apply) also save an open follow-through note tied to that step, so an agent working Up next reconciles what else its completion changes (default `false`). |

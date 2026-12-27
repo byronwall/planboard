@@ -469,7 +469,7 @@ async function loadContentCounts() {
   } catch {}
 }
 
-// An open Tasks page reads the listing again after any change under tasks/, whatever kind of file it was.
+// An open Tasks page reads the listing again when a document, diagram or image under tasks/ changes.
 let taskFilesTimer = 0;
 function taskFilesChanged(path = "") {
   if (state.view !== "tasks" || !path.startsWith("tasks/")) return;
