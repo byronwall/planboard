@@ -2,7 +2,8 @@ import { gitBin } from "./git-bin.ts";
 import { DRAFT_MOVES, stepFamilies, stepReference, unknownStepKind } from "./steps.ts";
 import { routineDefinitions, routineErrors, scheduleErrors } from "./routines.ts";
 import { execFile } from "node:child_process";
-import { access, readFile } from "node:fs/promises";
+import { readFileSync } from "node:fs";
+import { access } from "node:fs/promises";
 import { relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
@@ -218,7 +219,8 @@ async function planningInput(args: string[], root: string) {
     throw /not a git repository/.test(error.stderr) ? new Error("not a git repository; run planboard init") : error;
   })).stdout;
   const paths = async (...argv: string[]) => (await git(argv)).split("\0").filter(Boolean);
-  const read = (path: string) => staged ? git(["show", `:${path}`]) : readFile(resolve(root, path), "utf8");
+  // Synchronous inside, as in staged-files.ts: a round trip through the thread pool for each file cost more than the check.
+  const read = async (path: string) => staged ? git(["show", `:${path}`]) : readFileSync(resolve(root, path), "utf8");
   const head = (path: string) => git(["show", `HEAD:${path}`]).catch(() => null);
   const renamedFrom = new Map<string, string>();
   const named = args.length > 0 && !staged;
