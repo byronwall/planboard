@@ -90,6 +90,14 @@ test("each open step gets one next move from its kind, status, prerequisites and
   // Review an unblocked draft until it is sent or dropped.
   const message = draft("TASK-0001 W2", "jira-comment");
   message.draft.fields.status = "draft";
+  // A sent-back draft is an agent's move only when a revise command is set.
+  const sentBack = draft("TASK-0001 W2", "jira-comment");
+  sentBack.draft.fields.status = "revise";
+  const moved = () => { const s = deriveSteps([task], [sentBack]).find(s => s.id === "W2")!; return `${s.move} ${s.reason}`; };
+  assert.equal(moved(), "you-decide sent back");
+  setConfig({ outbound: { revise: ["agent"] } });
+  assert.equal(moved(), "agent revising");
+  setConfig({});
   const review = () => deriveSteps([task], [message]).find(s => s.id === "W2");
   assert.equal(review()?.move, "you-decide");
   message.draft.fields.waits = "a reply";

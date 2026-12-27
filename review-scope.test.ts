@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import test from 'node:test';
 import { draftsKeepingMyRequest, hasMyReview, myReview, reviewBackToMe, reviewLoop, waitsOnMyReview } from './public/review-scope.ts';
 import { hasWorkflowTrace } from './public/needs-you.ts';
+import { config, setConfig } from './public/config.ts';
 
 const prs = [
   { number: 1, requestedOfMe: true, draft: false },
@@ -36,7 +37,7 @@ function expectedReview(...args: Parameters<typeof myReview>) {
 }
 
 const HEAD = 'b6eece730a1111111111111111111111111111aa';
-const draft = (status: string, verdict = 'approve', extra: { head?: string } = {}) => ({ path: `tasks/TASK-0001/review-${status}.md`, title: 'Review', status, verdict, head: '', modified: 1, sent: '', ...extra });
+const draft = (status: string, verdict = 'approve', extra: { head?: string; path?: string; modified?: number; dryRun?: boolean } = {}) => ({ path: `tasks/TASK-0001/review-${status}.md`, title: 'Review', status, verdict, head: '', modified: 1, sent: '', ...extra });
 
 test('a draft waiting to be sent leads, even after an earlier posted review', () => {
   const pr = { head: HEAD, myDrafts: [draft('ready')], reviews: [{ login: 'me', state: 'APPROVED', commit: 'old' }] };
@@ -65,14 +66,26 @@ test('a standing review shows its verdict; someone else\'s review is not mine', 
   assert.equal(hasMyReview({ myDrafts: [draft('dropped')] }, 'me'), true);
 });
 
-test('a draft says what its status means: ready leaves only approval, draft may leave a choice, revise is an agent at work', () => {
+test('a draft says what its status means: ready leaves only approval, draft may leave a choice, revise is an agent at work', (t) => {
   assert.match(expectedReview({ myDrafts: [draft('ready')] }, 'me').tip, /only your approval is left/);
   assert.match(expectedReview({ myDrafts: [draft('draft', 'comment')] }, 'me').tip, /recommends comment/);
   assert.match(expectedReview({ myDrafts: [draft('draft', '')] }, 'me').tip, /leaves the verdict/);
+  assert.equal(expectedReview({ myDrafts: [draft('revise')] }, 'me').label, 'Sent back', 'no agent is configured to revise it');
+  const saved = config(); t.after(() => setConfig(saved));
+  setConfig({ ...saved, outbound: { ...saved.outbound, revise: ['revise-agent'] } });
+  assert.equal(expectedReview({ myDrafts: [draft('revise', 'approve', { dryRun: true })] }, 'me').label, 'Sent back');
   const revising = expectedReview({ myDrafts: [draft('revise')] }, 'me');
   assert.equal(revising.kind, 'revising');
   assert.match(revising.tip, /agent is revising/);
   assert.equal(revising.modified, 1);
+});
+
+test('a follow-up review that failed to send opens that draft, not the earlier sent one', () => {
+  const myDrafts = [draft('failed', 'comment', { path: 'follow-up.md', modified: 2000 }), draft('sent', 'comment', { path: 'first.md', modified: 1000 })];
+  const review = expectedReview({ myDrafts }, 'me');
+  assert.deepEqual([review.label, review.path], ['Failed', 'follow-up.md']);
+  const posted = { login: 'me', state: 'COMMENTED', at: new Date(3000).toISOString() };
+  assert.equal(expectedReview({ myDrafts, reviews: [posted] }, 'me').label, 'Commented', 'a later review on GitHub stands');
 });
 
 

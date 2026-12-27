@@ -2,7 +2,7 @@
 // Approve and send / Send back / Drop on the exact text shown. Used on the draft's own page and in the Steps inspector.
 import { keepDraft } from "./drafts.ts";
 import type { OutboundDraft } from "../outbound.ts";
-import { config } from "./config.ts";
+import { config, revises } from "./config.ts";
 import { escapeHtml, inlineMarkdown, renderMarkdown, SERVICE_ICONS } from "./markdown.ts";
 
 const OUTBOUND_KINDS: Record<string, [string, "jira" | "github" | "slack" | ""]> = {
@@ -66,10 +66,10 @@ function readyNote(f: OutboundDraft["fields"], manual: boolean) {
 }
 
 // Sending a draft back starts a revision only when one is configured and the draft is not a dry run.
-const revises = (f: OutboundDraft["fields"]) => config().outbound.revise.length > 0 && f.dry_run !== "true";
-const revisionNext = (f: OutboundDraft["fields"]) => (revises(f) ? " An agent revises it and it comes back here." : "");
+const revised = (f: OutboundDraft["fields"]) => revises(f.dry_run === "true");
+const revisionNext = (f: OutboundDraft["fields"]) => (revised(f) ? " An agent revises it and it comes back here." : "");
 // "Being revised" needs someone revising.
-const statusChip = (f: OutboundDraft["fields"]): [string, string] | undefined => (f.status === "revise" && !revises(f) ? ["Sent back", "deferred"] : STATUS[shownStatus(f)]);
+const statusChip = (f: OutboundDraft["fields"]): [string, string] | undefined => (f.status === "revise" && !revised(f) ? ["Sent back", "deferred"] : STATUS[shownStatus(f)]);
 
 function statusNote(f: OutboundDraft["fields"]) {
   if (f.status === "revise") return `<p class="outbound-note">Sent back with your feedback.${revisionNext(f)}</p>`;
@@ -87,7 +87,7 @@ function controls(draft: OutboundDraft, verdict: ReturnType<typeof reviewVerdict
   const back = (label = "Send back") => `<button type="button" class="outbound-secondary" data-outbound-action="open-feedback">${label}</button>`;
   // A draft that waits on other work keeps Mark ready; any other draft is approved and sent in one click.
   if (f.status === "draft" && f.waits) {
-    const finish = revises(f) ? "Finish with agent" : "Send back";
+    const finish = revised(f) ? "Finish with agent" : "Send back";
     const actions = `<button type="button" class="outbound-primary" data-outbound-action="ready">Mark ready</button>` + back(finish) + drop;
     return { actions, note: `<p class="outbound-note" data-ready-hint role="status">${escapeHtml("Waits on " + f.waits)}</p>` };
   }

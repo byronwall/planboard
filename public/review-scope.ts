@@ -1,3 +1,4 @@
+import { revises } from "./config.ts";
 import { formatDateTime } from "./dates.ts";
 import type { MergeRow } from "../streams.ts";
 import { plural } from "./labels.ts";
@@ -40,8 +41,12 @@ export function myReview(pr: ReviewPR, me: Login): ReviewSummary | null {
   if (!live.length && !posted) return drafts.length ? { kind: "dropped", label: "Dropped", detail: plural(drafts.length, "draft"), tip: "Your review draft was dropped", path: drafts[0].path, drafts } : null;
   const unsent = live.find((draft) => UNSENT.has(draft.status));
   if (unsent) return draftReview(unsent, posted, sent, drafts);
-  // Nothing posted and nothing sent leaves only failed drafts, so no review was made.
-  if (!posted && !sent) return { kind: "failed", label: "Failed", detail: "", tip: "Sending your review failed; open the draft", path: live[0].path, drafts };
+  // The newest draft failed to send and you posted no review on GitHub since, so it still waits on you. With nothing
+  // posted and nothing sent, no review was made either.
+  const newest = live[0];
+  if ((newest?.status === "failed" && !(Date.parse(posted?.at || "") > newest.modified)) || (!posted && !sent)) {
+    return { kind: "failed", label: "Failed", detail: "", tip: `Sending your review failed; open the draft${posted || sent ? " · an earlier review stands" : ""}`, path: newest!.path, drafts };
+  }
   return postedReview(pr, posted, sent, live, drafts);
 }
 
@@ -50,14 +55,16 @@ function draftReview(unsent: ReviewDraft, posted: Posted | null | undefined, sen
   const earlier = posted ? ` · you ${POSTED[posted.state]?.[2] || "reviewed"} before` : sent ? " · an earlier one was sent" : "";
   // Status is what the draft's own front matter says, not whether anything is running: `ready` means the agent finished
   // and only your approval is left; `draft` means it stopped short of ready (a verdict or a send-or-not call left to
-  // you, or still being written); `revise` means you sent it back and an agent is revising it.
+  // you, or still being written); `revise` means you sent it back, and an agent revises it only when `outbound.revise` says so.
   const ready = unsent.status === "ready" || unsent.status === "approved";
-  const revising = unsent.status === "revise";
+  const sentBack = unsent.status === "revise";
+  const revising = sentBack && revises(Boolean(unsent.dryRun));
   const why = ready ? `Ready to send: the agent finished and recommends ${verdict(unsent)}; only your approval is left`
     : revising ? "An agent is revising it after you sent it back; it returns as ready to send"
+    : sentBack ? "You sent it back with your feedback, and no agent is set to revise it"
     : unsent.verdict ? `Drafted, not marked ready to send: it recommends ${verdict(unsent)}, and its notes may leave you a choice (or an agent is still writing it)`
     : "Drafted, not marked ready to send: it leaves the verdict, or whether to send it at all, to you";
-  return { kind: ready ? "ready" : revising ? "revising" : "draft", label: ready ? "Ready to send" : revising ? "Revising" : "Draft", detail: verdict(unsent), tip: `${why}${earlier}`, path: unsent.path, modified: unsent.modified, drafts };
+  return { kind: ready ? "ready" : revising ? "revising" : "draft", label: ready ? "Ready to send" : revising ? "Revising" : sentBack ? "Sent back" : "Draft", detail: verdict(unsent), tip: `${why}${earlier}`, path: unsent.path, modified: unsent.modified, drafts };
 }
 
 // GitHub returns full hashes. A local draft can carry just the prefix.
