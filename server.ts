@@ -3,7 +3,7 @@ import { isRecord, recordOrEmpty } from "./json-guards.ts";
 import { browserModule } from "./browser-module.ts";
 import { createHash } from "node:crypto";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { existsSync, unwatchFile, watch, watchFile, type FSWatcher } from "node:fs";
 import { mkdir, mkdtemp, readFile, readdir, realpath, rm, stat, utimes, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, normalize, posix, relative, resolve, sep } from "node:path";
@@ -39,6 +39,7 @@ import { editStep } from "./steps.ts"; // the Steps table's inline edits
 import { documentPaths, isExcluded, isViewableDocumentPath, loadConfig, repositoryLinkPath, ROOT, taskFiles, walkDocuments } from "./documents.ts";
 export { documentPaths, isExcluded, isViewableDocumentPath, loadConfig, repositoryLinkPath, ROOT };
 import { approveOutbound, draftFromText, dropOutbound, listOutbound, markOutboundSent, outboundFields, readyOutbound, sendBackOutbound, stripFrontMatter } from "./outbound.ts";
+import { spawnDetached } from "./spawn-detached.ts";
 import { enableMemo, invalidateMemo, memo } from "./memo.ts";
 import { fileCache } from "./file-cache.ts";
 import { withFile } from "./file-queue.ts";
@@ -1870,9 +1871,7 @@ const routes: Record<string, Handler> = {
     if (extname(asset.relative) !== ".draft") return json(response, 400, { error: "Not a .draft diagram." });
     if (asset.readOnly) return json(response, 400, { error: "This diagram is read from a commit; edit it in a checkout of its repository." });
     const [command, ...args] = config().diagrams.command;
-    const child = spawn(command, [...args, "open", asset.absolute], { cwd: dirname(asset.absolute), detached: true, stdio: "ignore" });
-    child.on("error", () => {});
-    child.unref();
+    await spawnDetached(command, [...args, "open", asset.absolute], dirname(asset.absolute));
     return json(response, 200, { opened: true });
   },
   "GET /api/events": serveLiveEvents,

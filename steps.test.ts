@@ -97,6 +97,8 @@ test("each open step gets one next move from its kind, status, prerequisites and
   assert.equal(moved(), "you-decide sent back");
   setConfig({ outbound: { revise: ["agent"] } });
   assert.equal(moved(), "agent revising");
+  sentBack.draft.fields.revise_error = "spawn agent ENOENT";
+  assert.equal(moved(), "you-decide sent back", "its revise command didn't start");
   setConfig({});
   const review = () => deriveSteps([task], [message]).find(s => s.id === "W2");
   assert.equal(review()?.move, "you-decide");

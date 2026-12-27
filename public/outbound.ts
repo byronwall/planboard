@@ -2,7 +2,7 @@
 // Approve and send / Send back / Drop on the exact text shown. Used on the draft's own page and in the Steps inspector.
 import { keepDraft } from "./drafts.ts";
 import type { OutboundDraft } from "../outbound.ts";
-import { config, revises } from "./config.ts";
+import { config, revises, skipsRevision } from "./config.ts";
 import { escapeHtml, inlineMarkdown, renderMarkdown, SERVICE_ICONS } from "./markdown.ts";
 
 const OUTBOUND_KINDS: Record<string, [string, "jira" | "github" | "slack" | ""]> = {
@@ -65,13 +65,14 @@ function readyNote(f: OutboundDraft["fields"], manual: boolean) {
   return `<p class="outbound-note">You send this by hand: copy the text, send it, then mark it sent.</p>`;
 }
 
-// Sending a draft back starts a revision only when one is configured and the draft is not a dry run.
-const revised = (f: OutboundDraft["fields"]) => revises(f.dry_run === "true");
+// Sending a draft back starts a revision only when one is configured, the draft is not a dry run and the command started.
+const revised = (f: OutboundDraft["fields"]) => revises(skipsRevision(f));
 const revisionNext = (f: OutboundDraft["fields"]) => (revised(f) ? " An agent revises it and it comes back here." : "");
 // "Being revised" needs someone revising.
 const statusChip = (f: OutboundDraft["fields"]): [string, string] | undefined => (f.status === "revise" && !revised(f) ? ["Sent back", "deferred"] : STATUS[shownStatus(f)]);
 
 function statusNote(f: OutboundDraft["fields"]) {
+  if (f.status === "revise" && f.revise_error) return `<p class="outbound-note is-error">Sent back with your feedback. No agent started: ${escapeHtml(f.revise_error)}</p>`;
   if (f.status === "revise") return `<p class="outbound-note">Sent back with your feedback.${revisionNext(f)}</p>`;
   if (f.status === "approved") return `<p class="outbound-note">Approved ${escapeHtml((f.approved || "").split(" ")[0].replace("T", " "))}; sending.</p>`;
   const result = f.result || "";
@@ -179,6 +180,8 @@ function outcome(action: Action, result: Result) {
       : failed ? error || "It didn't send." : receipt === "dry-run" ? "Sent as a dry run. Nothing left the machine." : "Sent.";
     return { label: message, failed, message };
   }
+  const unstarted = result.draft.fields.revise_error;
+  if (action === "send-back" && unstarted) return { label: "Sent back", failed: false, warn: true, message: `Sent back. No agent started: ${unstarted}` };
   const message = {
     ready: "Ready for approval. Nothing sent.",
     drop: "Dropped.",
@@ -259,7 +262,7 @@ export function bindOutbound(root: HTMLElement, { notice, refresh, bodyOf }: {
       pending.delete(path);
     }
 
-    const { label, failed, message } = outcome(action, result);
+    const { label, failed, message, warn } = outcome(action, result);
     // The write finished. Keep stale controls out of reach while the list reloads.
     for (const view of panels()) {
       view.setAttribute("aria-busy", "false");
@@ -268,7 +271,7 @@ export function bindOutbound(root: HTMLElement, { notice, refresh, bodyOf }: {
       const button = view.querySelector(".outbound-progress button");
       if (button) button.textContent = label;
     }
-    notice(message, failed);
+    notice(message, failed || warn);
     await refresh();
   }
 

@@ -209,7 +209,9 @@ let current = merge();
 let references: ReturnType<typeof buildReferences> | null = null;
 
 // Whether Send back starts an agent on a draft. The server, the draft panel and the Code page all ask this.
-export const revises = (dryRun: boolean) => current.outbound.revise.length > 0 && !dryRun;
+export const revises = (skipped: boolean) => current.outbound.revise.length > 0 && !skipped;
+// A draft no agent revises, whatever is configured: a dry run, or a sent-back one whose revise command didn't start.
+export const skipsRevision = (fields: Record<string, string>) => fields.dry_run === "true" || (fields.status === "revise" && Boolean(fields.revise_error));
 
 // Check the raw sections before object spread can turn a broken command group into defaults.
 // The server, browser and Setup edits must all reject the same invalid settings.

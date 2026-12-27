@@ -2,15 +2,14 @@
 // status, prerequisites and an optional `{kind, size}`; everything else here is derived. Outbound drafts and other
 // machinery files (task assets whose front matter names a `step:`) supply the kind when the line doesn't.
 import { createOnce } from "./routine-files.ts";
-import { once } from "node:events";
 import { randomUUID } from "node:crypto";
-import { execFile, spawn } from "node:child_process";
+import { execFile } from "node:child_process";
 import { constants, copyFile, mkdir, readFile, readdir, unlink, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join, posix, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
 import { actionPart, withRefs } from "./section-ref.ts";
 import { CHOICE_KINDS, EDITABLE_KINDS, EDITABLE_STATUSES, OUTBOUND_KINDS, documentActions, heldByChoice, isReadOnlyStatement, isSettled, linkedAction, parseStepSuffix, parseWorkBreakdown, STEP_PRS, STEP_SIZES, type WorkNode } from "./public/actions.ts";
-import { config, revises, withNote } from "./public/config.ts";
+import { config, revises, skipsRevision, withNote } from "./public/config.ts";
 import { plainInline } from "./public/markdown.ts";
 import { invalidateMemo } from "./memo.ts";
 import { afterSending, draftFromText, outboundFields, type OutboundDraft } from "./outbound.ts";
@@ -18,6 +17,7 @@ import { isTaskAsset, isTaskFile, notesFolder, taskDir, taskFile as taskPathOf }
 import { taskFolderFiles } from "./task-files.ts";
 import { fileCache } from "./file-cache.ts";
 import { withFile } from "./file-queue.ts";
+import { spawnDetached } from "./spawn-detached.ts";
 import { within } from "./text-limit.ts";
 
 export { EDITABLE_KINDS, OUTBOUND_KINDS, isReadOnlyStatement };
@@ -225,7 +225,7 @@ function draftMove(kind: string, draft?: OutboundDraft): NextMove {
     if (send === "manual") return ["you-act", "send by hand", kind === "slack" ? "Add a Slack user token with chat:write so it sends on approval" : undefined];
   }
   // With no agent to revise it, a sent-back draft is the reader's to fix.
-  if (status === "revise" && !revises(draft.fields.dry_run === "true")) return ["you-decide", "sent back"];
+  if (status === "revise" && !revises(skipsRevision(draft.fields))) return ["you-decide", "sent back"];
   return DRAFT_MOVES.get(status) || ["agent", "drafting"];
 }
 
@@ -500,7 +500,8 @@ export async function startStep(root: string, step: Step, today: string, next?: 
     const values: Record<string, string> = { prompt, task: step.task, step: step.id, title: step.title };
     const [file, ...args] = command.map((part: string) => part.replace(/\{(\w+)\}/g, (all, key) => values[key] ?? all));
     await editFile(taskFile(root, step.path), (text) => withStepStatus(text, step.id, "active", "", today));
-    const child = spawn(file, args, { cwd: root, detached: true, stdio: "ignore" });
+    const child = await spawnDetached(file, args, root); // a command that can't start rejects here and frees the slot
+    run.pid = child.pid!;
     child.on("exit", async () => {
       runs.delete(step.key);
       invalidateMemo(); // the cached Steps index still lists this run
@@ -511,10 +512,6 @@ export async function startStep(root: string, step: Step, today: string, next?: 
       // Nobody waits on a refill's answer, so a start that fails is said in the server's output.
       if (following) await startStep(root, following, today, next).catch((error) => console.warn(`Refill didn't start ${following.key}: ${error.message}`));
     });
-    // A command that can't start says so in an "error" event, with no exit: it rejects here and frees the slot.
-    await once(child, "spawn");
-    run.pid = child.pid!;
-    child.unref();
     return { started: true, key: step.key, pid: child.pid };
   } catch (error) {
     // No run started, so the step goes back to the status it had, unless someone changed it meanwhile.

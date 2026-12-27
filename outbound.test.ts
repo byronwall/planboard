@@ -202,6 +202,19 @@ test("Send back keeps the feedback outside the markers; Drop and manual drafts",
   const text = await readFile(join(root, path), "utf8");
   assert.match(text, /\n## Pat's feedback, \d{4}-\d{2}-\d{2} \d{2}:\d{2}\n\nShorter, please\.\n$/);
   assert.equal(outboundHash(text), outboundHash(DRAFT.replace("status: ready", "status: revise")));
+  // A revise command that can't start: the feedback stays, and no agent is said to be at work.
+  setConfig({ user: "Pat", outbound: { revise: [join(root, "no-such-agent")] } });
+  const unstarted = await sendBackOutbound(root, path, "Still too long.");
+  assert.equal(unstarted.started, false);
+  assert.match(unstarted.draft.fields.revise_error, /ENOENT/);
+  assert.match(await readFile(join(root, path), "utf8"), /Still too long\.\n$/);
+  assert.match(outboundPanel(unstarted.draft), />Sent back<[\s\S]*No agent started: /);
+  assert.doesNotMatch(outboundPanel(unstarted.draft), /Being revised|agent revises/);
+  // The next Send back that starts one clears it.
+  setConfig({ user: "Pat", outbound: { revise: [process.execPath, "-e", ""] } });
+  const restarted = await sendBackOutbound(root, path, "Again.");
+  assert.deepEqual([restarted.started, restarted.draft.fields.revise_error], [true, undefined]);
+  setConfig({ user: "Pat" });
   await assert.rejects(dropOutbound(root, path, "stale"), /draft changed/);
   assert.equal((await dropOutbound(root, path, back.draft.sha)).draft.fields.status, "dropped");
   await assert.rejects(dropOutbound(root, path, back.draft.sha), /no longer be dropped/);

@@ -58,10 +58,10 @@ function draftReview(unsent: ReviewDraft, posted: Posted | null | undefined, sen
   // you, or still being written); `revise` means you sent it back, and an agent revises it only when `outbound.revise` says so.
   const ready = unsent.status === "ready" || unsent.status === "approved";
   const sentBack = unsent.status === "revise";
-  const revising = sentBack && revises(Boolean(unsent.dryRun));
+  const revising = sentBack && revises(Boolean(unsent.unrevised));
   const why = ready ? `Ready to send: the agent finished and recommends ${verdict(unsent)}; only your approval is left`
     : revising ? "An agent is revising it after you sent it back; it returns as ready to send"
-    : sentBack ? "You sent it back with your feedback, and no agent is set to revise it"
+    : sentBack ? "You sent it back with your feedback, and no agent is revising it"
     : unsent.verdict ? `Drafted, not marked ready to send: it recommends ${verdict(unsent)}, and its notes may leave you a choice (or an agent is still writing it)`
     : "Drafted, not marked ready to send: it leaves the verdict, or whether to send it at all, to you";
   return { kind: ready ? "ready" : revising ? "revising" : "draft", label: ready ? "Ready to send" : revising ? "Revising" : sentBack ? "Sent back" : "Draft", detail: verdict(unsent), tip: `${why}${earlier}`, path: unsent.path, modified: unsent.modified, drafts };
